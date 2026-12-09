@@ -79,7 +79,7 @@ export default function App() {
   };
   const createCharacter=async(name:string,description:string,referenceImage?:string,identity?:{appearance:string;bodyDescription:string;wardrobe:string;personality:string;behavior:string;continuityNotes:string})=>{
     if(!activeProject)return;
-    const character:Character={id:makeId(),projectId:activeProject,name,description,visualIdentity:[identity?.appearance,identity?.bodyDescription,identity?.wardrobe].filter(Boolean).join('; ')||description,referenceImage,appearance:identity?.appearance||description,bodyDescription:identity?.bodyDescription||'',wardrobe:identity?.wardrobe||'',personality:identity?.personality||'',behavior:identity?.behavior||'',continuityNotes:identity?.continuityNotes||'',visualVersion:1};
+    const character:Character={id:makeId(),projectId:activeProject,name,description,visualIdentity:[identity?.appearance,identity?.bodyDescription,identity?.wardrobe].filter(Boolean).join('; ')||description,referenceImage,appearance:identity?.appearance||description,bodyDescription:identity?.bodyDescription||'',wardrobe:identity?.wardrobe||'',personality:identity?.personality||'',behavior:identity?.behavior||'',continuityNotes:identity?.continuityNotes||'',visualVersion:1,updatedAt:now()};
     await db.characters.add(character);
     const memoryContent=['Aparência: '+(character.appearance||''),'Corpo: '+(character.bodyDescription||''),'Figurino: '+(character.wardrobe||''),'Personalidade: '+(character.personality||''),'Comportamento: '+(character.behavior||''),'Evolução/continuidade: '+(character.continuityNotes||'')].join('\n');
     await db.contextMemories.add({id:makeId(),projectId:activeProject,title:'Ficha de continuidade: '+name,content:memoryContent,category:'personagem',priority:'high',updatedAt:now()});
@@ -88,7 +88,7 @@ export default function App() {
   };
   const updateCharacterMemory=async(characterId:string,patch:Partial<Character>)=>{
     const current=await db.characters.get(characterId);if(!current)return;
-    const next:Character={...current,...patch,visualVersion:(current.visualVersion||1)+1};
+    const next:Character={...current,...patch,visualVersion:(current.visualVersion||1)+1,updatedAt:now()};
     await db.characters.put(next);
     const content=['Aparência: '+(next.appearance||''),'Corpo: '+(next.bodyDescription||''),'Figurino: '+(next.wardrobe||''),'Personalidade: '+(next.personality||''),'Comportamento: '+(next.behavior||''),'Evolução/continuidade: '+(next.continuityNotes||'')].join('\n');
     await db.contextMemories.add({id:makeId(),projectId:next.projectId,title:'Ficha de continuidade: '+next.name+' · versão '+next.visualVersion,content,category:'personagem',priority:'high',updatedAt:now()});
