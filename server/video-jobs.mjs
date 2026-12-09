@@ -98,15 +98,16 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
       let endpoint, payload;
       if (providerId === 'kling') {
         const model = job.model;
-        if (!/^kling-(?:3\.0|2\.6|2\.5-turbo)$/.test(model)) throw fail('Modelo Kling não permitido nesta integração.');
+        if (!/^kling-(?:4\.0|4\.0-flash|3\.0|2\.6|2\.5-turbo)$/.test(model)) throw fail('Modelo Kling não permitido nesta integração.');
         const duration = Number(input.durationSeconds || 5);
-        if (!Number.isInteger(duration) || duration < 3 || duration > 15) throw fail('Kling aceita duração entre 3 e 15 segundos.');
-        const resolution = ({ '720p': '720p', '1080p': '1080p', '4K': '4k', '4k': '4k' })[input.resolution] || '720p';
+        const maxDuration = model === 'kling-4.0' ? 30 : model === 'kling-4.0-flash' ? 20 : 15;
+        if (!Number.isInteger(duration) || duration < 3 || duration > maxDuration) throw fail('Duração incompatível com o modelo Kling selecionado (3 a ' + maxDuration + ' segundos).');
+        const resolution = String(input.resolution || '720p').toLowerCase() === '4k' && model === 'kling-4.0' ? '4k' : (['720p','1080p'].includes(String(input.resolution || '').toLowerCase()) ? String(input.resolution).toLowerCase() : '720p');
         const aspectRatio = ['16:9', '9:16', '1:1'].includes(input.aspectRatio) ? input.aspectRatio : '16:9';
         const settings = { resolution, aspect_ratio: aspectRatio, duration, audio: input.audioMode === 'with-audio' ? 'native' : 'off', multi_shot: false };
         endpoint = '/' + (mode === 'image-to-video' ? 'image-to-video/' : 'text-to-video/') + model;
         payload = { prompt, settings, options: { watermark_info: { enabled: false }, external_task_id: id } };
-        if (image) payload.image = image.base64;
+        if (image) { delete payload.prompt; payload.contents = [{ type: 'prompt', text: prompt }, { type: 'first_frame', url: image.base64 }]; }
       } else {
         const model = job.model;
         if (!/^veo-3(?:\.1)?-(?:generate|fast-generate)-00[1-9]$/.test(model)) throw fail('Modelo Veo não permitido nesta integração.');
