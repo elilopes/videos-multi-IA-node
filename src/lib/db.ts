@@ -17,6 +17,7 @@ class FilmStudioDatabase extends Dexie {
   comfySettings!:Table<ComfySettingsRecord,string>;
   contextMemories!:Table<ContextMemoryRecord,string>;
   generatedAssets!:Table<GeneratedAssetRecord,string>;
+  projectEvents!:Table<{id:string;projectId:string;type:string;title:string;description?:string;entityId?:string;entityType?:string;createdAt:string;metadata?:Record<string,unknown>},string>;
   constructor(){
     super('multiai-film-studio');
     this.version(1).stores({
@@ -84,6 +85,15 @@ class FilmStudioDatabase extends Dexie {
       videos:'id, projectId, sceneId, status, createdAt', productionSettings:'projectId, mode, updatedAt',
       comfyRuns:'id, projectId, promptId, status, createdAt', comfySettings:'id',
       contextMemories:'id, projectId, category, priority, updatedAt', generatedAssets:'id, projectId, runId, videoId, createdAt'
+    });
+
+    this.version(10).stores({
+      projects:'id, updatedAt', scenes:'id, projectId, status, createdAt', characters:'id, projectId, name',
+      conversations:'id, projectId, updatedAt, createdAt', messages:'id, projectId, conversationId, role, createdAt',
+      videos:'id, projectId, sceneId, status, createdAt', productionSettings:'projectId, mode, updatedAt',
+      comfyRuns:'id, projectId, promptId, status, createdAt', comfySettings:'id',
+      contextMemories:'id, projectId, category, priority, updatedAt', generatedAssets:'id, projectId, runId, videoId, createdAt',
+      projectEvents:'id, projectId, type, createdAt, entityId'
     });
 
   }
