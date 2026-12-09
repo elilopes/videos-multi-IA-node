@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { createReadStream } from 'node:fs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -234,9 +235,15 @@ async function providerRequest(req, res) {
 
 const { createVideoJobService } = await import('./video-jobs.mjs');
 const { createProjectDataService } = await import('./project-data.mjs');
+const { createVectorIndexService } = await import('./vector-index.mjs');
+const { createObjectStorageService } = await import('./object-storage.mjs');
+const { createCharacterMemoryService } = await import('./character-memory.mjs');
 const videoJobs = createVideoJobService({ jobsPath: path.resolve(process.env.MULTIAI_VIDEO_JOBS_PATH || path.join(ROOT, 'data', 'video-jobs.json')), callProvider: providerCall });
 await videoJobs.recover().catch(error => process.stderr.write('Video job recovery failed: ' + error.message + '\\n'));
 const projectData = await createProjectDataService({ dataPath: path.resolve(process.env.MULTIAI_PROJECT_DATA_PATH || path.join(ROOT, 'data', 'project-data.json')), encryptData: encrypt, decryptData: decrypt });
+const vectorIndex = await createVectorIndexService({ indexPath: path.resolve(process.env.MULTIAI_VECTOR_INDEX_PATH || path.join(ROOT, 'data', 'project-vectors.json')), embed: async input => { const result=await providerCall('openai','/v1/embeddings','POST',{model:'text-embedding-3-small',input}); if(!result.ok) throw new Error('Embedding indisponível (HTTP '+result.status+').'); return result.body?.data?.[0]?.embedding; } });
+const objectStorage = createObjectStorageService({ root: path.resolve(process.env.MULTIAI_OBJECT_STORAGE_PATH || path.join(ROOT, 'data', 'object-storage')) });
+const suggestCharacterMemory = createCharacterMemoryService({ callProvider: providerCall, projectData });
 const attempts = new Map();
 const server = http.createServer(async (req, res) => {
   try {
@@ -291,7 +298,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/project-data/sync' && req.method === 'POST') {
       const input = await bodyJson(req, 14 * 1024 * 1024);
-      return send(res, 200, await projectData.sync(input));
+      const result=await projectData.sync(input);
+      const indexing=await vectorIndex.indexProject(input.projectId,projectData.snapshot(input.projectId)).catch(error=>({indexed:0,unchanged:0,failed:1,error:error.message}));
+      return send(res,200,{...result,indexing});
     }
     if (url.pathname === '/api/project-data/events' && req.method === 'POST') {
       const input = await bodyJson(req, 256 * 1024);
@@ -305,8 +314,16 @@ const server = http.createServer(async (req, res) => {
       const projectId = url.searchParams.get('projectId') || '';
       const query = url.searchParams.get('q') || '';
       if (query.length > 1000) return send(res, 400, { error:'Consulta muito longa.' });
-      return send(res, 200, projectData.retrieve(projectId, query, { limit:url.searchParams.get('limit') }));
+      const lexical=projectData.retrieve(projectId,query,{limit:30});
+      return send(res,200,await vectorIndex.search(projectId,query,lexical.results,Number(url.searchParams.get('limit'))||14));
     }
+    if (url.pathname === '/api/project-data/vector-index' && req.method === 'GET') return send(res,200,vectorIndex.stats(url.searchParams.get('projectId')||''));
+    const memoryMatch=url.pathname.match(/^\/api\/project-data\/characters\/([a-zA-Z0-9_-]{1,128})\/memory-suggestions$/);
+    if(memoryMatch&&req.method==='POST'){const input=await bodyJson(req,256*1024);return send(res,200,{suggestion:await suggestCharacterMemory({projectId:String(input.projectId||''),characterId:memoryMatch[1],providerId:input.providerId,model:input.model})});}
+    const objectMatch=url.pathname.match(/^\/api\/storage\/objects\/([a-zA-Z0-9_-]{1,128})$/);
+    if(objectMatch&&req.method==='PUT'){const metadata=await objectStorage.put(req,{projectId:url.searchParams.get('projectId')||'',filename:url.searchParams.get('filename')||'arquivo',mimeType:req.headers['content-type']||'application/octet-stream'});return send(res,201,{object:metadata});}
+    if(objectMatch&&req.method==='GET'){const item=await objectStorage.get(url.searchParams.get('projectId')||'',objectMatch[1]);res.writeHead(200,{'content-type':item.metadata.mimeType,'content-length':item.metadata.size,'content-disposition':'inline; filename="'+item.metadata.filename.replace(/"/g,'')+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
+    if(objectMatch&&req.method==='DELETE')return send(res,200,await objectStorage.remove(url.searchParams.get('projectId')||'',objectMatch[1]));
     if (url.pathname === '/api/providers/request' && req.method === 'POST') return await providerRequest(req, res);
     if (url.pathname === '/api/video-jobs' || url.pathname.startsWith('/api/video-jobs/')) { const handled = await videoJobs.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
     return send(res, 404, { error: 'Endpoint não encontrado.' });
