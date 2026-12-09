@@ -70,7 +70,12 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
   if(providerId==='veo'&&!outputGcsUri.trim()){onNotice('Informe o destino gs://bucket/prefixo configurado para a saída Veo.');return;}
   setBusy(true);
   try{
-   const body:any={providerId,projectId,videoId,sceneId:selected?.sceneId,mode,prompt:prompt.trim(),model,durationSeconds:Number(duration),resolution,aspectRatio,audioMode:audio,sourceImage,referenceImages:refs};
+   const scene=selected?.sceneId?await db.scenes.get(selected.sceneId):undefined;
+   const [productionSettings,cast]=await Promise.all([db.productionSettings.get(projectId),scene?.characterIds?.length?db.characters.bulkGet(scene.characterIds):Promise.resolve([])]);
+   const bible=productionSettings?.visualBible;
+   const continuityParts=[scene?.cameraPrompt?'Camera direction: '+scene.cameraPrompt:'',scene?.locationDescription?'Scene location: '+scene.locationDescription:'',scene?.wardrobeNotes?'Scene wardrobe: '+scene.wardrobeNotes:'',scene?.lightingNotes?'Scene lighting and palette: '+scene.lightingNotes:'',bible?.cinematicStyle?'Project cinematic style: '+bible.cinematicStyle:'',bible?.colorPalette?'Project color palette: '+bible.colorPalette:'',...(cast||[]).filter(Boolean).map(ch=>'Character continuity — '+ch!.name+': '+[ch!.appearance||ch!.visualIdentity,ch!.bodyDescription,ch!.wardrobe].filter(Boolean).join('; '))].filter(Boolean);
+   const providerPrompt=[prompt.trim(),...continuityParts].join('\\n\\n').slice(0,2500);
+   const body:any={providerId,projectId,videoId,sceneId:selected?.sceneId,mode,prompt:providerPrompt,model,durationSeconds:Number(duration),resolution,aspectRatio,audioMode:audio,sourceImage,referenceImages:refs};
    if(providerId==='veo')body.outputGcsUri=outputGcsUri.trim();
    if(desktop){
     await invoke<Job>('tauri_video_job_submit',{input:body});
