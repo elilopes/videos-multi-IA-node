@@ -66,7 +66,7 @@ export async function hydrateProjectSnapshot(projectId:string){
       const local=await table.get(remote.id);
       const remoteDate=Date.parse(String(remote.updatedAt||remote.createdAt||''))||0;
       const localDate=Date.parse(String(local?.updatedAt||local?.createdAt||''))||0;
-      if(!local||remoteDate>=localDate){
+      if(!local||remoteDate>localDate){
         const merged={...remote,...(name==='assets'&&local?.blob&&!remote.blob?{blob:local.blob}: {})};
         await table.put(merged);
         restored++;
