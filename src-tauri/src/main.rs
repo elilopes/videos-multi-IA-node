@@ -174,7 +174,7 @@ async fn secure_provider_request(
     }
     let mut normalized_base = base.clone();
     if !normalized_base.path().ends_with('/') { normalized_base.set_path(&format!("{}/", normalized_base.path())); }
-    let endpoint_path = if custom_compatible && base.path().trim_end_matches('/') == "/v1" && endpoint.starts_with("/v1/") { &endpoint[4..] } else { endpoint.trim_start_matches('/') };
+    let endpoint_path = if custom_compatible && base.path().trim_end_matches('/').ends_with("/v1") && endpoint.starts_with("/v1/") { &endpoint[4..] } else { endpoint.trim_start_matches('/') };
     let url = normalized_base.join(endpoint_path).map_err(|_| "Caminho de API inválido.".to_string())?;
     if url.scheme() != base.scheme() || url.host_str() != base.host_str() || url.port_or_known_default() != base.port_or_known_default() {
         return Err("A requisição não pode sair da origem configurada.".into());
