@@ -231,7 +231,7 @@ export default function App() {
       else answer=(responseBody.content||[]).map((p:any)=>p.text||'').join('\n');
       if(!answer.trim())throw new Error('O provedor concluiu a chamada, mas não retornou texto de resposta.');
       const assistantMessage={id:makeId(),projectId:activeProject,conversationId:currentConversation.id,role:'assistant' as const,content:answer,tokenCount:estimateTokenCount(answer),createdAt:now()};await db.messages.add(assistantMessage);await recordProjectEvent({id:makeId(),projectId:activeProject,type:'message.created',title:'Resposta do assistente',description:answer.slice(0,240),entityId:assistantMessage.id,entityType:'message',createdAt:assistantMessage.createdAt,metadata:{conversationId:currentConversation.id,role:'assistant'}});void syncProjectSnapshot(activeProject).catch(()=>{});
-      try{
+      if(characters.length){try{
         const sourceMessages=[...allMessages.slice(-11),assistantMessage].filter(m=>m.role==='user'||m.role==='assistant').map(m=>({...m,role:m.role as 'user'|'assistant'}));
         const detection=isTauri()
           ?await detectNarrativeChangesNative({providerId:chatProvider,model:chatModel,characters,messages:sourceMessages})
@@ -241,7 +241,7 @@ export default function App() {
           const existing=await db.narrativeSuggestions.get(id);
           if(!existing)await db.narrativeSuggestions.put({...suggestion,id,projectId:activeProject,conversationId:currentConversation.id,status:'pending',narrativeStatus:(suggestion.narrativeEvents?.length||suggestion.temporaryVisualChanges?.length)?'pending':'not-applicable',visualStatus:suggestion.permanentIdentityChanges?.length?'pending':'not-applicable',createdAt:now(),updatedAt:now()});
         }
-      }catch(error){console.warn('Automatic narrative detection unavailable:',error);}
+      }catch(error){console.warn('Automatic narrative detection unavailable:',error);}}
       await db.conversations.update(currentConversation.id,{updatedAt:now()});
       await refresh();
     }catch(error){
