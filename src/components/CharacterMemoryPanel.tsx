@@ -11,7 +11,6 @@ const readImage=(file:File)=>new Promise<string>((resolve,reject)=>{const reader
 export default function CharacterMemoryPanel({projectId,characters,onNotice,onRefresh}:{projectId:string;characters:Character[];onNotice:(message:string)=>void;onRefresh:()=>Promise<void>}){
  const [suggestions,setSuggestions]=useState<Suggestion[]>([]);
  const [versions,setVersions]=useState<Version[]>([]);
- const [expanded,setExpanded]=useState<string>('');
  const [busy,setBusy]=useState('');
  const [selectedCompare,setSelectedCompare]=useState<Record<string,string>>({});
  const refreshHistory=async()=>{
