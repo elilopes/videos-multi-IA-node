@@ -232,7 +232,7 @@ export default function App() {
       if(!answer.trim())throw new Error('O provedor concluiu a chamada, mas não retornou texto de resposta.');
       const assistantMessage={id:makeId(),projectId:activeProject,conversationId:currentConversation.id,role:'assistant' as const,content:answer,tokenCount:estimateTokenCount(answer),createdAt:now()};await db.messages.add(assistantMessage);await recordProjectEvent({id:makeId(),projectId:activeProject,type:'message.created',title:'Resposta do assistente',description:answer.slice(0,240),entityId:assistantMessage.id,entityType:'message',createdAt:assistantMessage.createdAt,metadata:{conversationId:currentConversation.id,role:'assistant'}});void syncProjectSnapshot(activeProject).catch(()=>{});
       try{
-        const sourceMessages=[...allMessages.slice(-11),assistantMessage];
+        const sourceMessages=[...allMessages.slice(-11),assistantMessage].filter(m=>m.role==='user'||m.role==='assistant').map(m=>({...m,role:m.role as 'user'|'assistant'}));
         const detection=isTauri()
           ?await detectNarrativeChangesNative({providerId:chatProvider,model:chatModel,characters,messages:sourceMessages})
           :await (async()=>{const response=await fetch('/api/project-data/narrative/detect',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId:activeProject,conversationId:currentConversation.id,providerId:chatProvider,model:chatModel,messages:sourceMessages})});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha na detecção narrativa.');return data;})();
