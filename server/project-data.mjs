@@ -90,7 +90,8 @@ export function createProjectDataService({ dataPath }) {
       if (Object.keys(target).length > MAX_RECORDS) throw Object.assign(new Error('Limite de registros por coleção excedido.'),{status:413});
     }
     p.events.sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));
-    if (p.events.length > 20000) p.events.splice(0,p.events.length-20000);\n    p.updatedAt = new Date().toISOString();
+    if (p.events.length > 20000) p.events.splice(0,p.events.length-20000);
+    p.updatedAt = new Date().toISOString();
     await persist();
     return { projectId, accepted:changes.length, updatedAt:p.updatedAt };
   }
