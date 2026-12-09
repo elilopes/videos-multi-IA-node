@@ -236,9 +236,7 @@ A versão Web agora possui uma camada central de dados do projeto no backend Nod
 
 ### Recuperação de contexto
 
-O chat consulta o endpoint de busca do projeto antes da inferência. A busca atual é lexical ranqueada (BM25 simplificado), percorre registros de todas as conversas e coleções do projeto e injeta apenas os resultados mais relevantes, além das memórias prioritárias e das últimas 24 mensagens da conversa atual. O orçamento configurado continua limitando o contexto enviado ao modelo.
-
-Essa versão não calcula embeddings vetoriais: a recuperação lexical não tem custo de tokens de embedding e funciona sem outro provedor, mas pode não recuperar sinônimos ou relações conceituais tão bem quanto uma busca vetorial. Embeddings e reclassificação semântica vetorial permanecem como evolução futura.
+O chat consulta o endpoint de busca do projeto antes da inferência. A recuperação combina BM25 lexical com embeddings `text-embedding-3-small` via credencial OpenAI e Reciprocal Rank Fusion (RRF). A indexação incremental usa hash SHA-256 e lotes de até 64 registros, reprocessando somente conteúdo novo ou alterado. Sem credencial OpenAI configurada, a busca permanece lexical. O índice fica em `data/project-vectors.json` (variável `MULTIAI_VECTOR_INDEX_PATH`) e a pesquisa é isolada por projeto. O Context Manager aplica o orçamento `contextBudgetTokens` também depois da recuperação e reserva margem para referências visuais. A estimativa de tokens continua aproximada (UTF-8/4), não o tokenizer oficial dos provedores. A geração de embeddings por API pode ter cobrança própria; a busca vetorial e a fusão RRF não consomem tokens de geração do chat.
 
 ### Memória e continuidade multimodal de personagens
 
@@ -248,3 +246,12 @@ Essa versão não calcula embeddings vetoriais: a recuperação lexical não tem
 - Os campos estruturados são a ficha de continuidade inicial. A ficha pode ser editada e cada revisão textual gera uma nova versão, mantendo as versões anteriores como memórias do projeto. Extração automática de mudanças narrativas por LLM, fluxo de aprovação das alterações, versionamento das imagens de referência e sincronização de arquivos binários grandes entre dispositivos ainda exigem etapas adicionais. A biblioteca central sincroniza os metadados e referências/URLs; não substitui um object storage para arquivos grandes.
 
 A sincronização central depende de sessão autenticada no backend Node.js. A versão Tauri/local continua usando o IndexedDB e seus adaptadores nativos; a sincronização Node não deve ser confundida com sincronização automática entre dispositivos quando o backend não está configurado.
+
+
+## Armazenamento central, referências multimodais e memória narrativa
+
+- **Object storage do backend Node:** `PUT /api/storage/objects/:id?projectId=...&filename=...` recebe o binário bruto autenticado (limite de 250 MiB), calcula SHA-256 e armazena arquivos fora do JSON de projeto em `data/object-storage`. `GET` e `DELETE` exigem sessão autenticada e o mesmo `projectId`. Configure `MULTIAI_OBJECT_STORAGE_PATH` para mover o diretório. Este adaptador é armazenamento central em filesystem do Node, não um serviço cloud S3/GCS; em produção, use volume persistente e backup. A abstração pode ser substituída por S3/GCS em implantação futura.
+- A biblioteca sincroniza metadados e referências, não blobs binários pelo Dexie. O upload central pode ser aberto pelo URL autenticado do projeto e enviado ao Google Drive com OAuth do usuário.
+- **Múltiplas imagens Kling/Veo:** Kling 4.0/4.0 Flash recebe até 10 imagens/keyframes no formato `contents`; Kling 3.x continua restrito ao quadro inicial. Veo 3.1 recebe até 3 imagens `referenceImages` do tipo `asset`. O adaptador valida os limites por modelo e formato. A UI limita o conjunto a 8 MiB para respeitar o payload JSON do backend; o limite é mais conservador que os limites individuais publicados pelos provedores.
+- **Memória narrativa com IA:** na seção Linha do tempo, escolha OpenAI, Gemini ou Claude para analisar o personagem e gerar sugestões de eventos, mudanças permanentes/temporárias e dúvidas. A IA não altera a ficha automaticamente. Somente após aprovação explícita a sugestão é incorporada à continuidade textual e versionada; a identidade visual base permanece protegida.
+- `GET /api/project-data/vector-index?projectId=...` informa o total indexado. Cada sincronização central dispara indexação incremental e devolve contagens de itens indexados, inalterados ou com falha.
