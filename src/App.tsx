@@ -159,11 +159,11 @@ export default function App() {
         'Projeto: '+(project?.title||'Projeto audiovisual'),
         project?.description?'Descrição: '+project.description:'',
         project?.contextSummary?'Memória compartilhada do projeto: '+project.contextSummary:'',
-        imageReferences.length?'Referências visuais anexadas: '+imageReferences.map(ref=>ref.label).join(', '):'',
-        retrievedContext?'Recuperação de histórico de todas as conversas e registros do projeto (trechos relevantes):\n'+retrievedContext:'',
-        currentConversation.contextSummary?'Resumo desta conversa: '+currentConversation.contextSummary:'',
         memoryText?'Memórias estruturadas compartilhadas entre conversas:\n'+memoryText:'',
-        narrativeText?'Referências narrativas do projeto:\n'+narrativeText:''
+        narrativeText?'Referências narrativas do projeto:\n'+narrativeText:'',
+        currentConversation.contextSummary?'Resumo desta conversa: '+currentConversation.contextSummary:'',
+        imageReferences.length?'Referências visuais anexadas: '+imageReferences.map(ref=>ref.label).join(', '):'',
+        retrievedContext?'Recuperação de histórico de todas as conversas e registros do projeto (trechos relevantes):\n'+retrievedContext:''
       ].filter(Boolean).join('\n\n');
       let history=allMessages.slice(-24).map(m=>({role:m.role==='assistant'?'assistant':'user',content:m.content}));
       let context=baseContext;
