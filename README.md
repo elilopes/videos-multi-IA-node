@@ -58,7 +58,7 @@ Cada vídeo pode ter uma configuração própria salva no projeto, com resoluç�
 - Duração: 5, 10, 15 ou 30 segundos; o adaptador deverá validar os limites do provedor escolhido.
 - Quantidade solicitada: 1, 2 ou 3 variantes com o mesmo prompt e as mesmas referências.
 - Imagem, duração, qualidade e quantidade são persistidas no registro de configuração do vídeo no IndexedDB.
-- No estado atual, isto cria apenas um rascunho. Ainda não há execução imagem‑para‑vídeo, jobs simultâneos ou arquivos de saída; essas operações dependem de adaptadores reais. Nenhuma variante fictícia será exibida.
+- A geração real de texto‑para‑vídeo e imagem‑para‑vídeo está disponível por workflows API conectados ao ComfyUI (consulte `docs/COMFYUI.md`). O formulário de configuração de vídeo ainda cria rascunhos; para executar, use **Sistema → ComfyUI → Gerar**, selecione o projeto/cena e importe/mapeie um workflow compatível com o modelo. O histórico ComfyUI acompanha o job e permite baixar/salvar os arquivos reais no projeto. Nenhuma variante fictícia será exibida.
 
 
 ## Cofre de APIs e modelos locais
