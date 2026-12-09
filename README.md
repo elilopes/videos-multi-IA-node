@@ -202,11 +202,7 @@ Before each inference request, the client assembles a bounded context from:
 - the selected conversation's summary;
 - the most recent messages in that conversation.
 
-The new assistant response is stored as a normal assistant message with an estimated
-token count. The user's message is preserved if provider authentication or inference
-fails. Token budgeting currently uses a UTF-8 character approximation, not each
-provider's official tokenizer. Context assembly and the current conversation data
-remain local to the application.
+The new assistant response is stored as a normal assistant message. Before Web inference, the Context Manager requests provider-aware input-token counts and trims older history/context when the configured budget is exceeded. OpenAI text uses `js-tiktoken` (`o200k_base` or `cl100k_base` by model); image cost is a conservative estimate because OpenAI vision tokenization depends on model and image crops. Gemini uses the official `countTokens` endpoint and Claude uses Anthropic's `/v1/messages/count_tokens` endpoint, including supported image blocks. If a provider count endpoint is unavailable, the client falls back to a conservative local estimate and continues to preserve the user's message on inference failure. The Context Manager panel also exposes provider/model selection and an explicit count action. Tauri currently retains the local estimate fallback.
 
 ## Tauri video jobs
 
@@ -236,7 +232,15 @@ A versão Web agora possui uma camada central de dados do projeto no backend Nod
 
 ### Recuperação de contexto
 
-O chat consulta o endpoint de busca do projeto antes da inferência. A recuperação combina BM25 lexical com embeddings `text-embedding-3-small` via credencial OpenAI e Reciprocal Rank Fusion (RRF). A indexação incremental usa hash SHA-256 e lotes de até 64 registros, reprocessando somente conteúdo novo ou alterado. Sem credencial OpenAI configurada, a busca permanece lexical. O índice fica em `data/project-vectors.json` (variável `MULTIAI_VECTOR_INDEX_PATH`) e a pesquisa é isolada por projeto. O Context Manager aplica o orçamento `contextBudgetTokens` também depois da recuperação e reserva margem para referências visuais. A estimativa de tokens continua aproximada (UTF-8/4), não o tokenizer oficial dos provedores. A geração de embeddings por API pode ter cobrança própria; a busca vetorial e a fusão RRF não consomem tokens de geração do chat.
+O chat consulta o endpoint de busca do projeto antes da inferência. A recuperação combina BM25 lexical com embeddings `text-embedding-3-small` via credencial OpenAI e Reciprocal Rank Fusion (RRF). A indexação incremental usa hash SHA-256 e lotes de até 64 registros, reprocessando somente conteúdo novo ou alterado. Sem credencial OpenAI configurada, a busca permanece lexical. O índice fica em `data/project-vectors.json` (variável `MULTIAI_VECTOR_INDEX_PATH`) e a pesquisa é isolada por projeto. O Context Manager aplica o orçamento `contextBudgetTokens` depois da recuperação e antes da inferência. No Web, OpenAI usa `js-tiktoken` (`o200k_base` ou `cl100k_base`, conforme o modelo); o custo de imagens OpenAI é estimado conservadoramente, pois varia por modelo e recortes. Gemini usa o endpoint oficial `countTokens`; Claude usa `/v1/messages/count_tokens`, incluindo blocos de imagem aceitos por cada API. Se a contagem remota falhar, a aplicação usa uma estimativa local e mantém a mensagem do usuário. O painel Context Manager permite escolher provedor/modelo e solicitar a contagem. Tauri ainda usa a estimativa local. A busca vetorial usa cache de embeddings de consulta; embeddings de documentos são incrementais. A geração de embeddings pode ter cobrança própria.
+
+#### Índice vetorial, cache e recuperação
+
+- O índice persiste documentos e cache LRU de até 500 embeddings de consulta, identificados por SHA-256 da consulta normalizada e do modelo de embedding. Consultas repetidas reutilizam o vetor armazenado.
+- A sincronização envia tombstones para registros que foram excluídos localmente. O backend remove o registro do espelho e a indexação incremental elimina vetores que já não existem no snapshot autoritativo do projeto.
+- Se o arquivo do índice estiver truncado, com JSON inválido ou schema incompatível, o backend o renomeia com sufixo `.corrupt-<timestamp>`, inicia um índice vazio e tenta reconstruí-lo no startup para todos os projetos quando a credencial OpenAI estiver disponível. O arquivo danificado é preservado para diagnóstico.
+- A rota autenticada `POST /api/project-data/vector-index/reindex` permite reindexação manual de um projeto. A rota GET de estatísticas informa documentos, modelos, cache e estado de recuperação.
+- A recuperação híbrida faz fusão lexical/vetorial e reclassifica os candidatos com similaridade de cosseno, sobreposição de termos, correspondência de frase, score lexical e prior leve por coleção. Sem embeddings disponíveis, permanece um fallback lexical reclassificado.
 
 ### Memória e continuidade multimodal de personagens
 
