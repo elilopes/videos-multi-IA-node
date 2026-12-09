@@ -28,11 +28,11 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
     const video=await db.videos.get(job.videoId);
     if(video&&video.status!==(job.status==='succeeded'?'ready':'failed')){
      await db.videos.update(job.videoId,{status:job.status==='succeeded'?'ready':'failed',url:job.resultUrl||job.resultStorageUri||undefined});
-     if(job.status==='succeeded'&&(job.resultUrl||job.resultStorageUri)){
-      const existing=await db.generatedAssets.where('runId').equals(job.id).first();
-      if(!existing)await db.generatedAssets.add({id:crypto.randomUUID(),projectId:job.projectId,runId:job.id,videoId:job.videoId,sourceUrl:job.resultUrl||job.resultStorageUri!,filename:(video.title||'video-gerado').replace(/[^a-z0-9-_]+/gi,'-')+'.mp4',mimeType:'video/mp4',providerId:job.providerId,status:'remote-only',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()});
-     }
      await onRefresh();
+    }
+    if(video&&job.status==='succeeded'&&(job.resultUrl||job.resultStorageUri)){
+     const existing=await db.generatedAssets.where('runId').equals(job.id).first();
+     if(!existing)await db.generatedAssets.add({id:crypto.randomUUID(),projectId:job.projectId,runId:job.id,videoId:job.videoId,sourceUrl:job.resultUrl||job.resultStorageUri!,filename:(video.title||'video-gerado').replace(/[^a-z0-9-_]+/gi,'-')+'.mp4',mimeType:'video/mp4',providerId:job.providerId,status:'remote-only',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()});
     }
    }
   }
