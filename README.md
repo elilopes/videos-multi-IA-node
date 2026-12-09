@@ -127,3 +127,45 @@ Consulte [docs/COMFYUI.md](docs/COMFYUI.md) para instalação, CORS, conexão, w
 - A continuidade entre cenas, quando selecionada, extrai o último frame de cada vídeo concluído e o injeta na cena seguinte por outro nó Load Image. A primeira cena prepara a referência para a segunda.
 - Com os recursos desativados, as imagens de memória/continuidade não são enviadas e frames finais não são capturados para essa finalidade.
 - As escolhas são persistidas separadamente em cada projeto.
+
+
+## Jobs reais de vídeo — Kling e Veo (backend Web)
+
+O backend Node oferece um ciclo de vida persistente para os adaptadores Kling e Veo. As rotas exigem a sessão autenticada do workspace e usam exclusivamente as credenciais do cofre server-side.
+
+### Criar geração
+
+`POST /api/video-jobs`:
+
+```json
+{
+  "providerId": "kling",
+  "projectId": "id-do-projeto",
+  "videoId": "id-do-video",
+  "sceneId": "id-da-cena",
+  "mode": "image-to-video",
+  "prompt": "Descrição cinematográfica",
+  "sourceImage": "data:image/png;base64,...",
+  "model": "kling-3.0",
+  "durationSeconds": 5,
+  "resolution": "1080p",
+  "aspectRatio": "16:9",
+  "audioMode": "no-audio"
+}
+```
+
+Para Veo, use `providerId: "veo"`, um modelo `veo-3.1-generate-001` ou `veo-3.1-fast-generate-001`, duração 4/6/8 segundos e informe `outputGcsUri: "gs://bucket/prefixo"`. A Service Account precisa ter acesso de escrita ao bucket. O projeto e a região são derivados da credencial Veo cadastrada no cofre; não são aceitos do browser.
+
+### Consultar e cancelar
+
+- `GET /api/video-jobs?projectId=...`: lista jobs do projeto.
+- `GET /api/video-jobs/:id`: consulta o provedor e atualiza o estado.
+- `POST /api/video-jobs/:id/cancel`: solicita cancelamento remoto quando suportado.
+- Polling automático no backend: Kling usa intervalo conservador de 60 segundos; Veo, 15 segundos.
+- Jobs e metadados são persistidos em `data/video-jobs.json` (ou `MULTIAI_VIDEO_JOBS_PATH`), com gravação atômica e permissões privadas. Na inicialização, o Node recupera os registros não terminais e retoma as consultas.
+
+A Kling não oferece cancelamento remoto para esses endpoints; nesse caso o job recebe `cancelled_local` e o retorno explica que a geração/cobrança pode continuar no provedor. Para Veo, o backend envia a operação de cancelamento ao Vertex AI. Um cancelamento solicitado não deve ser confundido com confirmação final do provedor.
+
+Imagens inline PNG/JPEG/WebP são limitadas a 8 MiB e transmitidas pelo backend; o browser nunca recebe nem encaminha credenciais. Os URLs de mídia retornados pelo Kling têm retenção limitada pelo provedor; faça o download/arquivamento do resultado em uma etapa de armazenamento dedicada. Para Veo, o resultado é um URI GCS, não um link público.
+
+O endpoint cria uma geração individual por chamada. A quantidade de variantes Veo é configurável via `sampleCount` (1–4); para Kling, variantes paralelas exigem chamadas separadas e controle de custo no orquestrador. A API atual não implementa download automático dos vídeos nem sincronização do job para IndexedDB/UI; a persistência server-side é a fonte de recuperação dos jobs Web.
