@@ -110,7 +110,7 @@ export default function CharacterMemoryPanel({projectId,characters,onNotice,onRe
    return <article className="conversation-row" key={'history-'+character.id}><div className="memory-suggestion"><strong>{character.name} · {history.length} versões</strong><select value={chosen.id} onChange={e=>setSelectedCompare(x=>({...x,[character.id]:e.target.value}))}>{history.map(v=><option key={v.id} value={v.id}>v{v.version} · {v.changeType} · {new Date(v.createdAt).toLocaleString('pt-BR')}</option>)}</select>
     <div className="version-compare"><div><b>Antes</b>{chosen.before.referenceImage?<img src={chosen.before.referenceImage} alt="Imagem anterior" style={{width:'100%',maxWidth:220,maxHeight:220,objectFit:'contain'}}/>:<p>Sem imagem</p>}<small>{chosen.before.appearance||chosen.before.visualIdentity||'Identidade não registrada'}</small></div><div><b>Depois</b>{chosen.after.referenceImage?<img src={chosen.after.referenceImage} alt="Imagem posterior" style={{width:'100%',maxWidth:220,maxHeight:220,objectFit:'contain'}}/>:<p>Sem imagem</p>}<small>{chosen.after.appearance||chosen.after.visualIdentity||'Identidade não registrada'}</small></div></div>
     <p>{chosen.title}</p>{chosen.evidenceMessageIds.length>0&&<small>Mensagens de origem: {chosen.evidenceMessageIds.join(', ')}</small>}
-    <button className="secondary-button" disabled={busy===chosen.id} onClick={()=>void revert(chosen)}>Reverter para estado anterior a esta versão</button>
+    <button className="secondary-button" disabled={busy===chosen.id||!chosen.before.id} onClick={()=>void revert(chosen)}>{chosen.before.id?'Reverter para estado anterior a esta versão':'Versão inicial · sem estado anterior'}</button>
    </div></article>;
   })}
  </section>;
