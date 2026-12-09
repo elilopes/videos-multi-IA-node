@@ -170,7 +170,14 @@ export default function App() {
       let context=baseContext;
       while(estimateTokenCount(context+'\n'+history.map(m=>m.content).join('\n'))>budget&&history.length>2)history=history.slice(1);
       if(estimateTokenCount(context)>Math.floor(budget*0.7))context=context.slice(0,Math.floor(budget*2.8));
-      const systemPrompt='Você é o assistente de produção audiovisual deste projeto. Responda em português, salvo pedido contrário. Preserve decisões e continuidade. Para cada personagem, trate rosto, aparência, corpo, proporções, figurino e traços de personalidade como atributos persistentes; não os altere sem solicitação narrativa explícita. Distinga mudanças temporárias de figurino/cena de mudanças permanentes de identidade. Respeite a evolução já registrada e não invente fatos ausentes. Use o contexto compartilhado abaixo como referência.\n\n'+context;
+      let systemPrompt='Você é o assistente de produção audiovisual deste projeto. Responda em português, salvo pedido contrário. Preserve decisões e continuidade. Para cada personagem, trate rosto, aparência, corpo, proporções, figurino e traços de personalidade como atributos persistentes; não os altere sem solicitação narrativa explícita. Distinga mudanças temporárias de figurino/cena de mudanças permanentes de identidade. Respeite a evolução já registrada e não invente fatos ausentes. Use o contexto compartilhado abaixo como referência.\n\n'+context;
+      const textBudget=Math.max(512,budget-(imageReferences.length?1200:0));
+      const contextCap=Math.floor(textBudget*0.62);
+      if(estimateTokenCount(systemPrompt)>contextCap)systemPrompt=systemPrompt.slice(0,contextCap*2.8);
+      const historyCap=Math.max(256,textBudget-estimateTokenCount(systemPrompt));
+      while(history.length>1&&estimateTokenCount(history.map(m=>m.content).join('\n'))>historyCap)history=history.slice(1);
+      if(history.length){const last=history[history.length-1];const remaining=Math.max(64,historyCap-estimateTokenCount(history.slice(0,-1).map(m=>m.content).join('\n')));if(estimateTokenCount(last.content)>remaining)history[history.length-1]={...last,content:last.content.slice(-Math.floor(remaining*2.8))};}
+
       let endpoint='',authMode='bearer',baseUrl='',body:any;
       if(chatProvider==='openai'){
         baseUrl='https://api.openai.com';endpoint='/v1/chat/completions';authMode='bearer';
