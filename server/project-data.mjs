@@ -78,11 +78,16 @@ export function createProjectDataService({ dataPath }) {
         if (!previous || incomingTime >= previousTime) {
           target[record.id] = record;
           changes.push({ collection:name,id:record.id });
+          const eventId = 'sync:' + name + ':' + record.id;
+          if (!p.events.some(item=>item.id===eventId)) {
+            const label = record.title || record.name || record.filename || record.promptText || record.id;
+            p.events.push({id:eventId,projectId,type:name+'.recorded',title:({messages:'Mensagem registrada',jobs:'Job de geração registrado',assets:'Arquivo adicionado à biblioteca',characters:'Personagem registrado',scenes:'Cena registrada',videos:'Vídeo registrado',conversations:'Conversa registrada',memories:'Memória registrada',projects:'Projeto sincronizado'})[name] || 'Registro atualizado',description:String(label).slice(0,240),entityId:record.id,entityType:name,createdAt:record.createdAt || record.updatedAt || new Date().toISOString()});
+          }
         }
       }
       if (Object.keys(target).length > MAX_RECORDS) throw Object.assign(new Error('Limite de registros por coleção excedido.'),{status:413});
     }
-    p.updatedAt = new Date().toISOString();
+    p.events.sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));\n    if (p.events.length > 20000) p.events.splice(0,p.events.length-20000);\n    p.updatedAt = new Date().toISOString();
     await persist();
     return { projectId, accepted:changes.length, updatedAt:p.updatedAt };
   }
