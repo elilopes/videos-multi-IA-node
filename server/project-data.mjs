@@ -78,10 +78,12 @@ export function createProjectDataService({ dataPath }) {
         if (!previous || incomingTime >= previousTime) {
           target[record.id] = record;
           changes.push({ collection:name,id:record.id });
-          const eventId = 'sync:' + name + ':' + record.id;
-          if (!p.events.some(item=>item.id===eventId || item.entityId===record.id)) {
-            const label = record.title || record.name || record.filename || record.promptText || record.id;
-            p.events.push({id:eventId,projectId,type:name+'.recorded',title:({messages:'Mensagem registrada',jobs:'Job de geração registrado',assets:'Arquivo adicionado à biblioteca',characters:'Personagem registrado',scenes:'Cena registrada',videos:'Vídeo registrado',conversations:'Conversa registrada',memories:'Memória registrada',projects:'Projeto sincronizado'})[name] || 'Registro atualizado',description:String(label).slice(0,240),entityId:record.id,entityType:name,createdAt:record.createdAt || record.updatedAt || new Date().toISOString()});
+          const label = record.title || record.name || record.filename || record.promptText || record.id;
+          const stateChanged = Boolean(previous && record.status && previous.status !== record.status);
+          const eventId = 'sync:' + name + ':' + record.id + (stateChanged ? ':' + record.status + ':' + (record.updatedAt || incomingTime) : '');
+          if (!p.events.some(item=>item.id===eventId || (!stateChanged && item.entityId===record.id))) {
+            const eventTitle = stateChanged ? 'Estado do job alterado: ' + record.status : (({messages:'Mensagem registrada',jobs:'Job de geração registrado',assets:'Arquivo adicionado à biblioteca',characters:'Personagem registrado',scenes:'Cena registrada',videos:'Vídeo registrado',conversations:'Conversa registrada',memories:'Memória registrada',projects:'Projeto sincronizado'})[name] || 'Registro atualizado');
+            p.events.push({id:eventId,projectId,type:stateChanged ? name+'.status.changed' : name+'.recorded',title:eventTitle,description:(String(label)+' · '+String(record.status || '')).slice(0,240),entityId:record.id,entityType:name,createdAt:record.updatedAt || record.createdAt || new Date().toISOString()});
           }
         }
       }
