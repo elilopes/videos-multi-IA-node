@@ -1,0 +1,86 @@
+import { useEffect, useState } from 'react';
+import { db } from '../lib/db';
+import type { GeneratedVideo } from '../lib/types';
+
+type Job = { id:string; projectId:string; videoId:string; providerId:'kling'|'veo'; status:string; prompt:string; resultUrl?:string|null; resultStorageUri?:string|null; error?:string; cancellationNote?:string; pollError?:string; cancelSupported?:boolean };
+const labels:Record<string,string>={submitting:'Enviando',queued:'Na fila',running:'Gerando',succeeded:'Concluído',failed:'Falhou',cancelled:'Cancelado',cancelled_local:'Acompanhamento encerrado',submission_unknown:'Verificação necessária'};
+
+export default function VideoJobsPanel({projectId,videos,onNotice}:{projectId:string;videos:GeneratedVideo[];onNotice:(message:string)=>void}){
+ const [jobs,setJobs]=useState<Job[]>([]);
+ const [videoId,setVideoId]=useState(videos[0]?.id||'');
+ const [providerId,setProviderId]=useState<'kling'|'veo'>('kling');
+ const [mode,setMode]=useState<'text-to-video'|'image-to-video'>('text-to-video');
+ const [prompt,setPrompt]=useState('');
+ const [image,setImage]=useState('');
+ const [model,setModel]=useState('kling-3.0');
+ const [duration,setDuration]=useState('5');
+ const [resolution,setResolution]=useState('720p');
+ const [aspectRatio,setAspectRatio]=useState('16:9');
+ const [audio,setAudio]=useState<'with-audio'|'no-audio'>('no-audio');
+ const [outputGcsUri,setOutputGcsUri]=useState('');
+ const [busy,setBusy]=useState(false);
+ const refresh=async()=>{
+  const response=await fetch('/api/video-jobs?projectId='+encodeURIComponent(projectId),{credentials:'same-origin'});
+  if(!response.ok){if(response.status===401)onNotice('Autentique o backend Node na configuração de credenciais para gerenciar jobs.');return;}
+  const data=await response.json();const next:Job[]=data.jobs||[];setJobs(next);
+  for(const job of next){
+   if(job.status==='succeeded'||job.status==='failed'){
+    const video=await db.videos.get(job.videoId);
+    if(video&&video.status!==(job.status==='succeeded'?'ready':'failed')){
+     await db.videos.update(job.videoId,{status:job.status==='succeeded'?'ready':'failed',url:job.resultUrl||job.resultStorageUri||undefined});
+    }
+   }
+  }
+ };
+ useEffect(()=>{void refresh();const timer=window.setInterval(()=>void refresh(),15000);return()=>window.clearInterval(timer);},[projectId]);
+ const uploadImage=(file?:File)=>{
+  if(!file)return;
+  if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>8*1024*1024){onNotice('Use PNG, JPEG ou WebP com até 8 MiB.');return;}
+  const reader=new FileReader();reader.onload=()=>setImage(String(reader.result||''));reader.onerror=()=>onNotice('Não foi possível ler a imagem.');reader.readAsDataURL(file);
+ };
+ const submit=async()=>{
+  if(!videoId||!prompt.trim()){onNotice('Selecione um vídeo do projeto e informe o prompt.');return;}
+  const selected=videos.find(v=>v.id===videoId);
+  const sourceImage=image||selected?.sourceImage||'';
+  if(mode==='image-to-video'&&!sourceImage){onNotice('Imagem-para-vídeo exige uma imagem de origem.');return;}
+  if(providerId==='veo'&&!outputGcsUri.trim()){onNotice('Informe o destino gs://bucket/prefixo configurado para a saída Veo.');return;}
+  setBusy(true);
+  try{
+   const body:any={providerId,projectId,videoId,sceneId:selected?.sceneId,mode,prompt:prompt.trim(),model,durationSeconds:Number(duration),resolution,aspectRatio,audioMode:audio,sourceImage};
+   if(providerId==='veo')body.outputGcsUri=outputGcsUri.trim();
+   const response=await fetch('/api/video-jobs',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+   const data=await response.json();
+   if(!response.ok)throw new Error(data.error||'Falha ao criar job.');
+   await db.videos.update(videoId,{status:'generating',provider:providerId==='veo'?'Google Veo':'Kling'});
+   onNotice('Job enviado ao provedor. O status será atualizado pelo backend.');
+   setPrompt('');await refresh();
+  }catch(error){onNotice(error instanceof Error?error.message:'Falha ao enviar geração.');}
+  finally{setBusy(false);}
+ };
+ const cancel=async(id:string)=>{
+  try{const response=await fetch('/api/video-jobs/'+id+'/cancel',{method:'POST',credentials:'same-origin'});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha ao cancelar.');onNotice(data.job.cancellationNote||'Solicitação de cancelamento enviada.');await refresh();}
+  catch(error){onNotice(error instanceof Error?error.message:'Falha ao cancelar job.');}
+ };
+ const active=jobs.filter(j=>['submitting','queued','running','submission_unknown'].includes(j.status));
+ return <section className="section-block">
+  <div className="section-heading"><div><h2>Geração real — Kling e Veo</h2><p>Jobs executados pelo backend seguro, com histórico persistente e recuperação após reinicialização.</p></div><button className="text-button" onClick={()=>void refresh()}>Atualizar</button></div>
+  <div className="planner-panel">
+   <div className="planner-fields">
+    <label>Vídeo do projeto<select value={videoId} onChange={e=>setVideoId(e.target.value)}><option value="">Selecione</option>{videos.map(v=><option key={v.id} value={v.id}>{v.title}</option>)}</select></label>
+    <label>Provedor<select value={providerId} onChange={e=>{const value=e.target.value as 'kling'|'veo';setProviderId(value);setModel(value==='veo'?'veo-3.1-generate-001':'kling-3.0');}}><option value="kling">Kling</option><option value="veo">Google Veo</option></select></label>
+    <label>Tipo de geração<select value={mode} onChange={e=>setMode(e.target.value as 'text-to-video'|'image-to-video')}><option value="text-to-video">Texto para vídeo</option><option value="image-to-video">Imagem para vídeo</option></select></label>
+    <label>Modelo<select value={model} onChange={e=>setModel(e.target.value)}>{(providerId==='kling'?['kling-3.0','kling-2.6','kling-2.5-turbo']:['veo-3.1-generate-001','veo-3.1-fast-generate-001']).map(m=><option key={m}>{m}</option>)}</select></label>
+    <label>Duração<select value={duration} onChange={e=>setDuration(e.target.value)}>{(providerId==='kling'?[3,4,5,6,7,8,9,10,11,12,13,14,15]:[4,6,8]).map(n=><option key={n} value={n}>{n} segundos</option>)}</select></label>
+    <label>Resolução<select value={resolution} onChange={e=>setResolution(e.target.value)}><option>720p</option><option>1080p</option><option>4K</option></select></label>
+    <label>Proporção<select value={aspectRatio} onChange={e=>setAspectRatio(e.target.value)}><option>16:9</option><option>9:16</option><option>1:1</option></select></label>
+    <label>Áudio<select value={audio} onChange={e=>setAudio(e.target.value as 'with-audio'|'no-audio')}><option value="no-audio">Sem áudio</option><option value="with-audio">Com áudio</option></select></label>
+   </div>
+   <label>Prompt<textarea rows={3} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Descreva a cena e os movimentos desejados…"/></label>
+   {mode==='image-to-video'&&<label>Imagem de referência<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>uploadImage(e.target.files?.[0])}/>{image&&<small>Imagem carregada e pronta para envio seguro.</small>}</label>}
+   {providerId==='veo'&&<label>Destino de saída no Google Cloud Storage<input value={outputGcsUri} onChange={e=>setOutputGcsUri(e.target.value)} placeholder="gs://meu-bucket/videos/"/></label>}
+   <button className="primary-button" disabled={busy||!videoId||!prompt.trim()} onClick={()=>void submit()}>{busy?'Enviando…':'Iniciar geração real'}</button>
+  </div>
+  <div className="section-heading"><div><h3>Jobs deste projeto</h3><p>{active.length} em andamento · {jobs.length} registrados no backend</p></div></div>
+  {jobs.length? <div className="conversation-list">{jobs.map(job=><article className="conversation-row" key={job.id}><div><strong>{job.providerId==='veo'?'Google Veo':'Kling'} · {videos.find(v=>v.id===job.videoId)?.title||job.videoId}</strong><small>{labels[job.status]||job.status} · {new Date(job.updatedAt||job.createdAt).toLocaleString()}</small>{job.resultUrl&&<a href={job.resultUrl} target="_blank" rel="noreferrer">Abrir vídeo gerado</a>}{job.resultStorageUri&&<small>Resultado GCS: {job.resultStorageUri}</small>}{job.error&&<small>{job.error}</small>}{job.pollError&&<small>Falha temporária de consulta: {job.pollError}</small>}{job.cancellationNote&&<small>{job.cancellationNote}</small>}</div>{active.some(j=>j.id===job.id)&&<button className="secondary-button" onClick={()=>void cancel(job.id)}>Cancelar</button>}</article>)}</div>:<p className="planner-note">Nenhum job enviado neste projeto.</p>}
+ </section>;
+}
