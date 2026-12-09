@@ -79,3 +79,22 @@ test('image-to-video rejects unsupported data URLs before calling provider', asy
     assert.equal(called, false);
   } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
 });
+
+test('Kling image-to-video sends the documented contents/first_frame payload', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-image-payload-'));
+  let sent;
+  const service = createVideoJobService({ jobsPath: path.join(dir, 'jobs.json'), pollIntervalMs: 60000, callProvider: async (...args) => {
+    sent = args[3];
+    return { ok: true, status: 200, body: { data: { id: 'image-task-1', status: 'submitted' } } };
+  } });
+  try {
+    await service.recover();
+    const image = 'data:image/png;base64,' + Buffer.from('fake-png-bytes').toString('base64');
+    const response = await request(service, 'POST', '/api/video-jobs', { providerId: 'kling', projectId: 'project-1', videoId: 'video-3', prompt: 'Animate this frame', mode: 'image-to-video', sourceImage: image });
+    assert.equal(response.status, 202);
+    assert.deepEqual(sent.contents.map(item => item.type), ['prompt', 'first_frame']);
+    assert.equal(sent.contents[0].text, 'Animate this frame');
+    assert.equal(sent.contents[1].url, Buffer.from('fake-png-bytes').toString('base64'));
+    assert.equal('image' in sent, false);
+  } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
+});
