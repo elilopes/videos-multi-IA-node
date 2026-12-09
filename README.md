@@ -297,3 +297,52 @@ The production workflow combines script planning, visual continuity, camera dire
 - **Export:** the browser records the edit in real time using MediaRecorder/canvas, producing WebM (VP8/VP9 + Opus depending on browser support). Source video URLs must be reachable and CORS-compatible. Export duration follows clip playback; this is not an accelerated offline render or an MP4/FFmpeg exporter.
 
 **Limitations:** presets cannot force physical camera motion at a provider; continuity validation does not compare frame pixels or embeddings; export depends on browser codecs, CORS and source URL availability. True dissolve/wipe compositing, two-stream transitions, external audio tracks, subtitles, MP4, background render queues and professional FFmpeg export remain future work.
+
+
+## Orquestrador global de geração de vídeo / Global video generation orchestrator
+
+### Português (PT-BR)
+
+A API Web possui uma fila global persistente para cenas Kling/Veo, com limite de concorrência global e por projeto. O painel de geração pode usar seleção automática ou fixar manualmente um provedor. O roteador considera credenciais presentes no cofre, compatibilidade de duração/imagens/modelo e preços configurados; em caso de falha na submissão primária, tenta o provedor alternativo elegível. A fila cria registros independentes por variante, permite reexecução seletiva de itens com falha e mantém estimativas/reservas acumuladas por projeto.
+
+Configure preços reais de sua conta/região/modelo no ambiente do servidor. Não há tabela universal embutida, pois os valores variam por contrato, região, resolução, duração e modalidade:
+
+```json
+{
+  "MULTIAI_VIDEO_PRICING_JSON": "{\"kling\":{\"kling-4.0\":0.12,\"kling-4.0-flash\":0.07},\"veo\":{\"veo-3.1-fast-generate-001\":0.08,\"veo-3.1-generate-001\":0.16}}",
+  "MULTIAI_VIDEO_MAX_CONCURRENT": "3",
+  "MULTIAI_VIDEO_MAX_PROJECT_CONCURRENT": "2"
+}
+```
+
+Os preços acima são apenas valores ilustrativos para explicar o formato; substitua-os pelos preços efetivos antes de habilitar o roteamento automático ou limites financeiros. A taxa é interpretada como custo por segundo de vídeo, na moeda definida pela sua própria tabela. O sistema não consulta tabelas comerciais dos provedores em tempo real. Sem preços configurados, a seleção automática é recusada; o modo manual continua disponível sem comparação de custos. O fallback reserva o maior custo estimado entre o provedor primário e o alternativo.
+
+Endpoints autenticados:
+- `POST /api/video-orchestrator/plan`: compara os provedores elegíveis e retorna seleção, fallback e estimativas.
+- `POST /api/video-orchestrator/jobs`: enfileira uma cena; `variantsCount` de 1 a 3 cria jobs independentes.
+- `GET /api/video-orchestrator/jobs?projectId=...`: consulta fila, estados individuais, concorrência e compromisso estimado do projeto.
+- `POST /api/video-orchestrator/budget`: define o limite cumulativo de gastos/reservas do projeto.
+- `POST /api/video-orchestrator/jobs/:id/retry`: reenvia seletivamente um item que falhou durante a sessão atual.
+
+Limitações operacionais:
+- A fila é global dentro de uma instância Node; múltiplas instâncias não compartilham locks/concorrência. Use apenas um worker Node por arquivo de estado.
+- Jobs e reservas são persistidos em `data/video-orchestrator.json`. O payload original, especialmente imagens base64, fica somente em memória para não gravar mídia sensível em claro. Se o Node reiniciar enquanto um item aguarda ou está sendo submetido, ele aparece como `interrupted`; nesse caso reenvie a cena pelo painel. A reexecução automática após reinício não é possível sem reanexar as mídias.
+- A reexecução seletiva está disponível para falhas/interrupções cujo payload permanece na memória da sessão. Jobs enviados ao provedor são acompanhados no serviço de jobs existente.
+- A estimativa não é cobrança final. Impostos, descontos, áudio, resolução, créditos, retries cobrados e regras do provedor podem alterar o custo real. Atualize a tabela de preços e defina uma margem de segurança.
+- O orçamento bloqueia novas reservas com base nos valores estimados e nos jobs previamente enfileirados/submetidos. Falhas após a aceitação remota podem ainda gerar cobrança; por segurança, a reserva não é liberada automaticamente.
+- A geração simultânea de variantes usa submissões independentes; cada variante tem estado, provedor e erro próprios. Não equivale ao parâmetro sampleCount do Veo.
+
+### English
+
+The Web API now includes a persistent global queue for Kling/Veo scene generation, with global and per-project concurrency limits. The generation panel supports automatic provider selection or manual provider pinning. Routing considers vault credentials, model/duration/image compatibility and configured prices. If primary submission fails, an eligible alternate provider is attempted. Each requested variant becomes an independent job with its own status, provider and error; failed items can be retried selectively while their in-memory payload is available.
+
+Set actual account/region/model prices in the server environment using `MULTIAI_VIDEO_PRICING_JSON`. Each configured rate is interpreted as cost per generated video second. The example values above are illustrative only and must be replaced. The application does not fetch live provider price lists. Automatic selection requires configured rates; manual selection remains available without cost comparison. The fallback reservation uses the higher estimated cost of the primary and alternate providers.
+
+Authenticated endpoints:
+- `POST /api/video-orchestrator/plan`: compare eligible providers, fallback and estimates.
+- `POST /api/video-orchestrator/jobs`: enqueue a scene; `variantsCount` (1–3) creates independent jobs.
+- `GET /api/video-orchestrator/jobs?projectId=...`: inspect queue, individual states, concurrency and project reservations.
+- `POST /api/video-orchestrator/budget`: set a cumulative project spending/reservation limit.
+- `POST /api/video-orchestrator/jobs/:id/retry`: selectively resubmit a failed item while its payload remains in the current process memory.
+
+Operational limitations: queue coordination is local to one Node instance; do not run multiple workers against the same state file. Queue metadata and reservations persist in `data/video-orchestrator.json`, while original payloads (including base64 images) remain in memory only. A process restart marks queued/submitting items as `interrupted`; users must reattach/resubmit those scenes. Estimates are not final invoices, and remote-accepted failures may still incur charges, so reservations are conservatively retained.
