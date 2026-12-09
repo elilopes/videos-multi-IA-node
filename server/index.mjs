@@ -1,0 +1,190 @@
+import http from 'node:http';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PORT = Number(process.env.PORT || 8787);
+const HOST = process.env.HOST || '127.0.0.1';
+const APP_ORIGIN = process.env.APP_ORIGIN || 'http://localhost:3000';
+const LOGIN_PASSWORD = process.env.MULTIAI_LOGIN_PASSWORD || '';
+const SESSION_SECRET = process.env.MULTIAI_API_SESSION || '';
+const MASTER_HEX = process.env.MULTIAI_MASTER_KEY || '';
+const VAULT_PATH = path.resolve(process.env.MULTIAI_SECRET_STORE_PATH || path.join(ROOT, 'data', 'provider-secrets.enc.json'));
+const COOKIE = 'multiai_session';
+const TTL = 12 * 60 * 60;
+const MAX_BODY = 2 * 1024 * 1024;
+const MAX_RESPONSE = 8 * 1024 * 1024;
+const PROVIDERS = Object.freeze({
+  openai: { origin: 'https://api.openai.com', auth: 'authorization' },
+  'openai-image': { origin: 'https://api.openai.com', auth: 'authorization' },
+  gemini: { origin: 'https://generativelanguage.googleapis.com', auth: 'x-goog-api-key' },
+  veo: { origin: 'https://aiplatform.googleapis.com', auth: 'authorization' },
+  claude: { origin: 'https://api.anthropic.com', auth: 'x-api-key' },
+  runway: { origin: 'https://api.dev.runwayml.com', auth: 'authorization' },
+  elevenlabs: { origin: 'https://api.elevenlabs.io', auth: 'xi-api-key' },
+  minimax: { origin: 'https://api.minimax.io', auth: 'authorization' },
+  huggingface: { origin: 'https://router.huggingface.co', auth: 'authorization' },
+});
+if (LOGIN_PASSWORD.length < 12) throw new Error('MULTIAI_LOGIN_PASSWORD precisa ter pelo menos 12 caracteres.');
+if (SESSION_SECRET.length < 32) throw new Error('MULTIAI_API_SESSION precisa ter pelo menos 32 caracteres.');
+if (!/^[a-fA-F0-9]{64}$/.test(MASTER_HEX)) throw new Error('MULTIAI_MASTER_KEY precisa ter 64 caracteres hexadecimais.');
+if (new URL(APP_ORIGIN).protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(new URL(APP_ORIGIN).hostname)) throw new Error('APP_ORIGIN deve usar HTTPS fora de localhost.');
+const MASTER_KEY = Buffer.from(MASTER_HEX, 'hex');
+
+function send(res, status, data, headers = {}) {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...headers });
+  res.end(JSON.stringify(data));
+}
+function equal(a, b) {
+  const x = Buffer.from(String(a)); const y = Buffer.from(String(b));
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+function cookie(value, age) {
+  const secure = new URL(APP_ORIGIN).protocol === 'https:' ? '; Secure' : '';
+  return COOKIE + '=' + (value || '') + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=' + age + secure;
+}
+function sessionToken(expiry) {
+  const payload = randomBytes(24).toString('hex') + '.' + expiry;
+  return payload + '.' + createHmac('sha256', SESSION_SECRET).update(payload).digest('hex');
+}
+function authenticated(req) {
+  const raw = (req.headers.cookie || '').split(';').map(v => v.trim()).find(v => v.startsWith(COOKIE + '='));
+  if (!raw) return false;
+  const parts = decodeURIComponent(raw.slice(COOKIE.length + 1)).split('.');
+  if (parts.length !== 3 || !/^[a-f0-9]{48}$/.test(parts[0]) || !/^\\d+$/.test(parts[1]) || Number(parts[1]) < Math.floor(Date.now() / 1000)) return false;
+  const expected = createHmac('sha256', SESSION_SECRET).update(parts[0] + '.' + parts[1]).digest('hex');
+  return equal(parts[2], expected);
+}
+function sameOrigin(req) {
+  const site = req.headers['sec-fetch-site'];
+  return req.headers.origin === APP_ORIGIN && (!site || site === 'same-origin' || site === 'same-site');
+}
+async function bodyJson(req, limit = MAX_BODY) {
+  const chunks = []; let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw Object.assign(new Error('Corpo excede o limite permitido.'), { status: 413 });
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  catch { throw Object.assign(new Error('JSON inválido.'), { status: 400 }); }
+}
+function encrypt(value) {
+  const iv = randomBytes(12); const cipher = createCipheriv('aes-256-gcm', MASTER_KEY, iv);
+  const data = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
+  return { iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: data.toString('base64') };
+}
+function decrypt(record) {
+  const decipher = createDecipheriv('aes-256-gcm', MASTER_KEY, Buffer.from(record.iv, 'base64'));
+  decipher.setAuthTag(Buffer.from(record.tag, 'base64'));
+  return Buffer.concat([decipher.update(Buffer.from(record.data, 'base64')), decipher.final()]).toString('utf8');
+}
+async function readVault() {
+  try {
+    const value = JSON.parse(await fs.readFile(VAULT_PATH, 'utf8'));
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch (error) {
+    if (error.code === 'ENOENT') return {};
+    throw new Error('Cofre criptografado ilegível; arquivo preservado para evitar perda de credenciais.');
+  }
+}
+async function writeVault(value) {
+  await fs.mkdir(path.dirname(VAULT_PATH), { recursive: true, mode: 0o700 });
+  const temp = VAULT_PATH + '.' + process.pid + '.' + randomBytes(6).toString('hex') + '.tmp';
+  await fs.writeFile(temp, JSON.stringify(value), { mode: 0o600, flag: 'wx' });
+  await fs.rename(temp, VAULT_PATH);
+  await fs.chmod(VAULT_PATH, 0o600).catch(() => {});
+}
+function provider(id) {
+  if (id === 'kling') throw Object.assign(new Error('Kling exige JWT assinado com Access Key e Secret Key; não é compatível com uma única API Key.'), { status: 400 });
+  const config = PROVIDERS[id];
+  if (!config) throw Object.assign(new Error('Provedor sem política de autenticação web aprovada.'), { status: 400 });
+  return config;
+}
+function endpointPath(value) {
+  if (typeof value !== 'string' || value.length > 2048 || !value.startsWith('/') || value.startsWith('//') ||
+      value.includes('\\\\') || value.includes('#') || value.includes('://') ||
+      value.split('?')[0].split('/').some(p => p === '.' || p === '..')) {
+    throw Object.assign(new Error('Endpoint inválido; use somente um caminho iniciado por /. '), { status: 400 });
+  }
+  const parsed = new URL(value, 'https://internal.invalid');
+  if (parsed.origin !== 'https://internal.invalid') throw Object.assign(new Error('Origem externa bloqueada.'), { status: 400 });
+  return parsed;
+}
+async function providerRequest(req, res) {
+  const input = await bodyJson(req);
+  const id = String(input.providerId || '');
+  const config = provider(id);
+  const endpoint = endpointPath(input.endpoint);
+  const method = String(input.method || 'POST').toUpperCase();
+  if (!['GET', 'POST', 'DELETE'].includes(method)) throw Object.assign(new Error('Método HTTP não permitido.'), { status: 400 });
+  const vault = await readVault();
+  if (!vault[id]) throw Object.assign(new Error('Nenhuma chave cadastrada para ' + id + '.'), { status: 404 });
+  const secret = decrypt(vault[id]);
+  const headers = new Headers({ accept: 'application/json' });
+  if (config.auth === 'authorization') headers.set('authorization', 'Bearer ' + secret);
+  else headers.set(config.auth, secret);
+  if (id === 'claude') headers.set('anthropic-version', '2023-06-01');
+  if (id === 'runway') headers.set('X-Runway-Version', '2024-11-06');
+  const payload = input.body === undefined || method === 'GET' ? undefined : JSON.stringify(input.body);
+  if (payload && Buffer.byteLength(payload) > MAX_BODY) throw Object.assign(new Error('Payload excede 2 MiB.'), { status: 413 });
+  if (payload) headers.set('content-type', 'application/json');
+  const target = new URL(endpoint.pathname + endpoint.search, config.origin);
+  const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), 180000);
+  let upstream;
+  try { upstream = await fetch(target, { method, headers, body: payload, redirect: 'manual', signal: controller.signal }); }
+  catch (error) { throw Object.assign(new Error(error.name === 'AbortError' ? 'Tempo limite excedido no provedor.' : 'Falha de conexão com o provedor.'), { status: 502 }); }
+  finally { clearTimeout(timeout); }
+  if (upstream.status >= 300 && upstream.status < 400) {
+    await upstream.body?.cancel();
+    throw Object.assign(new Error('Redirecionamento do provedor bloqueado para proteger a credencial.'), { status: 502 });
+  }
+  if (Number(upstream.headers.get('content-length') || 0) > MAX_RESPONSE) {
+    await upstream.body?.cancel(); throw Object.assign(new Error('Resposta excede 8 MiB.'), { status: 502 });
+  }
+  const reader = upstream.body?.getReader(); const chunks = []; let size = 0;
+  if (reader) while (true) {
+    const part = await reader.read(); if (part.done) break;
+    size += part.value.byteLength;
+    if (size > MAX_RESPONSE) { await reader.cancel(); throw Object.assign(new Error('Resposta excede 8 MiB.'), { status: 502 }); }
+    chunks.push(Buffer.from(part.value));
+  }
+  send(res, 200, { status: upstream.status, ok: upstream.ok, content_type: upstream.headers.get('content-type') || '', retry_after: upstream.headers.get('retry-after') || '', body: Buffer.concat(chunks).toString('utf8') });
+}
+const attempts = new Map();
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, APP_ORIGIN);
+    if (!url.pathname.startsWith('/api/')) return send(res, 404, { error: 'Não encontrado.' });
+    if (!sameOrigin(req)) return send(res, 403, { error: 'Origem não autorizada.' });
+    if (url.pathname === '/api/health' && req.method === 'GET') return send(res, 200, { ok: true });
+    if (url.pathname === '/api/session' && req.method === 'POST') {
+      const ip = req.socket.remoteAddress || 'unknown'; const attempt = attempts.get(ip) || { count: 0, reset: Date.now() + 60000 };
+      if (Date.now() > attempt.reset) { attempt.count = 0; attempt.reset = Date.now() + 60000; }
+      if (attempt.count >= 8) return send(res, 429, { error: 'Muitas tentativas; aguarde um minuto.' });
+      const input = await bodyJson(req, 16384);
+      if (!equal(input.password || '', LOGIN_PASSWORD)) { attempt.count++; attempts.set(ip, attempt); return send(res, 401, { error: 'Senha de acesso inválida.' }); }
+      attempts.delete(ip);
+      const expiry = Math.floor(Date.now() / 1000) + TTL;
+      return send(res, 200, { authenticated: true, expires_at: expiry }, { 'set-cookie': cookie(sessionToken(expiry), TTL) });
+    }
+    if (url.pathname === '/api/session' && req.method === 'GET') return send(res, authenticated(req) ? 200 : 401, { authenticated: authenticated(req) });
+    if (url.pathname === '/api/session' && req.method === 'DELETE') return send(res, 200, { authenticated: false }, { 'set-cookie': cookie('', 0) });
+    if (!authenticated(req)) return send(res, 401, { error: 'Sessão expirada ou não autenticada.' });
+    const match = url.pathname.match(/^\\/api\\/provider-credentials\\/([a-z0-9-]+)$/);
+    if (match && ['GET', 'PUT', 'DELETE'].includes(req.method)) {
+      const id = match[1]; provider(id); const vault = await readVault();
+      if (req.method === 'GET') return send(res, 200, { configured: Boolean(vault[id]) });
+      if (req.method === 'DELETE') { delete vault[id]; await writeVault(vault); return send(res, 200, { configured: false }); }
+      const input = await bodyJson(req, 32768);
+      if (typeof input.apiKey !== 'string' || !input.apiKey.trim() || input.apiKey.length > 16384) return send(res, 400, { error: 'API Key vazia ou com tamanho inválido.' });
+      vault[id] = encrypt(input.apiKey.trim()); await writeVault(vault);
+      return send(res, 200, { configured: true });
+    }
+    if (url.pathname === '/api/providers/request' && req.method === 'POST') return await providerRequest(req, res);
+    return send(res, 404, { error: 'Endpoint não encontrado.' });
+  } catch (error) { return send(res, error.status || 500, { error: error.message || 'Erro interno.' }); }
+});
+server.listen(PORT, HOST, () => process.stdout.write('MultiAI Node secure backend listening on ' + HOST + ':' + PORT + '\\n'));
