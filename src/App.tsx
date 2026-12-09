@@ -226,7 +226,7 @@ export default function App() {
       const assistantMessage={id:makeId(),projectId:activeProject,conversationId:currentConversation.id,role:'assistant' as const,content:answer,tokenCount:estimateTokenCount(answer),createdAt:now()};await db.messages.add(assistantMessage);await recordProjectEvent({id:makeId(),projectId:activeProject,type:'message.created',title:'Resposta do assistente',description:answer.slice(0,240),entityId:assistantMessage.id,entityType:'message',createdAt:assistantMessage.createdAt,metadata:{conversationId:currentConversation.id,role:'assistant'}});void syncProjectSnapshot(activeProject).catch(()=>{});
       if(!isTauri()){
         try{
-          const detectionResponse=await fetch('/api/project-data/narrative/detect',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId:activeProject,conversationId:currentConversation.id,providerId:chatProvider,model:chatModel,messages:[...allMessages.slice(-10),userMessage,assistantMessage]})});
+          const detectionResponse=await fetch('/api/project-data/narrative/detect',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId:activeProject,conversationId:currentConversation.id,providerId:chatProvider,model:chatModel,messages:[...allMessages.slice(-11),assistantMessage]})});
           if(detectionResponse.ok){
             const detection=await detectionResponse.json();
             for(const suggestion of detection.suggestions||[]){
