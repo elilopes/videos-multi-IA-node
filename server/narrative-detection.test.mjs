@@ -17,3 +17,9 @@ test('detector ignores suggestions without source message evidence',async()=>{
  const detect=createNarrativeDetectionService({projectData,callProvider:async()=>({ok:true,status:200,body:{choices:[{message:{content:JSON.stringify({suggestions:[{characterId:'char_1',narrativeEvents:['inventado'],evidenceMessageIds:['missing']}]})}}]}})});
  const result=await detect({projectId:'project_1',messages:source});assert.equal(result.suggestions.length,0);
 });
+
+test('OpenAI-compatible provider retries without response_format when JSON mode is unsupported',async()=>{
+ const bodies=[];const detect=createNarrativeDetectionService({projectData,callProvider:async(_id,_endpoint,_method,body)=>{bodies.push(body);if(bodies.length===1)return {ok:false,status:400,body:{error:'response_format unsupported'}};return {ok:true,status:200,body:{choices:[{message:{content:JSON.stringify({suggestions:[]})}}]}};}});
+ const result=await detect({projectId:'project_1',providerId:'openai-compatible',model:'local-model',messages:source});
+ assert.equal(bodies.length,2);assert.equal('response_format' in bodies[0],true);assert.equal('response_format' in bodies[1],false);assert.equal(result.suggestions.length,0);
+});
