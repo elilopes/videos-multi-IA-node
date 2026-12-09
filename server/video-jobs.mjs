@@ -124,7 +124,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
       if (!result.ok) throw fail('O provedor rejeitou a criação do job (HTTP ' + result.status + '). ' + (result.body?.message || result.body?.error?.message || ''), 502);
       const taskId = providerId === 'kling' ? result.body?.data?.id : result.body?.name;
       if (typeof taskId !== 'string' || !taskId) throw fail('O provedor respondeu sem identificador de tarefa/operação.', 502);
-      const updated = await update(id, { status: 'queued', providerTaskId: providerId === 'kling' ? taskId : null, operationName: providerId === 'veo' ? taskId : null, modelEndpoint: providerId === 'veo' ? endpoint.replace('/projects/_/locations/_/', '/projects/' + encodeURIComponent(String(result.googleProjectId || '')) + '/locations/' + encodeURIComponent(String(result.googleLocation || ''))) : null, providerStatus: result.body?.data?.status || 'submitted' });
+      const updated = await update(id, { status: 'queued', providerTaskId: providerId === 'kling' ? taskId : null, operationName: providerId === 'veo' ? taskId : null, modelEndpoint: providerId === 'veo' ? endpoint : null, providerStatus: result.body?.data?.status || 'submitted' });
       return updated;
     } catch (error) {
       await update(id, { status: 'failed', error: error.message || 'Falha ao enviar geração.' });
