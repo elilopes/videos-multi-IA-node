@@ -18,6 +18,8 @@ class FilmStudioDatabase extends Dexie {
   contextMemories!:Table<ContextMemoryRecord,string>;
   generatedAssets!:Table<GeneratedAssetRecord,string>;
   projectEvents!:Table<{id:string;projectId:string;type:string;title:string;description?:string;entityId?:string;entityType?:string;createdAt:string;metadata?:Record<string,unknown>},string>;
+  narrativeSuggestions!:Table<{id:string;projectId:string;conversationId:string;characterId:string;characterName:string;status:'pending'|'approved'|'rejected';summary:string;narrativeEvents:string[];temporaryVisualChanges:string[];permanentIdentityChanges:string[];proposedIdentity:Record<string,string>;confidence:number;evidenceMessageIds:string[];evidence:{messageId:string;role:string;excerpt:string}[];createdAt:string;updatedAt:string},string>;
+  characterVersions!:Table<{id:string;projectId:string;characterId:string;version:number;changeType:'narrative'|'visual-identity'|'reference-image'|'revert';title:string;before:Record<string,any>;after:Record<string,any>;evidenceMessageIds:string[];evidence:{messageId:string;role:string;excerpt:string}[];sourceSuggestionId?:string;revertsVersionId?:string;createdAt:string},string>;
   productionSequences!:Table<{id:string;projectId:string;title:string;clips:any[];createdAt:string;updatedAt:string},string>;
   constructor(){
     super('multiai-film-studio');
@@ -98,6 +100,7 @@ class FilmStudioDatabase extends Dexie {
     });
 
     this.version(11).stores({projects:'id, updatedAt', scenes:'id, projectId, status, createdAt', characters:'id, projectId, name', conversations:'id, projectId, updatedAt, createdAt', messages:'id, projectId, conversationId, role, createdAt', videos:'id, projectId, sceneId, status, createdAt', productionSettings:'projectId, mode, updatedAt', comfyRuns:'id, projectId, promptId, status, createdAt', comfySettings:'id', contextMemories:'id, projectId, category, priority, updatedAt', generatedAssets:'id, projectId, runId, videoId, createdAt', projectEvents:'id, projectId, type, createdAt, entityId', productionSequences:'id, projectId, updatedAt'});
+    this.version(12).stores({projects:'id, updatedAt', scenes:'id, projectId, status, createdAt', characters:'id, projectId, name', conversations:'id, projectId, updatedAt, createdAt', messages:'id, projectId, conversationId, role, createdAt', videos:'id, projectId, sceneId, status, createdAt', productionSettings:'projectId, mode, updatedAt', comfyRuns:'id, projectId, promptId, status, createdAt', comfySettings:'id', contextMemories:'id, projectId, category, priority, updatedAt', generatedAssets:'id, projectId, runId, videoId, createdAt', projectEvents:'id, projectId, type, createdAt, entityId', productionSequences:'id, projectId, updatedAt', narrativeSuggestions:'id, projectId, conversationId, characterId, status, createdAt', characterVersions:'id, projectId, characterId, version, changeType, createdAt'});
 
   }
 }
