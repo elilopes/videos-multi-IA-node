@@ -1,11 +1,117 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { db, makeId, now } from '../lib/db';
 import type { Character } from '../lib/types';
 import { recordProjectEvent } from '../lib/project-sync';
-type Suggestion={summary:string;events:string[];permanentChanges:string[];temporaryChanges:string[];unresolvedQuestions:string[];confidence:number;evidenceIds:string[];characterId:string;characterName:string};
+
+type ApprovalState='pending'|'approved'|'rejected'|'not-applicable';
+type Suggestion={id:string;projectId:string;conversationId:string;characterId:string;characterName:string;status:'pending'|'approved'|'rejected';narrativeStatus?:ApprovalState;visualStatus?:ApprovalState;summary:string;narrativeEvents:string[];temporaryVisualChanges:string[];permanentIdentityChanges:string[];proposedIdentity:Record<string,string>;confidence:number;evidenceMessageIds:string[];evidence:{messageId:string;role:string;excerpt:string}[];createdAt:string};
+type Version={id:string;projectId:string;characterId:string;version:number;changeType:'narrative'|'visual-identity'|'reference-image'|'revert';title:string;before:Record<string,any>;after:Record<string,any>;evidenceMessageIds:string[];evidence:{messageId:string;role:string;excerpt:string}[];sourceSuggestionId?:string;revertsVersionId?:string;createdAt:string};
+const append=(base:string,items:string[],prefix='')=>[base,...items.map(x=>prefix+x)].filter(Boolean).join('\n');
+const readImage=(file:File)=>new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>typeof reader.result==='string'?resolve(reader.result):reject(new Error('Imagem inválida.'));reader.onerror=()=>reject(new Error('Falha ao ler imagem.'));reader.readAsDataURL(file);});
 export default function CharacterMemoryPanel({projectId,characters,onNotice,onRefresh}:{projectId:string;characters:Character[];onNotice:(message:string)=>void;onRefresh:()=>Promise<void>}){
- const [providerId,setProviderId]=useState<'openai'|'gemini'|'claude'>('openai');const [model,setModel]=useState('gpt-4o-mini');const [busy,setBusy]=useState('');const [suggestions,setSuggestions]=useState<Record<string,Suggestion>>({});
- const analyze=async(character:Character)=>{setBusy(character.id);try{const response=await fetch('/api/project-data/characters/'+encodeURIComponent(character.id)+'/memory-suggestions',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId,providerId,model})});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha ao analisar narrativa.');setSuggestions(s=>({...s,[character.id]:data.suggestion}));onNotice('Sugestão narrativa gerada. Revise antes de aprovar.');}catch(e){onNotice(e instanceof Error?e.message:'Falha ao analisar memória.');}finally{setBusy('');}};
- const approve=async(character:Character,s:Suggestion)=>{const next={...character,evolution:[character.evolution||character.continuityNotes||'',...s.events].filter(Boolean).join('\n'),continuityNotes:[character.continuityNotes||'',s.summary,...s.events.map(x=>'Evento: '+x),...s.permanentChanges.map(x=>'Mudança permanente sugerida: '+x),...s.temporaryChanges.map(x=>'Mudança temporária: '+x)].filter(Boolean).join('\n'),updatedAt:now(),visualVersion:(character.visualVersion||1)+1};await db.characters.put(next);await db.contextMemories.add({id:makeId(),projectId,title:'Sugestão narrativa aprovada: '+character.name+' · v'+next.visualVersion,content:JSON.stringify(s,null,2),category:'personagem',priority:'high',updatedAt:now()});await recordProjectEvent({id:makeId(),projectId,type:'character.memory.ai-approved',title:'Memória narrativa aprovada: '+character.name,description:s.summary,entityId:character.id,entityType:'character',createdAt:now()});setSuggestions(current=>{const copy={...current};delete copy[character.id];return copy;});await onRefresh();onNotice('Memória narrativa aprovada e versionada.');};
- return <section className="section-block"><div className="section-heading"><div><h2>Memória narrativa assistida por IA</h2><p>A IA analisa o histórico do projeto e propõe eventos e mudanças. Nada é aplicado sem aprovação.</p></div></div><div className="planner-fields"><label>IA para análise<select value={providerId} onChange={e=>{const p=e.target.value as typeof providerId;setProviderId(p);setModel(p==='openai'?'gpt-4o-mini':p==='gemini'?'gemini-2.0-flash':'claude-3-5-haiku-latest');}}><option value="openai">OpenAI</option><option value="gemini">Gemini</option><option value="claude">Claude</option></select></label><label>Modelo<input value={model} onChange={e=>setModel(e.target.value)}/></label></div>{characters.length?characters.map(character=>{const s=suggestions[character.id];return <article className="conversation-row" key={character.id}><div><strong>{character.name}</strong><small>v{character.visualVersion||1} · análise baseada em evidências do projeto</small>{s&&<div className="planner-note"><strong>Síntese:</strong> {s.summary}<p>Confiança estimada pela IA: {Math.round(s.confidence*100)}%</p>{s.events.length>0&&<p><strong>Eventos:</strong> {s.events.join(' · ')}</p>}{s.permanentChanges.length>0&&<p><strong>Mudanças permanentes sugeridas:</strong> {s.permanentChanges.join(' · ')}</p>}{s.temporaryChanges.length>0&&<p><strong>Mudanças temporárias:</strong> {s.temporaryChanges.join(' · ')}</p>}{s.unresolvedQuestions.length>0&&<p><strong>Pontos a confirmar:</strong> {s.unresolvedQuestions.join(' · ')}</p>}<div className="context-inline-actions"><button className="primary-button" onClick={()=>void approve(character,s)}>Aprovar e versionar</button><button className="secondary-button" onClick={()=>setSuggestions(current=>{const copy={...current};delete copy[character.id];return copy;})}>Rejeitar</button></div></div>}</div><button className="secondary-button" disabled={busy===character.id} onClick={()=>void analyze(character)}>{busy===character.id?'Analisando…':'Analisar narrativa'}</button></article>;}):<p className="planner-note">Nenhum personagem cadastrado neste projeto.</p>}</section>;
+ const [suggestions,setSuggestions]=useState<Suggestion[]>([]);
+ const [versions,setVersions]=useState<Version[]>([]);
+ const [expanded,setExpanded]=useState<string>('');
+ const [busy,setBusy]=useState('');
+ const [selectedCompare,setSelectedCompare]=useState<Record<string,string>>({});
+ const refreshHistory=async()=>{
+  const [pending,history]=await Promise.all([db.narrativeSuggestions.where('projectId').equals(projectId).toArray(),db.characterVersions.where('projectId').equals(projectId).toArray()]);
+  setSuggestions(pending.filter(s=>s.status==='pending').sort((a,b)=>b.createdAt.localeCompare(a.createdAt)));
+  setVersions(history.sort((a,b)=>b.createdAt.localeCompare(a.createdAt)));
+ };
+ useEffect(()=>{void refreshHistory();},[projectId]);
+ const getCharacter=(id:string)=>characters.find(c=>c.id===id);
+ const makeVersion=async(character:Character,after:Character,changeType:Version['changeType'],title:string,evidenceMessageIds:string[]=[],evidence:Version['evidence']=[],sourceSuggestionId?:string,revertsVersionId?:string)=>{
+  const history=await db.characterVersions.where('characterId').equals(character.id).toArray();
+  const version=(history.reduce((n,v)=>Math.max(n,v.version),0)||0)+1;
+  await db.characters.put(after);
+  await db.characterVersions.add({id:makeId(),projectId,characterId:character.id,version,changeType,title,before:{...character},after:{...after},evidenceMessageIds,evidence,sourceSuggestionId,revertsVersionId,createdAt:now()});
+  await recordProjectEvent({id:makeId(),projectId,type:'character.version.created',title,description:'Versão '+version+' · '+changeType,entityId:character.id,entityType:'character',createdAt:now(),metadata:{version,changeType,evidenceMessageIds,sourceSuggestionId,revertsVersionId}});
+ };
+ const updateSuggestion=async(s:Suggestion,patch:Partial<Suggestion>)=>{
+  const next={...s,...patch,updatedAt:now()};
+  const n=next.narrativeStatus||((next.narrativeEvents.length||next.temporaryVisualChanges.length)?'pending':'not-applicable');
+  const v=next.visualStatus||((next.permanentIdentityChanges.length)?'pending':'not-applicable');
+  next.status=(n==='pending'||v==='pending')?'pending':(n==='rejected'&&v==='rejected'?'rejected':'approved');
+  await db.narrativeSuggestions.put(next);await refreshHistory();
+ };
+ const approveNarrative=async(s:Suggestion)=>{
+  const character=getCharacter(s.characterId);if(!character){onNotice('Personagem não encontrado.');return;}
+  setBusy(s.id);
+  try{
+   const additions=[...s.narrativeEvents,...s.temporaryVisualChanges.map(x=>'Estado visual temporário (não altera identidade): '+x)];
+   const after={...character,evolution:append(character.evolution||'',additions,'• '),continuityNotes:append(character.continuityNotes||'',s.summary?[s.summary]:[],'Síntese narrativa: '),updatedAt:now()};
+   await makeVersion(character,after,'narrative','Evolução narrativa aprovada: '+character.name,s.evidenceMessageIds,s.evidence,s.id);
+   await updateSuggestion(s,{narrativeStatus:'approved'});
+   await onRefresh();onNotice('Evolução narrativa aprovada. A identidade visual permanente não foi alterada.');
+  }catch(e){onNotice(e instanceof Error?e.message:'Falha ao aprovar evolução narrativa.');}finally{setBusy('');}
+ };
+ const approveVisual=async(s:Suggestion)=>{
+  const character=getCharacter(s.characterId);if(!character){onNotice('Personagem não encontrado.');return;}
+  if(!Object.keys(s.proposedIdentity||{}).length){onNotice('A IA não forneceu campos concretos de identidade para aplicar. Revise a evidência e edite o personagem manualmente.');return;}
+  if(!window.confirm('Aprovar alteração PERMANENTE da identidade visual de '+character.name+'? Isso criará uma nova versão reversível.'))return;
+  setBusy(s.id);
+  try{
+   const after={...character,...s.proposedIdentity,visualVersion:(character.visualVersion||1)+1,updatedAt:now()};
+   await makeVersion(character,after,'visual-identity','Identidade visual aprovada: '+character.name,s.evidenceMessageIds,s.evidence,s.id);
+   await updateSuggestion(s,{visualStatus:'approved'});
+   await onRefresh();onNotice('Nova versão da identidade visual aprovada e registrada.');
+  }catch(e){onNotice(e instanceof Error?e.message:'Falha ao aprovar identidade visual.');}finally{setBusy('');}
+ };
+ const reject=async(s:Suggestion)=>{
+  await updateSuggestion(s,{status:'rejected',narrativeStatus:s.narrativeStatus==='pending'?'rejected':s.narrativeStatus,visualStatus:s.visualStatus==='pending'?'rejected':s.visualStatus});
+  onNotice('Sugestão recusada. Nenhuma alteração foi aplicada.');
+ };
+ const uploadReference=async(character:Character,file?:File)=>{
+  if(!file)return;
+  if(!file.type.startsWith('image/')||file.size>8*1024*1024){onNotice('Selecione uma imagem válida de até 8 MB.');return;}
+  setBusy(character.id);
+  try{
+   const referenceImage=await readImage(file);
+   const after={...character,referenceImage,referenceImageUpdatedAt:now(),referenceImages:[...(character.referenceImages||[]),referenceImage].slice(-12),visualVersion:(character.visualVersion||1)+1,updatedAt:now()};
+   await makeVersion(character,after,'reference-image','Imagem de referência atualizada: '+character.name);
+   await onRefresh();await refreshHistory();onNotice('Imagem de referência versionada. A imagem anterior permanece no histórico.');
+  }catch(e){onNotice(e instanceof Error?e.message:'Falha ao versionar imagem.');}finally{setBusy('');}
+ };
+ const revert=async(version:Version)=>{
+  const character=getCharacter(version.characterId);if(!character)return;
+  if(!window.confirm('Reverter '+character.name+' para o estado anterior à versão '+version.version+'? O estado atual será preservado no histórico.'))return;
+  setBusy(version.id);
+  try{
+   const restored={...character,...version.before,id:character.id,projectId:character.projectId,visualVersion:Math.max(character.visualVersion||1,version.before.visualVersion||1)+1,updatedAt:now()};
+   await makeVersion(character,restored,'revert','Reversão de '+character.name+' para antes da versão '+version.version,version.evidenceMessageIds,version.evidence,undefined,version.id);
+   await onRefresh();await refreshHistory();onNotice('Versão revertida. A reversão também foi registrada como nova versão.');
+  }catch(e){onNotice(e instanceof Error?e.message:'Falha ao reverter versão.');}finally{setBusy('');}
+ };
+ const statusLabel=(s:ApprovalState)=>s==='approved'?'Aprovado':s==='rejected'?'Recusado':s==='not-applicable'?'Não aplicável':'Pendente';
+ return <section className="section-block">
+  <div className="section-heading"><div><h2>Memória narrativa e continuidade visual</h2><p>As conversas são analisadas automaticamente. Toda alteração fica pendente até aprovação explícita; evolução narrativa e identidade visual são aprovadas separadamente.</p></div><span className="status-pill">{suggestions.length} pendentes</span></div>
+  {suggestions.length===0?<p className="planner-note">Nenhuma alteração aguardando revisão. Novos acontecimentos relevantes serão detectados após as respostas da IA no chat Web.</p>:suggestions.map(s=><article className="conversation-row" key={s.id}><div className="memory-suggestion">
+   <strong>{s.characterName}</strong><small>{new Date(s.createdAt).toLocaleString('pt-BR')} · confiança indicativa {Math.round(s.confidence*100)}%</small>
+   <p>{s.summary}</p>
+   {s.narrativeEvents.length>0&&<p><b>Evolução narrativa:</b> {s.narrativeEvents.join(' · ')}</p>}
+   {s.temporaryVisualChanges.length>0&&<p><b>Alterações visuais temporárias:</b> {s.temporaryVisualChanges.join(' · ')}</p>}
+   {s.permanentIdentityChanges.length>0&&<p><b>Identidade permanente sugerida:</b> {s.permanentIdentityChanges.join(' · ')}</p>}
+   {s.evidence.length>0&&<details><summary>Evidências e mensagens de origem ({s.evidence.length})</summary>{s.evidence.map(e=><blockquote key={e.messageId}><small>{e.role==='user'?'Usuário':'Assistente'} · mensagem {e.messageId}</small><p>{e.excerpt}</p></blockquote>)}</details>}
+   <small>Estado narrativo: {statusLabel(s.narrativeStatus||((s.narrativeEvents.length||s.temporaryVisualChanges.length)?'pending':'not-applicable'))} · Estado visual: {statusLabel(s.visualStatus||(s.permanentIdentityChanges.length?'pending':'not-applicable'))}</small>
+   <div className="context-inline-actions">
+    {(s.narrativeStatus||((s.narrativeEvents.length||s.temporaryVisualChanges.length)?'pending':'not-applicable'))==='pending'&&<button className="primary-button" disabled={busy===s.id} onClick={()=>void approveNarrative(s)}>Aprovar evolução narrativa</button>}
+    {(s.visualStatus||(s.permanentIdentityChanges.length?'pending':'not-applicable'))==='pending'&&<button className="primary-button" disabled={busy===s.id} onClick={()=>void approveVisual(s)}>Aprovar identidade visual</button>}
+    <button className="secondary-button" disabled={busy===s.id} onClick={()=>void reject(s)}>Recusar</button>
+   </div>
+  </div></article>)}
+  <div className="section-heading"><div><h3>Identidade visual e imagens de referência</h3><p>Atualizações de referência criam snapshots antes/depois. A versão anterior pode ser comparada e restaurada.</p></div></div>
+  {characters.map(character=><article className="conversation-row" key={character.id}><div><strong>{character.name}</strong><small>Identidade visual v{character.visualVersion||1}</small><p>{character.appearance||character.visualIdentity||character.description}</p><label className="secondary-button">Versionar nova imagem<input type="file" accept="image/*" disabled={busy===character.id} style={{display:'none'}} onChange={e=>{const file=e.target.files?.[0];void uploadReference(character,file);e.currentTarget.value='';}}/></label></div>{character.referenceImage&&<img src={character.referenceImage} alt={'Referência visual atual de '+character.name} style={{width:96,height:96,objectFit:'cover',borderRadius:8}}/>}</article>)}
+  <div className="section-heading"><div><h3>Histórico de versões</h3><p>Comparação visual e reversão não apagam versões anteriores.</p></div></div>
+  {characters.map(character=>{
+   const history=versions.filter(v=>v.characterId===character.id);
+   if(!history.length)return null;
+   const chosen=history.find(v=>v.id===selectedCompare[character.id])||history[0];
+   return <article className="conversation-row" key={'history-'+character.id}><div className="memory-suggestion"><strong>{character.name} · {history.length} versões</strong><select value={chosen.id} onChange={e=>setSelectedCompare(x=>({...x,[character.id]:e.target.value}))}>{history.map(v=><option key={v.id} value={v.id}>v{v.version} · {v.changeType} · {new Date(v.createdAt).toLocaleString('pt-BR')}</option>)}</select>
+    <div className="version-compare"><div><b>Antes</b>{chosen.before.referenceImage?<img src={chosen.before.referenceImage} alt="Imagem anterior" style={{width:'100%',maxWidth:220,maxHeight:220,objectFit:'contain'}}/>:<p>Sem imagem</p>}<small>{chosen.before.appearance||chosen.before.visualIdentity||'Identidade não registrada'}</small></div><div><b>Depois</b>{chosen.after.referenceImage?<img src={chosen.after.referenceImage} alt="Imagem posterior" style={{width:'100%',maxWidth:220,maxHeight:220,objectFit:'contain'}}/>:<p>Sem imagem</p>}<small>{chosen.after.appearance||chosen.after.visualIdentity||'Identidade não registrada'}</small></div></div>
+    <p>{chosen.title}</p>{chosen.evidenceMessageIds.length>0&&<small>Mensagens de origem: {chosen.evidenceMessageIds.join(', ')}</small>}
+    <button className="secondary-button" disabled={busy===chosen.id} onClick={()=>void revert(chosen)}>Reverter para estado anterior a esta versão</button>
+   </div></article>;
+  })}
+ </section>;
 }
