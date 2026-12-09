@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Film, Clapperboard, Users, Images, MessageSquare, Bot, Settings, Plus, Search, Bell, Cloud, HardDrive, Sparkles, MoreHorizontal, Play, FolderOpen, ChevronRight, X, ShieldCheck, Video, Send, ArrowLeft, KeyRound, Download, ExternalLink, Cpu, LoaderCircle, Clock } from 'lucide-react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { db, estimateTokenCount, makeId, now } from './lib/db';
-import { recordProjectEvent, searchProjectHistory, syncProjectSnapshot } from './lib/project-sync';
+import { hydrateProjectSnapshot, recordProjectEvent, searchProjectHistory, syncProjectSnapshot } from './lib/project-sync';
 import { providers } from './lib/providers';
 import ProductionPlanner from './components/ProductionPlanner';
 import ComfyUIPage from './components/ComfyUIPage';
@@ -65,10 +65,10 @@ export default function App() {
   const conversationMessages=messages.filter(m=>m.conversationId===activeConversation).sort((a,b)=>a.createdAt.localeCompare(b.createdAt));
   const filteredProjects=projects.filter(p=>p.title.toLowerCase().includes(query.toLowerCase()));
 
-  const openProject=(id:string,tab:ProjectSection='overview')=>{setActiveProject(id);setSection(tab);setActiveConversation('');setPage('projects');void syncProjectSnapshot(id).catch(()=>{});};
+  const openProject=async(id:string,tab:ProjectSection='overview')=>{setActiveProject(id);setSection(tab);setActiveConversation('');setPage('projects');try{await hydrateProjectSnapshot(id);await refresh();await syncProjectSnapshot(id);}catch{/* sessão Node opcional; os dados locais continuam disponíveis */}};
   const createProject=async(title:string,genre:string)=>{
     const p:Project={id:makeId(),title,description:'',genre,updatedAt:now()};
-    await db.projects.add(p);await recordProjectEvent({id:makeId(),projectId:p.id,type:'project.created',title:'Projeto criado',description:p.title,entityId:p.id,entityType:'project',createdAt:now()});void syncProjectSnapshot(p.id).catch(()=>{});setModal(null);await refresh();openProject(p.id);
+    await db.projects.add(p);await recordProjectEvent({id:makeId(),projectId:p.id,type:'project.created',title:'Projeto criado',description:p.title,entityId:p.id,entityType:'project',createdAt:now()});void syncProjectSnapshot(p.id).catch(()=>{});setModal(null);await refresh();await openProject(p.id);
   };
   const createScene=async(title:string,synopsis:string,characterIds:string[])=>{
     if(!activeProject)return;
