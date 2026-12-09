@@ -94,13 +94,10 @@ A versão Web usa um backend Node.js independente; ela não acessa o cofre Tauri
 
 ### Desenvolvimento local
 
-1. Copie .env.example para .env.
-2. Gere os segredos no terminal Node:
-   `node -e "const c=require('node:crypto'); console.log('MULTIAI_API_SESSION='+c.randomBytes(48).toString('hex')); console.log('MULTIAI_MASTER_KEY='+c.randomBytes(32).toString('hex'))"`
-3. Defina MULTIAI_LOGIN_PASSWORD com pelo menos 12 caracteres e configure APP_ORIGIN=http://localhost:3000.
-4. Abra um terminal e execute `npm run server`.
-5. Em outro terminal execute `npm run dev` e abra http://localhost:3000.
-6. Na tela de credenciais, informe a senha do backend e a API Key do provedor. A senha de acesso não é armazenada no navegador.
+1. Execute `npm run start` ou use o inicializador de duplo clique. Na primeira execução, o sistema cria `.env` com senha de workspace e segredos aleatórios e exibe a senha inicial no terminal; guarde-a em local seguro.
+2. Abra http://localhost:3000 e, na tela de credenciais, informe a senha exibida e a API Key do provedor. A senha de acesso não é armazenada no navegador.
+3. Para configuração manual, copie `.env.example` para `.env`, gere `MULTIAI_API_SESSION` e `MULTIAI_MASTER_KEY` com `crypto.randomBytes`, defina uma senha de pelo menos 12 caracteres e mantenha `APP_ORIGIN=http://localhost:3000`.
+4. Se preferir iniciar os processos separadamente, execute `npm run server` e `npm run dev` em terminais distintos.
 
 ### Produção
 
