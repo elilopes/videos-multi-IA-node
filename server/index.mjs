@@ -244,6 +244,13 @@ await videoJobs.recover().catch(error => process.stderr.write('Video job recover
 const projectData = await createProjectDataService({ dataPath: path.resolve(process.env.MULTIAI_PROJECT_DATA_PATH || path.join(ROOT, 'data', 'project-data.json')), encryptData: encrypt, decryptData: decrypt });
 const vectorIndex = await createVectorIndexService({ indexPath: path.resolve(process.env.MULTIAI_VECTOR_INDEX_PATH || path.join(ROOT, 'data', 'project-vectors.json')), embed: async input => { const result=await providerCall('openai','/v1/embeddings','POST',{model:'text-embedding-3-small',input}); if(!result.ok) throw new Error('Embedding indisponível (HTTP '+result.status+').'); return (result.body?.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } });
 const objectStorage = createObjectStorageService({ root: path.resolve(process.env.MULTIAI_OBJECT_STORAGE_PATH || path.join(ROOT, 'data', 'object-storage')) });
+const vectorVaultState=await readVault().catch(()=>({}));
+if(vectorVaultState.openai){
+  for(const projectId of projectData.projectIds()){
+    const result=await vectorIndex.indexProject(projectId,projectData.snapshot(projectId)).catch(error=>({failed:1,error:error.message}));
+    if(result.recovered||result.indexed||result.removed)process.stdout.write('Vector index recovery '+projectId+': '+JSON.stringify(result)+'\\n');
+  }
+}
 const suggestCharacterMemory = createCharacterMemoryService({ callProvider: providerCall, projectData });
 const attempts = new Map();
 const server = http.createServer(async (req, res) => {
