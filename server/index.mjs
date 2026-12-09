@@ -196,7 +196,7 @@ async function providerCall(id, endpointValue, method, body) {
     if ((base.protocol !== 'https:' && !(base.protocol === 'http:' && localHost)) || !base.hostname || base.username || base.password || base.search || base.hash || !['','/','/v1'].includes(base.pathname.replace(/\\/$/, ''))) throw Object.assign(new Error('Base URL deve usar HTTPS ou HTTP somente para Ollama/serviços locais em localhost, sem credenciais ou parâmetros.'), { status: 400 });
     origin = base.origin;
     const prefix = base.pathname.replace(/\\/$/, '');
-    finalPath = (prefix === '/v1' ? '/v1' : '') + endpoint.pathname;
+    finalPath = prefix === '/v1' ? '/v1' + endpoint.pathname.replace(/^\\/v1(?=\\/)/, '') : endpoint.pathname;
   }
   if (id === 'kling') {
     if (credential.kind === 'kling-ak-sk') headers.set('authorization', 'Bearer ' + klingJwt(credential.accessKey, credential.secretKey));
