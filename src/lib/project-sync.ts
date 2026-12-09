@@ -29,15 +29,18 @@ export async function syncProjectSnapshot(projectId:string){
   const collections:Record<string,Array<any>>={projects,conversations,messages,scenes,characters,videos,assets:assets.map(asset=>{const metadata={...asset};delete metadata.blob;return metadata;}),jobs:[...comfyJobs,...remoteJobResult.jobs],memories};
   let accepted=0;
   for(const [name,allRecords] of Object.entries(collections)){
-    const records=allRecords.filter(record=>syncedSignatures.get(projectId+':'+name+':'+record.id)!==signature(record));
-    let chunk:Array<any>=[];
-    let bytes=0;
-    const sendChunk=async()=>{
-      if(!chunk.length)return;
-      const result=await request<{accepted:number}>('/api/project-data/sync',{method:'POST',body:JSON.stringify({projectId,collections:{[name]:chunk}})});
+    const currentIds=new Set(allRecords.map(record=>String(record.id)));
+    const prefix=projectId+':'+name+':';
+    const deletions=[...syncedSignatures.keys()].filter(key=>key.startsWith(prefix)&&!currentIds.has(key.slice(prefix.length))).map(key=>({collection:name,id:key.slice(prefix.length)}));
+    const records=allRecords.filter(record=>syncedSignatures.get(prefix+record.id)!==signature(record));
+    let chunk:Array<any>=[],bytes=0,first=true;
+    const sendChunk=async(force=false)=>{
+      if(!chunk.length&&!force)return;
+      const result=await request<{accepted:number}>('/api/project-data/sync',{method:'POST',body:JSON.stringify({projectId,collections:chunk.length?{[name]:chunk}:{},deletions:first?deletions:[]})});
       accepted+=result.accepted;
-      for(const record of chunk)syncedSignatures.set(projectId+':'+name+':'+record.id,signature(record));
-      chunk=[];bytes=0;
+      for(const record of chunk)syncedSignatures.set(prefix+record.id,signature(record));
+      for(const item of first?deletions:[])syncedSignatures.delete(prefix+item.id);
+      chunk=[];bytes=0;first=false;
     };
     for(const record of records){
       const size=new TextEncoder().encode(JSON.stringify(record)).byteLength;
@@ -45,7 +48,7 @@ export async function syncProjectSnapshot(projectId:string){
       if(chunk.length&&bytes+size>12*1024*1024)await sendChunk();
       chunk.push(record);bytes+=size;
     }
-    await sendChunk();
+    await sendChunk(deletions.length>0);
   }
   return {projectId,accepted};
 }
