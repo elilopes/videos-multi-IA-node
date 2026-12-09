@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Film, Clapperboard, Users, Images, MessageSquare, Bot, Settings, Plus, Search, Bell, Cloud, HardDrive, Sparkles, MoreHorizontal, Play, FolderOpen, ChevronRight, X, ShieldCheck, Video, Send, ArrowLeft, KeyRound, Download, ExternalLink, Cpu, LoaderCircle } from 'lucide-react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { db, makeId, now } from './lib/db';
+import { db, estimateTokenCount, makeId, now } from './lib/db';
 import { providers } from './lib/providers';
 import ProductionPlanner from './components/ProductionPlanner';
 import ComfyUIPage from './components/ComfyUIPage';
@@ -91,7 +91,7 @@ export default function App() {
   };
   const sendMessage=async()=>{
     if(!draft.trim()||!currentConversation)return;
-    await db.messages.add({id:makeId(),projectId:activeProject,conversationId:currentConversation.id,role:'user',content:draft.trim(),createdAt:now()});
+    await db.messages.add({id:makeId(),projectId:activeProject,conversationId:currentConversation.id,role:'user',content:draft.trim(),tokenCount:estimateTokenCount(draft.trim()),createdAt:now()});
     await db.conversations.update(currentConversation.id,{updatedAt:now()});
     setDraft('');await refresh();
   };
