@@ -243,7 +243,8 @@ const { countContextTokens } = await import('./context-tokens.mjs');
 const videoJobs = createVideoJobService({ jobsPath: path.resolve(process.env.MULTIAI_VIDEO_JOBS_PATH || path.join(ROOT, 'data', 'video-jobs.json')), callProvider: providerCall });
 await videoJobs.recover().catch(error => process.stderr.write('Video job recovery failed: ' + error.message + '\\n'));
 const orchestratorVault = await readVault();
-const videoOrchestrator = createVideoOrchestrator({ statePath: path.resolve(process.env.MULTIAI_VIDEO_ORCHESTRATOR_PATH || path.join(ROOT, 'data', 'video-orchestrator.json')), submitVideo: input => videoJobs.submit(input), isConfigured: id => Boolean(orchestratorVault[id]) });
+const configuredVideoProviders = new Set(['kling','veo'].filter(id=>Boolean(orchestratorVault[id])));
+const videoOrchestrator = createVideoOrchestrator({ statePath: path.resolve(process.env.MULTIAI_VIDEO_ORCHESTRATOR_PATH || path.join(ROOT, 'data', 'video-orchestrator.json')), submitVideo: input => videoJobs.submit(input), isConfigured: id => configuredVideoProviders.has(id) });
 await videoOrchestrator.recover().catch(error => process.stderr.write('Video orchestrator recovery failed: ' + error.message + '\\n'));
 const projectData = await createProjectDataService({ dataPath: path.resolve(process.env.MULTIAI_PROJECT_DATA_PATH || path.join(ROOT, 'data', 'project-data.json')), encryptData: encrypt, decryptData: decrypt });
 const vectorIndex = await createVectorIndexService({ indexPath: path.resolve(process.env.MULTIAI_VECTOR_INDEX_PATH || path.join(ROOT, 'data', 'project-vectors.json')), embed: async input => { const result=await providerCall('openai','/v1/embeddings','POST',{model:'text-embedding-3-small',input}); if(!result.ok) throw new Error('Embedding indisponível (HTTP '+result.status+').'); return (result.body?.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } });
@@ -281,7 +282,7 @@ const server = http.createServer(async (req, res) => {
     if (credentialId && /^[a-z0-9-]+$/.test(credentialId) && ['GET', 'PUT', 'DELETE'].includes(req.method)) {
       const id = credentialId; provider(id); const vault = await readVault();
       if (req.method === 'GET') return send(res, 200, { configured: Boolean(vault[id]) });
-      if (req.method === 'DELETE') { delete vault[id]; if (id === 'veo') googleTokenCache.clear(); await writeVault(vault); return send(res, 200, { configured: false }); }
+      if (req.method === 'DELETE') { delete vault[id]; configuredVideoProviders.delete(id); if (id === 'veo') googleTokenCache.clear(); await writeVault(vault); return send(res, 200, { configured: false }); }
       const input = await bodyJson(req, 1024 * 1024);
       let credential;
       if (id === 'kling') {
@@ -301,7 +302,7 @@ const server = http.createServer(async (req, res) => {
         if (typeof input.apiKey !== 'string' || !input.apiKey.trim() || input.apiKey.length > 16384) return send(res, 400, { error: 'API Key vazia ou com tamanho inválido.' });
         credential = { kind: 'api-key', apiKey: input.apiKey.trim() };
       }
-      vault[id] = encrypt(JSON.stringify(credential)); await writeVault(vault);
+      vault[id] = encrypt(JSON.stringify(credential)); await writeVault(vault); if(['kling','veo'].includes(id))configuredVideoProviders.add(id);
       return send(res, 200, { configured: true });
     }
     if (url.pathname === '/api/context/count' && req.method === 'POST') {
