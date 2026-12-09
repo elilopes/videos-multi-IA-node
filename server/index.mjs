@@ -290,7 +290,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, projectData.snapshot(projectId));
     }
     if (url.pathname === '/api/project-data/sync' && req.method === 'POST') {
-      const input = await bodyJson(req, 12 * 1024 * 1024);
+      const input = await bodyJson(req, 14 * 1024 * 1024);
       return send(res, 200, await projectData.sync(input));
     }
     if (url.pathname === '/api/project-data/events' && req.method === 'POST') {
