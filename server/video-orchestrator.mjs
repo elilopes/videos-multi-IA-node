@@ -85,9 +85,9 @@ export function createVideoOrchestrator({statePath,submitVideo,getVideoJobs=()=>
   };
   const enqueue=async input=>{
     if(!validId(input.projectId)||!validId(input.videoId))throw fail('projectId e videoId são obrigatórios.');
-    if(queue.length>=Number(process.env.MULTIAI_VIDEO_MAX_QUEUE||100))throw fail('A fila global atingiu o limite de itens. Aguarde a conclusão de jobs antes de adicionar mais cenas.',429);
     const count=Math.max(1,Math.min(3,Number(input.variantsCount||1)));
     if(!Number.isInteger(count))throw fail('variantsCount deve ser inteiro entre 1 e 3.');
+    if(queue.length+count>Number(process.env.MULTIAI_VIDEO_MAX_QUEUE||100))throw fail('A fila global atingiu o limite de itens. Aguarde a conclusão de jobs antes de adicionar mais cenas.',429);
     const selectedPlan=plan(input);const unit=selectedPlan.estimatedCost;
     if(unit===null&&input.budgetLimit!==undefined&&input.budgetLimit!==null)throw fail('Configure preços em MULTIAI_VIDEO_PRICING_JSON antes de aplicar limite de gastos.');
     if(input.budgetLimit!==undefined&&input.budgetLimit!==null){const requested=Number(input.budgetLimit);if(!Number.isFinite(requested)||requested<0)throw fail('Limite de gastos inválido.');budgets[input.projectId]=requested;}
