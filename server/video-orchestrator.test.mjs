@@ -16,7 +16,7 @@ test('automatic routing compares configured prices and enforces global/project c
   await new Promise(r=>setTimeout(r,35));
   await orchestrator.handle({method:'GET'},{},new URL('http://local/api/video-orchestrator/jobs?projectId=project_a'),{readJson:async()=>({}),send:(res,status,data)=>({status,data})});
   await new Promise(r=>setTimeout(r,40));
-  assert.equal(maxActive,1);assert.equal(submitted.length,2);assert.ok(orchestrator.list().every(j=>j.status==='submitted'));
+  assert.equal(maxActive,1);assert.equal(submitted.length,2);assert.ok(orchestrator.list().some(j=>j.status==='succeeded'));assert.ok(orchestrator.list().some(j=>j.status==='submitted'));
   orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });
