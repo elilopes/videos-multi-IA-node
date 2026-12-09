@@ -14,8 +14,8 @@ export async function detectNarrativeChangesNative({providerId,model,characters,
  const response=JSON.parse(native.body||'{}');if(!native.ok)throw new Error(response.error?.message||response.message||'Falha na detecção narrativa (HTTP '+native.status+').');
  let raw='';if(providerId==='openai')raw=response.choices?.[0]?.message?.content||'';else if(providerId==='claude')raw=(response.content||[]).map((p:any)=>p.text||'').join('\n');else raw=(response.candidates?.[0]?.content?.parts||[]).map((p:any)=>p.text||'').join('\n');
  const text=String(raw).trim(),start=text.indexOf('{'),end=text.lastIndexOf('}');if(start<0||end<start)throw new Error('A IA não retornou JSON válido para a memória narrativa.');
- const parsed=JSON.parse(text.slice(start,end+1)),validCharacters=new Set(characters.map(c=>c.id)),validMessages=new Set(messages.map(m=>m.id));
- const sourceById=new Map(messages.map(m=>[m.id,m]));
+ const parsed=JSON.parse(text.slice(start,end+1)),validCharacters=new Set(characters.map(c=>c.id));
+ const sourceById=new Map<string,SourceMessage>(messages.map(m=>[m.id,m] as const));
  const suggestions=(Array.isArray(parsed.suggestions)?parsed.suggestions:[]).filter((s:any)=>validCharacters.has(s.characterId)).map((s:any)=>{
   const supplied=Array.isArray(s.evidence)?s.evidence:[];
   const evidenceMessageIds=[...new Set((Array.isArray(s.evidenceMessageIds)?s.evidenceMessageIds:[]).filter((id:string)=>sourceById.has(id)).concat(supplied.filter((e:any)=>sourceById.has(e.messageId)).map((e:any)=>e.messageId)))];
