@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Brain, Save, Plus, Trash2, RefreshCw, Copy } from 'lucide-react';
-import { db, makeId, now } from '../lib/db';
+import { db, estimateTokenCount, makeId, now } from '../lib/db';
 import type { Project, Conversation, ChatMessage, Scene, Character } from '../lib/types';
 type Memory={id:string;projectId:string;title:string;content:string;category:'personagem'|'cenário'|'continuidade'|'decisão'|'estilo'|'geral';priority:'high'|'normal';updatedAt:string};
 type Snapshot={conversations:Conversation[];messages:ChatMessage[];scenes:Scene[];characters:Character[];memories:Memory[]};
-const estimateTokens=(text:string)=>Math.ceil(text.length/4);
 const compact=(items:string[],max=1200)=>{const sentences=items.flatMap(x=>x.split(/(?<=[.!?])\s+/)).map(x=>x.trim()).filter(x=>x.length>18);const unique=[...new Set(sentences)];const ranked=unique.map((text,index)=>({text,index,score:(/personagem|protagonista|visual|continuidade|sempre|nunca|cenário|decisão|estilo|cena|história|roteiro/i.test(text)?3:1)+Math.min(text.length/180,1)})).sort((a,b)=>b.score-a.score||a.index-b.index);let result='';for(const item of ranked){if((result+' '+item.text).length>max)continue;result+=(result?' ':'')+item.text;}return result||'Ainda não há conteúdo suficiente para gerar um resumo.';};
 export default function ContextManagerPanel({projects,onNotice}:{projects:Project[];onNotice:(message:string)=>void}){
  const [projectId,setProjectId]=useState(projects[0]?.id||'');const [snapshot,setSnapshot]=useState<Snapshot>({conversations:[],messages:[],scenes:[],characters:[],memories:[]});
@@ -26,7 +25,7 @@ export default function ContextManagerPanel({projects,onNotice}:{projects:Projec
   'RESUMO DA CONVERSA: '+conversationSummary,
   'MENSAGENS RECENTES: '+conversationMessages.slice(-12).map(m=>m.role+': '+m.content).join('\n')
  ].filter(Boolean).join('\n\n'),[project,summary,snapshot.memories,snapshot.scenes,snapshot.characters,conversationSummary,conversationMessages]);
- const tokens=estimateTokens(contextText);const over=tokens>budget;
+ const tokens=estimateTokenCount(contextText);const over=tokens>budget;
  const saveSummary=async()=>{if(!project)return;setBusy(true);try{await db.projects.update(projectId,{contextSummary:summary.trim(),contextBudgetTokens:budget,updatedAt:now()});onNotice('Resumo compartilhado do projeto salvo.');}finally{setBusy(false);}};
  const generateProjectSummary=()=>{const sources=[summary,project?.description||'',...snapshot.scenes.map(s=>'Cena '+s.title+': '+s.synopsis),...snapshot.characters.map(c=>'Personagem '+c.name+': '+(c.visualIdentity||c.description)),...projectMessages.slice(-80).map(m=>(m.role==='user'?'Solicitação: ':'Resposta: ')+m.content),...snapshot.memories.map(m=>m.title+': '+m.content)];setSummary(compact(sources,1800));};
  const generateConversationSummary=async()=>{if(!selectedConversation)return;const text=compact(conversationMessages.map(m=>(m.role==='user'?'Usuário: ':'Assistente: ')+m.content),1000);setConversationSummary(text);await db.conversations.update(selectedConversation.id,{contextSummary:text,updatedAt:now()});await reload();onNotice('Resumo desta conversa salvo.');};
