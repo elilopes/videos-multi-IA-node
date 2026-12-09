@@ -43,13 +43,15 @@
 
 /* Narrative memory review and reversible character version history */
 .memory-suggestion{display:flex;flex-direction:column;gap:9px;min-width:0;flex:1}
-.memory-suggestion>p{margin:3px 0;color:var(--text-secondary)}
-.memory-suggestion details{margin:6px 0;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface-subtle)}
+.memory-suggestion>p{margin:3px 0;color:#92909e}
+.memory-suggestion details{margin:6px 0;padding:10px 12px;border:1px solid #30303a;border-radius:10px;background:#1a1a21}
 .memory-suggestion details summary{cursor:pointer;font-weight:600}
-.memory-suggestion blockquote{margin:10px 0;padding:8px 12px;border-left:3px solid var(--accent);background:var(--surface);border-radius:0 8px 8px 0}
+.memory-suggestion blockquote{margin:10px 0;padding:8px 12px;border-left:3px solid #9272dc;background:#15151b;border-radius:0 8px 8px 0}
 .memory-suggestion blockquote p{margin:5px 0;white-space:pre-wrap}
 .version-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}
 .version-compare>div{min-width:0;padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--surface-subtle);display:flex;flex-direction:column;gap:8px}
 .version-compare img{border-radius:8px;background:var(--surface)}
 .version-compare small{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:640px){.version-compare{grid-template-columns:1fr}}
+
+.status-pill{font-size:9px;border-radius:20px;padding:5px 9px;background:#302b3b;color:#c7b3f5;white-space:nowrap}
