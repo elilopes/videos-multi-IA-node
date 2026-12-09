@@ -4,7 +4,7 @@ async function openAiTokenizer(){
  return openAiTokenizerPromise;
 }
 const approximate=(text,ratio=3.6)=>Math.max(1,Math.ceil(new TextEncoder().encode(String(text||'')).length/ratio));
-export async function countContextTokens({providerId,model,text='',system='',messages=[],images=[]}){
+export async function countContextTokens({providerId,model,text='',system='',messages=[],images=[],callProvider}){
  const provider=String(providerId||'openai').toLowerCase(),modelName=String(model||'');
  if(provider==='openai'){
   const lib=await openAiTokenizer();let count,encoding='fallback';
@@ -14,7 +14,6 @@ export async function countContextTokens({providerId,model,text='',system='',mes
   return {inputTokens:count+imageTokens,method:encoding==='fallback'?'utf8-fallback-plus-image-estimate':'js-tiktoken-'+encoding,imageTokens,exact:false,warning:'A contagem de imagens OpenAI é estimada; o total real depende do modelo, resolução e recortes.'};
  }
  if(provider==='gemini'||provider==='claude'){
-  const {callProvider}=arguments[0];
   const contentMessages=messages.map(m=>({role:m.role==='assistant'?'assistant':'user',content:m.content||''}));
   if(provider==='gemini'){
    const contents=contentMessages.map((m,i)=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content},...(i===contentMessages.length-1?images.map(image=>({inlineData:{mimeType:image.mimeType,data:image.data}})):[])]}));
