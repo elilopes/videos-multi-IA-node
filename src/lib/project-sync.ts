@@ -55,13 +55,14 @@ export async function hydrateProjectSnapshot(projectId:string){
   const snapshot=await request<{collections:Record<string,Array<Record<string,unknown>>>;events?:ProjectTimelineEvent[]}>('/api/project-data/snapshot?'+params.toString());
   const mappings:Array<[string,any]>=[
     ['projects',db.projects],['conversations',db.conversations],['messages',db.messages],['scenes',db.scenes],
-    ['characters',db.characters],['videos',db.videos],['assets',db.generatedAssets],['memories',db.contextMemories]
+    ['characters',db.characters],['videos',db.videos],['assets',db.generatedAssets],['jobs',db.comfyRuns],['memories',db.contextMemories]
   ];
   let restored=0;
   for(const [name,table] of mappings){
     const records=snapshot.collections?.[name]||[];
     for(const remote of records){
       if(typeof remote.id!=='string')continue;
+      if(name==='jobs'&&typeof remote.promptId!=='string')continue;
       const local=await table.get(remote.id);
       const remoteDate=Date.parse(String(remote.updatedAt||remote.createdAt||''))||0;
       const localDate=Date.parse(String(local?.updatedAt||local?.createdAt||''))||0;
