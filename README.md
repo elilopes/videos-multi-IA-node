@@ -185,3 +185,40 @@ A Kling não oferece cancelamento remoto para esses endpoints; nesse caso o job 
 Imagens inline PNG/JPEG são limitadas a 8 MiB e transmitidas pelo backend; o browser nunca recebe nem encaminha credenciais. Os URLs de mídia retornados pelo Kling têm retenção limitada pelo provedor; faça o download/arquivamento do resultado em uma etapa de armazenamento dedicada. Para Veo, o resultado é um URI GCS, não um link público.
 
 O endpoint cria uma geração individual por chamada. A quantidade de variantes Veo é configurável via `sampleCount` (1–4); para Kling, variantes paralelas exigem chamadas separadas e controle de custo no orquestrador. A API atual não implementa download automático dos vídeos nem sincronização do job para IndexedDB/UI; a persistência server-side é a fonte de recuperação dos jobs Web.
+
+
+## Chat inference and project context
+
+The project conversation composer can call OpenAI Chat Completions, Google Gemini
+generateContent, or Anthropic Messages. Select the provider and model in the chat
+composer. Web requests go through the authenticated Node provider vault; Tauri
+requests use the operating-system keyring through the native command. Provider
+credentials are never sent back to the React view.
+
+Before each inference request, the client assembles a bounded context from:
+- the project's shared summary and description;
+- structured memories shared by every conversation in the project;
+- project scenes and character descriptions/visual identities;
+- the selected conversation's summary;
+- the most recent messages in that conversation.
+
+The new assistant response is stored as a normal assistant message with an estimated
+token count. The user's message is preserved if provider authentication or inference
+fails. Token budgeting currently uses a UTF-8 character approximation, not each
+provider's official tokenizer. Context assembly and the current conversation data
+remain local to the application.
+
+## Tauri video jobs
+
+The Tauri desktop app now routes video-job creation, listing, polling, and cancellation
+through native commands rather than calling the Node /api/video-jobs HTTP route.
+The current native job adapter supports Kling API-Key authentication for text-to-video
+and image-to-video. Kling does not expose remote cancellation in this adapter, so
+cancel ends local polling only and does not guarantee that provider generation or
+billing stops.
+
+Desktop jobs are held in memory for the current application session. Durable desktop
+persistence and recovery are intentionally deferred to the separate Rust runtime
+milestone. The native Tauri adapter does not yet support Veo Vertex AI Service Account
+credentials or Kling AK/SK credentials; the desktop UI reports that Veo is not
+available through this native job path rather than claiming a generation was sent.
