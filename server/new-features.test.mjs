@@ -18,7 +18,7 @@ test('vector index incrementally embeds changed records and retrieves semantical
   const snapshot={collections:{characters:[{id:'rick',name:'Rick Taylor',appearance:'Máscara branca de caveira'}],scenes:[{id:'hall',title:'Mansão',synopsis:'Corredor escuro'}]}};
   const first=await index.indexProject('project-a',snapshot);assert.equal(first.indexed,2);assert.equal(calls,1);
   const second=await index.indexProject('project-a',snapshot);assert.equal(second.indexed,0);assert.equal(second.unchanged,2);assert.equal(calls,1);
-  const result=await index.search('project-a','aparência do protagonista',[],5);assert.equal(result.strategy,'hybrid-rrf');assert.equal(result.results[0].record.id,'rick');
+  const result=await index.search('project-a','aparência do protagonista',[],5);assert.equal(result.strategy,'hybrid-semantic-rerank');assert.equal(result.results[0].record.id,'rick');
   assert.equal(index.stats('project-a').documents,2);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
