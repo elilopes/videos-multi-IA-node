@@ -28,6 +28,32 @@ export async function syncProjectSnapshot(projectId:string){
   }})});
 }
 
+export async function hydrateProjectSnapshot(projectId:string){
+  const params=new URLSearchParams({projectId});
+  const snapshot=await request<{collections:Record<string,Array<Record<string,unknown>>>;events?:ProjectTimelineEvent[]}>('/api/project-data/snapshot?'+params.toString());
+  const mappings:Array<[string,any]>=[
+    ['projects',db.projects],['conversations',db.conversations],['messages',db.messages],['scenes',db.scenes],
+    ['characters',db.characters],['videos',db.videos],['assets',db.generatedAssets],['memories',db.contextMemories]
+  ];
+  let restored=0;
+  for(const [name,table] of mappings){
+    const records=snapshot.collections?.[name]||[];
+    for(const remote of records){
+      if(typeof remote.id!=='string')continue;
+      const local=await table.get(remote.id);
+      const remoteDate=Date.parse(String(remote.updatedAt||remote.createdAt||''))||0;
+      const localDate=Date.parse(String(local?.updatedAt||local?.createdAt||''))||0;
+      if(!local||remoteDate>=localDate){
+        const merged={...remote,...(name==='assets'&&local?.blob&&!remote.blob?{blob:local.blob}: {})};
+        await table.put(merged);
+        restored++;
+      }
+    }
+  }
+  if(snapshot.events?.length)await db.projectEvents.bulkPut(snapshot.events);
+  return {restored,events:snapshot.events?.length||0};
+}
+
 export async function searchProjectHistory(projectId:string,query:string,limit=12){
   const params=new URLSearchParams({projectId,q:query,limit:String(limit)});
   return request<{results:ProjectSearchHit[];total:number;strategy:string}>('/api/project-data/search?'+params.toString());
