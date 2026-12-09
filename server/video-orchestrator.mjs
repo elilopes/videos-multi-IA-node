@@ -79,7 +79,7 @@ export function createVideoOrchestrator({statePath,submitVideo,isConfigured,pric
     for(let n=0;n<count;n++){
       const id=randomUUID();const planForVariant=plan(input);
       const job={id,projectId:input.projectId,videoId:input.videoId,sceneId:input.sceneId||null,variant:n+1,variantsCount:count,status:'queued',plan:planForVariant,reservedCost:unit===null?null:unit,createdAt:now(),updatedAt:now()};
-      jobs.unshift(job);queue.push({id,projectId:input.projectId,payload:{...input,variantsCount:undefined}});
+      job.payload={...input,variantsCount:undefined};jobs.unshift(job);queue.push({id,projectId:input.projectId,payload:job.payload});
       created.push(safeJob(job));
     }
     await persist();pump();return {jobs:created,queuePosition:queue.length,plan:selectedPlan};
