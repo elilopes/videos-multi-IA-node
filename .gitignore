@@ -3,6 +3,8 @@ dist
 .env
 .env.*
 !.env.example
+data/
+*.enc.json
 src-tauri/target
 src-tauri/gen
 .DS_Store
