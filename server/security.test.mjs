@@ -24,6 +24,7 @@ test('Node web vault authenticates sessions and encrypts provider credentials', 
       MULTIAI_API_SESSION: randomBytes(48).toString('hex'),
       MULTIAI_MASTER_KEY: randomBytes(32).toString('hex'),
       MULTIAI_SECRET_STORE_PATH: vaultPath,
+      MULTIAI_VIDEO_JOBS_PATH: path.join(dir, 'jobs.json'),
     },
     stdio: 'ignore',
   });
