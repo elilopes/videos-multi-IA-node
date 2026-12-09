@@ -222,3 +222,29 @@ persistence and recovery are intentionally deferred to the separate Rust runtime
 milestone. The native Tauri adapter does not yet support Veo Vertex AI Service Account
 credentials or Kling AK/SK credentials; the desktop UI reports that Veo is not
 available through this native job path rather than claiming a generation was sent.
+
+
+## Histórico central, linha do tempo e continuidade de personagens
+
+A versão Web agora possui uma camada central de dados do projeto no backend Node.js, protegida pela sessão autenticada do workspace:
+
+- O backend mantém um espelho por projeto de conversas, mensagens, cenas, personagens, vídeos, jobs Kling/Veo, execuções ComfyUI, arquivos da biblioteca e memórias estruturadas.
+- Ao abrir um projeto, o cliente tenta restaurar os registros centrais para o IndexedDB e depois envia alterações locais. A sincronização é incremental durante a sessão e divide os lotes para respeitar os limites de payload.
+- A linha do tempo do projeto agrega criação de registros e transições de estado de jobs. A seção **Linha do tempo** fica dentro da navegação de cada projeto.
+- O histórico local continua disponível quando o backend não está autenticado ou não está acessível. A interface da linha do tempo identifica quando está exibindo somente os eventos locais.
+- O backend persiste os dados em `data/project-data.json` (ou no caminho definido por `MULTIAI_PROJECT_DATA_PATH`), com gravação atômica e permissões restritas. Inclua esse arquivo nos backups do workspace.
+
+### Recuperação de contexto
+
+O chat consulta o endpoint de busca do projeto antes da inferência. A busca atual é lexical ranqueada (BM25 simplificado), percorre registros de todas as conversas e coleções do projeto e injeta apenas os resultados mais relevantes, além das memórias prioritárias e das últimas 24 mensagens da conversa atual. O orçamento configurado continua limitando o contexto enviado ao modelo.
+
+Essa versão não calcula embeddings vetoriais: a recuperação lexical não tem custo de tokens de embedding e funciona sem outro provedor, mas pode não recuperar sinônimos ou relações conceituais tão bem quanto uma busca vetorial. Embeddings e reclassificação semântica vetorial permanecem como evolução futura.
+
+### Memória e continuidade multimodal de personagens
+
+- A ficha do personagem armazena aparência/rosto, corpo e proporções, figurino, personalidade, comportamento e notas de evolução/continuidade. A ficha também é registrada como memória compartilhada de alta prioridade do projeto.
+- Em modelos multimodais compatíveis (OpenAI Chat Completions com imagens, Gemini e Anthropic Claude), o chat pode enviar a referência geral do projeto, referências dos personagens mencionados no prompt e o último frame disponível das cenas. As imagens são enviadas como partes multimodais, não convertidas em texto.
+- O envio é limitado a até três imagens, com limite individual e agregado no cliente; o backend também aplica limite de payload. Modelos personalizados sem suporte a visão podem rejeitar imagens; nesse caso, use um modelo multimodal compatível.
+- Os campos estruturados são a ficha de continuidade inicial. Extração automática de mudanças narrativas por LLM, aprovação de alterações, snapshots/versionamento de cada revisão e sincronização de arquivos binários de mídia entre dispositivos ainda exigem etapas adicionais. A biblioteca central sincroniza os metadados e referências/URLs; não substitui um object storage para arquivos grandes.
+
+A sincronização central depende de sessão autenticada no backend Node.js. A versão Tauri/local continua usando o IndexedDB e seus adaptadores nativos; a sincronização Node não deve ser confundida com sincronização automática entre dispositivos quando o backend não está configurado.
