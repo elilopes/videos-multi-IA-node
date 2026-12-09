@@ -121,12 +121,23 @@ export default function App() {
           return '['+hit.collection+' · relevância '+hit.relevance.toFixed(2)+'] '+text;
         }).filter(Boolean).join('\\n');
       }catch{/* backend central opcional; contexto local continua disponível */}
+      const imageReferences:{dataUrl:string;label:string}[]=[];
+      const addReference=(dataUrl:string|undefined,label:string)=>{
+        if(!dataUrl||!dataUrl.startsWith('data:image/')||imageReferences.length>=3)return;
+        if(dataUrl.length>3_400_000||imageReferences.some(x=>x.dataUrl===dataUrl))return;
+        if(imageReferences.reduce((sum,x)=>sum+x.dataUrl.length,0)+dataUrl.length<=6_800_000)imageReferences.push({dataUrl,label});
+      };
+      addReference(project?.referenceImage,'referência visual geral do projeto');
+      const mentionedCharacters=characters.filter(ch=>prompt.toLocaleLowerCase().includes(ch.name.toLocaleLowerCase()));
+      for(const ch of mentionedCharacters.slice(0,2))addReference(ch.referenceImage,'referência visual de '+ch.name);
+      const previousFrame=[...scenes].filter(s=>s.lastFrameImage).sort((a,b)=>(b.lastFrameCapturedAt||'').localeCompare(a.lastFrameCapturedAt||''))[0];
+      if(previousFrame)addReference(previousFrame.lastFrameImage,'último quadro da cena '+previousFrame.title);
       const budget=project?.contextBudgetTokens||8000;
       const memoryText=memories.sort((a,b)=>(a.priority==='high'?-1:0)-(b.priority==='high'?-1:0))
         .map(m=>'['+m.category+' · '+m.priority+'] '+m.title+': '+m.content).join('\n');
       const narrativeText=[
         ...scenes.map(s=>'Cena: '+s.title+' — '+s.synopsis),
-        ...characters.map(ch=>'Personagem: '+ch.name+' — '+(ch.visualIdentity||ch.description))
+        ...characters.map(ch=>'Personagem: '+ch.name+' — aparência: '+(ch.appearance||ch.visualIdentity||ch.description)+'; corpo: '+(ch.bodyDescription||'não definido')+'; figurino: '+(ch.wardrobe||'não definido')+'; personalidade: '+(ch.personality||'não definida')+'; comportamento: '+(ch.behavior||'não definido')+'; evolução: '+(ch.continuityNotes||ch.evolution||'não registrada'))
       ].join('\n');
       const baseContext=[
         'Projeto: '+(project?.title||'Projeto audiovisual'),
@@ -144,13 +155,13 @@ export default function App() {
       let endpoint='',authMode='bearer',baseUrl='',body:any;
       if(chatProvider==='openai'){
         baseUrl='https://api.openai.com';endpoint='/v1/chat/completions';authMode='bearer';
-        body={model:chatModel||'gpt-4o-mini',messages:[{role:'system',content:systemPrompt},...history],temperature:0.7};
+        const imageParts=imageReferences.map(ref=>({type:'image_url',image_url:{url:ref.dataUrl,detail:'high'}}));const openAiHistory=history.map((m,i)=>i===history.length-1&&m.role==='user'&&imageParts.length?{...m,content:[{type:'text',text:m.content},...imageParts]}:m);body={model:chatModel||'gpt-4o-mini',messages:[{role:'system',content:systemPrompt},...openAiHistory],temperature:0.7};
       }else if(chatProvider==='gemini'){
         baseUrl='https://generativelanguage.googleapis.com';endpoint='/v1beta/models/'+(chatModel||'gemini-2.0-flash')+':generateContent';authMode='x-goog-api-key';
-        body={systemInstruction:{parts:[{text:systemPrompt}]},contents:history.map(m=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content}]})),generationConfig:{temperature:0.7}};
+        const geminiContents=history.map((m,i)=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content},...(i===history.length-1&&m.role==='user'?imageReferences.map(ref=>{const match=ref.dataUrl.match(/^data:(image\\/[a-zA-Z0-9.+-]+);base64,(.+)$/);return match?{inlineData:{mimeType:match[1],data:match[2]}}:null;}).filter(Boolean):[])]}));body={systemInstruction:{parts:[{text:systemPrompt}]},contents:geminiContents,generationConfig:{temperature:0.7}};
       }else{
         baseUrl='https://api.anthropic.com';endpoint='/v1/messages';authMode='x-api-key';
-        body={model:chatModel||'claude-3-5-haiku-latest',max_tokens:2048,system:systemPrompt,messages:history};
+        const claudeHistory=history.map((m,i)=>i===history.length-1&&m.role==='user'&&imageReferences.length?{...m,content:[{type:'text',text:m.content},...imageReferences.map(ref=>{const match=ref.dataUrl.match(/^data:(image\\/[a-zA-Z0-9.+-]+);base64,(.+)$/);return match?{type:'image',source:{type:'base64',media_type:match[1],data:match[2]}}:null;}).filter(Boolean)]}:m);body={model:chatModel||'claude-3-5-haiku-latest',max_tokens:2048,system:systemPrompt,messages:claudeHistory};
       }
       let responseBody:any;
       if(isTauri()){
