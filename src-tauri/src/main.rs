@@ -326,13 +326,13 @@ async fn tauri_video_job_submit(
     };
     let mut settings = serde_json::json!({
         "resolution": resolution,
-        "duration": duration.to_string(),
+        "duration": duration,
         "audio": if input.get("audioMode").and_then(|v|v.as_str()) == Some("with-audio") {"native"} else {"off"},
         "multi_shot": false
     });
     let mut payload = serde_json::json!({
         "prompt": prompt,
-        "settings": settings,
+        "settings": settings.clone(),
         "options": {"watermark_info":{"enabled":false}}
     });
     if mode == "image-to-video" {
