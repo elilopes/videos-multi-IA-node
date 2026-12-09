@@ -130,6 +130,84 @@ async fn get_provider_credits(provider_id: String) -> Result<serde_json::Value, 
     }))
 }
 
+
+#[tauri::command]
+async fn secure_provider_request(
+    provider_id: String,
+    base_url: String,
+    endpoint: String,
+    method: String,
+    auth_mode: String,
+    body: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    // The secret is read and used only inside the native process; it is never
+    // returned to JavaScript, persisted in the webview, or written to logs.
+    let api_key = match secret_entry(&provider_id)?.get_password() {
+        Ok(value) => value,
+        Err(keyring::Error::NoEntry) => return Err(format!("Nenhuma API Key cadastrada para {provider_id}.")),
+        Err(e) => return Err(format!("Não foi possível ler a credencial do cofre: {e}")),
+    };
+    let base = reqwest::Url::parse(&base_url).map_err(|_| "Base URL inválida.".to_string())?;
+    if base.scheme() != "https" || base.host_str().is_none() || base.username() != "" || base.password().is_some()
+        || base.query().is_some() || base.fragment().is_some() {
+        return Err("O endpoint do provedor deve ser uma URL HTTPS válida, sem usuário, senha, query ou fragmento.".into());
+    }
+    if endpoint.is_empty() || endpoint.starts_with("//") || endpoint.contains('\\') ||
+        endpoint.split('/').any(|part| part == ".." || part == ".") ||
+        endpoint.contains("://") || endpoint.contains('#') {
+        return Err("Caminho de API inválido. Informe somente um caminho relativo ao endpoint configurado.".into());
+    }
+    let url = base.join(endpoint.trim_start_matches('/')).map_err(|_| "Caminho de API inválido.".to_string())?;
+    if url.scheme() != "https" || url.host_str() != base.host_str() || url.port_or_known_default() != base.port_or_known_default() {
+        return Err("A requisição não pode sair da origem HTTPS configurada.".into());
+    }
+    let method = match method.to_ascii_uppercase().as_str() {
+        "GET" => reqwest::Method::GET,
+        "POST" => reqwest::Method::POST,
+        "DELETE" => reqwest::Method::DELETE,
+        _ => return Err("Método HTTP não permitido. Use GET, POST ou DELETE.".into()),
+    };
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(180))
+        .redirect(reqwest::redirect::Policy::none())
+        .build().map_err(|e| format!("Não foi possível preparar transporte seguro: {e}"))?;
+    let mut request = client.request(method, url);
+    match auth_mode.as_str() {
+        "bearer" => { request = request.bearer_auth(&api_key); }
+        "x-api-key" => { request = request.header("x-api-key", &api_key); }
+        "xi-api-key" => { request = request.header("xi-api-key", &api_key); }
+        _ => return Err("Modo de autenticação não permitido.".into()),
+    }
+    if let Some(payload) = body {
+        request = request.json(&payload);
+    }
+    let mut response = request.send().await.map_err(|e| format!("Falha na chamada autenticada ao provedor: {e}"))?;
+    let status = response.status().as_u16();
+    let content_type = response.headers().get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let retry_after = response.headers().get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+    if response.content_length().map(|n| n > MAX_RESPONSE_BYTES as u64).unwrap_or(false) {
+        return Err("Resposta do provedor excede o limite seguro de 8 MiB.".into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| format!("Falha ao ler resposta do provedor: {e}"))? {
+        if bytes.len() + chunk.len() > MAX_RESPONSE_BYTES {
+            return Err("Resposta do provedor excede o limite seguro de 8 MiB.".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let response_body = String::from_utf8(bytes).map_err(|_| "O provedor retornou uma resposta não textual; use o fluxo de download de arquivos.".to_string())?;
+    Ok(serde_json::json!({
+        "status": status,
+        "ok": (200..300).contains(&status),
+        "content_type": content_type,
+        "retry_after": retry_after,
+        "body": response_body
+    }))
+}
+
 #[tauri::command]
 async fn download_hf_model(app: AppHandle, model_id: String) -> Result<String, String> {
     let allowed = [
@@ -182,7 +260,7 @@ async fn download_hf_model(app: AppHandle, model_id: String) -> Result<String, S
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![save_api_key, get_api_key_status, remove_api_key, get_provider_credits, download_hf_model])
+        .invoke_handler(tauri::generate_handler![save_api_key, get_api_key_status, remove_api_key, get_provider_credits, secure_provider_request, download_hf_model])
         .run(tauri::generate_context!())
         .expect("failed to run MultiAI Film Studio");
 }
