@@ -11,7 +11,8 @@ async function request<T>(path:string, init?:RequestInit):Promise<T>{
 }
 
 export async function syncProjectSnapshot(projectId:string){
-  const [projects,conversations,messages,scenes,characters,videos,assets,jobs,memories]=await Promise.all([
+  const remoteJobResult=await request<{jobs:Array<Record<string,unknown>>}>('/api/video-jobs?projectId='+encodeURIComponent(projectId)).catch(()=>({jobs:[]}));
+  const [projects,conversations,messages,scenes,characters,videos,assets,comfyJobs,memories]=await Promise.all([
     db.projects.where('id').equals(projectId).toArray(),
     db.conversations.where('projectId').equals(projectId).toArray(),
     db.messages.where('projectId').equals(projectId).toArray(),
@@ -23,7 +24,7 @@ export async function syncProjectSnapshot(projectId:string){
     db.contextMemories.where('projectId').equals(projectId).toArray()
   ]);
   return request<{projectId:string;accepted:number;updatedAt:string}>('/api/project-data/sync',{method:'POST',body:JSON.stringify({projectId,collections:{
-    projects,conversations,messages,scenes,characters,videos,assets,jobs,memories
+    projects,conversations,messages,scenes,characters,videos,assets,jobs:[...comfyJobs,...remoteJobResult.jobs],memories
   }})});
 }
 
