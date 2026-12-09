@@ -99,6 +99,18 @@ test('Kling image-to-video sends the documented contents/first_frame payload', a
   } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
+test('Kling 4.0 accepts multiple reference images and maps frame roles',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-kling-multi-'));let sent;
+ const service=createVideoJobService({jobsPath:path.join(dir,'jobs.json'),callProvider:async(...args)=>{sent=args[3];return {ok:true,status:200,body:{data:{id:'multi-kling',status:'submitted'}}};}});
+ try{await service.recover();const image='data:image/png;base64,'+Buffer.from('fake').toString('base64');const response=await request(service,'POST','/api/video-jobs',{providerId:'kling',projectId:'p',videoId:'v',model:'kling-4.0',prompt:'Preserve @image_2 visual details',mode:'image-to-video',referenceImages:[{dataUrl:image,role:'first_frame',id:'image_1'},{dataUrl:image,role:'refer_image',id:'image_2'}]});assert.equal(response.status,202);assert.deepEqual(sent.contents.map(x=>x.type),['prompt','first_frame','refer_image']);assert.equal(sent.contents[2].id,'image_2');}finally{service.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('Veo 3.1 sends up to three asset reference images in the documented instance field',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-veo-multi-'));let sent;
+ const service=createVideoJobService({jobsPath:path.join(dir,'jobs.json'),callProvider:async(...args)=>{sent=args[3];return {ok:true,status:200,body:{name:'projects/p/locations/us-central1/operations/op'}};}});
+ try{await service.recover();const image='data:image/jpeg;base64,'+Buffer.from('fake').toString('base64');const response=await request(service,'POST','/api/video-jobs',{providerId:'veo',projectId:'p',videoId:'v',prompt:'Keep the character consistent',mode:'image-to-video',referenceImages:[{dataUrl:image},{dataUrl:image},{dataUrl:image}],outputGcsUri:'gs://bucket/out'});assert.equal(response.status,202);assert.equal(sent.instances[0].referenceImages.length,3);assert.equal(sent.instances[0].referenceImages[0].referenceType,'asset');assert.equal('image' in sent.instances[0],false);}finally{service.close();await rm(dir,{recursive:true,force:true});}
+});
+
 test('unfinished provider jobs are polled again after backend restart', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-job-recovery-'));
   const jobsPath = path.join(dir, 'jobs.json');
