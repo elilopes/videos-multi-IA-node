@@ -178,7 +178,10 @@ async function providerRequest(req, res) {
   if (!['GET', 'POST', 'DELETE'].includes(method)) throw Object.assign(new Error('Método HTTP não permitido.'), { status: 400 });
   const vault = await readVault();
   if (!vault[id]) throw Object.assign(new Error('Nenhuma credencial cadastrada para ' + id + '.'), { status: 404 });
-  const credential = JSON.parse(decrypt(vault[id]));
+  const storedSecret = decrypt(vault[id]);
+  let credential;
+  try { credential = JSON.parse(storedSecret); }
+  catch { credential = { kind: 'api-key', apiKey: storedSecret }; }
   const headers = new Headers({ accept: 'application/json' });
   let origin = config.origin;
   if (id === 'kling') {
@@ -189,6 +192,7 @@ async function providerRequest(req, res) {
     const account = validateServiceAccount(credential.serviceAccount);
     const location = credential.location || 'us-central1';
     if (!/^[a-z0-9-]{2,32}$/.test(location)) throw Object.assign(new Error('Região Google Cloud inválida.'), { status: 400 });
+    if (!endpoint.pathname.includes('/projects/' + account.project_id + '/locations/' + location + '/')) throw Object.assign(new Error('O endpoint Veo deve apontar para o project_id e a região configurados na conta de serviço.'), { status: 400 });
     origin = 'https://' + location + '-aiplatform.googleapis.com';
     headers.set('authorization', 'Bearer ' + await googleAccessToken(account));
   } else if (config.auth === 'authorization') headers.set('authorization', 'Bearer ' + credential.apiKey);
@@ -245,7 +249,7 @@ const server = http.createServer(async (req, res) => {
     if (credentialId && /^[a-z0-9-]+$/.test(credentialId) && ['GET', 'PUT', 'DELETE'].includes(req.method)) {
       const id = credentialId; provider(id); const vault = await readVault();
       if (req.method === 'GET') return send(res, 200, { configured: Boolean(vault[id]) });
-      if (req.method === 'DELETE') { delete vault[id]; await writeVault(vault); return send(res, 200, { configured: false }); }
+      if (req.method === 'DELETE') { delete vault[id]; if (id === 'veo') googleTokenCache.clear(); await writeVault(vault); return send(res, 200, { configured: false }); }
       const input = await bodyJson(req, 1024 * 1024);
       let credential;
       if (id === 'kling') {
