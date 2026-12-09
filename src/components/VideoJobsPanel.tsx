@@ -36,7 +36,7 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
  useEffect(()=>{void refresh();const timer=window.setInterval(()=>void refresh(),15000);return()=>window.clearInterval(timer);},[projectId]);
  const uploadImage=(file?:File)=>{
   if(!file)return;
-  if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>8*1024*1024){onNotice('Use PNG, JPEG ou WebP com até 8 MiB.');return;}
+  if(!['image/png','image/jpeg'].includes(file.type)||file.size>8*1024*1024){onNotice('Use PNG ou JPEG com até 8 MiB.');return;}
   const reader=new FileReader();reader.onload=()=>setImage(String(reader.result||''));reader.onerror=()=>onNotice('Não foi possível ler a imagem.');reader.readAsDataURL(file);
  };
  const submit=async()=>{
@@ -77,7 +77,7 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
     <label>Áudio<select value={audio} onChange={e=>setAudio(e.target.value as 'with-audio'|'no-audio')}><option value="no-audio">Sem áudio</option><option value="with-audio">Com áudio</option></select></label>
    </div>
    <label>Prompt<textarea rows={3} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Descreva a cena e os movimentos desejados…"/></label>
-   {mode==='image-to-video'&&<label>Imagem de referência<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>uploadImage(e.target.files?.[0])}/>{image&&<small>Imagem carregada e pronta para envio seguro.</small>}</label>}
+   {mode==='image-to-video'&&<label>Imagem de referência<input type="file" accept="image/png,image/jpeg" onChange={e=>uploadImage(e.target.files?.[0])}/>{image&&<small>Imagem carregada e pronta para envio seguro.</small>}</label>}
    {providerId==='veo'&&<label>Destino de saída no Google Cloud Storage<input value={outputGcsUri} onChange={e=>setOutputGcsUri(e.target.value)} placeholder="gs://meu-bucket/videos/"/></label>}
    <button className="primary-button" disabled={busy||!videoId||!prompt.trim()} onClick={()=>void submit()}>{busy?'Enviando…':'Iniciar geração real'}</button>
   </div>
