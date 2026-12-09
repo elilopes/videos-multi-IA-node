@@ -234,6 +234,7 @@ async function providerRequest(req, res) {
 }
 
 const { createVideoJobService } = await import('./video-jobs.mjs');
+const { createVideoOrchestrator } = await import('./video-orchestrator.mjs');
 const { createProjectDataService } = await import('./project-data.mjs');
 const { createVectorIndexService } = await import('./vector-index.mjs');
 const { createObjectStorageService } = await import('./object-storage.mjs');
@@ -241,6 +242,8 @@ const { createCharacterMemoryService } = await import('./character-memory.mjs');
 const { countContextTokens } = await import('./context-tokens.mjs');
 const videoJobs = createVideoJobService({ jobsPath: path.resolve(process.env.MULTIAI_VIDEO_JOBS_PATH || path.join(ROOT, 'data', 'video-jobs.json')), callProvider: providerCall });
 await videoJobs.recover().catch(error => process.stderr.write('Video job recovery failed: ' + error.message + '\\n'));
+const videoOrchestrator = createVideoOrchestrator({ statePath: path.resolve(process.env.MULTIAI_VIDEO_ORCHESTRATOR_PATH || path.join(ROOT, 'data', 'video-orchestrator.json')), submitVideo: input => videoJobs.submit(input), isConfigured: async id => Boolean((await readVault())[id]) });
+await videoOrchestrator.recover().catch(error => process.stderr.write('Video orchestrator recovery failed: ' + error.message + '\\n'));
 const projectData = await createProjectDataService({ dataPath: path.resolve(process.env.MULTIAI_PROJECT_DATA_PATH || path.join(ROOT, 'data', 'project-data.json')), encryptData: encrypt, decryptData: decrypt });
 const vectorIndex = await createVectorIndexService({ indexPath: path.resolve(process.env.MULTIAI_VECTOR_INDEX_PATH || path.join(ROOT, 'data', 'project-vectors.json')), embed: async input => { const result=await providerCall('openai','/v1/embeddings','POST',{model:'text-embedding-3-small',input}); if(!result.ok) throw new Error('Embedding indisponível (HTTP '+result.status+').'); return (result.body?.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } });
 const objectStorage = createObjectStorageService({ root: path.resolve(process.env.MULTIAI_OBJECT_STORAGE_PATH || path.join(ROOT, 'data', 'object-storage')) });
@@ -355,6 +358,7 @@ const server = http.createServer(async (req, res) => {
     if(objectMatch&&req.method==='GET'){const item=await objectStorage.get(url.searchParams.get('projectId')||'',objectMatch[1]);res.writeHead(200,{'content-type':item.metadata.mimeType,'content-length':item.metadata.size,'content-disposition':'inline; filename="'+item.metadata.filename.replace(/"/g,'')+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
     if(objectMatch&&req.method==='DELETE')return send(res,200,await objectStorage.remove(url.searchParams.get('projectId')||'',objectMatch[1]));
     if (url.pathname === '/api/providers/request' && req.method === 'POST') return await providerRequest(req, res);
+    if (url.pathname === '/api/video-orchestrator' || url.pathname.startsWith('/api/video-orchestrator/')) { const handled = await videoOrchestrator.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
     if (url.pathname === '/api/video-jobs' || url.pathname.startsWith('/api/video-jobs/')) { const handled = await videoJobs.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
     return send(res, 404, { error: 'Endpoint não encontrado.' });
   } catch (error) { return send(res, error.status || 500, { error: error.message || 'Erro interno.' }); }
