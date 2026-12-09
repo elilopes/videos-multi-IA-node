@@ -204,6 +204,12 @@ Before each inference request, the client assembles a bounded context from:
 
 The new assistant response is stored as a normal assistant message. Before Web inference, the Context Manager requests provider-aware input-token counts and trims older history/context when the configured budget is exceeded. OpenAI text uses `js-tiktoken` (`o200k_base` or `cl100k_base` by model); image cost is a conservative estimate because OpenAI vision tokenization depends on model and image crops. Gemini uses the official `countTokens` endpoint and Claude uses Anthropic's `/v1/messages/count_tokens` endpoint, including supported image blocks. If a provider count endpoint is unavailable, the client falls back to a conservative local estimate and continues to preserve the user's message on inference failure. The Context Manager panel also exposes provider/model selection and an explicit count action. Tauri currently retains the local estimate fallback.
 
+### Provider tokenization and resilient retrieval
+
+The authenticated `POST /api/context/count` endpoint counts the actual chat input before Web inference. OpenAI text uses `js-tiktoken` with model-family encodings (`o200k_base` or `cl100k_base`); OpenAI image cost is estimated from image dimensions and detail level because final vision crops are provider/model-dependent. Gemini delegates text and inline-image counting to its `countTokens` API. Claude delegates to Anthropic's `/v1/messages/count_tokens` API. If a remote counter is unavailable, inference falls back to a conservative local estimate. The Context Manager UI can also count a text-only preview for a selected provider/model.
+
+The vector index caches up to 500 query embeddings by normalized query hash and embedding model. Project sync sends deletion tombstones; the Node project store removes those records and the next authoritative index pass prunes their vectors. Hybrid candidates are reranked using cosine similarity, lexical score, term overlap, exact phrase matches and a small collection prior. A malformed or incompatible index is quarantined as `.corrupt-<timestamp>`; when the OpenAI embedding credential is available, startup rebuilds it from every persisted project snapshot. Manual recovery is available at the authenticated `POST /api/project-data/vector-index/reindex` endpoint.
+
 ## Tauri video jobs
 
 The Tauri desktop app now routes video-job creation, listing, polling, and cancellation
