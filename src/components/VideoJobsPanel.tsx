@@ -13,6 +13,7 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
  const [mode,setMode]=useState<'text-to-video'|'image-to-video'>('text-to-video');
  const [prompt,setPrompt]=useState('');
  const [image,setImage]=useState('');
+ const [referenceImages,setReferenceImages]=useState<Array<{dataUrl:string;role:string;id:string}>>([]);
  const [model,setModel]=useState('kling-3.0');
  const [duration,setDuration]=useState('5');
  const [resolution,setResolution]=useState('720p');
@@ -55,20 +56,21 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
  };
  useEffect(()=>{if(!videoId&&videos[0])setVideoId(videos[0].id);},[videos,videoId]);
  useEffect(()=>{void refresh();const timer=window.setInterval(()=>void refresh(),15000);return()=>window.clearInterval(timer);},[projectId]);
- const uploadImage=(file?:File)=>{
-  if(!file)return;
-  if(!['image/png','image/jpeg'].includes(file.type)||file.size>8*1024*1024){onNotice('Use PNG ou JPEG com até 8 MiB.');return;}
-  const reader=new FileReader();reader.onload=()=>setImage(String(reader.result||''));reader.onerror=()=>onNotice('Não foi possível ler a imagem.');reader.readAsDataURL(file);
+ const uploadImages=(files:FileList|null)=>{
+  if(!files)return;const selected=Array.from(files);
+  if(selected.length>10||selected.some(f=>!['image/png','image/jpeg'].includes(f.type)||f.size>8*1024*1024)||selected.reduce((n,f)=>n+f.size,0)>8*1024*1024){onNotice('Use até 10 imagens PNG/JPEG, 8 MiB cada e 8 MiB no total para caber no payload seguro.');return;}
+  Promise.all(selected.map(file=>new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||''));reader.onerror=()=>reject(new Error('Falha ao ler uma imagem.'));reader.readAsDataURL(file);}))).then(values=>{setReferenceImages(values.map((dataUrl,index)=>({dataUrl,role:index===0?'first_frame':'refer_image',id:'image_'+(index+1)})));setImage(values[0]||'');}).catch(e=>onNotice(e.message));
  };
  const submit=async()=>{
   if(!videoId||!prompt.trim()){onNotice('Selecione um vídeo do projeto e informe o prompt.');return;}
   const selected=videos.find(v=>v.id===videoId);
   const sourceImage=image||selected?.sourceImage||'';
-  if(mode==='image-to-video'&&!sourceImage){onNotice('Imagem-para-vídeo exige uma imagem de origem.');return;}
+  const refs=referenceImages.length?referenceImages:(sourceImage?[{dataUrl:sourceImage,role:'first_frame',id:'image_1'}]:[]);
+  if(mode==='image-to-video'&&!refs.length){onNotice('Imagem-para-vídeo exige uma imagem de origem.');return;}
   if(providerId==='veo'&&!outputGcsUri.trim()){onNotice('Informe o destino gs://bucket/prefixo configurado para a saída Veo.');return;}
   setBusy(true);
   try{
-   const body:any={providerId,projectId,videoId,sceneId:selected?.sceneId,mode,prompt:prompt.trim(),model,durationSeconds:Number(duration),resolution,aspectRatio,audioMode:audio,sourceImage};
+   const body:any={providerId,projectId,videoId,sceneId:selected?.sceneId,mode,prompt:prompt.trim(),model,durationSeconds:Number(duration),resolution,aspectRatio,audioMode:audio,sourceImage,referenceImages:refs};
    if(providerId==='veo')body.outputGcsUri=outputGcsUri.trim();
    if(desktop){
     await invoke<Job>('tauri_video_job_submit',{input:body});
@@ -107,7 +109,7 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
     <label>Áudio<select value={audio} onChange={e=>setAudio(e.target.value as 'with-audio'|'no-audio')}><option value="no-audio">Sem áudio</option><option value="with-audio">Com áudio</option></select></label>
    </div>
    <label>Prompt<textarea rows={3} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Descreva a cena e os movimentos desejados…"/></label>
-   {mode==='image-to-video'&&<label>Imagem de referência<input type="file" accept="image/png,image/jpeg" onChange={e=>uploadImage(e.target.files?.[0])}/>{image&&<small>Imagem carregada e pronta para envio seguro.</small>}</label>}
+   {mode==='image-to-video'&&<label>Imagens de referência (PNG/JPEG)<input type="file" accept="image/png,image/jpeg" multiple onChange={e=>uploadImages(e.target.files)}/>{referenceImages.length>0&&<small>{referenceImages.length} imagem(ns) carregada(s). A primeira é o quadro inicial; as demais são referências.</small>}<small>Kling 4.0/4.0 Flash: até 10 imagens. Kling 3.x: somente primeiro quadro. Veo 3.1: até 3 referências de asset.</small></label>}
    {providerId==='veo'&&<label>Destino de saída no Google Cloud Storage<input value={outputGcsUri} onChange={e=>setOutputGcsUri(e.target.value)} placeholder="gs://meu-bucket/videos/"/></label>}
    {desktop&&<p className="planner-note">Modo desktop nativo: nesta versão, jobs estão habilitados somente para Kling com API Key. Veo/Vertex Service Account e Kling AK/SK ainda não estão disponíveis no Tauri.</p>}
    <button className="primary-button" disabled={busy||!videoId||!prompt.trim()||(desktop&&providerId==='veo')} onClick={()=>void submit()}>{busy?'Enviando…':'Iniciar geração real'}</button>
