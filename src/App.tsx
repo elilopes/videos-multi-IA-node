@@ -78,7 +78,10 @@ export default function App() {
   };
   const createCharacter=async(name:string,description:string,referenceImage?:string,identity?:{appearance:string;bodyDescription:string;wardrobe:string;personality:string;behavior:string;continuityNotes:string})=>{
     if(!activeProject)return;
-    await db.characters.add({id:makeId(),projectId:activeProject,name,description,visualIdentity:description,referenceImage});
+    const character:Character={id:makeId(),projectId:activeProject,name,description,visualIdentity:[identity?.appearance,identity?.bodyDescription,identity?.wardrobe].filter(Boolean).join('; ')||description,referenceImage,appearance:identity?.appearance||description,bodyDescription:identity?.bodyDescription||'',wardrobe:identity?.wardrobe||'',personality:identity?.personality||'',behavior:identity?.behavior||'',continuityNotes:identity?.continuityNotes||'',visualVersion:1};
+    await db.characters.add(character);
+    const memoryContent=['Aparência: '+(character.appearance||''),'Corpo: '+(character.bodyDescription||''),'Figurino: '+(character.wardrobe||''),'Personalidade: '+(character.personality||''),'Comportamento: '+(character.behavior||''),'Evolução/continuidade: '+(character.continuityNotes||'')].join('\\n');
+    await db.contextMemories.add({id:makeId(),projectId:activeProject,title:'Ficha de continuidade: '+name,content:memoryContent,category:'personagem',priority:'high',updatedAt:now()});
     setModal(null);await refresh();setSection('characters');
   };
   const createConversation=async(title:string)=>{
