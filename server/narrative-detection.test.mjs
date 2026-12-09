@@ -5,7 +5,7 @@ import { createNarrativeDetectionService } from './narrative-detection.mjs';
 test('narrative detection keeps exact message lineage and separates temporary from permanent changes',async()=>{
  const projectData={snapshot:()=>({collections:{characters:[{id:'char_1',name:'Mara',appearance:'Cabelo castanho',bodyDescription:'Atlética',wardrobe:'Jaqueta azul',personality:'Reservada'}]}})};
  const callProvider=async(provider,endpoint,method,body)=>({ok:true,status:200,body:{choices:[{message:{content:JSON.stringify({suggestions:[
-  {characterId:'char_1',summary:'Mara revela uma nova decisão.',narrativeEvents:['Mara decide proteger o irmão.'],temporaryVisualChanges:['A jaqueta está molhada nesta cena.'],permanentIdentityChanges:['Passa a usar cabelo curto permanentemente.'],proposedIdentity:{appearance:'Cabelo curto',wardrobe:'Roupa que a IA inventou',unknown:'ignorar'},confidence:0.92,evidenceMessageIds:['msg_user','fabricated'],evidence:[{messageId:'msg_user',role:'user',excerpt:'Mara decide proteger o irmão.'},{messageId:'fabricated',role:'user',excerpt:'inexistente'}]},
+  {characterId:'char_1',summary:'Mara revela uma nova decisão.',narrativeEvents:['Mara decide proteger o irmão.'],temporaryVisualChanges:['A jaqueta está molhada nesta cena.'],permanentIdentityChanges:['Passa a usar cabelo curto permanentemente.'],proposedIdentity:{appearance:'Cabelo curto',wardrobe:'Roupa que a IA inventou',unknown:'ignorar'},confidence:0.92,evidenceMessageIds:['msg_user','fabricated'],evidence:[{messageId:'msg_user',role:'user',excerpt:'Trecho inventado pelo modelo.'},{messageId:'fabricated',role:'user',excerpt:'inexistente'}]},
   {characterId:'unknown_character',summary:'Inventado',narrativeEvents:['evento'],evidenceMessageIds:['msg_user']}
  ]})}}]}});
  const detect=createNarrativeDetectionService({callProvider,projectData});
@@ -13,6 +13,7 @@ test('narrative detection keeps exact message lineage and separates temporary fr
  assert.equal(result.suggestions.length,1);
  const suggestion=result.suggestions[0];
  assert.deepEqual(suggestion.evidenceMessageIds,['msg_user']);
+ assert.equal(suggestion.evidence[0].excerpt,'Mara decide proteger o irmão.');
  assert.deepEqual(suggestion.narrativeEvents,['Mara decide proteger o irmão.']);
  assert.deepEqual(suggestion.temporaryVisualChanges,['A jaqueta está molhada nesta cena.']);
  assert.deepEqual(suggestion.permanentIdentityChanges,['Passa a usar cabelo curto permanentemente.']);
