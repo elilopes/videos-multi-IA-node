@@ -32,6 +32,7 @@ export function createVideoOrchestrator({statePath,submitVideo,isConfigured,pric
     if(!options.length)throw fail('Nenhum provedor Kling/Veo permitido está configurado no cofre.');
     const priced=options.filter(x=>x.estimatedCost!==null).sort((a,b)=>a.estimatedCost-b.estimatedCost);
     const preferred=input.providerId&&options.find(x=>x.providerId===input.providerId);
+    if(input.strategy!=='manual'&&!priced.length)throw fail('Seleção automática exige preços por modelo em MULTIAI_VIDEO_PRICING_JSON. Configure os preços antes de usar o roteamento automático.');
     const selected=input.strategy==='manual'&&preferred?preferred:(priced[0]||preferred||options[0]);
     const fallback=options.filter(x=>x.providerId!==selected.providerId).sort((a,b)=>(a.estimatedCost??Infinity)-(b.estimatedCost??Infinity))[0]||null;
     return {selected,fallback,options,pricingAvailable:options.every(x=>x.estimatedCost!==null),estimatedCost:selected.estimatedCost};
@@ -73,12 +74,12 @@ export function createVideoOrchestrator({statePath,submitVideo,isConfigured,pric
     if(unit===null&&input.budgetLimit!==undefined&&input.budgetLimit!==null)throw fail('Configure preços em MULTIAI_VIDEO_PRICING_JSON antes de aplicar limite de gastos.');
     const limit=input.budgetLimit===undefined||input.budgetLimit===null?null:Number(input.budgetLimit);
     if(limit!==null&&(!Number.isFinite(limit)||limit<0))throw fail('Limite de gastos inválido.');
-    const reserved=unit===null?0:unit*count;
+    const reserveUnit=Math.max(unit??0,selectedPlan.fallback?.estimatedCost??0);const reserved=reserveUnit*count;
     if(limit!==null&&projectSpend(input.projectId)+reserved>limit)throw fail('Limite de gastos do projeto excedido. Estimativa: '+reserved+'; comprometido: '+projectSpend(input.projectId)+'; limite: '+limit+'.',409);
     const created=[];
     for(let n=0;n<count;n++){
       const id=randomUUID();const planForVariant=plan(input);
-      const job={id,projectId:input.projectId,videoId:input.videoId,sceneId:input.sceneId||null,variant:n+1,variantsCount:count,status:'queued',plan:planForVariant,reservedCost:unit===null?null:unit,createdAt:now(),updatedAt:now()};
+      const job={id,projectId:input.projectId,videoId:input.videoId,sceneId:input.sceneId||null,variant:n+1,variantsCount:count,status:'queued',plan:planForVariant,reservedCost:unit===null&&selectedPlan.fallback?.estimatedCost==null?null:reserveUnit,createdAt:now(),updatedAt:now()};
       job.payload={...input,variantsCount:undefined};jobs.unshift(job);queue.push({id,projectId:input.projectId,payload:job.payload});
       created.push(safeJob(job));
     }
