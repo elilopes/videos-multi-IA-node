@@ -285,6 +285,10 @@ const server = http.createServer(async (req, res) => {
       vault[id] = encrypt(JSON.stringify(credential)); await writeVault(vault);
       return send(res, 200, { configured: true });
     }
+    if (url.pathname === '/api/project-data/snapshot' && req.method === 'GET') {
+      const projectId = url.searchParams.get('projectId') || '';
+      return send(res, 200, projectData.snapshot(projectId));
+    }
     if (url.pathname === '/api/project-data/sync' && req.method === 'POST') {
       const input = await bodyJson(req, 12 * 1024 * 1024);
       return send(res, 200, await projectData.sync(input));
