@@ -32,6 +32,7 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
    }
   }
  };
+ useEffect(()=>{if(!videoId&&videos[0])setVideoId(videos[0].id);},[videos,videoId]);
  useEffect(()=>{void refresh();const timer=window.setInterval(()=>void refresh(),15000);return()=>window.clearInterval(timer);},[projectId]);
  const uploadImage=(file?:File)=>{
   if(!file)return;
@@ -67,7 +68,7 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
   <div className="planner-panel">
    <div className="planner-fields">
     <label>Vídeo do projeto<select value={videoId} onChange={e=>setVideoId(e.target.value)}><option value="">Selecione</option>{videos.map(v=><option key={v.id} value={v.id}>{v.title}</option>)}</select></label>
-    <label>Provedor<select value={providerId} onChange={e=>{const value=e.target.value as 'kling'|'veo';setProviderId(value);setModel(value==='veo'?'veo-3.1-generate-001':'kling-3.0');}}><option value="kling">Kling</option><option value="veo">Google Veo</option></select></label>
+    <label>Provedor<select value={providerId} onChange={e=>{const value=e.target.value as 'kling'|'veo';setProviderId(value);setModel(value==='veo'?'veo-3.1-generate-001':'kling-4.0');setDuration(value==='veo'?'8':'5');}}><option value="kling">Kling</option><option value="veo">Google Veo</option></select></label>
     <label>Tipo de geração<select value={mode} onChange={e=>setMode(e.target.value as 'text-to-video'|'image-to-video')}><option value="text-to-video">Texto para vídeo</option><option value="image-to-video">Imagem para vídeo</option></select></label>
     <label>Modelo<select value={model} onChange={e=>setModel(e.target.value)}>{(providerId==='kling'?['kling-4.0','kling-4.0-flash','kling-3.0','kling-2.6','kling-2.5-turbo']:['veo-3.1-generate-001','veo-3.1-fast-generate-001']).map(m=><option key={m}>{m}</option>)}</select></label>
     <label>Duração<select value={duration} onChange={e=>setDuration(e.target.value)}>{(providerId==='kling'?Array.from({length:model==='kling-4.0'?28:model==='kling-4.0-flash'?18:13},(_,i)=>i+3):[4,6,8]).map(n=><option key={n} value={n}>{n} segundos</option>)}</select></label>
