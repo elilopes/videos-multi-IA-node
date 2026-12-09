@@ -63,7 +63,7 @@ Cada vídeo pode ter uma configuração própria salva no projeto, com resoluç�
 
 ## Cofre de APIs e modelos locais
 - O modal de provedores permite configurar Base URL, ID de modelo e API Key. Chaves são guardadas pelo cofre nativo do sistema operacional via Rust/keyring no desktop; não são persistidas em IndexedDB ou localStorage.
-- A interface web não aceita salvar segredos: o cofre de credenciais requer o aplicativo desktop Tauri.
+- Na versão web, o backend Node.js aceita credenciais e as guarda no cofre criptografado server-side; no desktop, as credenciais compatíveis usam o cofre nativo Tauri.
 - O gerenciador local oferece download de repositórios oficiais Hugging Face por meio de `hf download`. Instale antes o CLI com `python -m pip install -U huggingface_hub`; o token Hugging Face pode ser salvo no provedor Hugging Face.
 - Modelos incluídos: Lightricks/LTX-2 e LTX-2.3, Wan-AI/Wan2.1-T2V-1.3B e Wan2.1-I2V-14B-480P, Wan-AI/Wan2.2-TI2V-5B, MiniMaxAI/MiniMax-H3 e obvious-research/onlyflow. O gerenciador também aceita um ID de repositório Hugging Face fornecido pelo usuário, por exemplo para checkpoints GGUF. Downloads podem ser muito grandes e exigem espaço, memória e GPU compatíveis.
 - FramePack e Pinokio são aplicativos/launchers, não checkpoints. GGUF é um formato de quantização, não um modelo independente.
@@ -110,7 +110,9 @@ Configure NODE_ENV=production, APP_ORIGIN com a origem HTTPS pública, HOST=127.
 - O browser envia a chave apenas no cadastro/substituição, por HTTPS em produção; ela não é gravada em IndexedDB, localStorage, cookies ou retornada ao React.
 - O proxy de provedor não aceita host ou Base URL arbitrários. Usa origens oficiais fixas, bloqueia redirects, limita payload a 2 MiB e resposta a 8 MiB e permite GET/POST/DELETE.
 - A sessão atual é de workspace único, protegida por uma senha de acesso compartilhada configurada no servidor. Para hospedagem multiusuário pública, ainda é necessário adicionar identidade individual, autorização por projeto, rate limiting distribuído, auditoria e isolamento de tenants.
-- Kling permanece bloqueado neste adaptador porque exige JWT assinado com Access Key e Secret Key; Veo/Vertex requer fluxo de autenticação Google compatível. Não são tratados como Bearer API Keys.
+- Kling: o backend web aceita a API Key atual (Bearer) e o formato legado Access Key + Secret Key. No modo legado, assina um JWT HS256 por chamada (iss, exp de 30 minutos e nbf de 5 segundos), sem expor as duas chaves ao browser. O domínio fixo é `api-singapore.klingai.com`.
+- Veo/Vertex: o backend aceita o JSON de uma Service Account Google, valida `project_id`, `client_email`, `private_key` e `token_uri`, armazena o documento criptografado e assina uma assertion JWT RS256 para obter um access token OAuth `cloud-platform`. O token é mantido apenas em memória, renovado antes de expirar e enviado como Bearer ao host regional `LOCATION-aiplatform.googleapis.com`. O endpoint precisa conter o projeto e a região configurados.
+- A credencial Service Account exige que o projeto Google Cloud tenha Vertex AI habilitado e que a conta tenha permissões IAM suficientes. A configuração não garante que o modelo Veo, região ou endpoint estejam habilitados para a conta.
 - Endpoints personalizados e modelos informados na interface continuam como metadados locais; o transporte seguro web não usa Base URL personalizada para evitar encaminhar segredos a hosts arbitrários.
 - O transporte fornece autenticação e encaminhamento HTTP, não implementa por si só os adaptadores de geração, payloads específicos, upload de mídia, polling ou execução de jobs.
 
