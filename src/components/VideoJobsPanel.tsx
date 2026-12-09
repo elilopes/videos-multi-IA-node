@@ -3,7 +3,7 @@ import { db } from '../lib/db';
 import type { GeneratedVideo } from '../lib/types';
 
 type Job = { id:string; projectId:string; videoId:string; providerId:'kling'|'veo'; status:string; prompt:string; resultUrl?:string|null; resultStorageUri?:string|null; error?:string; cancellationNote?:string; pollError?:string; cancelSupported?:boolean; createdAt?:string; updatedAt?:string };
-const labels:Record<string,string>={submitting:'Enviando',queued:'Na fila',running:'Gerando',succeeded:'Concluído',failed:'Falhou',cancelled:'Cancelado',cancelled_local:'Acompanhamento encerrado',submission_unknown:'Verificação necessária'};
+const labels:Record<string,string>={submitting:'Enviando',queued:'Na fila',running:'Gerando',succeeded:'Concluído',failed:'Falhou',cancelled:'Cancelado',cancel_requested:'Cancelamento solicitado',cancelled_local:'Acompanhamento encerrado',submission_unknown:'Verificação necessária'};
 
 export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{projectId:string;videos:GeneratedVideo[];onNotice:(message:string)=>void;onRefresh:()=>Promise<void>}){
  const [jobs,setJobs]=useState<Job[]>([]);
@@ -62,7 +62,7 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
   try{const response=await fetch('/api/video-jobs/'+id+'/cancel',{method:'POST',credentials:'same-origin'});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha ao cancelar.');onNotice(data.job.cancellationNote||'Solicitação de cancelamento enviada.');await refresh();await onRefresh();}
   catch(error){onNotice(error instanceof Error?error.message:'Falha ao cancelar job.');}
  };
- const active=jobs.filter(j=>['submitting','queued','running','submission_unknown'].includes(j.status));
+ const active=jobs.filter(j=>['submitting','queued','running','cancel_requested','submission_unknown'].includes(j.status));
  return <section className="section-block">
   <div className="section-heading"><div><h2>Geração real — Kling e Veo</h2><p>Jobs executados pelo backend seguro, com histórico persistente e recuperação após reinicialização.</p></div><button className="text-button" onClick={()=>void refresh()}>Atualizar</button></div>
   <div className="planner-panel">
