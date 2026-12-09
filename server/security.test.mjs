@@ -72,6 +72,41 @@ test('Node web vault authenticates sessions and encrypts provider credentials', 
     const after = await fetch(origin + '/api/provider-credentials/openai', { headers: { ...headers, cookie } });
     assert.deepEqual(await after.json(), { configured: false });
 
+    const klingSave = await fetch(origin + '/api/provider-credentials/kling', {
+      method: 'PUT',
+      headers: { ...headers, cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'kling-ak-sk', accessKey: 'test-access-id', secretKey: 'test-secret-key' }),
+    });
+    assert.equal(klingSave.status, 200, 'Kling legacy Access Key + Secret Key should be accepted');
+    const googleServiceAccount = {
+      type: 'service_account',
+      project_id: 'test-project-123',
+      private_key_id: 'test-key-id',
+      private_key: '-----BEGIN PRIVATE KEY-----\\nnot-a-real-private-key-for-storage-test\\n-----END PRIVATE KEY-----',
+      client_email: 'video-worker@test-project-123.iam.gserviceaccount.com',
+      token_uri: 'https://oauth2.googleapis.com/token',
+    };
+    const veoSave = await fetch(origin + '/api/provider-credentials/veo', {
+      method: 'PUT',
+      headers: { ...headers, cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ serviceAccount: googleServiceAccount, location: 'us-central1' }),
+    });
+    assert.equal(veoSave.status, 200, 'Google service-account JSON should be accepted');
+    const veoStatus = await fetch(origin + '/api/provider-credentials/veo', { headers: { ...headers, cookie } });
+    assert.deepEqual(await veoStatus.json(), { configured: true });
+    const secureVault = await readFile(vaultPath, 'utf8');
+    assert.equal(secureVault.includes('test-access-id'), false, 'Kling Access Key must not be stored in plaintext');
+    assert.equal(secureVault.includes('test-secret-key'), false, 'Kling Secret Key must not be stored in plaintext');
+    assert.equal(secureVault.includes(googleServiceAccount.client_email), false, 'Service account identity must be encrypted');
+    assert.equal(secureVault.includes('not-a-real-private-key-for-storage-test'), false, 'Google private key must not be stored in plaintext');
+
+    const invalidServiceAccount = await fetch(origin + '/api/provider-credentials/veo', {
+      method: 'PUT',
+      headers: { ...headers, cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ serviceAccount: { type: 'user', project_id: 'bad' }, location: 'us-central1' }),
+    });
+    assert.equal(invalidServiceAccount.status, 400, 'non-service-account JSON must be rejected');
+
     const badOrigin = await fetch(origin + '/api/session', {
       method: 'POST',
       headers: { origin: 'https://attacker.invalid', 'sec-fetch-site': 'cross-site', 'content-type': 'application/json' },
