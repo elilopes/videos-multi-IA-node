@@ -48,7 +48,7 @@ export function createVideoOrchestrator({statePath,submitVideo,getVideoJobs=()=>
         job.status='submitting';job.startedAt=now();await persist();
         let current=job.plan.selected;let result;let keepSlot=false;
         try{
-          try{result=await submitVideo({...item.payload,providerId:current.providerId,model:current.model,orchestratorJobId:job.id});}
+          try{result=await submitVideo({...item.payload,videoId:job.videoId,providerId:current.providerId,model:current.model,orchestratorJobId:job.id});}
           catch(first){
             if(!job.plan.fallback)throw first;
             job.fallbackFrom=current.providerId;job.fallbackReason=String(first.message||first).slice(0,500);
@@ -103,8 +103,9 @@ export function createVideoOrchestrator({statePath,submitVideo,getVideoJobs=()=>
     const created=[];
     for(let n=0;n<count;n++){
       const id=randomUUID();const planForVariant=plan(input);
-      const job={id,projectId:input.projectId,videoId:input.videoId,sceneId:input.sceneId||null,variant:n+1,variantsCount:count,status:'queued',plan:planForVariant,reservedCost:unit===null&&selectedPlan.fallback?.estimatedCost==null?null:reserveUnit,createdAt:now(),updatedAt:now()};
-      job.payload={...input,variantsCount:undefined};jobs.unshift(job);queue.push({id,projectId:input.projectId,payload:job.payload});
+      const variantVideoId=Array.isArray(input.variantVideoIds)&&validId(input.variantVideoIds[n])?input.variantVideoIds[n]:input.videoId;
+      const job={id,projectId:input.projectId,videoId:variantVideoId,sceneId:input.sceneId||null,variant:n+1,variantsCount:count,status:'queued',plan:planForVariant,reservedCost:unit===null&&selectedPlan.fallback?.estimatedCost==null?null:reserveUnit,createdAt:now(),updatedAt:now()};
+      job.payload={...input,videoId:variantVideoId,variantVideoIds:undefined,variantsCount:undefined};jobs.unshift(job);queue.push({id,projectId:input.projectId,payload:job.payload});
       created.push(safeJob(job));
     }
     await persist();pump();return {jobs:created,queuePosition:queue.length,plan:selectedPlan};
