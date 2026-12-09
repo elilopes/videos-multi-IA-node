@@ -147,8 +147,19 @@ async fn secure_provider_request(
         Err(keyring::Error::NoEntry) => return Err(format!("Nenhuma API Key cadastrada para {provider_id}.")),
         Err(e) => return Err(format!("Não foi possível ler a credencial do cofre: {e}")),
     };
+    let allowed_hosts: &[&str] = match provider_id.as_str() {
+        "openai" | "openai-image" => &["api.openai.com"],
+        "gemini" | "veo" => &["generativelanguage.googleapis.com", "aiplatform.googleapis.com"],
+        "claude" => &["api.anthropic.com"],
+        "kling" => &["api-singapore.klingai.com", "api.klingai.com"],
+        "runway" => &["api.dev.runwayml.com"],
+        "elevenlabs" => &["api.elevenlabs.io"],
+        "minimax" => &["api.minimax.io", "www.minimax.io"],
+        "huggingface" => &["router.huggingface.co", "api-inference.huggingface.co"],
+        _ => return Err("Provedor sem política de host aprovada para transporte autenticado.".into()),
+    };
     let base = reqwest::Url::parse(&base_url).map_err(|_| "Base URL inválida.".to_string())?;
-    if base.scheme() != "https" || base.host_str().is_none() || base.username() != "" || base.password().is_some()
+    if base.scheme() != "https" || base.host_str().is_none() || !allowed_hosts.contains(&base.host_str().unwrap_or("")) || base.username() != "" || base.password().is_some()
         || base.query().is_some() || base.fragment().is_some() {
         return Err("O endpoint do provedor deve ser uma URL HTTPS válida, sem usuário, senha, query ou fragmento.".into());
     }
@@ -157,7 +168,9 @@ async fn secure_provider_request(
         endpoint.contains("://") || endpoint.contains('#') {
         return Err("Caminho de API inválido. Informe somente um caminho relativo ao endpoint configurado.".into());
     }
-    let url = base.join(endpoint.trim_start_matches('/')).map_err(|_| "Caminho de API inválido.".to_string())?;
+    let mut normalized_base = base.clone();
+    if !normalized_base.path().ends_with('/') { normalized_base.set_path(&format!("{}/", normalized_base.path())); }
+    let url = normalized_base.join(endpoint.trim_start_matches('/')).map_err(|_| "Caminho de API inválido.".to_string())?;
     if url.scheme() != "https" || url.host_str() != base.host_str() || url.port_or_known_default() != base.port_or_known_default() {
         return Err("A requisição não pode sair da origem HTTPS configurada.".into());
     }
