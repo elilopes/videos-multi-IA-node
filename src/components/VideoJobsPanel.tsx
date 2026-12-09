@@ -5,7 +5,7 @@ import type { GeneratedVideo } from '../lib/types';
 type Job = { id:string; projectId:string; videoId:string; providerId:'kling'|'veo'; status:string; prompt:string; resultUrl?:string|null; resultStorageUri?:string|null; error?:string; cancellationNote?:string; pollError?:string; cancelSupported?:boolean; createdAt?:string; updatedAt?:string };
 const labels:Record<string,string>={submitting:'Enviando',queued:'Na fila',running:'Gerando',succeeded:'Concluído',failed:'Falhou',cancelled:'Cancelado',cancelled_local:'Acompanhamento encerrado',submission_unknown:'Verificação necessária'};
 
-export default function VideoJobsPanel({projectId,videos,onNotice}:{projectId:string;videos:GeneratedVideo[];onNotice:(message:string)=>void;onRefresh:()=>Promise<void>}){
+export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{projectId:string;videos:GeneratedVideo[];onNotice:(message:string)=>void;onRefresh:()=>Promise<void>}){
  const [jobs,setJobs]=useState<Job[]>([]);
  const [videoId,setVideoId]=useState(videos[0]?.id||'');
  const [providerId,setProviderId]=useState<'kling'|'veo'>('kling');
