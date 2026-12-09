@@ -14,6 +14,7 @@ import CharacterMemoryPanel from './components/CharacterMemoryPanel';
 import ProductionEditorPanel from './components/ProductionEditorPanel';
 import type { Character, Project, Scene, Conversation, ChatMessage, GeneratedVideo, VideoDuration, VideoQuality, VideoResolution, VideoVariants, VideoStyle, CameraStyle, LightingStyle } from './lib/types';
 import { buildStructuredVideoPrompt, transformFreeTextToStructuredPrompt } from './lib/prompt';
+import { detectNarrativeChangesNative } from './lib/narrative-detection';
 
 type GlobalPage = 'overview' | 'projects' | 'providers' | 'comfyui' | 'settings';
 type ProjectSection = 'overview' | 'production' | 'storyboard' | 'characters' | 'conversations' | 'videos' | 'assets' | 'timeline' | 'editing';
@@ -224,19 +225,17 @@ export default function App() {
       else answer=(responseBody.content||[]).map((p:any)=>p.text||'').join('\n');
       if(!answer.trim())throw new Error('O provedor concluiu a chamada, mas não retornou texto de resposta.');
       const assistantMessage={id:makeId(),projectId:activeProject,conversationId:currentConversation.id,role:'assistant' as const,content:answer,tokenCount:estimateTokenCount(answer),createdAt:now()};await db.messages.add(assistantMessage);await recordProjectEvent({id:makeId(),projectId:activeProject,type:'message.created',title:'Resposta do assistente',description:answer.slice(0,240),entityId:assistantMessage.id,entityType:'message',createdAt:assistantMessage.createdAt,metadata:{conversationId:currentConversation.id,role:'assistant'}});void syncProjectSnapshot(activeProject).catch(()=>{});
-      if(!isTauri()){
-        try{
-          const detectionResponse=await fetch('/api/project-data/narrative/detect',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId:activeProject,conversationId:currentConversation.id,providerId:chatProvider,model:chatModel,messages:[...allMessages.slice(-11),assistantMessage]})});
-          if(detectionResponse.ok){
-            const detection=await detectionResponse.json();
-            for(const suggestion of detection.suggestions||[]){
-              const id='narrative-'+assistantMessage.id+'-'+suggestion.characterId;
-              const existing=await db.narrativeSuggestions.get(id);
-              if(!existing)await db.narrativeSuggestions.put({...suggestion,id,projectId:activeProject,conversationId:currentConversation.id,status:'pending',createdAt:now(),updatedAt:now()});
-            }
-          }else{const failure=await detectionResponse.json().catch(()=>({}));console.warn('Narrative detection unavailable:',failure.error||detectionResponse.status);}
-        }catch(error){console.warn('Automatic narrative detection unavailable:',error);}
-      }
+      try{
+        const sourceMessages=[...allMessages.slice(-11),assistantMessage];
+        const detection=isTauri()
+          ?await detectNarrativeChangesNative({providerId:chatProvider,model:chatModel,characters,messages:sourceMessages})
+          :await (async()=>{const response=await fetch('/api/project-data/narrative/detect',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId:activeProject,conversationId:currentConversation.id,providerId:chatProvider,model:chatModel,messages:sourceMessages})});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha na detecção narrativa.');return data;})();
+        for(const suggestion of detection.suggestions||[]){
+          const id='narrative-'+assistantMessage.id+'-'+suggestion.characterId;
+          const existing=await db.narrativeSuggestions.get(id);
+          if(!existing)await db.narrativeSuggestions.put({...suggestion,id,projectId:activeProject,conversationId:currentConversation.id,status:'pending',narrativeStatus:(suggestion.narrativeEvents?.length||suggestion.temporaryVisualChanges?.length)?'pending':'not-applicable',visualStatus:suggestion.permanentIdentityChanges?.length?'pending':'not-applicable',createdAt:now(),updatedAt:now()});
+        }
+      }catch(error){console.warn('Automatic narrative detection unavailable:',error);}
       await db.conversations.update(currentConversation.id,{updatedAt:now()});
       await refresh();
     }catch(error){
