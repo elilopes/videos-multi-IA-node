@@ -23,8 +23,8 @@ function pricingFromEnv(raw=process.env.MULTIAI_VIDEO_PRICING_JSON||'{}'){
 }
 
 export function createVideoOrchestrator({statePath,submitVideo,isConfigured,pricing=pricingFromEnv(),maxConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_CONCURRENT||3),maxProjectConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_PROJECT_CONCURRENT||2)}){
-  let jobs=[];let queue=[];let active=0;const activeByProject=new Map();let chain=Promise.resolve();
-  const persist=()=>{chain=chain.then(async()=>{await fs.mkdir(path.dirname(statePath),{recursive:true,mode:0o700});const tmp=statePath+'.'+process.pid+'.tmp';await fs.writeFile(tmp,JSON.stringify({version:1,jobs:jobs.map(safeJob)}),{mode:0o600});await fs.rename(tmp,statePath);await fs.chmod(statePath,0o600).catch(()=>{});});return chain;};
+  let jobs=[];let budgets={};let queue=[];let active=0;const activeByProject=new Map();let chain=Promise.resolve();
+  const persist=()=>{chain=chain.then(async()=>{await fs.mkdir(path.dirname(statePath),{recursive:true,mode:0o700});const tmp=statePath+'.'+process.pid+'.tmp';await fs.writeFile(tmp,JSON.stringify({version:1,jobs:jobs.map(safeJob),budgets}),{mode:0o600});await fs.rename(tmp,statePath);await fs.chmod(statePath,0o600).catch(()=>{});});return chain;};
   const cost=(provider,model,duration)=>{const rate=pricing?.[provider]?.[model];return Number.isFinite(rate)?Math.round(rate*duration*10000)/10000:null;};
   const candidates=input=>['kling','veo'].filter(providerId=>{if(!isConfigured(providerId)|| (input.allowedProviders&&!input.allowedProviders.includes(providerId)))return false;const model=input.models?.[providerId]||(providerId==='veo'?'veo-3.1-fast-generate-001':'kling-4.0');const duration=Number(input.durationSeconds||(providerId==='veo'?8:5));const images=Array.isArray(input.referenceImages)?input.referenceImages.length:(input.sourceImage?1:0);if(providerId==='veo'&&(![4,6,8].includes(duration)||images>3||!String(input.outputGcsUri||'').startsWith('gs://')))return false;if(providerId==='kling'&&(duration<3||duration>(model==='kling-4.0'?30:model==='kling-4.0-flash'?20:15)|| (images>1&&!['kling-4.0','kling-4.0-flash'].includes(model))))return false;return true;}).map(providerId=>({providerId,model:input.models?.[providerId]||(providerId==='veo'?'veo-3.1-fast-generate-001':'kling-4.0'),estimatedCost:cost(providerId,input.models?.[providerId]||(providerId==='veo'?'veo-3.1-fast-generate-001':'kling-4.0'),Number(input.durationSeconds||(providerId==='veo'?8:5)))}));
   const plan=input=>{
@@ -62,7 +62,7 @@ export function createVideoOrchestrator({statePath,submitVideo,isConfigured,pric
     }
   };
   const recover=async()=>{
-    try{const data=JSON.parse(await fs.readFile(statePath,'utf8'));jobs=Array.isArray(data.jobs)?data.jobs.filter(j=>j&&validId(j.id)):[];for(const j of jobs)if(['queued','submitting'].includes(j.status)){j.status='interrupted';j.error='O processo Node foi reiniciado antes da submissão. Reenvie esta cena para retomar.';j.updatedAt=now();}}
+    try{const data=JSON.parse(await fs.readFile(statePath,'utf8'));jobs=Array.isArray(data.jobs)?data.jobs.filter(j=>j&&validId(j.id)):[];budgets=data.budgets&&typeof data.budgets==='object'?data.budgets:{};for(const j of jobs)if(['queued','submitting'].includes(j.status)){j.status='interrupted';j.error='O processo Node foi reiniciado antes da submissão. Reenvie esta cena para retomar.';j.updatedAt=now();}}
     catch(e){if(e.code!=='ENOENT')throw new Error('Arquivo do orquestrador ilegível; não foi sobrescrito.');}
     await persist();
   };
@@ -72,8 +72,8 @@ export function createVideoOrchestrator({statePath,submitVideo,isConfigured,pric
     if(!Number.isInteger(count))throw fail('variantsCount deve ser inteiro entre 1 e 3.');
     const selectedPlan=plan(input);const unit=selectedPlan.estimatedCost;
     if(unit===null&&input.budgetLimit!==undefined&&input.budgetLimit!==null)throw fail('Configure preços em MULTIAI_VIDEO_PRICING_JSON antes de aplicar limite de gastos.');
-    const limit=input.budgetLimit===undefined||input.budgetLimit===null?null:Number(input.budgetLimit);
-    if(limit!==null&&(!Number.isFinite(limit)||limit<0))throw fail('Limite de gastos inválido.');
+    if(input.budgetLimit!==undefined&&input.budgetLimit!==null){const requested=Number(input.budgetLimit);if(!Number.isFinite(requested)||requested<0)throw fail('Limite de gastos inválido.');budgets[input.projectId]=requested;}
+    const limit=Number.isFinite(budgets[input.projectId])?budgets[input.projectId]:null;
     const reserveUnit=Math.max(unit??0,selectedPlan.fallback?.estimatedCost??0);const reserved=reserveUnit*count;
     if(limit!==null&&projectSpend(input.projectId)+reserved>limit)throw fail('Limite de gastos do projeto excedido. Estimativa: '+reserved+'; comprometido: '+projectSpend(input.projectId)+'; limite: '+limit+'.',409);
     const created=[];
@@ -95,8 +95,9 @@ export function createVideoOrchestrator({statePath,submitVideo,isConfigured,pric
   const handle=async(req,res,url,io)=>{
     const base='/api/video-orchestrator';
     if(url.pathname===base+'/plan'&&req.method==='POST'){const input=await io.readJson(req);return io.send(res,200,{plan:plan(input)});}
+    if(url.pathname===base+'/budget'&&req.method==='POST'){const input=await io.readJson(req);if(!validId(input.projectId))throw fail('projectId inválido.');if(input.budgetLimit===null){delete budgets[input.projectId];await persist();return io.send(res,200,{projectId:input.projectId,budgetLimit:null});}const value=Number(input.budgetLimit);if(!Number.isFinite(value)||value<0)throw fail('Limite de gastos inválido.');budgets[input.projectId]=value;await persist();return io.send(res,200,{projectId:input.projectId,budgetLimit:value});}
     if(url.pathname===base+'/jobs'&&req.method==='POST'){const input=await io.readJson(req,12*1024*1024);const result=await enqueue(input);return io.send(res,202,result);}
-    if(url.pathname===base+'/jobs'&&req.method==='GET'){const projectId=url.searchParams.get('projectId');return io.send(res,200,{jobs:jobs.filter(j=>!projectId||j.projectId===projectId).map(safeJob),queued:queue.length,active});}
+    if(url.pathname===base+'/jobs'&&req.method==='GET'){const projectId=url.searchParams.get('projectId');return io.send(res,200,{jobs:jobs.filter(j=>!projectId||j.projectId===projectId).map(safeJob),queued:queue.length,active,budgetLimit:budgets[projectId]??null,committedEstimate:projectId?projectSpend(projectId):null});}
     const match=url.pathname.match(/^\/api\/video-orchestrator\/jobs\/([a-f0-9-]{36})\/(retry)$/);
     if(match&&req.method==='POST'){try{return io.send(res,202,{result:await retry(match[1])});}catch(e){return io.send(res,e.status||400,{error:e.message});}}
     return false;
