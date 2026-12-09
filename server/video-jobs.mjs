@@ -49,12 +49,12 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
       if (!item) return { status: 'running' };
       const status = ({ submitted: 'queued', processing: 'running', succeeded: 'succeeded', failed: 'failed' })[item.status] || 'running';
       const video = (item.outputs || []).find(x => x.type === 'video');
-      return { status, progress: status === 'succeeded' ? 100 : job.progress || 0, resultUrl: video?.url || null, error: status === 'failed' ? (item.message || 'Kling informou falha na geração.') : null, providerMessage: item.message || '' };
+      return { status, progress: status === 'succeeded' ? 100 : job.progress || 0, resultUrl: video?.url || null, error: status === 'failed' ? (item.message || 'Kling informou falha na geração.') : null, providerMessage: item.message || '', nextPollAt: new Date(Date.now() + 60000).toISOString() };
     }
     const result = await callProvider('veo', job.modelEndpoint, 'POST', { operationName: job.operationName });
     if (!result.ok) throw fail('Veo retornou HTTP ' + result.status + '.', 502);
     const operation = result.body || {};
-    if (!operation.done) return { status: 'running' };
+    if (!operation.done) return { status: 'running', nextPollAt: new Date(Date.now() + 15000).toISOString() };
     if (operation.error) return { status: 'failed', error: operation.error.message || 'A operação Veo falhou.' };
     const videos = operation.response?.videos || operation.response?.generatedVideos || [];
     const output = videos[0]?.gcsUri || videos[0]?.video?.uri || videos[0]?.uri || null;
@@ -70,7 +70,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     }
   };
   const pollAll = async () => {
-    for (const job of [...jobs]) if (!terminal.has(job.status) && !job.cancelRequested && (job.providerTaskId || job.operationName)) await pollOne(job);
+    for (const job of [...jobs]) if (!terminal.has(job.status) && !job.cancelRequested && (job.providerTaskId || job.operationName) && (!job.nextPollAt || Date.parse(job.nextPollAt) <= Date.now())) await pollOne(job);
   };
   const recover = async () => {
     try {
@@ -115,7 +115,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
         const instance = { prompt };
         if (image) instance.image = { bytesBase64Encoded: image.base64, mimeType: image.mimeType };
         const parameters = { storageUri, sampleCount: Math.max(1, Math.min(4, Number(input.sampleCount || 1))), aspectRatio: ['16:9', '9:16'].includes(input.aspectRatio) ? input.aspectRatio : '16:9', durationSeconds: Number(input.durationSeconds || 8), generateAudio: input.audioMode === 'with-audio' };
-        if (!Number.isInteger(parameters.durationSeconds) || parameters.durationSeconds < 4 || parameters.durationSeconds > 8) throw fail('Veo aceita duração entre 4 e 8 segundos neste adaptador.');
+        if (![4, 6, 8].includes(parameters.durationSeconds)) throw fail('Veo aceita duração de 4, 6 ou 8 segundos neste adaptador.');
         if (['720p', '1080p', '4k'].includes(String(input.resolution || '').toLowerCase())) parameters.resolution = String(input.resolution).toLowerCase();
         endpoint = '/v1/projects/_/locations/_/publishers/google/models/' + model + ':predictLongRunning';
         payload = { instances: [instance], parameters };
