@@ -181,5 +181,5 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     }
     return false;
   };
-  return { handle, recover, close: () => clearInterval(timer), list: () => jobs.map(cleanJob) };
+  return { handle, recover, submit, cancel, close: () => clearInterval(timer), list: () => jobs.map(cleanJob) };
 }
