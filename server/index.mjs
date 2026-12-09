@@ -233,8 +233,10 @@ async function providerRequest(req, res) {
 }
 
 const { createVideoJobService } = await import('./video-jobs.mjs');
+const { createProjectDataService } = await import('./project-data.mjs');
 const videoJobs = createVideoJobService({ jobsPath: path.resolve(process.env.MULTIAI_VIDEO_JOBS_PATH || path.join(ROOT, 'data', 'video-jobs.json')), callProvider: providerCall });
 await videoJobs.recover().catch(error => process.stderr.write('Video job recovery failed: ' + error.message + '\\n'));
+const projectData = await createProjectDataService({ dataPath: path.resolve(process.env.MULTIAI_PROJECT_DATA_PATH || path.join(ROOT, 'data', 'project-data.json')) });
 const attempts = new Map();
 const server = http.createServer(async (req, res) => {
   try {
@@ -282,6 +284,24 @@ const server = http.createServer(async (req, res) => {
       }
       vault[id] = encrypt(JSON.stringify(credential)); await writeVault(vault);
       return send(res, 200, { configured: true });
+    }
+    if (url.pathname === '/api/project-data/sync' && req.method === 'POST') {
+      const input = await bodyJson(req, 12 * 1024 * 1024);
+      return send(res, 200, await projectData.sync(input));
+    }
+    if (url.pathname === '/api/project-data/events' && req.method === 'POST') {
+      const input = await bodyJson(req, 256 * 1024);
+      return send(res, 200, await projectData.appendEvent(input));
+    }
+    if (url.pathname === '/api/project-data/timeline' && req.method === 'GET') {
+      const projectId = url.searchParams.get('projectId') || '';
+      return send(res, 200, projectData.timeline(projectId, { limit:url.searchParams.get('limit'), before:url.searchParams.get('before') }));
+    }
+    if (url.pathname === '/api/project-data/search' && req.method === 'GET') {
+      const projectId = url.searchParams.get('projectId') || '';
+      const query = url.searchParams.get('q') || '';
+      if (query.length > 1000) return send(res, 400, { error:'Consulta muito longa.' });
+      return send(res, 200, projectData.retrieve(projectId, query, { limit:url.searchParams.get('limit') }));
     }
     if (url.pathname === '/api/providers/request' && req.method === 'POST') return await providerRequest(req, res);
     if (url.pathname === '/api/video-jobs' || url.pathname.startsWith('/api/video-jobs/')) { const handled = await videoJobs.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
