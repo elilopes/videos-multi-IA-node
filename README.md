@@ -95,7 +95,7 @@ Após cada resposta do chat na versão Web, o backend executa uma detecção con
 
 - Cada proposta identifica o personagem, resume o acontecimento, classifica fatos narrativos, estados visuais temporários e mudanças permanentes de identidade.
 - A classificação é independente: o usuário pode aprovar a evolução narrativa sem alterar a identidade visual, e aprovar uma mudança permanente de identidade em uma ação separada com confirmação.
-- Cada sugestão mantém IDs e trechos de evidência das mensagens de origem. O backend descarta evidências que não correspondam às mensagens fornecidas.
+- Cada sugestão mantém IDs e trechos de evidência das mensagens de origem. O backend valida os IDs e só aceita trechos literais presentes na mensagem; se o modelo retornar um trecho fabricado, o sistema substitui pelo texto original da mensagem.
 - A aprovação cria um snapshot anterior/posterior e um evento na linha do tempo. A evolução narrativa não incrementa a versão visual do personagem.
 - Alterações permanentes só aplicam campos estruturados explicitamente propostos (appearance, bodyDescription, wardrobe, personality, behavior). Mudanças temporárias são registradas como evolução/continuidade, sem sobrescrever a ficha visual permanente.
 - O painel permite enviar uma nova imagem de referência (até 8 MB), mantendo a imagem anterior em characterVersions. Edições da ficha no visualizador também criam snapshots antes/depois; alterações apenas narrativas não incrementam a versão visual. O histórico mostra comparação lado a lado das imagens e dos textos antes/depois.
@@ -112,7 +112,7 @@ After each Web chat response, the backend runs conservative event extraction ove
 
 - Each suggestion identifies the character, summarizes the event, and separates narrative facts, temporary visual states, and permanent identity changes.
 - Approval is independent: users can approve narrative evolution without changing visual identity, and approve permanent identity changes separately with an additional confirmation.
-- Every suggestion retains source message IDs and evidence excerpts. The backend filters out evidence IDs that do not belong to the supplied messages.
+- Every suggestion retains source message IDs and evidence excerpts. The backend validates message IDs and accepts only literal excerpts present in the source message; a fabricated excerpt is replaced with original source text.
 - Approval creates before/after snapshots and a project timeline event. Narrative-only changes do not increment the character's visual version.
 - Permanent changes apply only explicitly proposed structured fields (appearance, bodyDescription, wardrobe, personality, behavior). Temporary changes are recorded as evolution/continuity notes and do not overwrite the permanent visual profile.
 - The panel can upload a new reference image (up to 8 MB), preserving the previous image in characterVersions. Character profile edits in the viewer also create before/after snapshots; narrative-only edits do not increment the visual version. Version history displays side-by-side image and text comparisons.
