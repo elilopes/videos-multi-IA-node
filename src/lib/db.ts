@@ -65,8 +65,22 @@ class FilmStudioDatabase extends Dexie {
       comfyRuns:'id, projectId, promptId, status, createdAt', comfySettings:'id', contextMemories:'id, projectId, category, priority, updatedAt',
       generatedAssets:'id, projectId, runId, createdAt'
     });
+    this.version(8).stores({
+      projects:'id, updatedAt', scenes:'id, projectId, status, createdAt', characters:'id, projectId, name',
+      conversations:'id, projectId, updatedAt, createdAt', messages:'id, projectId, conversationId, role, createdAt',
+      videos:'id, projectId, sceneId, status, createdAt', productionSettings:'projectId, mode, updatedAt',
+      comfyRuns:'id, projectId, promptId, status, createdAt', comfySettings:'id',
+      contextMemories:'id, projectId, category, priority, updatedAt', generatedAssets:'id, projectId, runId, createdAt'
+    }).upgrade(async tx=>{
+      await tx.table('messages').toCollection().modify((message:ChatMessage)=>{
+        if(typeof message.tokenCount!=='number'||!Number.isFinite(message.tokenCount)){
+          message.tokenCount=estimateTokenCount(message.content||'');
+        }
+      });
+    });
   }
 }
 export const db=new FilmStudioDatabase();
+export const estimateTokenCount=(text:string)=>Math.max(1,Math.ceil(new TextEncoder().encode(text).length/4));
 export const makeId=()=>crypto.randomUUID();
 export const now=()=>new Date().toISOString();
