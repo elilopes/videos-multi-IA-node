@@ -121,3 +121,29 @@ test('unfinished provider jobs are polled again after backend restart', async ()
     } finally { restarted.close(); }
   } finally { first.close(); await rm(dir, { recursive: true, force: true }); }
 });
+
+test('Veo cancellation remains pending until polling confirms a terminal provider state', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-veo-cancel-'));
+  const jobsPath = path.join(dir, 'jobs.json');
+  let pollCount = 0;
+  const service = createVideoJobService({ jobsPath, pollIntervalMs: 60000, callProvider: async (_provider, endpoint) => {
+    if (endpoint.endsWith(':cancel')) return { ok: true, status: 200, body: {} };
+    if (endpoint.includes('fetchPredictOperation')) {
+      pollCount++;
+      return pollCount === 1
+        ? { ok: true, status: 200, body: { done: false } }
+        : { ok: true, status: 200, body: { done: true, response: { videos: [{ gcsUri: 'gs://bucket/cancelled-or-finished.mp4' }] } } };
+    }
+    return { ok: true, status: 200, body: { name: 'projects/p/locations/us-central1/publishers/google/models/veo-3.1-generate-001/operations/op-cancel' } };
+  } });
+  try {
+    await service.recover();
+    const created = await request(service, 'POST', '/api/video-jobs', { providerId: 'veo', projectId: 'project-1', videoId: 'video-cancel', prompt: 'A scene', outputGcsUri: 'gs://bucket/output', durationSeconds: 8 });
+    const cancelled = await request(service, 'POST', '/api/video-jobs/' + created.data.job.id + '/cancel');
+    assert.equal(cancelled.data.job.status, 'cancel_requested');
+    const firstPoll = await request(service, 'GET', '/api/video-jobs/' + created.data.job.id);
+    assert.equal(firstPoll.data.job.status, 'cancel_requested');
+    const finalPoll = await request(service, 'GET', '/api/video-jobs/' + created.data.job.id);
+    assert.equal(finalPoll.data.job.status, 'succeeded');
+  } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
+});
