@@ -10,6 +10,7 @@ export type VideoVariants = 1|2|3;
 export type VideoStyle = 'cinematográfico'|'documentário'|'surrealista';
 export type CameraStyle = ''|'dolly'|'close-up'|'plano aberto'|'orbit';
 export type LightingStyle = ''|'contraste'|'hora do dia'|'neon'|'soft light'|'neon cyberpunk'|'luz dourada baixa do amanhecer';
+export type GeneratedAsset = {id:string;projectId:string;runId:string;videoId:string;sourceUrl:string;filename:string;mimeType:string;size?:number;blob?:Blob;providerId:'kling'|'veo';status:'available'|'remote-only';googleDriveFileId?:string;createdAt:string;updatedAt:string};
 export type GeneratedVideo = { id:string; projectId:string; sceneId?:string; title:string; provider:string; status:'draft'|'queued'|'generating'|'ready'|'failed'; resolution?:VideoResolution; quality?:VideoQuality; durationSeconds?:VideoDuration; variantsCount?:VideoVariants; audioMode?:'with-audio'|'no-audio'; sourceImage?:string; characterIds?:string[]; style?:VideoStyle; cameraStyle?:CameraStyle; lightingStyle?:LightingStyle; structuredPrompt?:string; url?:string; createdAt:string };
 export type ProviderCredential = { id:string; providerId:string; label:string; mode:'personal'|'shared'; storage:'local-vault'|'cloud-vault'; status:'unconfigured'|'configured' };
 export type WorkspaceMode = 'local-first'|'cloud-first'|'manual'|'automatic';
