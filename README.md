@@ -129,6 +129,22 @@ Consulte [docs/COMFYUI.md](docs/COMFYUI.md) para instalação, CORS, conexão, w
 - As escolhas são persistidas separadamente em cada projeto.
 
 
+## Biblioteca de mídia e exportação manual
+
+Quando um job Kling/Veo é concluído, a interface registra o resultado e seus metadados na biblioteca de mídia do projeto (`generatedAssets` no IndexedDB), associado ao job e ao vídeo de origem. A geração **não inicia download automático**.
+
+- Resultados com URL HTTPS exibem abertura do arquivo e ação explícita **Download manual**.
+- Resultados Veo em `gs://` ficam registrados como URI de armazenamento. O download/exportação autenticada de objetos privados do GCS ainda requer o adaptador de exportação correspondente.
+- O botão **Salvar no Drive** usa OAuth do usuário com escopo `drive.file`; nenhum Service Account é usado para acessar o Drive pessoal.
+
+Para habilitar o botão do Drive, configure o OAuth Client ID do tipo Web no Google Cloud Console, habilite Google Drive API e inclua a origem do app em Authorized JavaScript origins. Defina a variável pública de build:
+
+```env
+VITE_GOOGLE_DRIVE_CLIENT_ID=seu-client-id.apps.googleusercontent.com
+```
+
+O token OAuth é mantido somente em memória durante a ação. O upload é iniciado exclusivamente pelo clique do usuário. URLs remotas precisam permitir CORS para o domínio do app; se o provedor bloquear a leitura cross-origin, a operação informa o erro e não simula sucesso.
+
 ## Jobs reais de vídeo — Kling e Veo (backend Web)
 
 O backend Node oferece um ciclo de vida persistente para os adaptadores Kling e Veo. As rotas exigem a sessão autenticada do workspace e usam exclusivamente as credenciais do cofre server-side.
