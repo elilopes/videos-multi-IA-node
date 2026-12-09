@@ -20,7 +20,6 @@ const PROVIDERS = Object.freeze({
   openai: { origin: 'https://api.openai.com', auth: 'authorization' },
   'openai-image': { origin: 'https://api.openai.com', auth: 'authorization' },
   gemini: { origin: 'https://generativelanguage.googleapis.com', auth: 'x-goog-api-key' },
-  veo: { origin: 'https://aiplatform.googleapis.com', auth: 'authorization' },
   claude: { origin: 'https://api.anthropic.com', auth: 'x-api-key' },
   runway: { origin: 'https://api.dev.runwayml.com', auth: 'authorization' },
   elevenlabs: { origin: 'https://api.elevenlabs.io', auth: 'xi-api-key' },
@@ -59,7 +58,10 @@ function authenticated(req) {
 }
 function sameOrigin(req) {
   const site = req.headers['sec-fetch-site'];
-  return req.headers.origin === APP_ORIGIN && (!site || site === 'same-origin' || site === 'same-site');
+  const expectedHost = new URL(APP_ORIGIN).host;
+  const originOk = !req.headers.origin || req.headers.origin === APP_ORIGIN;
+  const siteOk = site === 'same-origin' || site === 'same-site';
+  return req.headers.host === expectedHost && originOk && siteOk;
 }
 async function bodyJson(req, limit = MAX_BODY) {
   const chunks = []; let size = 0;
