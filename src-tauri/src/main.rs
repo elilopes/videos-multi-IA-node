@@ -271,9 +271,166 @@ async fn download_hf_model(app: AppHandle, model_id: String) -> Result<String, S
     Ok(destination.to_string_lossy().to_string())
 }
 
+
+// Desktop video jobs are intentionally in-memory in this iteration.
+// Durable persistence/recovery is deferred to the separate Rust runtime.
+#[derive(Default)]
+struct DesktopVideoJobs {
+    jobs: std::sync::Mutex<Vec<serde_json::Value>>,
+}
+
+fn job_now() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let seconds = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    format!("{}", seconds)
+}
+
+fn valid_job_id(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 128 &&
+        value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+#[tauri::command]
+async fn tauri_video_job_submit(
+    state: tauri::State<'_, DesktopVideoJobs>,
+    input: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let provider = input.get("providerId").and_then(|v| v.as_str()).unwrap_or("");
+    if provider != "kling" {
+        return Err("No desktop, o adaptador de jobs do Veo ainda depende da autenticação Vertex AI por Service Account. Configure esse fluxo na próxima etapa; nenhuma geração foi enviada.".into());
+    }
+    let project_id = input.get("projectId").and_then(|v| v.as_str()).unwrap_or("");
+    let video_id = input.get("videoId").and_then(|v| v.as_str()).unwrap_or("");
+    if !valid_job_id(project_id) || !valid_job_id(video_id) {
+        return Err("projectId e videoId são obrigatórios e devem ser identificadores válidos.".into());
+    }
+    let prompt = input.get("prompt").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if prompt.is_empty() || prompt.len() > 2500 {
+        return Err("Informe um prompt de 1 a 2500 caracteres.".into());
+    }
+    let model = input.get("model").and_then(|v| v.as_str()).unwrap_or("kling-3.0");
+    if !["kling-4.0","kling-4.0-flash","kling-3.0","kling-2.6","kling-2.5-turbo"].contains(&model) {
+        return Err("Modelo Kling não permitido nesta integração.".into());
+    }
+    let mode = if input.get("mode").and_then(|v|v.as_str()) == Some("image-to-video") { "image-to-video" } else { "text-to-video" };
+    let duration = input.get("durationSeconds").and_then(|v|v.as_u64()).unwrap_or(5);
+    let max_duration = if model == "kling-4.0" { 30 } else if model == "kling-4.0-flash" { 20 } else { 15 };
+    if duration < 3 || duration > max_duration { return Err(format!("Duração incompatível com {} (3 a {} segundos).", model, max_duration)); }
+    let resolution = match input.get("resolution").and_then(|v|v.as_str()).unwrap_or("720p").to_ascii_lowercase().as_str() {
+        "4k" if model == "kling-4.0" => "4k",
+        "1080p" => "1080p",
+        _ => "720p",
+    };
+    let aspect = match input.get("aspectRatio").and_then(|v|v.as_str()).unwrap_or("16:9") {
+        "9:16" => "9:16", "1:1" => "1:1", _ => "16:9"
+    };
+    let mut settings = serde_json::json!({
+        "resolution": resolution,
+        "duration": duration.to_string(),
+        "audio": if input.get("audioMode").and_then(|v|v.as_str()) == Some("with-audio") {"native"} else {"off"},
+        "multi_shot": false
+    });
+    let mut payload = serde_json::json!({
+        "prompt": prompt,
+        "settings": settings,
+        "options": {"watermark_info":{"enabled":false}}
+    });
+    if mode == "image-to-video" {
+        let source = input.get("sourceImage").and_then(|v|v.as_str()).unwrap_or("");
+        let (mime, encoded) = source.split_once(";base64,").ok_or_else(||"Imagem inválida. Envie PNG/JPEG como data URL.".to_string())?;
+        if !["data:image/png","data:image/jpeg"].contains(&mime) || encoded.is_empty() || encoded.len() > 11_200_000 {
+            return Err("Imagem inválida. Use PNG ou JPEG com até 8 MiB.".into());
+        }
+        payload.as_object_mut().unwrap().remove("prompt");
+        payload["contents"] = serde_json::json!([
+            {"type":"prompt","text":prompt},
+            {"type":"first_frame","url":encoded}
+        ]);
+    } else {
+        settings["aspect_ratio"] = serde_json::json!(aspect);
+        payload["settings"] = settings;
+    }
+    let api_key = secret_entry("kling")?.get_password()
+        .map_err(|_|"Nenhuma API Key Kling cadastrada no cofre do sistema.".to_string())?;
+    let endpoint = format!("https://api-singapore.klingai.com/{}/{}", mode, model);
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(180))
+        .redirect(reqwest::redirect::Policy::none()).build().map_err(|e|e.to_string())?;
+    let response = client.post(endpoint).bearer_auth(api_key).json(&payload).send().await
+        .map_err(|e|format!("Falha ao enviar job Kling: {e}"))?;
+    let status = response.status();
+    let data: serde_json::Value = response.json().await.map_err(|e|format!("Resposta Kling inválida: {e}"))?;
+    if !status.is_success() || data.get("code").and_then(|v|v.as_i64()).unwrap_or(0) != 0 {
+        return Err(format!("Kling rejeitou o job (HTTP {}): {}", status.as_u16(), data.get("message").and_then(|v|v.as_str()).unwrap_or("erro sem mensagem")));
+    }
+    let task_id = data.pointer("/data/id").and_then(|v|v.as_str()).ok_or_else(||"Kling respondeu sem ID de tarefa.".to_string())?;
+    let id = format!("desktop-{}-{}", job_now(), task_id);
+    let job = serde_json::json!({
+        "id":id,"projectId":project_id,"videoId":video_id,
+        "sceneId":input.get("sceneId").cloned().unwrap_or(serde_json::Value::Null),
+        "providerId":"kling","mode":mode,"prompt":prompt,"model":model,
+        "status":"queued","progress":0,"providerTaskId":task_id,
+        "cancelSupported":false,"createdAt":job_now(),"updatedAt":job_now()
+    });
+    state.jobs.lock().map_err(|_|"Estado de jobs desktop indisponível.".to_string())?.insert(0, job.clone());
+    Ok(job)
+}
+
+#[tauri::command]
+fn tauri_video_jobs_list(state: tauri::State<'_, DesktopVideoJobs>, project_id: String) -> Result<Vec<serde_json::Value>, String> {
+    let jobs = state.jobs.lock().map_err(|_|"Estado de jobs desktop indisponível.".to_string())?;
+    Ok(jobs.iter().filter(|j| project_id.is_empty() || j.get("projectId").and_then(|v|v.as_str()) == Some(project_id.as_str())).cloned().collect())
+}
+
+#[tauri::command]
+async fn tauri_video_job_poll(state: tauri::State<'_, DesktopVideoJobs>, job_id: String) -> Result<serde_json::Value, String> {
+    let (task_id, provider) = {
+        let jobs = state.jobs.lock().map_err(|_|"Estado de jobs desktop indisponível.".to_string())?;
+        let job = jobs.iter().find(|j|j.get("id").and_then(|v|v.as_str())==Some(job_id.as_str())).ok_or_else(||"Job não encontrado nesta sessão desktop.".to_string())?;
+        (job.get("providerTaskId").and_then(|v|v.as_str()).unwrap_or("").to_string(), job.get("providerId").and_then(|v|v.as_str()).unwrap_or("").to_string())
+    };
+    if provider != "kling" { return Err("Provedor desktop não suportado para polling.".into()); }
+    let api_key = secret_entry("kling")?.get_password().map_err(|_|"Credencial Kling não encontrada no cofre.".to_string())?;
+    let url = reqwest::Url::parse_with_params("https://api-singapore.klingai.com/tasks", &[("task_ids",task_id.as_str())]).map_err(|e|e.to_string())?;
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(45))
+        .redirect(reqwest::redirect::Policy::none()).build().map_err(|e|e.to_string())?;
+    let response = client.get(url).bearer_auth(api_key).send().await.map_err(|e|format!("Falha ao consultar Kling: {e}"))?;
+    let status = response.status();
+    let data: serde_json::Value = response.json().await.map_err(|e|format!("Resposta Kling inválida: {e}"))?;
+    if !status.is_success() || data.get("code").and_then(|v|v.as_i64()).unwrap_or(0)!=0 {
+        return Err(format!("Consulta Kling falhou (HTTP {}).",status.as_u16()));
+    }
+    let item = data.pointer("/data/0").cloned().unwrap_or(serde_json::Value::Null);
+    let remote = item.get("status").and_then(|v|v.as_str()).unwrap_or("processing");
+    let state_name = match remote {"submitted"=>"queued","processing"=>"running","succeeded"=>"succeeded","failed"=>"failed",_=>"running"};
+    let video_url = item.get("outputs").and_then(|v|v.as_array()).and_then(|a|a.iter().find(|v|v.get("type").and_then(|x|x.as_str())==Some("video"))).and_then(|v|v.get("url")).cloned().unwrap_or(serde_json::Value::Null);
+    let mut jobs = state.jobs.lock().map_err(|_|"Estado de jobs desktop indisponível.".to_string())?;
+    let job = jobs.iter_mut().find(|j|j.get("id").and_then(|v|v.as_str())==Some(job_id.as_str())).ok_or_else(||"Job não encontrado nesta sessão desktop.".to_string())?;
+    job["status"] = serde_json::json!(state_name);
+    job["progress"] = serde_json::json!(if state_name=="succeeded" {100} else {0});
+    job["resultUrl"] = video_url;
+    if state_name=="failed" { job["error"] = item.get("message").cloned().unwrap_or(serde_json::json!("Kling informou falha na geração.")); }
+    job["updatedAt"] = serde_json::json!(job_now());
+    Ok(job.clone())
+}
+
+#[tauri::command]
+fn tauri_video_job_cancel(state: tauri::State<'_, DesktopVideoJobs>, job_id: String) -> Result<serde_json::Value, String> {
+    let mut jobs = state.jobs.lock().map_err(|_|"Estado de jobs desktop indisponível.".to_string())?;
+    let job = jobs.iter_mut().find(|j|j.get("id").and_then(|v|v.as_str())==Some(job_id.as_str())).ok_or_else(||"Job não encontrado nesta sessão desktop.".to_string())?;
+    let current = job.get("status").and_then(|v|v.as_str()).unwrap_or("");
+    if !["succeeded","failed","cancelled","cancelled_local"].contains(&current) {
+        job["status"] = serde_json::json!("cancelled_local");
+        job["cancelSupported"] = serde_json::json!(false);
+        job["cancellationNote"] = serde_json::json!("A API Kling não oferece cancelamento remoto para esta tarefa. O acompanhamento local foi encerrado; a geração e eventual cobrança podem continuar no provedor.");
+        job["updatedAt"] = serde_json::json!(job_now());
+    }
+    Ok(job.clone())
+}
+
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![save_api_key, get_api_key_status, remove_api_key, get_provider_credits, secure_provider_request, download_hf_model])
+        .manage(DesktopVideoJobs::default())
+        .invoke_handler(tauri::generate_handler![save_api_key, get_api_key_status, remove_api_key, get_provider_credits, secure_provider_request, download_hf_model, tauri_video_job_submit, tauri_video_jobs_list, tauri_video_job_poll, tauri_video_job_cancel])
         .run(tauri::generate_context!())
         .expect("failed to run MultiAI Film Studio");
 }
