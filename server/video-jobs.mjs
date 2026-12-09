@@ -61,7 +61,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     return { status: 'succeeded', progress: 100, resultUrl: output, resultStorageUri: output, providerResponse: operation.response || null };
   };
   const pollOne = async job => {
-    if (terminal.has(job.status) || job.cancelRequested) return cleanJob(job);
+    if (terminal.has(job.status) || (job.cancelRequested && job.status !== 'cancel_requested')) return cleanJob(job);
     try {
       const state = await remoteStatus(job);
       if (job.cancelRequested && state.status === 'running') state.status = 'cancel_requested';
@@ -71,7 +71,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     }
   };
   const pollAll = async () => {
-    for (const job of [...jobs]) if (!terminal.has(job.status) && !job.cancelRequested && (job.providerTaskId || job.operationName) && (!job.nextPollAt || Date.parse(job.nextPollAt) <= Date.now())) await pollOne(job);
+    for (const job of [...jobs]) if (!terminal.has(job.status) && (!job.cancelRequested || job.status === 'cancel_requested') && (job.providerTaskId || job.operationName) && (!job.nextPollAt || Date.parse(job.nextPollAt) <= Date.now())) await pollOne(job);
   };
   const recover = async () => {
     try {
