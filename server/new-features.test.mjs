@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import { createVectorIndexService } from './vector-index.mjs';
 import { createObjectStorageService } from './object-storage.mjs';
 import { createCharacterMemoryService } from './character-memory.mjs';
+import { createProjectDataService } from './project-data.mjs';
 import { countContextTokens } from './context-tokens.mjs';
 
 test('vector index incrementally embeds changed records and retrieves semantically',async()=>{
@@ -79,4 +80,15 @@ test('provider token counting uses Gemini and Claude multimodal count endpoints'
  assert.match(calls[0].endpoint,/countTokens$/);assert.match(calls[1].endpoint,/count_tokens$/);
  assert.equal(calls[0].body.contents[0].parts[1].inlineData.mimeType,'image/png');
  assert.equal(calls[1].body.messages[0].content[1].source.media_type,'image/jpeg');
+});
+
+test('project sync applies deletion tombstones to the authoritative snapshot',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-project-delete-'));
+ try{
+  const data=await createProjectDataService({dataPath:path.join(dir,'projects.json')});
+  await data.sync({projectId:'p1',collections:{memories:[{id:'m1',title:'Keep me'},{id:'m2',title:'Remove me'}]}});
+  await data.sync({projectId:'p1',collections:{},deletions:[{collection:'memories',id:'m2'}]});
+  const records=data.snapshot('p1').collections.memories;
+  assert.equal(records.length,1);assert.equal(records[0].id,'m1');
+ }finally{await rm(dir,{recursive:true,force:true});}
 });
