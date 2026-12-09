@@ -1,0 +1,51 @@
+import { useEffect, useState } from 'react';
+import { Download, CloudUpload, RefreshCw, Copy, Film } from 'lucide-react';
+import { db } from '../lib/db';
+import type { GeneratedAsset } from '../lib/types';
+
+declare global { interface Window { google?: { accounts?: { oauth2?: { initTokenClient: (config:{client_id:string;scope:string;callback:(response:{access_token?:string;error?:string})=>void})=>{requestAccessToken:()=>void} } } } } }
+
+const clientId=import.meta.env.VITE_GOOGLE_DRIVE_CLIENT_ID as string|undefined;
+function driveToken():Promise<string>{
+ return new Promise((resolve,reject)=>{
+  const start=()=>{
+   const oauth=window.google?.accounts?.oauth2;
+   if(!oauth){reject(new Error('Google Identity Services não foi carregado.'));return;}
+   const client=oauth.initTokenClient({client_id:clientId!,scope:'https://www.googleapis.com/auth/drive.file',callback:r=>r.access_token?resolve(r.access_token):reject(new Error(r.error||'Autorização do Google Drive não concluída.'))});
+   client.requestAccessToken();
+  };
+  if(window.google?.accounts?.oauth2){start();return;}
+  const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.onload=start;script.onerror=()=>reject(new Error('Não foi possível carregar a autenticação Google.'));
+  document.head.appendChild(script);
+ });
+}
+export default function MediaLibraryPanel({projectId,onNotice}:{projectId:string;onNotice:(message:string)=>void}){
+ const [assets,setAssets]=useState<GeneratedAsset[]>([]);const [busy,setBusy]=useState('');
+ const refresh=async()=>setAssets(await db.generatedAssets.where('projectId').equals(projectId).reverse().sortBy('createdAt'));
+ useEffect(()=>{void refresh();},[projectId]);
+ const saveDrive=async(asset:GeneratedAsset)=>{
+  if(!clientId){onNotice('Configure VITE_GOOGLE_DRIVE_CLIENT_ID com o OAuth Client ID Web do Google Cloud para habilitar o Drive.');return;}
+  if(!asset.sourceUrl.startsWith('https://')){onNotice('Este resultado está em Google Cloud Storage (gs://). O envio ao Drive exige primeiro um fluxo autenticado de exportação do GCS.');return;}
+  setBusy(asset.id);
+  try{
+   const token=await driveToken();
+   const source=await fetch(asset.sourceUrl,{mode:'cors'});
+   if(!source.ok)throw new Error('O provedor não permitiu buscar o arquivo para transferência ao Drive (HTTP '+source.status+').');
+   const blob=await source.blob();
+   if(!blob.size)throw new Error('O arquivo remoto retornou vazio.');
+   const metadata={name:asset.filename,mimeType:asset.mimeType};
+   const boundary='multiai_'+crypto.randomUUID().replace(/-/g,'');
+   const body=new Blob(['--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(metadata)+'\r\n--'+boundary+'\r\nContent-Type: '+asset.mimeType+'\r\n\r\n',blob,'\r\n--'+boundary+'--']);
+   const upload=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'multipart/related; boundary='+boundary},body});
+   const data=await upload.json().catch(()=>({}));
+   if(!upload.ok)throw new Error(data.error?.message||'Google Drive recusou o upload.');
+   await db.generatedAssets.update(asset.id,{googleDriveFileId:data.id,updatedAt:new Date().toISOString()});
+   onNotice('Vídeo enviado ao Google Drive: '+(data.name||asset.filename));await refresh();
+  }catch(e){onNotice(e instanceof Error?e.message:'Falha ao salvar no Google Drive.');}
+  finally{setBusy('');}
+ };
+ return <section className="section-block">
+  <div className="section-heading"><div><h2>Biblioteca de mídia do projeto</h2><p>Resultados definitivos associados aos jobs e vídeos. Os arquivos não são baixados automaticamente.</p></div><button className="text-button" onClick={()=>void refresh()}><RefreshCw size={14}/> Atualizar</button></div>
+  {!assets.length?<p className="planner-note">Nenhum resultado de geração foi registrado na biblioteca deste projeto.</p>:<div className="conversation-list">{assets.map(asset=><article className="conversation-row" key={asset.id}><div className="provider-icon"><Film size={18}/></div><div><strong>{asset.filename}</strong><small>{asset.providerId==='veo'?'Google Veo':'Kling'} · {asset.status==='available'?'Arquivo local':'Arquivo remoto'} · {new Date(asset.createdAt).toLocaleString('pt-BR')}</small>{asset.googleDriveFileId&&<small>Google Drive ID: {asset.googleDriveFileId}</small>}{asset.sourceUrl.startsWith('gs://')?<small>Destino GCS: {asset.sourceUrl}</small>:<a href={asset.sourceUrl} target="_blank" rel="noreferrer">Abrir arquivo remoto</a>}</div><div className="context-inline-actions">{asset.sourceUrl.startsWith('https://')&&<a className="secondary-button" href={asset.sourceUrl} download={asset.filename} target="_blank" rel="noreferrer"><Download size={14}/> Download manual</a>}<button className="secondary-button" disabled={busy===asset.id||asset.sourceUrl.startsWith('gs://')} onClick={()=>void saveDrive(asset)}><CloudUpload size={14}/>{busy===asset.id?'Enviando…':'Salvar no Drive'}</button><button className="icon-button" title="Copiar localização" onClick={()=>{void navigator.clipboard.writeText(asset.sourceUrl);onNotice('Localização do resultado copiada.');}}><Copy size={14}/></button></div></article>)}</div>}
+ </section>;
+}
