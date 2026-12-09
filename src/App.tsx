@@ -73,7 +73,7 @@ export default function App() {
   };
   const createScene=async(title:string,synopsis:string,characterIds:string[])=>{
     if(!activeProject)return;
-    await db.scenes.add({id:makeId(),projectId:activeProject,title,synopsis,status:'draft',characterIds,createdAt:now()});
+    const scene:Scene={id:makeId(),projectId:activeProject,title,synopsis,status:'draft',characterIds,createdAt:now()};await db.scenes.add(scene);await recordProjectEvent({id:makeId(),projectId:activeProject,type:'scene.created',title:'Cena criada: '+title,description:synopsis,entityId:scene.id,entityType:'scene',createdAt:scene.createdAt});void syncProjectSnapshot(activeProject).catch(()=>{});
     setModal(null);await refresh();setSection('storyboard');
   };
   const createCharacter=async(name:string,description:string,referenceImage?:string,identity?:{appearance:string;bodyDescription:string;wardrobe:string;personality:string;behavior:string;continuityNotes:string})=>{
@@ -92,7 +92,7 @@ export default function App() {
   };
   const createVideoDraft=async(title:string,sceneId:string,resolution:VideoResolution,quality:VideoQuality,durationSeconds:VideoDuration,variantsCount:VideoVariants,audioMode:'with-audio'|'no-audio',sourceImage?:string,characterIds:string[]=[],style?:VideoStyle,cameraStyle?:CameraStyle,lightingStyle?:LightingStyle,structuredPrompt?:string)=>{
     if(!activeProject)return;
-    await db.videos.add({id:makeId(),projectId:activeProject,sceneId:sceneId||undefined,title,provider:'Não selecionado',status:'draft',resolution,quality,durationSeconds,variantsCount,audioMode,sourceImage,characterIds,style,cameraStyle,lightingStyle,structuredPrompt,createdAt:now()});
+    const video:GeneratedVideo={id:makeId(),projectId:activeProject,sceneId:sceneId||undefined,title,provider:'Não selecionado',status:'draft',resolution,quality,durationSeconds,variantsCount,audioMode,sourceImage,characterIds,style,cameraStyle,lightingStyle,structuredPrompt,createdAt:now()};await db.videos.add(video);await recordProjectEvent({id:makeId(),projectId:activeProject,type:'video.draft.created',title:'Configuração de vídeo criada: '+title,entityId:video.id,entityType:'video',createdAt:video.createdAt});void syncProjectSnapshot(activeProject).catch(()=>{});
     setModal(null);await refresh();setSection('videos');
   };
   const saveProjectReferenceImage=async(file:File)=>{
