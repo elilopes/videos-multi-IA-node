@@ -104,6 +104,8 @@ Após cada resposta do chat na versão Web, o backend executa uma detecção con
 
 O endpoint autenticado POST /api/project-data/narrative/detect recebe as mensagens recentes e usa um modelo detector configurável independentemente do modelo da conversa. Há adaptadores nativos para OpenAI, Gemini e Claude e um adaptador genérico OpenAI-compatible para provedores online, Ollama, LM Studio e outros servidores compatíveis. O modelo primário e até três fallbacks podem ser selecionados no compositor do chat. A chamada usa as credenciais do cofre Node/Tauri; endpoints HTTPS remotos são aceitos, e HTTP é permitido somente para serviços locais em localhost. O fallback é acionado quando a chamada ou a normalização JSON falha. A detecção é uma chamada adicional e pode consumir tokens. Nenhuma alteração é aplicada sem ação explícita do usuário.
 
+Para configurar o adaptador genérico, abra **Provedores de IA → OpenAI-compatible / Ollama / LM Studio** e informe a Base URL, o modelo e, quando exigida, a API Key. Exemplos de Base URL: `http://127.0.0.1:11434` (Ollama), `http://127.0.0.1:1234/v1` (LM Studio), ou a URL HTTPS de um endpoint compatível (por exemplo, um gateway OpenRouter/Groq/DeepSeek). No desktop Tauri, os serviços locais são acessados diretamente pelo computador. Na versão Web, o Node precisa executar na mesma máquina do serviço local ou ter acesso de rede a ele; `localhost` sempre se refere à máquina que executa o backend, não ao navegador remoto. As credenciais Web ficam criptografadas no cofre Node e as credenciais desktop no cofre do sistema operacional.
+
 
 
 ## Human-approved narrative memory and versioned visual continuity
@@ -120,6 +122,8 @@ After each Web chat response, the backend runs conservative event extraction ove
 - The displayed confidence is a model estimate, not a calibrated probability. Review source excerpts before approving.
 
 The authenticated POST /api/project-data/narrative/detect endpoint receives recent messages and uses a detector model configured independently from the conversation model. Native adapters are provided for OpenAI, Gemini and Claude, plus a generic OpenAI-compatible adapter for online providers, Ollama, LM Studio and other compatible servers. The primary detector and up to three fallback models can be selected in the chat composer. Requests use the Node/Tauri credential vault; remote HTTPS endpoints are supported, while HTTP is restricted to localhost services. Fallback runs when the provider call or JSON normalization fails. Detection is an additional model call and may consume tokens. No change is applied without explicit user action.
+
+Configure the generic adapter under **AI Providers → OpenAI-compatible / Ollama / LM Studio** with a Base URL, model ID and optional API key. Examples: `http://127.0.0.1:11434` (Ollama), `http://127.0.0.1:1234/v1` (LM Studio), or an HTTPS OpenAI-compatible endpoint (such as an OpenRouter/Groq/DeepSeek gateway). Tauri desktop accesses local services on the same computer. In Web mode, Node must run on the same machine as the local inference service or have network access to it; `localhost` refers to the backend host, not a remote browser. Web credentials are encrypted in the Node vault and desktop credentials remain in the operating-system keychain.
 
 
 ## Backend Node.js seguro para a versão Web
