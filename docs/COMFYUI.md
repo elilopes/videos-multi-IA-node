@@ -62,7 +62,9 @@ O estúdio não tenta adivinhar o nó de texto ou a arquitetura do workflow. Cam
 
 ## Execução e histórico
 
-O envio usa `POST /prompt`; o acompanhamento consulta `/history/{prompt_id}`. A interrupção solicita `POST /interrupt`. As execuções e URLs de saída são registradas no IndexedDB local e podem ser associadas a um projeto.
+O envio usa `POST /prompt`; o acompanhamento consulta `/history/{prompt_id}`. A interrupção solicita `POST /interrupt`. As execuções e URLs de saída são registradas no IndexedDB local e podem ser associadas a um projeto. Ao reconectar ao mesmo servidor, o estúdio retoma a consulta do primeiro job local ainda marcado como queued/running e reconcilia o status com `/history/{prompt_id}`. Se o servidor ComfyUI tiver perdido o histórico ou estiver indisponível, o erro é apresentado; o estúdio não inventa conclusão.
+
+Quando o job termina, cada saída identificada é exibida no histórico. **Baixar e salvar no projeto** baixa o binário real pela rota `/view`, valida resposta HTTP e tamanho não vazio, armazena o Blob no IndexedDB na tabela `generatedAssets` (com projeto, job, nome, MIME type, tamanho e data) e inicia o download local. O arquivo continua disponível no armazenamento local do navegador/Tauri mesmo se a URL temporária do servidor mudar. O armazenamento é por dispositivo/perfil e não sincroniza automaticamente com nuvem.
 
 A aplicação só marca a execução como concluída quando o histórico do ComfyUI reporta sucesso. Falhas e respostas HTTP são exibidas sem converter erros em sucesso.
 
