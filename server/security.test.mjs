@@ -26,9 +26,9 @@ test('Node web vault authenticates sessions and encrypts provider credentials', 
       MULTIAI_SECRET_STORE_PATH: vaultPath,
       MULTIAI_VIDEO_JOBS_PATH: path.join(dir, 'jobs.json'),
     },
-    stdio: 'ignore',
+    stdio: ['ignore','pipe','pipe'],
   });
-  const headers = { origin, 'sec-fetch-site': 'same-origin' };
+  let startupOutput='';\n  child.stdout.on('data',chunk=>startupOutput+=chunk.toString());\n  child.stderr.on('data',chunk=>startupOutput+=chunk.toString());\n  const headers = { origin, 'sec-fetch-site': 'same-origin' };
   let cookie = '';
   try {
     let ready = false;
@@ -39,7 +39,7 @@ test('Node web vault authenticates sessions and encrypts provider credentials', 
       } catch {}
       await new Promise(resolve => setTimeout(resolve, 100));
     }
-    assert.equal(ready, true, 'backend should start');
+    assert.equal(ready, true, 'backend should start: '+startupOutput);
 
     const denied = await fetch(origin + '/api/provider-credentials/openai', { headers });
     assert.equal(denied.status, 401);
