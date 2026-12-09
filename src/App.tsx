@@ -85,6 +85,7 @@ export default function App() {
     if(!activeProject)return;
     const character:Character={id:makeId(),projectId:activeProject,name,description,visualIdentity:[identity?.appearance,identity?.bodyDescription,identity?.wardrobe].filter(Boolean).join('; ')||description,referenceImage,appearance:identity?.appearance||description,bodyDescription:identity?.bodyDescription||'',wardrobe:identity?.wardrobe||'',personality:identity?.personality||'',behavior:identity?.behavior||'',continuityNotes:identity?.continuityNotes||'',visualVersion:1,updatedAt:now()};
     await db.characters.add(character);
+    await db.characterVersions.add({id:makeId(),projectId:activeProject,characterId:character.id,version:1,changeType:'reference-image',title:'Versão inicial da identidade: '+character.name,before:{},after:{...character},evidenceMessageIds:[],evidence:[],createdAt:now()});
     const memoryContent=['Aparência: '+(character.appearance||''),'Corpo: '+(character.bodyDescription||''),'Figurino: '+(character.wardrobe||''),'Personalidade: '+(character.personality||''),'Comportamento: '+(character.behavior||''),'Evolução/continuidade: '+(character.continuityNotes||'')].join('\n');
     await db.contextMemories.add({id:makeId(),projectId:activeProject,title:'Ficha de continuidade: '+name,content:memoryContent,category:'personagem',priority:'high',updatedAt:now()});
     await recordProjectEvent({id:makeId(),projectId:activeProject,type:'character.created',title:'Personagem e ficha de continuidade criados: '+name,description:memoryContent.slice(0,240),entityId:character.id,entityType:'character',createdAt:now()});void syncProjectSnapshot(activeProject).catch(()=>{});
@@ -92,11 +93,16 @@ export default function App() {
   };
   const updateCharacterMemory=async(characterId:string,patch:Partial<Character>)=>{
     const current=await db.characters.get(characterId);if(!current)return;
-    const next:Character={...current,...patch,visualVersion:(current.visualVersion||1)+1,updatedAt:now()};
+    const visualKeys:(keyof Character)[]=['appearance','bodyDescription','wardrobe','personality','behavior','visualIdentity','referenceImage'];
+    const visualChanged=visualKeys.some(key=>patch[key]!==undefined&&patch[key]!==current[key]);
+    const next:Character={...current,...patch,visualVersion:(current.visualVersion||1)+(visualChanged?1:0),updatedAt:now()};
+    const history=await db.characterVersions.where('characterId').equals(characterId).toArray();
+    const version=(history.reduce((n,v)=>Math.max(n,v.version),0)||0)+1;
     await db.characters.put(next);
-    const content=['Aparência: '+(next.appearance||''),'Corpo: '+(next.bodyDescription||''),'Figurino: '+(next.wardrobe||''),'Personalidade: '+(next.personality||''),'Comportamento: '+(next.behavior||''),'Evolução/continuidade: '+(next.continuityNotes||'')].join('\n');
-    await db.contextMemories.add({id:makeId(),projectId:next.projectId,title:'Ficha de continuidade: '+next.name+' · versão '+next.visualVersion,content,category:'personagem',priority:'high',updatedAt:now()});
-    await recordProjectEvent({id:makeId(),projectId:next.projectId,type:'character.updated',title:'Memória do personagem atualizada: '+next.name+' · v'+next.visualVersion,description:content.slice(0,240),entityId:next.id,entityType:'character',createdAt:now(),metadata:{visualVersion:next.visualVersion}});
+    await db.characterVersions.add({id:makeId(),projectId:next.projectId,characterId:next.id,version,changeType:visualChanged?'visual-identity':'narrative',title:(visualChanged?'Identidade visual atualizada: ':'Evolução narrativa atualizada: ')+next.name,before:{...current},after:{...next},evidenceMessageIds:[],evidence:[],createdAt:now()});
+    const content=['Aparência: '+(next.appearance||''),'Corpo: '+(next.bodyDescription||''),'Figurino: '+(next.wardrobe||''),'Personalidade: '+(next.personality||''),'Comportamento: '+(next.behavior||''),'Evolução/continuidade: '+(next.continuityNotes||'')].join('\\n');
+    await db.contextMemories.add({id:makeId(),projectId:next.projectId,title:'Ficha de continuidade: '+next.name+' · histórico '+version,content,category:'personagem',priority:'high',updatedAt:now()});
+    await recordProjectEvent({id:makeId(),projectId:next.projectId,type:'character.updated',title:'Memória do personagem atualizada: '+next.name+' · histórico '+version,description:content.slice(0,240),entityId:next.id,entityType:'character',createdAt:now(),metadata:{version,visualVersion:next.visualVersion,changeType:visualChanged?'visual-identity':'narrative'}});
     void syncProjectSnapshot(next.projectId).catch(()=>{});await refresh();
   };
   const createConversation=async(title:string)=>{
