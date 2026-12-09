@@ -299,7 +299,8 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/project-data/sync' && req.method === 'POST') {
       const input = await bodyJson(req, 14 * 1024 * 1024);
       const result=await projectData.sync(input);
-      const vaultState=await readVault();\n      const indexing=vaultState.openai?await vectorIndex.indexProject(input.projectId,projectData.snapshot(input.projectId)).catch(error=>({indexed:0,unchanged:0,failed:1,error:error.message})):{indexed:0,unchanged:0,failed:0,skipped:true,reason:'Configure a credencial OpenAI para gerar embeddings.'};
+      const vaultState=await readVault();
+      const indexing=vaultState.openai?await vectorIndex.indexProject(input.projectId,projectData.snapshot(input.projectId)).catch(error=>({indexed:0,unchanged:0,failed:1,error:error.message})):{indexed:0,unchanged:0,failed:0,skipped:true,reason:'Configure a credencial OpenAI para gerar embeddings.'};
       return send(res,200,{...result,indexing});
     }
     if (url.pathname === '/api/project-data/events' && req.method === 'POST') {
