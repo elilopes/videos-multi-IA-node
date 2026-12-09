@@ -173,12 +173,10 @@ function endpointPath(value) {
   if (parsed.origin !== 'https://internal.invalid') throw Object.assign(new Error('Origem externa bloqueada.'), { status: 400 });
   return parsed;
 }
-async function providerRequest(req, res) {
-  const input = await bodyJson(req);
-  const id = String(input.providerId || '');
+async function providerCall(id, endpointValue, method, body) {
   const config = provider(id);
-  const endpoint = endpointPath(input.endpoint);
-  const method = String(input.method || 'POST').toUpperCase();
+  const endpoint = endpointPath(endpointValue);
+  method = String(method || 'POST').toUpperCase();
   if (!['GET', 'POST', 'DELETE'].includes(method)) throw Object.assign(new Error('Método HTTP não permitido.'), { status: 400 });
   const vault = await readVault();
   if (!vault[id]) throw Object.assign(new Error('Nenhuma credencial cadastrada para ' + id + '.'), { status: 404 });
@@ -188,37 +186,35 @@ async function providerRequest(req, res) {
   else credential = { kind: 'api-key', apiKey: storedSecret };
   const headers = new Headers({ accept: 'application/json' });
   let origin = config.origin;
+  let finalPath = endpoint.pathname;
   if (id === 'kling') {
     if (credential.kind === 'kling-ak-sk') headers.set('authorization', 'Bearer ' + klingJwt(credential.accessKey, credential.secretKey));
     else if (credential.kind === 'api-key' && typeof credential.apiKey === 'string') headers.set('authorization', 'Bearer ' + credential.apiKey);
-    else throw Object.assign(new Error('Credencial Kling incompatível. Cadastre API Key ou Access Key + Secret Key.'), { status: 400 });
+    else throw Object.assign(new Error('Credencial Kling incompatível.'), { status: 400 });
   } else if (id === 'veo') {
     const account = validateServiceAccount(credential.serviceAccount);
     const location = credential.location || 'us-central1';
     if (!/^[a-z0-9-]{2,32}$/.test(location)) throw Object.assign(new Error('Região Google Cloud inválida.'), { status: 400 });
-    if (!endpoint.pathname.includes('/projects/' + account.project_id + '/locations/' + location + '/')) throw Object.assign(new Error('O endpoint Veo deve apontar para o project_id e a região configurados na conta de serviço.'), { status: 400 });
+    finalPath = finalPath.replace('/projects/_/locations/_/', '/projects/' + account.project_id + '/locations/' + location + '/');
+    if (!finalPath.includes('/projects/' + account.project_id + '/locations/' + location + '/')) throw Object.assign(new Error('O endpoint Veo deve apontar para o project_id e a região configurados na conta de serviço.'), { status: 400 });
     origin = 'https://' + location + '-aiplatform.googleapis.com';
     headers.set('authorization', 'Bearer ' + await googleAccessToken(account));
   } else if (config.auth === 'authorization') headers.set('authorization', 'Bearer ' + credential.apiKey);
   else headers.set(config.auth, credential.apiKey);
   if (id === 'claude') headers.set('anthropic-version', '2023-06-01');
   if (id === 'runway') headers.set('X-Runway-Version', '2024-11-06');
-  const payload = input.body === undefined || method === 'GET' ? undefined : JSON.stringify(input.body);
-  if (payload && Buffer.byteLength(payload) > MAX_BODY) throw Object.assign(new Error('Payload excede 2 MiB.'), { status: 413 });
+  const payload = body === undefined || method === 'GET' ? undefined : JSON.stringify(body);
+  const limit = id === 'kling' || id === 'veo' ? 12 * 1024 * 1024 : MAX_BODY;
+  if (payload && Buffer.byteLength(payload) > limit) throw Object.assign(new Error('Payload excede o limite permitido.'), { status: 413 });
   if (payload) headers.set('content-type', 'application/json');
-  const target = new URL(endpoint.pathname + endpoint.search, origin);
+  const target = new URL(finalPath + endpoint.search, origin);
   const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), 180000);
   let upstream;
   try { upstream = await fetch(target, { method, headers, body: payload, redirect: 'manual', signal: controller.signal }); }
   catch (error) { throw Object.assign(new Error(error.name === 'AbortError' ? 'Tempo limite excedido no provedor.' : 'Falha de conexão com o provedor.'), { status: 502 }); }
   finally { clearTimeout(timeout); }
-  if (upstream.status >= 300 && upstream.status < 400) {
-    await upstream.body?.cancel();
-    throw Object.assign(new Error('Redirecionamento do provedor bloqueado para proteger a credencial.'), { status: 502 });
-  }
-  if (Number(upstream.headers.get('content-length') || 0) > MAX_RESPONSE) {
-    await upstream.body?.cancel(); throw Object.assign(new Error('Resposta excede 8 MiB.'), { status: 502 });
-  }
+  if (upstream.status >= 300 && upstream.status < 400) { await upstream.body?.cancel(); throw Object.assign(new Error('Redirecionamento do provedor bloqueado.'), { status: 502 }); }
+  if (Number(upstream.headers.get('content-length') || 0) > MAX_RESPONSE) { await upstream.body?.cancel(); throw Object.assign(new Error('Resposta excede 8 MiB.'), { status: 502 }); }
   const reader = upstream.body?.getReader(); const chunks = []; let size = 0;
   if (reader) while (true) {
     const part = await reader.read(); if (part.done) break;
@@ -226,8 +222,19 @@ async function providerRequest(req, res) {
     if (size > MAX_RESPONSE) { await reader.cancel(); throw Object.assign(new Error('Resposta excede 8 MiB.'), { status: 502 }); }
     chunks.push(Buffer.from(part.value));
   }
-  send(res, 200, { status: upstream.status, ok: upstream.ok, content_type: upstream.headers.get('content-type') || '', retry_after: upstream.headers.get('retry-after') || '', body: Buffer.concat(chunks).toString('utf8') });
+  const raw = Buffer.concat(chunks).toString('utf8');
+  let parsed; try { parsed = JSON.parse(raw); } catch { parsed = { raw: raw.slice(0, 2000) }; }
+  return { status: upstream.status, ok: upstream.ok, retry_after: upstream.headers.get('retry-after') || '', body: parsed };
 }
+async function providerRequest(req, res) {
+  const input = await bodyJson(req);
+  const result = await providerCall(String(input.providerId || ''), input.endpoint, input.method, input.body);
+  return send(res, 200, { ...result, body: JSON.stringify(result.body) });
+}
+
+const { createVideoJobService } = await import('./video-jobs.mjs');
+const videoJobs = createVideoJobService({ jobsPath: path.resolve(process.env.MULTIAI_VIDEO_JOBS_PATH || path.join(ROOT, 'data', 'video-jobs.json')), callProvider: providerCall });
+void videoJobs.recover().catch(error => process.stderr.write('Video job recovery failed: ' + error.message + '\\n'));
 const attempts = new Map();
 const server = http.createServer(async (req, res) => {
   try {
@@ -277,6 +284,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { configured: true });
     }
     if (url.pathname === '/api/providers/request' && req.method === 'POST') return await providerRequest(req, res);
+    if (url.pathname === '/api/video-jobs' || url.pathname.startsWith('/api/video-jobs/')) { const handled = await videoJobs.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
     return send(res, 404, { error: 'Endpoint não encontrado.' });
   } catch (error) { return send(res, error.status || 500, { error: error.message || 'Erro interno.' }); }
 });
