@@ -64,6 +64,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     if (terminal.has(job.status) || job.cancelRequested) return cleanJob(job);
     try {
       const state = await remoteStatus(job);
+      if (job.cancelRequested && state.status === 'running') state.status = 'cancel_requested';
       return await update(job.id, { ...state, lastPolledAt: now(), pollError: null });
     } catch (error) {
       return update(job.id, { lastPolledAt: now(), pollError: error.message || 'Falha ao consultar provedor.', pollAttempts: (job.pollAttempts || 0) + 1 });
@@ -137,12 +138,12 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
   const cancel = async id => {
     const job = jobs.find(j => j.id === id);
     if (!job) throw fail('Job não encontrado.', 404);
-    if (terminal.has(job.status)) return cleanJob(job);
+    if (terminal.has(job.status) || job.status === 'cancel_requested') return cleanJob(job);
     if (job.providerId === 'kling' || (!job.providerTaskId && !job.operationName)) return update(id, { status: 'cancelled_local', cancelRequested: true, cancelSupported: false, cancellationNote: job.providerId === 'kling' ? 'A API Kling não oferece cancelamento remoto para este tipo de tarefa. O acompanhamento local foi encerrado; a geração e eventual cobrança podem continuar no provedor.' : 'O backend não recuperou o identificador remoto da operação. O job foi encerrado localmente; verifique a conta do provedor antes de reenviar para evitar duplicidade.' });
     const endpoint = '/' + job.operationName.split('/').map(encodeURIComponent).join('/') + ':cancel';
     const result = await callProvider('veo', endpoint, 'POST', {});
     if (!result.ok) throw fail('O Veo não confirmou o pedido de cancelamento (HTTP ' + result.status + ').', 502);
-    return update(id, { status: 'cancelled', cancelRequested: true, cancelSupported: true, cancellationNote: 'Pedido de cancelamento remoto enviado ao Vertex AI; a confirmação final depende do provedor.' });
+    return update(id, { status: 'cancel_requested', cancelRequested: true, cancelSupported: true, cancellationNote: 'Pedido de cancelamento remoto enviado ao Vertex AI. O job continuará sendo consultado até o provedor confirmar o estado final.' });
   };
   const handle = async (req, res, url, io) => {
     const base = '/api/video-jobs';
