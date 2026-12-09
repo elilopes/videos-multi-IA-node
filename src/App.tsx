@@ -41,6 +41,9 @@ export default function App() {
   const [notice,setNotice]=useState('');
   const [runtime,setRuntime]=useState<'local'|'cloud'>('local');
   const [draft,setDraft]=useState('');
+  const [chatProvider,setChatProvider]=useState<'openai'|'gemini'|'claude'>('openai');
+  const [chatModel,setChatModel]=useState('gpt-4o-mini');
+  const [sending,setSending]=useState(false);
 
   const refresh=async()=>{
     const [p,s,c,ch,m,v]=await Promise.all([
@@ -91,10 +94,76 @@ export default function App() {
     try{const referenceImage=await readImageFile(file);await db.projects.update(activeProject,{referenceImage,updatedAt:now()});await refresh();setNotice('Imagem de referência salva neste projeto.');}catch{setNotice('Não foi possível ler a imagem selecionada.');}
   };
   const sendMessage=async()=>{
-    if(!draft.trim()||!currentConversation)return;
-    await db.messages.add({id:makeId(),projectId:activeProject,conversationId:currentConversation.id,role:'user',content:draft.trim(),tokenCount:estimateTokenCount(draft.trim()),createdAt:now()});
-    await db.conversations.update(currentConversation.id,{updatedAt:now()});
-    setDraft('');await refresh();
+    const prompt=draft.trim();
+    if(!prompt||!currentConversation||sending)return;
+    setSending(true);
+    const userMessage={id:makeId(),projectId:activeProject,conversationId:currentConversation.id,role:'user' as const,content:prompt,tokenCount:estimateTokenCount(prompt),createdAt:now()};
+    try{
+      await db.messages.add(userMessage);
+      await db.conversations.update(currentConversation.id,{updatedAt:now()});
+      setDraft('');
+      await refresh();
+      const [project,allMessages,scenes,characters,memories]=await Promise.all([
+        db.projects.get(activeProject),
+        db.messages.where('conversationId').equals(currentConversation.id).sortBy('createdAt'),
+        db.scenes.where('projectId').equals(activeProject).toArray(),
+        db.characters.where('projectId').equals(activeProject).toArray(),
+        db.contextMemories.where('projectId').equals(activeProject).toArray()
+      ]);
+      const budget=project?.contextBudgetTokens||8000;
+      const memoryText=memories.sort((a,b)=>(a.priority==='high'?-1:0)-(b.priority==='high'?-1:0))
+        .map(m=>'['+m.category+' · '+m.priority+'] '+m.title+': '+m.content).join('\n');
+      const narrativeText=[
+        ...scenes.map(s=>'Cena: '+s.title+' — '+s.synopsis),
+        ...characters.map(ch=>'Personagem: '+ch.name+' — '+(ch.visualIdentity||ch.description))
+      ].join('\n');
+      const baseContext=[
+        'Projeto: '+(project?.title||'Projeto audiovisual'),
+        project?.description?'Descrição: '+project.description:'',
+        project?.contextSummary?'Memória compartilhada do projeto: '+project.contextSummary:'',
+        currentConversation.contextSummary?'Resumo desta conversa: '+currentConversation.contextSummary:'',
+        memoryText?'Memórias estruturadas compartilhadas entre conversas:\n'+memoryText:'',
+        narrativeText?'Referências narrativas do projeto:\n'+narrativeText:''
+      ].filter(Boolean).join('\n\n');
+      let history=allMessages.slice(-24).map(m=>({role:m.role==='assistant'?'assistant':'user',content:m.content}));
+      let context=baseContext;
+      while(estimateTokenCount(context+'\n'+history.map(m=>m.content).join('\n'))>budget&&history.length>2)history=history.slice(1);
+      if(estimateTokenCount(context)>Math.floor(budget*0.7))context=context.slice(0,Math.floor(budget*2.8));
+      const systemPrompt='Você é o assistente de produção audiovisual deste projeto. Responda em português, salvo pedido contrário. Preserve decisões e continuidade. Use o contexto compartilhado abaixo como referência, sem inventar fatos ausentes.\n\n'+context;
+      let endpoint='',authMode='bearer',baseUrl='',body:any;
+      if(chatProvider==='openai'){
+        baseUrl='https://api.openai.com';endpoint='/v1/chat/completions';authMode='bearer';
+        body={model:chatModel||'gpt-4o-mini',messages:[{role:'system',content:systemPrompt},...history],temperature:0.7};
+      }else if(chatProvider==='gemini'){
+        baseUrl='https://generativelanguage.googleapis.com';endpoint='/v1beta/models/'+(chatModel||'gemini-2.0-flash')+':generateContent';authMode='x-goog-api-key';
+        body={systemInstruction:{parts:[{text:systemPrompt}]},contents:history.map(m=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content}]})),generationConfig:{temperature:0.7}};
+      }else{
+        baseUrl='https://api.anthropic.com';endpoint='/v1/messages';authMode='x-api-key';
+        body={model:chatModel||'claude-3-5-haiku-latest',max_tokens:2048,system:systemPrompt,messages:history};
+      }
+      let responseBody:any;
+      if(isTauri()){
+        const native=await invoke<{status:number;ok:boolean;body:string}>('secure_provider_request',{providerId:chatProvider,baseUrl,endpoint,method:'POST',authMode,body});
+        responseBody=JSON.parse(native.body||'{}');
+        if(!native.ok)throw new Error(responseBody.error?.message||responseBody.message||'O provedor respondeu HTTP '+native.status+'.');
+      }else{
+        const response=await fetch('/api/providers/request',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({providerId:chatProvider,endpoint,method:'POST',body})});
+        const data=await response.json();
+        if(!response.ok||!data.ok)throw new Error(data.error||data.body?.error?.message||data.body?.message||'Falha HTTP '+response.status+' ao consultar o provedor.');
+        responseBody=typeof data.body==='string'?JSON.parse(data.body):data.body;
+      }
+      let answer='';
+      if(chatProvider==='openai')answer=responseBody.choices?.[0]?.message?.content||'';
+      else if(chatProvider==='gemini')answer=(responseBody.candidates?.[0]?.content?.parts||[]).map((p:any)=>p.text||'').join('\n');
+      else answer=(responseBody.content||[]).map((p:any)=>p.text||'').join('\n');
+      if(!answer.trim())throw new Error('O provedor concluiu a chamada, mas não retornou texto de resposta.');
+      await db.messages.add({id:makeId(),projectId:activeProject,conversationId:currentConversation.id,role:'assistant',content:answer,tokenCount:estimateTokenCount(answer),createdAt:now()});
+      await db.conversations.update(currentConversation.id,{updatedAt:now()});
+      await refresh();
+    }catch(error){
+      setNotice(error instanceof Error?error.message:'Falha ao consultar o modelo de IA. A mensagem enviada foi preservada no histórico.');
+      await refresh();
+    }finally{setSending(false);}
   };
 
   return <div className="app-shell">
@@ -133,7 +202,7 @@ export default function App() {
           {section==='production'&&<ProductionPlanner project={currentProject} scenes={projectScenes} characters={projectCharacters} onRefresh={refresh} onNotice={setNotice}/>}
           {section==='storyboard'&&<>{projectScenes.length?<div className="scene-grid">{projectScenes.map((s,i)=><article className="scene-card" key={s.id}><div className="scene-art"><span>CENA {String(i+1).padStart(2,'0')}</span><Play size={25}/></div><div className="scene-body"><div><strong>{s.title}</strong><small>{s.synopsis||'Sem descrição'} · {s.characterIds.length} personagens</small></div><span className={'status '+s.status}>{s.status==='draft'?'Rascunho':s.status}</span></div></article>)}</div>:<Empty title="Storyboard vazio" description="Adicione cenas independentes e associe personagens cadastrados neste projeto." action="Adicionar cena" onClick={()=>setModal('scene')}/>}</>}
           {section==='characters'&&<><div className="character-library-intro"><div><h2>Elenco do projeto</h2><p>Cadastre uma vez e reutilize os mesmos personagens em diferentes cenas e vídeos sequenciais.</p></div><span>{projectCharacters.length} personagens</span></div>{projectCharacters.length?<div className="character-grid">{projectCharacters.map(c=><button className="character-card character-card-button" key={c.id} onClick={()=>setViewCharacter(c.id)}><div className="character-avatar">{c.referenceImage?<img src={c.referenceImage} alt={c.name}/>:<Users size={27}/>}</div><div><strong>{c.name}</strong><p>{c.description||'Sem descrição visual.'}</p><small>Abrir visualizador · {projectVideos.filter(v=>v.characterIds?.includes(c.id)).length} vídeos associados</small></div><ChevronRight size={16}/></button>)}</div>:<Empty title="Biblioteca de personagens vazia" description="Cadastre personagens uma vez e reutilize-os em todas as cenas deste projeto." action="Criar personagem" onClick={()=>setModal('character')}/>}</>}
-          {section==='conversations'&&<>{currentConversation?<div className="chat-panel"><div className="chat-head"><div><button className="text-button" onClick={()=>setActiveConversation('')}><ArrowLeft size={14}/> Conversas do projeto</button><h2>{currentConversation.title}</h2><small>Esta conversa pertence ao projeto {currentProject.title}.</small></div></div><div className="chat-messages">{conversationMessages.length?conversationMessages.map(m=><div className={'chat-message '+m.role} key={m.id}><span>{m.role==='user'?'Você':'Assistente'}</span><p>{m.content}</p></div>):<p className="chat-empty">Comece a conversa. O histórico ficará salvo dentro deste projeto.</p>}</div><div className="chat-composer"><textarea value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Descreva a ideia, roteiro ou alteração que deseja..." rows={2}/><button className="primary-button" disabled={!draft.trim()} onClick={()=>void sendMessage()}><Send size={15}/> Enviar</button></div><p className="chat-disclaimer">Histórico local ativo. A conexão com modelos de IA será habilitada pelos adaptadores de provedores; nenhuma resposta artificial é simulada.</p></div>:<>{projectConversations.length?<div className="conversation-list">{projectConversations.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).map(c=><button className="conversation-row" key={c.id} onClick={()=>setActiveConversation(c.id)}><div className="provider-icon"><MessageSquare size={18}/></div><div><strong>{c.title}</strong><small>Conversa deste projeto · {new Date(c.updatedAt).toLocaleString('pt-BR')}</small></div><ChevronRight size={17}/></button>)}</div>:<Empty title="Nenhuma conversa neste projeto" description="Crie conversas dentro do projeto para desenvolver roteiro, personagens e cenas com contexto compartilhado." action="Nova conversa" onClick={()=>setModal('conversation')}/>}</>}</>}
+          {section==='conversations'&&<>{currentConversation?<div className="chat-panel"><div className="chat-head"><div><button className="text-button" onClick={()=>setActiveConversation('')}><ArrowLeft size={14}/> Conversas do projeto</button><h2>{currentConversation.title}</h2><small>Esta conversa pertence ao projeto {currentProject.title}.</small></div></div><div className="chat-messages">{conversationMessages.length?conversationMessages.map(m=><div className={'chat-message '+m.role} key={m.id}><span>{m.role==='user'?'Você':'Assistente'}</span><p>{m.content}</p></div>):<p className="chat-empty">Comece a conversa. O histórico ficará salvo dentro deste projeto.</p>}</div><div className="chat-composer"><div className="chat-model-controls"><label>Modelo<select value={chatProvider} onChange={e=>{const p=e.target.value as 'openai'|'gemini'|'claude';setChatProvider(p);setChatModel(p==='openai'?'gpt-4o-mini':p==='gemini'?'gemini-2.0-flash':'claude-3-5-haiku-latest');}}><option value="openai">OpenAI</option><option value="gemini">Gemini</option><option value="claude">Claude</option></select></label><input aria-label="ID do modelo" value={chatModel} onChange={e=>setChatModel(e.target.value)} placeholder="ID do modelo"/></div><textarea value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Descreva a ideia, roteiro ou alteração que deseja..." rows={2}/><button className="primary-button" disabled={!draft.trim()||sending} onClick={()=>void sendMessage()}>{sending?<LoaderCircle size={15} className="spin"/>:<Send size={15}/>} {sending?'Consultando IA…':'Enviar'}</button></div><p className="chat-disclaimer">A cada envio, o aplicativo injeta a memória compartilhada do projeto, o resumo desta conversa e o histórico recente. As respostas reais são salvas no histórico.</p></div>:<>{projectConversations.length?<div className="conversation-list">{projectConversations.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).map(c=><button className="conversation-row" key={c.id} onClick={()=>setActiveConversation(c.id)}><div className="provider-icon"><MessageSquare size={18}/></div><div><strong>{c.title}</strong><small>Conversa deste projeto · {new Date(c.updatedAt).toLocaleString('pt-BR')}</small></div><ChevronRight size={17}/></button>)}</div>:<Empty title="Nenhuma conversa neste projeto" description="Crie conversas dentro do projeto para desenvolver roteiro, personagens e cenas com contexto compartilhado." action="Nova conversa" onClick={()=>setModal('conversation')}/>}</>}</>}
           {section==='videos'&&<><VideoHistory videos={projectVideos} onConfigure={()=>setModal('video')}/><VideoJobsPanel projectId={activeProject} videos={projectVideos} onNotice={setNotice} onRefresh={refresh}/></>}
           {section==='assets'&&<><MediaLibraryPanel projectId={activeProject} onNotice={setNotice}/><ProjectReferencePanel project={currentProject} onUpload={saveProjectReferenceImage}/><div className="section-block"><div className="section-heading"><div><h2>Imagens de personagens</h2><p>Referências visuais persistentes para manter a identidade entre cenas e vídeos.</p></div><button className="text-button" onClick={()=>setSection('characters')}>Abrir elenco <ChevronRight size={15}/></button></div><div className="character-grid">{projectCharacters.filter(c=>c.referenceImage).map(c=><button className="character-card character-card-button" key={c.id} onClick={()=>setViewCharacter(c.id)}><div className="character-avatar"><img src={c.referenceImage} alt={c.name}/></div><div><strong>{c.name}</strong><p>Imagem de referência</p></div></button>)}</div></div></>}
         </>}
