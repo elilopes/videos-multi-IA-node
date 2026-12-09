@@ -238,6 +238,7 @@ const { createProjectDataService } = await import('./project-data.mjs');
 const { createVectorIndexService } = await import('./vector-index.mjs');
 const { createObjectStorageService } = await import('./object-storage.mjs');
 const { createCharacterMemoryService } = await import('./character-memory.mjs');
+const { countContextTokens } = await import('./context-tokens.mjs');
 const videoJobs = createVideoJobService({ jobsPath: path.resolve(process.env.MULTIAI_VIDEO_JOBS_PATH || path.join(ROOT, 'data', 'video-jobs.json')), callProvider: providerCall });
 await videoJobs.recover().catch(error => process.stderr.write('Video job recovery failed: ' + error.message + '\\n'));
 const projectData = await createProjectDataService({ dataPath: path.resolve(process.env.MULTIAI_PROJECT_DATA_PATH || path.join(ROOT, 'data', 'project-data.json')), encryptData: encrypt, decryptData: decrypt });
@@ -292,6 +293,19 @@ const server = http.createServer(async (req, res) => {
       vault[id] = encrypt(JSON.stringify(credential)); await writeVault(vault);
       return send(res, 200, { configured: true });
     }
+    if (url.pathname === '/api/context/count' && req.method === 'POST') {
+      const input=await bodyJson(req,12*1024*1024);
+      const providerId=String(input.providerId||'openai');
+      if(!['openai','gemini','claude'].includes(providerId))return send(res,400,{error:'Provedor de chat não suportado para contagem.'});
+      const images=(Array.isArray(input.images)?input.images:[]).slice(0,3).map(image=>{
+        if(typeof image?.dataUrl!=='string')throw Object.assign(new Error('Referência multimodal inválida.'),{status:400});
+        const match=image.dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/);
+        if(!match||match[2].length>9_500_000)throw Object.assign(new Error('Imagem inválida ou excede o limite de contagem.'),{status:413});
+        return {mimeType:match[1],data:match[2],detail:image.detail||'high'};
+      });
+      const result=await countContextTokens({providerId,model:String(input.model||''),system:String(input.system||''),messages:Array.isArray(input.messages)?input.messages.slice(-30):[],images,callProvider:providerCall});
+      return send(res,200,result);
+    }
     if (url.pathname === '/api/project-data/snapshot' && req.method === 'GET') {
       const projectId = url.searchParams.get('projectId') || '';
       return send(res, 200, projectData.snapshot(projectId));
@@ -317,6 +331,14 @@ const server = http.createServer(async (req, res) => {
       if (query.length > 1000) return send(res, 400, { error:'Consulta muito longa.' });
       const lexical=projectData.retrieve(projectId,query,{limit:30});
       return send(res,200,await vectorIndex.search(projectId,query,lexical.results,Number(url.searchParams.get('limit'))||14));
+    }
+    if (url.pathname === '/api/project-data/vector-index/reindex' && req.method === 'POST') {
+      const input=await bodyJson(req,16384),projectId=String(input.projectId||'');
+      if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))return send(res,400,{error:'projectId inválido.'});
+      const vaultState=await readVault();
+      if(!vaultState.openai)return send(res,409,{error:'Configure a credencial OpenAI para reindexar embeddings.'});
+      const result=await vectorIndex.indexProject(projectId,projectData.snapshot(projectId));
+      return send(res,200,{...result,stats:vectorIndex.stats(projectId)});
     }
     if (url.pathname === '/api/project-data/vector-index' && req.method === 'GET') return send(res,200,vectorIndex.stats(url.searchParams.get('projectId')||''));
     const memoryMatch=url.pathname.match(/^\/api\/project-data\/characters\/([a-zA-Z0-9_-]{1,128})\/memory-suggestions$/);
