@@ -176,7 +176,7 @@ export default function App() {
       if(estimateTokenCount(systemPrompt)>contextCap)systemPrompt=systemPrompt.slice(0,contextCap*2.8);
       const historyCap=Math.max(256,textBudget-estimateTokenCount(systemPrompt));
       while(history.length>1&&estimateTokenCount(history.map(m=>m.content).join('\n'))>historyCap)history=history.slice(1);
-      if(history.length){const last=history[history.length-1];const remaining=Math.max(64,historyCap-estimateTokenCount(history.slice(0,-1).map(m=>m.content).join('\n')));if(estimateTokenCount(last.content)>remaining)history[history.length-1]={...last,content:last.content.slice(-Math.floor(remaining*2.8))};}
+      if(history.length){const last=history[history.length-1];const remaining=Math.max(64,historyCap-estimateTokenCount(history.slice(0,-1).map(m=>m.content).join('\n')));if(estimateTokenCount(last.content)>remaining)history[history.length-1]={...last,content:last.content.slice(0,Math.floor(remaining*2.8))};}
 
       let endpoint='',authMode='bearer',baseUrl='',body:any;
       if(chatProvider==='openai'){
