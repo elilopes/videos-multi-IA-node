@@ -1,0 +1,125 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+
+const COLLECTIONS = new Set(['projects','conversations','messages','scenes','characters','videos','assets','jobs','memories']);
+const MAX_RECORDS = 10000;
+const MAX_RECORD_BYTES = 1024 * 1024;
+const STOP = new Set(['a','o','os','as','um','uma','de','do','da','dos','das','e','em','no','na','nos','nas','para','por','com','que','the','and','of','to','in','is','it']);
+
+function tokens(value) {
+  return String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+    .match(/[a-z0-9_]{2,}/g)?.filter(t => !STOP.has(t)) || [];
+}
+function searchable(record) {
+  return [record.title,record.name,record.content,record.text,record.description,record.visualIdentity,
+    record.synopsis,record.summary,record.promptText,record.filename,record.category,record.status,
+    record.personality,record.appearance,record.wardrobe,record.evolution].filter(Boolean).join(' ').slice(0,50000);
+}
+function score(query, record) {
+  const terms = [...new Set(tokens(query))];
+  if (!terms.length) return 0;
+  const words = tokens(searchable(record));
+  if (!words.length) return 0;
+  const counts = new Map();
+  for (const word of words) counts.set(word,(counts.get(word)||0)+1);
+  let value = 0;
+  for (const term of terms) {
+    const tf = counts.get(term)||0;
+    if (tf) value += (1 + Math.log(tf)) * (1 + Math.log(1 + words.length / (1 + tf)));
+  }
+  const exact = searchable(record).toLowerCase().includes(query.toLowerCase()) ? 2 : 0;
+  const recency = record.updatedAt || record.createdAt;
+  const ageDays = recency ? Math.max(0,(Date.now()-Date.parse(recency))/86400000) : 3650;
+  return value + exact + 1/(1+ageDays/30);
+}
+
+export function createProjectDataService({ dataPath }) {
+  let state = { version:1, projects:{} };
+  let writeQueue = Promise.resolve();
+  async function load() {
+    try {
+      const parsed = JSON.parse(await fs.readFile(dataPath,'utf8'));
+      if (parsed && parsed.version === 1 && parsed.projects && typeof parsed.projects === 'object') state = parsed;
+    } catch (error) { if (error.code !== 'ENOENT') throw new Error('Armazenamento de projetos ilegível; arquivo preservado.'); }
+  }
+  async function persist() {
+    const snapshot = JSON.stringify(state);
+    writeQueue = writeQueue.then(async()=>{
+      await fs.mkdir(path.dirname(dataPath),{recursive:true,mode:0o700});
+      const temp = dataPath+'.'+process.pid+'.'+randomUUID()+'.tmp';
+      await fs.writeFile(temp,snapshot,{mode:0o600,flag:'wx'});
+      await fs.rename(temp,dataPath);
+      await fs.chmod(dataPath,0o600).catch(()=>{});
+    });
+    return writeQueue;
+  }
+  function project(id, create=false) {
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw Object.assign(new Error('projectId inválido.'),{status:400});
+    if (!state.projects[id] && create) state.projects[id] = { collections:{}, events:[], updatedAt:new Date().toISOString() };
+    return state.projects[id];
+  }
+  function collection(p,name) { p.collections[name] ||= {}; return p.collections[name]; }
+  async function sync(input) {
+    const projectId = input.projectId;
+    const p = project(projectId,true);
+    const changes = [];
+    for (const [name,records] of Object.entries(input.collections || {})) {
+      if (!COLLECTIONS.has(name) || !Array.isArray(records)) continue;
+      if (records.length > 1000) throw Object.assign(new Error('Máximo de 1000 registros por coleção e sincronização.'),{status:413});
+      const target = collection(p,name);
+      for (const record of records) {
+        if (!record || typeof record.id !== 'string' || record.id.length > 128) continue;
+        const encoded = JSON.stringify(record);
+        if (Buffer.byteLength(encoded) > MAX_RECORD_BYTES) throw Object.assign(new Error('Registro excede 1 MiB.'),{status:413});
+        const previous = target[record.id];
+        const incomingTime = Date.parse(record.updatedAt || record.createdAt || '') || 0;
+        const previousTime = Date.parse(previous?.updatedAt || previous?.createdAt || '') || 0;
+        if (!previous || incomingTime >= previousTime) {
+          target[record.id] = record;
+          changes.push({ collection:name,id:record.id });
+        }
+      }
+      if (Object.keys(target).length > MAX_RECORDS) throw Object.assign(new Error('Limite de registros por coleção excedido.'),{status:413});
+    }
+    p.updatedAt = new Date().toISOString();
+    await persist();
+    return { projectId, accepted:changes.length, updatedAt:p.updatedAt };
+  }
+  async function appendEvent(input) {
+    const p = project(input.projectId,true);
+    const event = input.event;
+    if (!event || typeof event.id !== 'string' || typeof event.type !== 'string') throw Object.assign(new Error('Evento inválido.'),{status:400});
+    if (!p.events.some(item=>item.id===event.id)) {
+      p.events.push({ ...event, createdAt:event.createdAt || new Date().toISOString() });
+      p.events.sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));
+      if (p.events.length > 20000) p.events.splice(0,p.events.length-20000);
+      await persist();
+    }
+    return { accepted:true,eventId:event.id };
+  }
+  function timeline(projectId, options={}) {
+    const p = project(projectId);
+    if (!p) return { events:[], nextCursor:null };
+    const limit = Math.max(1,Math.min(200,Number(options.limit)||50));
+    const before = options.before ? Date.parse(options.before) : Infinity;
+    const events = (p.events||[]).filter(e=>Date.parse(e.createdAt)<before).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).slice(0,limit);
+    return { events, nextCursor:events.length===limit?events[events.length-1].createdAt:null };
+  }
+  function retrieve(projectId, query, options={}) {
+    const p = project(projectId);
+    if (!p) return { results:[], strategy:'lexical', total:0 };
+    const limit = Math.max(1,Math.min(30,Number(options.limit)||12));
+    const results = [];
+    for (const [name,records] of Object.entries(p.collections||{})) {
+      for (const record of Object.values(records)) {
+        const relevance = score(query,record);
+        if (relevance > 0) results.push({ collection:name,record,relevance });
+      }
+    }
+    results.sort((a,b)=>b.relevance-a.relevance);
+    return { results:results.slice(0,limit),total:results.length,strategy:'lexical-bm25-lite',updatedAt:p.updatedAt };
+  }
+  await load();
+  return { sync, appendEvent, timeline, retrieve };
+}
