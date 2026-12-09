@@ -51,8 +51,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
       const video = (item.outputs || []).find(x => x.type === 'video');
       return { status, progress: status === 'succeeded' ? 100 : job.progress || 0, resultUrl: video?.url || null, error: status === 'failed' ? (item.message || 'Kling informou falha na geração.') : null, providerMessage: item.message || '' };
     }
-    const endpoint = '/' + job.operationName.split('/').map(encodeURIComponent).join('/') + ':fetchPredictOperation';
-    const result = await callProvider('veo', endpoint, 'POST', { operationName: job.operationName });
+    const result = await callProvider('veo', job.modelEndpoint, 'POST', { operationName: job.operationName });
     if (!result.ok) throw fail('Veo retornou HTTP ' + result.status + '.', 502);
     const operation = result.body || {};
     if (!operation.done) return { status: 'running' };
@@ -71,7 +70,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     }
   };
   const pollAll = async () => {
-    for (const job of [...jobs]) if (!terminal.has(job.status) && !job.cancelRequested && job.providerTaskId || (!terminal.has(job.status) && !job.cancelRequested && job.operationName)) await pollOne(job);
+    for (const job of [...jobs]) if (!terminal.has(job.status) && !job.cancelRequested && (job.providerTaskId || job.operationName)) await pollOne(job);
   };
   const recover = async () => {
     try {
@@ -118,14 +117,14 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
         const parameters = { storageUri, sampleCount: Math.max(1, Math.min(4, Number(input.sampleCount || 1))), aspectRatio: ['16:9', '9:16'].includes(input.aspectRatio) ? input.aspectRatio : '16:9', durationSeconds: Number(input.durationSeconds || 8), generateAudio: input.audioMode === 'with-audio' };
         if (!Number.isInteger(parameters.durationSeconds) || parameters.durationSeconds < 4 || parameters.durationSeconds > 8) throw fail('Veo aceita duração entre 4 e 8 segundos neste adaptador.');
         if (['720p', '1080p', '4k'].includes(String(input.resolution || '').toLowerCase())) parameters.resolution = String(input.resolution).toLowerCase();
-        endpoint = '/v1/projects/' + encodeURIComponent(String(input.googleProjectId || '')) + '/locations/' + encodeURIComponent(String(input.googleLocation || 'us-central1')) + '/publishers/google/models/' + model + ':predictLongRunning';
+        endpoint = '/v1/projects/_/locations/_/publishers/google/models/' + model + ':predictLongRunning';
         payload = { instances: [instance], parameters };
       }
       const result = await callProvider(providerId, endpoint, 'POST', payload);
       if (!result.ok) throw fail('O provedor rejeitou a criação do job (HTTP ' + result.status + '). ' + (result.body?.message || result.body?.error?.message || ''), 502);
       const taskId = providerId === 'kling' ? result.body?.data?.id : result.body?.name;
       if (typeof taskId !== 'string' || !taskId) throw fail('O provedor respondeu sem identificador de tarefa/operação.', 502);
-      const updated = await update(id, { status: 'queued', providerTaskId: providerId === 'kling' ? taskId : null, operationName: providerId === 'veo' ? taskId : null, providerStatus: result.body?.data?.status || 'submitted' });
+      const updated = await update(id, { status: 'queued', providerTaskId: providerId === 'kling' ? taskId : null, operationName: providerId === 'veo' ? taskId : null, modelEndpoint: providerId === 'veo' ? endpoint.replace('/projects/_/locations/_/', '/projects/' + encodeURIComponent(String(result.googleProjectId || '')) + '/locations/' + encodeURIComponent(String(result.googleLocation || ''))) : null, providerStatus: result.body?.data?.status || 'submitted' });
       return updated;
     } catch (error) {
       await update(id, { status: 'failed', error: error.message || 'Falha ao enviar geração.' });
