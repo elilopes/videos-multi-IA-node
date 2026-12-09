@@ -234,7 +234,7 @@ async function providerRequest(req, res) {
 
 const { createVideoJobService } = await import('./video-jobs.mjs');
 const videoJobs = createVideoJobService({ jobsPath: path.resolve(process.env.MULTIAI_VIDEO_JOBS_PATH || path.join(ROOT, 'data', 'video-jobs.json')), callProvider: providerCall });
-void videoJobs.recover().catch(error => process.stderr.write('Video job recovery failed: ' + error.message + '\\n'));
+await videoJobs.recover().catch(error => process.stderr.write('Video job recovery failed: ' + error.message + '\\n'));
 const attempts = new Map();
 const server = http.createServer(async (req, res) => {
   try {
