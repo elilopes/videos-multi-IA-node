@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { db } from '../lib/db';
 import type { GeneratedVideo } from '../lib/types';
 
@@ -19,10 +20,25 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
  const [audio,setAudio]=useState<'with-audio'|'no-audio'>('no-audio');
  const [outputGcsUri,setOutputGcsUri]=useState('');
  const [busy,setBusy]=useState(false);
+ const desktop=isTauri();
  const refresh=async()=>{
-  const response=await fetch('/api/video-jobs?projectId='+encodeURIComponent(projectId),{credentials:'same-origin'});
-  if(!response.ok){if(response.status===401)onNotice('Autentique o backend Node na configuração de credenciais para gerenciar jobs.');return;}
-  const data=await response.json();const next:Job[]=data.jobs||[];setJobs(next);
+  let next:Job[]=[];
+  if(desktop){
+   try{
+    const listed=await invoke<Job[]>('tauri_video_jobs_list',{projectId});
+    for(const job of listed){
+     if(['queued','running','cancel_requested','submission_unknown'].includes(job.status)){
+      try{await invoke<Job>('tauri_video_job_poll',{jobId:job.id});}catch(error){onNotice(error instanceof Error?error.message:'Falha ao consultar job desktop.');}
+     }
+    }
+    next=await invoke<Job[]>('tauri_video_jobs_list',{projectId});
+   }catch(error){onNotice(error instanceof Error?error.message:'Não foi possível listar jobs desktop.');return;}
+  }else{
+   const response=await fetch('/api/video-jobs?projectId='+encodeURIComponent(projectId),{credentials:'same-origin'});
+   if(!response.ok){if(response.status===401)onNotice('Autentique o backend Node na configuração de credenciais para gerenciar jobs.');return;}
+   const data=await response.json();next=data.jobs||[];
+  }
+  setJobs(next);
   for(const job of next){
    if(job.status==='succeeded'||job.status==='failed'){
     const video=await db.videos.get(job.videoId);
@@ -54,9 +70,13 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
   try{
    const body:any={providerId,projectId,videoId,sceneId:selected?.sceneId,mode,prompt:prompt.trim(),model,durationSeconds:Number(duration),resolution,aspectRatio,audioMode:audio,sourceImage};
    if(providerId==='veo')body.outputGcsUri=outputGcsUri.trim();
-   const response=await fetch('/api/video-jobs',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
-   const data=await response.json();
-   if(!response.ok)throw new Error(data.error||'Falha ao criar job.');
+   if(desktop){
+    await invoke<Job>('tauri_video_job_submit',{input:body});
+   }else{
+    const response=await fetch('/api/video-jobs',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.error||'Falha ao criar job.');
+   }
    await db.videos.update(videoId,{status:'generating',provider:providerId==='veo'?'Google Veo':'Kling'});
    onNotice('Job enviado ao provedor. O status será atualizado pelo backend.');
    setPrompt('');await refresh();await onRefresh();
@@ -64,12 +84,17 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
   finally{setBusy(false);}
  };
  const cancel=async(id:string)=>{
-  try{const response=await fetch('/api/video-jobs/'+id+'/cancel',{method:'POST',credentials:'same-origin'});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha ao cancelar.');onNotice(data.job.cancellationNote||'Solicitação de cancelamento enviada.');await refresh();await onRefresh();}
+  try{
+   let job:Job;
+   if(desktop)job=await invoke<Job>('tauri_video_job_cancel',{jobId:id});
+   else{const response=await fetch('/api/video-jobs/'+id+'/cancel',{method:'POST',credentials:'same-origin'});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha ao cancelar.');job=data.job;}
+   onNotice(job.cancellationNote||'Solicitação de cancelamento enviada.');await refresh();await onRefresh();
+  }
   catch(error){onNotice(error instanceof Error?error.message:'Falha ao cancelar job.');}
  };
  const active=jobs.filter(j=>['submitting','queued','running','cancel_requested','submission_unknown'].includes(j.status));
  return <section className="section-block">
-  <div className="section-heading"><div><h2>Geração real — Kling e Veo</h2><p>Jobs executados pelo backend seguro, com histórico persistente e recuperação após reinicialização.</p></div><button className="text-button" onClick={()=>void refresh()}>Atualizar</button></div>
+  <div className="section-heading"><div><h2>Geração real — Kling e Veo</h2><p>Jobs no backend Node ou diretamente no desktop. No Tauri, o estado permanece em memória durante a sessão; persistência e recuperação serão adicionadas na etapa Rust.</p></div><button className="text-button" onClick={()=>void refresh()}>Atualizar</button></div>
   <div className="planner-panel">
    <div className="planner-fields">
     <label>Vídeo do projeto<select value={videoId} onChange={e=>setVideoId(e.target.value)}><option value="">Selecione</option>{videos.map(v=><option key={v.id} value={v.id}>{v.title}</option>)}</select></label>
