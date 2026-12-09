@@ -126,7 +126,8 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
         const storageUri = String(input.outputGcsUri || '').trim();
         if (!/^gs:\/\/[a-z0-9._-]{3,222}\/[A-Za-z0-9_./=-]*$/.test(storageUri)) throw fail('Configure um destino de saída gs://bucket/prefixo para o Veo.');
         const instance = { prompt };
-        if (image) instance.image = { bytesBase64Encoded: image.base64, mimeType: image.mimeType };
+        if(images.length>3)throw fail('Veo 3.1 aceita até três imagens de referência neste adaptador.');
+        if(images.length)instance.referenceImages=images.map(img=>({image:{bytesBase64Encoded:img.base64,mimeType:img.mimeType},referenceType:'asset'}));
         const parameters = { storageUri, sampleCount: Math.max(1, Math.min(4, Number(input.sampleCount || 1))), aspectRatio: ['16:9', '9:16'].includes(input.aspectRatio) ? input.aspectRatio : '16:9', durationSeconds: Number(input.durationSeconds || 8), generateAudio: input.audioMode === 'with-audio' };
         if (![4, 6, 8].includes(parameters.durationSeconds)) throw fail('Veo aceita duração de 4, 6 ou 8 segundos neste adaptador.');
         if (['720p', '1080p', '4k'].includes(String(input.resolution || '').toLowerCase())) parameters.resolution = String(input.resolution).toLowerCase();
