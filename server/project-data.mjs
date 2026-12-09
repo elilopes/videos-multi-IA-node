@@ -79,7 +79,7 @@ export function createProjectDataService({ dataPath }) {
           target[record.id] = record;
           changes.push({ collection:name,id:record.id });
           const eventId = 'sync:' + name + ':' + record.id;
-          if (!p.events.some(item=>item.id===eventId)) {
+          if (!p.events.some(item=>item.id===eventId || item.entityId===record.id)) {
             const label = record.title || record.name || record.filename || record.promptText || record.id;
             p.events.push({id:eventId,projectId,type:name+'.recorded',title:({messages:'Mensagem registrada',jobs:'Job de geração registrado',assets:'Arquivo adicionado à biblioteca',characters:'Personagem registrado',scenes:'Cena registrada',videos:'Vídeo registrado',conversations:'Conversa registrada',memories:'Memória registrada',projects:'Projeto sincronizado'})[name] || 'Registro atualizado',description:String(label).slice(0,240),entityId:record.id,entityType:name,createdAt:record.createdAt || record.updatedAt || new Date().toISOString()});
           }
