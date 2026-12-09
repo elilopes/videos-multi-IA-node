@@ -255,3 +255,35 @@ A sincronização central depende de sessão autenticada no backend Node.js. A v
 - **Múltiplas imagens Kling/Veo:** Kling 4.0/4.0 Flash recebe até 10 imagens/keyframes no formato `contents`; Kling 3.x continua restrito ao quadro inicial. Veo 3.1 recebe até 3 imagens `referenceImages` do tipo `asset`. O adaptador valida os limites por modelo e formato. A UI limita o conjunto a 8 MiB para respeitar o payload JSON do backend; o limite é mais conservador que os limites individuais publicados pelos provedores.
 - **Memória narrativa com IA:** na seção Linha do tempo, escolha OpenAI, Gemini ou Claude para analisar o personagem e gerar sugestões de eventos, mudanças permanentes/temporárias e dúvidas. A IA não altera a ficha automaticamente. Somente após aprovação explícita a sugestão é incorporada à continuidade textual e versionada; a identidade visual base permanece protegida.
 - `GET /api/project-data/vector-index?projectId=...` informa o total indexado. Cada sincronização central dispara indexação incremental e devolve contagens de itens indexados, inalterados ou com falha.
+
+## Fluxo de produção audiovisual e pós-produção
+
+### Português (PT-BR)
+
+O fluxo de produção reúne planejamento de roteiro, continuidade visual, direção de câmera, montagem e exportação. A timeline é persistida localmente no IndexedDB/Dexie por projeto.
+
+- **Storyboard a partir do roteiro:** o Planejador de Produção divide o roteiro em cenas sugeridas, com título, sinopse, enquadramento, movimento de câmera e duração inicial. As sugestões são revisáveis antes de serem adicionadas ao storyboard. A divisão atual é heurística/local; não é análise semântica realizada por um modelo de IA.
+- **Bíblia visual e continuidade:** a bíblia do projeto concentra aparência, figurino, locais, iluminação, paleta e estilo. O Editor valida metadados das cenas e fichas dos personagens (associação, aparência, figurino, cenário e preset de câmera). A validação é determinística e baseada nos dados cadastrados; não é inspeção visual automática dos frames.
+- **Presets de câmera:** presets reutilizáveis (plano geral fixo, dolly-in/out, travelling lateral, órbita, close-up e zenital) preenchem descritores de enquadramento, ângulo, movimento e prompt. São instruções textuais; cada provedor pode interpretá-las de forma diferente, sem equivalência física garantida.
+- **Timeline editável:** crie sequências, adicione/reordene/remova cenas, associe vídeos gerados e ajuste duração, transição, brilho, contraste, saturação e ganho de áudio. As alterações são salvas como metadados não destrutivos da montagem.
+- **Transições e tratamento:** corte, fade, dissolve e wipe são configuráveis por clipe. Brilho, contraste e saturação são aplicados no render de exportação quando o navegador consegue decodificar o vídeo. O exportador atual não faz composição real de dissolve/wipe; esses tipos permanecem como metadados.
+- **Áudio:** o exportador WebM mistura as trilhas de áudio embutidas nos vídeos que o navegador consegue carregar, com controle de ganho por clipe. Fade-in/out, trilhas externas independentes, ducking, equalização e mixagem multipista avançada ainda não estão disponíveis.
+- **Reuso:** duplique sequências dentro do projeto mantendo os vínculos com cenas e vídeos. Duplique projetos com cenas, elenco, vídeos, conversas, mensagens, memórias e configurações. Jobs ativos e arquivos binários/remotos não são copiados automaticamente.
+- **Exportação:** a montagem é gravada em tempo real no navegador via MediaRecorder/canvas, em WebM (VP8/VP9 + Opus conforme suporte). Os vídeos precisam ter URL acessível e CORS compatível. A duração acompanha a reprodução dos clipes; não é render offline acelerado nem exportação MP4/FFmpeg.
+
+**Limitações:** os presets não forçam movimento físico no provedor; o verificador não compara pixels ou embeddings de frames; a exportação depende de codecs, CORS e URLs acessíveis. Dissolve/wipe reais, transições entre dois streams, trilhas externas, legendas, MP4, fila de render em background e exportação profissional via FFmpeg permanecem como próximas evoluções.
+
+### English
+
+The production workflow combines script planning, visual continuity, camera direction, editing and export. Timeline data is persisted locally in IndexedDB/Dexie per project.
+
+- **Script-to-storyboard:** the Production Planner splits a complete script into reviewable scene suggestions, with title, synopsis, initial shot type, camera movement and duration. The current splitter is local and heuristic-based, not semantic scene analysis by an AI model.
+- **Visual bible and continuity:** the project bible stores appearance, wardrobe, locations, lighting, palette and cinematic style. The Editor validates scene and character metadata (associations, appearance, wardrobe, location and camera preset). This is deterministic metadata validation, not automated visual inspection of generated frames.
+- **Camera presets:** reusable presets (locked wide, dolly-in/out, lateral tracking, orbit, close-up and overhead) populate shot, angle, movement and prompt descriptors. These are textual instructions; providers may interpret them differently and physical equivalence is not guaranteed.
+- **Editable timeline:** create sequences, add/reorder/remove scenes, associate generated videos, and adjust duration, transition, brightness, contrast, saturation and audio gain. Edits are stored as non-destructive sequence metadata.
+- **Transitions and grading:** cut, fade, dissolve and wipe are configurable per clip. Brightness, contrast and saturation are applied during browser export when the browser can decode the source. The current exporter does not perform true dissolve/wipe compositing; those types remain metadata.
+- **Audio:** WebM export mixes audio tracks embedded in videos that the browser can load, with per-clip gain. Audio fades, independent external tracks, ducking, EQ and advanced multitrack mixing are not yet available.
+- **Reuse:** duplicate sequences within a project while preserving scene/video links. Duplicate projects including scenes, cast, videos, conversations, messages, memories and settings. Active jobs and binary/remote assets are not copied automatically.
+- **Export:** the browser records the edit in real time using MediaRecorder/canvas, producing WebM (VP8/VP9 + Opus depending on browser support). Source video URLs must be reachable and CORS-compatible. Export duration follows clip playback; this is not an accelerated offline render or an MP4/FFmpeg exporter.
+
+**Limitations:** presets cannot force physical camera motion at a provider; continuity validation does not compare frame pixels or embeddings; export depends on browser codecs, CORS and source URL availability. True dissolve/wipe compositing, two-stream transitions, external audio tracks, subtitles, MP4, background render queues and professional FFmpeg export remain future work.
