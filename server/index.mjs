@@ -67,7 +67,7 @@ function authenticated(req) {
   const raw = (req.headers.cookie || '').split(';').map(v => v.trim()).find(v => v.startsWith(COOKIE + '='));
   if (!raw) return false;
   const parts = decodeURIComponent(raw.slice(COOKIE.length + 1)).split('.');
-  if (parts.length !== 3 || !/^[a-f0-9]{48}$/.test(parts[0]) || !/^\\d+$/.test(parts[1]) || Number(parts[1]) < Math.floor(Date.now() / 1000)) return false;
+  if (parts.length !== 3 || !/^[a-f0-9]{48}$/.test(parts[0]) || !Number.isSafeInteger(Number(parts[1])) || Number(parts[1]) < Math.floor(Date.now() / 1000)) return false;
   const expected = createHmac('sha256', SESSION_SECRET).update(parts[0] + '.' + parts[1]).digest('hex');
   return equal(parts[2], expected);
 }
