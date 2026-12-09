@@ -80,7 +80,7 @@ export default function App() {
     if(!activeProject)return;
     const character:Character={id:makeId(),projectId:activeProject,name,description,visualIdentity:[identity?.appearance,identity?.bodyDescription,identity?.wardrobe].filter(Boolean).join('; ')||description,referenceImage,appearance:identity?.appearance||description,bodyDescription:identity?.bodyDescription||'',wardrobe:identity?.wardrobe||'',personality:identity?.personality||'',behavior:identity?.behavior||'',continuityNotes:identity?.continuityNotes||'',visualVersion:1};
     await db.characters.add(character);
-    const memoryContent=['Aparência: '+(character.appearance||''),'Corpo: '+(character.bodyDescription||''),'Figurino: '+(character.wardrobe||''),'Personalidade: '+(character.personality||''),'Comportamento: '+(character.behavior||''),'Evolução/continuidade: '+(character.continuityNotes||'')].join('\\n');
+    const memoryContent=['Aparência: '+(character.appearance||''),'Corpo: '+(character.bodyDescription||''),'Figurino: '+(character.wardrobe||''),'Personalidade: '+(character.personality||''),'Comportamento: '+(character.behavior||''),'Evolução/continuidade: '+(character.continuityNotes||'')].join('\n');
     await db.contextMemories.add({id:makeId(),projectId:activeProject,title:'Ficha de continuidade: '+name,content:memoryContent,category:'personagem',priority:'high',updatedAt:now()});
     await recordProjectEvent({id:makeId(),projectId:activeProject,type:'character.created',title:'Personagem e ficha de continuidade criados: '+name,description:memoryContent.slice(0,240),entityId:character.id,entityType:'character',createdAt:now()});void syncProjectSnapshot(activeProject).catch(()=>{});
     setModal(null);await refresh();setSection('characters');
@@ -89,7 +89,7 @@ export default function App() {
     const current=await db.characters.get(characterId);if(!current)return;
     const next:Character={...current,...patch,visualVersion:(current.visualVersion||1)+1};
     await db.characters.put(next);
-    const content=['Aparência: '+(next.appearance||''),'Corpo: '+(next.bodyDescription||''),'Figurino: '+(next.wardrobe||''),'Personalidade: '+(next.personality||''),'Comportamento: '+(next.behavior||''),'Evolução/continuidade: '+(next.continuityNotes||'')].join('\\n');
+    const content=['Aparência: '+(next.appearance||''),'Corpo: '+(next.bodyDescription||''),'Figurino: '+(next.wardrobe||''),'Personalidade: '+(next.personality||''),'Comportamento: '+(next.behavior||''),'Evolução/continuidade: '+(next.continuityNotes||'')].join('\n');
     await db.contextMemories.add({id:makeId(),projectId:next.projectId,title:'Ficha de continuidade: '+next.name+' · versão '+next.visualVersion,content,category:'personagem',priority:'high',updatedAt:now()});
     await recordProjectEvent({id:makeId(),projectId:next.projectId,type:'character.updated',title:'Memória do personagem atualizada: '+next.name+' · v'+next.visualVersion,description:content.slice(0,240),entityId:next.id,entityType:'character',createdAt:now(),metadata:{visualVersion:next.visualVersion}});
     void syncProjectSnapshot(next.projectId).catch(()=>{});await refresh();
@@ -159,7 +159,7 @@ export default function App() {
         project?.description?'Descrição: '+project.description:'',
         project?.contextSummary?'Memória compartilhada do projeto: '+project.contextSummary:'',
         imageReferences.length?'Referências visuais anexadas: '+imageReferences.map(ref=>ref.label).join(', '):'',
-        retrievedContext?'Recuperação de histórico de todas as conversas e registros do projeto (trechos relevantes):\\n'+retrievedContext:'',
+        retrievedContext?'Recuperação de histórico de todas as conversas e registros do projeto (trechos relevantes):\n'+retrievedContext:'',
         currentConversation.contextSummary?'Resumo desta conversa: '+currentConversation.contextSummary:'',
         memoryText?'Memórias estruturadas compartilhadas entre conversas:\n'+memoryText:'',
         narrativeText?'Referências narrativas do projeto:\n'+narrativeText:''
