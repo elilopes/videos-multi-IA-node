@@ -107,6 +107,7 @@ export default function App() {
     const userMessage={id:makeId(),projectId:activeProject,conversationId:currentConversation.id,role:'user' as const,content:prompt,tokenCount:estimateTokenCount(prompt),createdAt:now()};
     try{
       await db.messages.add(userMessage);
+      await recordProjectEvent({id:makeId(),projectId:activeProject,type:'message.created',title:'Mensagem enviada',description:prompt.slice(0,240),entityId:userMessage.id,entityType:'message',createdAt:userMessage.createdAt,metadata:{conversationId:currentConversation.id,role:'user'}});
       await db.conversations.update(currentConversation.id,{updatedAt:now()});
       setDraft('');
       await refresh();
