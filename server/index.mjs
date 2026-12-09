@@ -194,9 +194,9 @@ async function providerCall(id, endpointValue, method, body) {
     try { base = new URL(credential.baseUrl); } catch { throw Object.assign(new Error('Base URL OpenAI-compatible inválida.'), { status: 400 }); }
     const localHost = ['localhost','127.0.0.1','::1'].includes(base.hostname);
     const basePath = base.pathname.endsWith('/') ? base.pathname.slice(0, -1) : base.pathname;
-    if ((base.protocol !== 'https:' && !(base.protocol === 'http:' && localHost)) || !base.hostname || base.username || base.password || base.search || base.hash || !['','/v1'].includes(basePath)) throw Object.assign(new Error('Base URL deve usar HTTPS ou HTTP somente para Ollama/serviços locais em localhost, sem credenciais ou parâmetros.'), { status: 400 });
+    if ((base.protocol !== 'https:' && !(base.protocol === 'http:' && localHost)) || !base.hostname || base.username || base.password || base.search || base.hash || basePath.includes('\\\\') || basePath.split('/').some(part => part === '..' || part === '.')) throw Object.assign(new Error('Base URL deve usar HTTPS ou HTTP somente para Ollama/serviços locais em localhost, sem credenciais ou parâmetros.'), { status: 400 });
     origin = base.origin;
-    finalPath = basePath === '/v1' ? basePath + (endpoint.pathname.startsWith('/v1/') ? endpoint.pathname.slice(3) : endpoint.pathname) : endpoint.pathname;
+    finalPath = basePath.endsWith('/v1') ? basePath + (endpoint.pathname.startsWith('/v1/') ? endpoint.pathname.slice(3) : endpoint.pathname) : basePath + endpoint.pathname;
   }
   if (id === 'kling') {
     if (credential.kind === 'kling-ak-sk') headers.set('authorization', 'Bearer ' + klingJwt(credential.accessKey, credential.secretKey));
@@ -311,7 +311,7 @@ const server = http.createServer(async (req, res) => {
         let base; try { base = new URL(String(input.baseUrl || '')); } catch { return send(res, 400, { error: 'Informe uma Base URL válida.' }); }
         const localHost = ['localhost','127.0.0.1','::1'].includes(base.hostname);
         const basePath = base.pathname.endsWith('/') ? base.pathname.slice(0, -1) : base.pathname;
-        if ((base.protocol !== 'https:' && !(base.protocol === 'http:' && localHost)) || !base.hostname || base.username || base.password || base.search || base.hash || !['','/v1'].includes(basePath)) return send(res, 400, { error: 'Base URL deve usar HTTPS ou HTTP somente para serviços locais em localhost, sem credenciais ou parâmetros.' });
+        if ((base.protocol !== 'https:' && !(base.protocol === 'http:' && localHost)) || !base.hostname || base.username || base.password || base.search || base.hash || basePath.includes('\\\\') || basePath.split('/').some(part => part === '..' || part === '.')) return send(res, 400, { error: 'Base URL deve usar HTTPS ou HTTP somente para serviços locais em localhost, sem credenciais ou parâmetros.' });
         const apiKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
         if (apiKey.length > 16384) return send(res, 400, { error: 'API Key excede o limite permitido.' });
         credential = { kind: 'openai-compatible', baseUrl: base.origin + basePath, apiKey: apiKey || '__NO_AUTH__' };
