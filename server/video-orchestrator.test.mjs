@@ -45,3 +45,20 @@ test('project budget blocks a batch of variants before enqueue',async()=>{
   orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('an accepted provider job that fails is automatically resubmitted to its fallback',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-remote-fallback-'));
+ try{
+  const calls=[];const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>true,maxConcurrent:1,pricing:{kling:{'kling-4.0':0.1},veo:{'veo-3.1-fast-generate-001':0.2}},getVideoJobs:()=>calls.map((_,i)=>({id:'remote-'+(i+1),status:i===0?'failed':'succeeded',error:i===0?'render failed':null})),submitVideo:async input=>{calls.push(input.providerId);return {id:'remote-'+calls.length};}});
+  await orchestrator.recover();
+  await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_d',videoId:'video_d',durationSeconds:8,outputGcsUri:'gs://bucket/out'}),send:(res,status,data)=>({status,data})});
+  await new Promise(r=>setTimeout(r,20));
+  await orchestrator.handle({method:'GET'},{},new URL('http://local/api/video-orchestrator/jobs?projectId=project_d'),{readJson:async()=>({}),send:(res,status,data)=>({status,data})});
+  await new Promise(r=>setTimeout(r,20));
+  await orchestrator.handle({method:'GET'},{},new URL('http://local/api/video-orchestrator/jobs?projectId=project_d'),{readJson:async()=>({}),send:(res,status,data)=>({status,data})});
+  assert.deepEqual(calls,['kling','veo']);
+  assert.equal(orchestrator.list()[0].status,'succeeded');
+  assert.equal(orchestrator.list()[0].fallbackFrom,'kling');
+  orchestrator.close();
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
