@@ -73,26 +73,26 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
   const refs=referenceImages.length?referenceImages:(sourceImage?[{dataUrl:sourceImage,role:'first_frame',id:'image_1'}]:[]);
   if(mode==='image-to-video'&&!refs.length){onNotice('Imagem-para-vídeo exige uma imagem de origem.');return;}
   if((providerId==='veo'||providerId==='automatic')&&!outputGcsUri.trim()){onNotice('Informe o destino gs://bucket/prefixo configurado para a saída Veo.');return;}
-  setBusy(true);
+  setBusy(true);let extraVariantIds:string[]=[];let acceptedByBackend=false;
   try{
    const scene=selected?.sceneId?await db.scenes.get(selected.sceneId):undefined;
    const [productionSettings,cast]=await Promise.all([db.productionSettings.get(projectId),scene?.characterIds?.length?db.characters.bulkGet(scene.characterIds):Promise.resolve([])]);
    const bible=productionSettings?.visualBible;
    const continuityParts=[scene?.cameraPrompt?'Camera direction: '+scene.cameraPrompt:'',scene?.locationDescription?'Scene location: '+scene.locationDescription:'',scene?.wardrobeNotes?'Scene wardrobe: '+scene.wardrobeNotes:'',scene?.lightingNotes?'Scene lighting and palette: '+scene.lightingNotes:'',bible?.cinematicStyle?'Project cinematic style: '+bible.cinematicStyle:'',bible?.colorPalette?'Project color palette: '+bible.colorPalette:'',...(cast||[]).filter(Boolean).map(ch=>'Character continuity — '+ch!.name+': '+[ch!.appearance||ch!.visualIdentity,ch!.bodyDescription,ch!.wardrobe].filter(Boolean).join('; '))].filter(Boolean);
    const providerPrompt=[prompt.trim(),...continuityParts].join('\n\n').slice(0,2500);
-   const body:any={providerId:providerId==='automatic'?'':providerId,strategy:providerId==='automatic'?'automatic':'manual',allowedProviders:providerId==='automatic'?undefined:[providerId],models:providerId==='automatic'?undefined:{[providerId]:model},projectId,videoId,sceneId:selected?.sceneId,mode,prompt:providerPrompt,model,durationSeconds:Number(duration),resolution,aspectRatio,audioMode:audio,sourceImage,referenceImages:refs,variantsCount:desktop?1:Number(variantsCount),budgetLimit:desktop?null:(budgetLimit.trim()?Number(budgetLimit):null)};
+   const requestedVariants=desktop?1:Number(variantsCount);\n   const variantVideoIds=requestedVariants>1?Array.from({length:requestedVariants},()=>crypto.randomUUID()):[videoId];\n   if(requestedVariants>1){extraVariantIds=variantVideoIds;await db.videos.bulkAdd(variantVideoIds.map((id,index)=>({...selected!,id,title:(selected?.title||'Cena')+' — Variante '+(index+1),status:'queued' as const,provider:providerId==='automatic'?'Orquestrador multi-IA':providerId==='veo'?'Google Veo':'Kling',url:undefined,createdAt:new Date().toISOString()})));}\n   const body:any={providerId:providerId==='automatic'?'':providerId,strategy:providerId==='automatic'?'automatic':'manual',allowedProviders:providerId==='automatic'?undefined:[providerId],models:providerId==='automatic'?undefined:{[providerId]:model},projectId,videoId:variantVideoIds[0],variantVideoIds,sceneId:selected?.sceneId,mode,prompt:providerPrompt,model,durationSeconds:Number(duration),resolution,aspectRatio,audioMode:audio,sourceImage,referenceImages:refs,variantsCount:requestedVariants,budgetLimit:desktop?null:(budgetLimit.trim()?Number(budgetLimit):null)};
    if(providerId==='veo'||providerId==='automatic')body.outputGcsUri=outputGcsUri.trim();
    if(desktop){
     await invoke<Job>('tauri_video_job_submit',{input:body});
    }else{
     const response=await fetch('/api/video-orchestrator/jobs',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
     const data=await response.json();
-    if(!response.ok)throw new Error(data.error||'Falha ao criar job.');
+    if(!response.ok)throw new Error(data.error||'Falha ao criar job.');\n    acceptedByBackend=true;
    }
-   await db.videos.update(videoId,{status:'queued',provider:providerId==='automatic'?'Orquestrador multi-IA':providerId==='veo'?'Google Veo':'Kling'});
+   for(const variantId of variantVideoIds)await db.videos.update(variantId,{status:'queued',provider:providerId==='automatic'?'Orquestrador multi-IA':providerId==='veo'?'Google Veo':'Kling'});
    onNotice('Cena adicionada à fila global. Provedor e fallback serão escolhidos conforme capacidades, credenciais e preços configurados.');
    setPrompt('');await refresh();await onRefresh();
-  }catch(error){onNotice(error instanceof Error?error.message:'Falha ao enviar geração.');}
+  }catch(error){if(extraVariantIds.length&&!acceptedByBackend)await db.videos.bulkDelete(extraVariantIds).catch(()=>{});onNotice(error instanceof Error?error.message:'Falha ao enviar geração.');}
   finally{setBusy(false);}
  };
  const cancel=async(id:string)=>{
