@@ -53,6 +53,7 @@ export default function App() {
       db.conversations.toArray(),db.messages.toArray(),db.videos.toArray()
     ]);
     setProjects(p);setScenes(s);setCharacters(c);setConversations(ch);setMessages(m);setVideos(v);
+    if(activeProject)void syncProjectSnapshot(activeProject).catch(()=>{});
     if(!activeProject&&p[0])setActiveProject(p[0].id);
   };
   useEffect(()=>{void refresh();},[]);
@@ -143,6 +144,7 @@ export default function App() {
         'Projeto: '+(project?.title||'Projeto audiovisual'),
         project?.description?'Descrição: '+project.description:'',
         project?.contextSummary?'Memória compartilhada do projeto: '+project.contextSummary:'',
+        imageReferences.length?'Referências visuais anexadas: '+imageReferences.map(ref=>ref.label).join(', '):'',
         retrievedContext?'Recuperação de histórico de todas as conversas e registros do projeto (trechos relevantes):\\n'+retrievedContext:'',
         currentConversation.contextSummary?'Resumo desta conversa: '+currentConversation.contextSummary:'',
         memoryText?'Memórias estruturadas compartilhadas entre conversas:\n'+memoryText:'',
