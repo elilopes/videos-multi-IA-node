@@ -2,7 +2,7 @@ import http from 'node:http';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, createSign, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 try {
@@ -40,6 +40,8 @@ const PROVIDERS = Object.freeze({
   elevenlabs: { origin: 'https://api.elevenlabs.io', auth: 'xi-api-key' },
   minimax: { origin: 'https://api.minimax.io', auth: 'authorization' },
   huggingface: { origin: 'https://router.huggingface.co', auth: 'authorization' },
+  kling: { origin: 'https://api-singapore.klingai.com', auth: 'kling' },
+  veo: { origin: 'https://aiplatform.googleapis.com', auth: 'google-service-account' },
 });
 if (LOGIN_PASSWORD.length < 12) throw new Error('MULTIAI_LOGIN_PASSWORD precisa ter pelo menos 12 caracteres.');
 if (SESSION_SECRET.length < 32) throw new Error('MULTIAI_API_SESSION precisa ter pelo menos 32 caracteres.');
@@ -115,10 +117,47 @@ async function writeVault(value) {
   await fs.chmod(VAULT_PATH, 0o600).catch(() => {});
 }
 function provider(id) {
-  if (id === 'kling') throw Object.assign(new Error('Kling exige JWT assinado com Access Key e Secret Key; não é compatível com uma única API Key.'), { status: 400 });
   const config = PROVIDERS[id];
   if (!config) throw Object.assign(new Error('Provedor sem política de autenticação web aprovada.'), { status: 400 });
   return config;
+}
+const googleTokenCache = new Map();
+function validateServiceAccount(value) {
+  let account;
+  try { account = typeof value === 'string' ? JSON.parse(value) : value; }
+  catch { throw Object.assign(new Error('JSON da conta de serviço inválido.'), { status: 400 }); }
+  if (!account || account.type !== 'service_account' ||
+      typeof account.project_id !== 'string' || !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(account.project_id) ||
+      typeof account.client_email !== 'string' || !/^[^\\s@]+@[^\\s@]+\\.iam\\.gserviceaccount\\.com$/.test(account.client_email) ||
+      typeof account.private_key !== 'string' || !account.private_key.includes('BEGIN PRIVATE KEY') ||
+      (account.token_uri && account.token_uri !== 'https://oauth2.googleapis.com/token')) {
+    throw Object.assign(new Error('A credencial precisa ser um JSON válido de Service Account do Google, com project_id, client_email e private_key.'), { status: 400 });
+  }
+  return { type: 'service_account', project_id: account.project_id, client_email: account.client_email, private_key: account.private_key, token_uri: 'https://oauth2.googleapis.com/token' };
+}
+function klingJwt(accessKey, secretKey) {
+  const now = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({ iss: accessKey, exp: now + 1800, nbf: now - 5 })).toString('base64url');
+  const unsigned = header + '.' + payload;
+  return unsigned + '.' + createHmac('sha256', secretKey).update(unsigned).digest('base64url');
+}
+async function googleAccessToken(account) {
+  const cacheKey = createHash('sha256').update(account.client_email + account.private_key).digest('hex');
+  const cached = googleTokenCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now() + 60000) return cached.token;
+  const now = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+  const claims = Buffer.from(JSON.stringify({ iss: account.client_email, scope: 'https://www.googleapis.com/auth/cloud-platform', aud: account.token_uri, iat: now, exp: now + 3600 })).toString('base64url');
+  const unsigned = header + '.' + claims;
+  const signer = createSign('RSA-SHA256'); signer.update(unsigned); signer.end();
+  const assertion = unsigned + '.' + signer.sign(account.private_key).toString('base64url');
+  const response = await fetch(account.token_uri, { method: 'POST', redirect: 'error', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }), signal: AbortSignal.timeout(20000) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || typeof data.access_token !== 'string') throw Object.assign(new Error('Google OAuth não emitiu um access token. Verifique a conta de serviço e as permissões do projeto.'), { status: 502 });
+  const expiresIn = Number(data.expires_in || 3600);
+  googleTokenCache.set(cacheKey, { token: data.access_token, expiresAt: Date.now() + Math.max(60, expiresIn) * 1000 });
+  return data.access_token;
 }
 function endpointPath(value) {
   if (typeof value !== 'string' || value.length > 2048 || !value.startsWith('/') || value.startsWith('//') ||
@@ -138,17 +177,28 @@ async function providerRequest(req, res) {
   const method = String(input.method || 'POST').toUpperCase();
   if (!['GET', 'POST', 'DELETE'].includes(method)) throw Object.assign(new Error('Método HTTP não permitido.'), { status: 400 });
   const vault = await readVault();
-  if (!vault[id]) throw Object.assign(new Error('Nenhuma chave cadastrada para ' + id + '.'), { status: 404 });
-  const secret = decrypt(vault[id]);
+  if (!vault[id]) throw Object.assign(new Error('Nenhuma credencial cadastrada para ' + id + '.'), { status: 404 });
+  const credential = JSON.parse(decrypt(vault[id]));
   const headers = new Headers({ accept: 'application/json' });
-  if (config.auth === 'authorization') headers.set('authorization', 'Bearer ' + secret);
-  else headers.set(config.auth, secret);
+  let origin = config.origin;
+  if (id === 'kling') {
+    if (credential.kind === 'kling-ak-sk') headers.set('authorization', 'Bearer ' + klingJwt(credential.accessKey, credential.secretKey));
+    else if (credential.kind === 'api-key' && typeof credential.apiKey === 'string') headers.set('authorization', 'Bearer ' + credential.apiKey);
+    else throw Object.assign(new Error('Credencial Kling incompatível. Cadastre API Key ou Access Key + Secret Key.'), { status: 400 });
+  } else if (id === 'veo') {
+    const account = validateServiceAccount(credential.serviceAccount);
+    const location = credential.location || 'us-central1';
+    if (!/^[a-z0-9-]{2,32}$/.test(location)) throw Object.assign(new Error('Região Google Cloud inválida.'), { status: 400 });
+    origin = 'https://' + location + '-aiplatform.googleapis.com';
+    headers.set('authorization', 'Bearer ' + await googleAccessToken(account));
+  } else if (config.auth === 'authorization') headers.set('authorization', 'Bearer ' + credential.apiKey);
+  else headers.set(config.auth, credential.apiKey);
   if (id === 'claude') headers.set('anthropic-version', '2023-06-01');
   if (id === 'runway') headers.set('X-Runway-Version', '2024-11-06');
   const payload = input.body === undefined || method === 'GET' ? undefined : JSON.stringify(input.body);
   if (payload && Buffer.byteLength(payload) > MAX_BODY) throw Object.assign(new Error('Payload excede 2 MiB.'), { status: 413 });
   if (payload) headers.set('content-type', 'application/json');
-  const target = new URL(endpoint.pathname + endpoint.search, config.origin);
+  const target = new URL(endpoint.pathname + endpoint.search, origin);
   const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), 180000);
   let upstream;
   try { upstream = await fetch(target, { method, headers, body: payload, redirect: 'manual', signal: controller.signal }); }
@@ -196,9 +246,26 @@ const server = http.createServer(async (req, res) => {
       const id = credentialId; provider(id); const vault = await readVault();
       if (req.method === 'GET') return send(res, 200, { configured: Boolean(vault[id]) });
       if (req.method === 'DELETE') { delete vault[id]; await writeVault(vault); return send(res, 200, { configured: false }); }
-      const input = await bodyJson(req, 32768);
-      if (typeof input.apiKey !== 'string' || !input.apiKey.trim() || input.apiKey.length > 16384) return send(res, 400, { error: 'API Key vazia ou com tamanho inválido.' });
-      vault[id] = encrypt(input.apiKey.trim()); await writeVault(vault);
+      const input = await bodyJson(req, 1024 * 1024);
+      let credential;
+      if (id === 'kling') {
+        if (input.kind === 'kling-ak-sk') {
+          if (typeof input.accessKey !== 'string' || !input.accessKey.trim() || typeof input.secretKey !== 'string' || !input.secretKey.trim() || input.accessKey.length > 4096 || input.secretKey.length > 8192) return send(res, 400, { error: 'Informe Access Key e Secret Key válidas da Kling.' });
+          credential = { kind: 'kling-ak-sk', accessKey: input.accessKey.trim(), secretKey: input.secretKey.trim() };
+        } else {
+          if (typeof input.apiKey !== 'string' || !input.apiKey.trim() || input.apiKey.length > 16384) return send(res, 400, { error: 'Informe uma API Key válida da Kling.' });
+          credential = { kind: 'api-key', apiKey: input.apiKey.trim() };
+        }
+      } else if (id === 'veo') {
+        const serviceAccount = validateServiceAccount(input.serviceAccount);
+        const location = String(input.location || 'us-central1');
+        if (!/^[a-z0-9-]{2,32}$/.test(location)) return send(res, 400, { error: 'Região Google Cloud inválida.' });
+        credential = { serviceAccount, location };
+      } else {
+        if (typeof input.apiKey !== 'string' || !input.apiKey.trim() || input.apiKey.length > 16384) return send(res, 400, { error: 'API Key vazia ou com tamanho inválido.' });
+        credential = { kind: 'api-key', apiKey: input.apiKey.trim() };
+      }
+      vault[id] = encrypt(JSON.stringify(credential)); await writeVault(vault);
       return send(res, 200, { configured: true });
     }
     if (url.pathname === '/api/providers/request' && req.method === 'POST') return await providerRequest(req, res);
