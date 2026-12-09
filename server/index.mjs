@@ -145,7 +145,7 @@ function klingJwt(accessKey, secretKey) {
 async function googleAccessToken(account) {
   const cacheKey = createHash('sha256').update(account.client_email + account.private_key).digest('hex');
   const cached = googleTokenCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now() + 60000) return cached.token;
+  if (cached && cached.expiresAt > Date.now() + 30000) return cached.token;
   const now = Math.floor(Date.now() / 1000);
   const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
   const claims = Buffer.from(JSON.stringify({ iss: account.client_email, scope: 'https://www.googleapis.com/auth/cloud-platform', aud: account.token_uri, iat: now, exp: now + 3600 })).toString('base64url');
@@ -156,7 +156,7 @@ async function googleAccessToken(account) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok || typeof data.access_token !== 'string') throw Object.assign(new Error('Google OAuth não emitiu um access token. Verifique a conta de serviço e as permissões do projeto.'), { status: 502 });
   const expiresIn = Number(data.expires_in || 3600);
-  googleTokenCache.set(cacheKey, { token: data.access_token, expiresAt: Date.now() + Math.max(60, expiresIn) * 1000 });
+  googleTokenCache.set(cacheKey, { token: data.access_token, expiresAt: Date.now() + Math.max(0, expiresIn - 60) * 1000 });
   return data.access_token;
 }
 function endpointPath(value) {
@@ -180,8 +180,8 @@ async function providerRequest(req, res) {
   if (!vault[id]) throw Object.assign(new Error('Nenhuma credencial cadastrada para ' + id + '.'), { status: 404 });
   const storedSecret = decrypt(vault[id]);
   let credential;
-  try { credential = JSON.parse(storedSecret); }
-  catch { credential = { kind: 'api-key', apiKey: storedSecret }; }
+  if (storedSecret.startsWith('{')) { try { credential = JSON.parse(storedSecret); } catch { throw Object.assign(new Error('Credencial criptografada possui formato inválido.'), { status: 500 }); } }
+  else credential = { kind: 'api-key', apiKey: storedSecret };
   const headers = new Headers({ accept: 'application/json' });
   let origin = config.origin;
   if (id === 'kling') {
