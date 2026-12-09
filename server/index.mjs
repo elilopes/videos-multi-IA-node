@@ -128,7 +128,7 @@ function validateServiceAccount(value) {
   catch { throw Object.assign(new Error('JSON da conta de serviço inválido.'), { status: 400 }); }
   if (!account || account.type !== 'service_account' ||
       typeof account.project_id !== 'string' || !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(account.project_id) ||
-      typeof account.client_email !== 'string' || !/^[^\\s@]+@[^\\s@]+\\.iam\\.gserviceaccount\\.com$/.test(account.client_email) ||
+      typeof account.client_email !== 'string' || !/^[^\s@]+@[^\s@]+\.iam\.gserviceaccount\.com$/.test(account.client_email) ||
       typeof account.private_key !== 'string' || !account.private_key.includes('BEGIN PRIVATE KEY') ||
       (account.token_uri && account.token_uri !== 'https://oauth2.googleapis.com/token')) {
     throw Object.assign(new Error('A credencial precisa ser um JSON válido de Service Account do Google, com project_id, client_email e private_key.'), { status: 400 });
