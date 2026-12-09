@@ -119,7 +119,7 @@ export default function App() {
           const r=hit.record as any;
           const text=[r.title||r.name,r.content||r.text||r.synopsis||r.description||r.visualIdentity||r.summary,r.personality,r.appearance,r.wardrobe,r.evolution].filter(Boolean).join(' — ');
           return '['+hit.collection+' · relevância '+hit.relevance.toFixed(2)+'] '+text;
-        }).filter(Boolean).join('\\n');
+        }).filter(Boolean).join('\n');
       }catch{/* backend central opcional; contexto local continua disponível */}
       const imageReferences:{dataUrl:string;label:string}[]=[];
       const addReference=(dataUrl:string|undefined,label:string)=>{
