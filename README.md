@@ -88,6 +88,40 @@ Cada vídeo pode ter uma configuração própria salva no projeto, com resoluç�
 - Resoluções disponíveis: 240p, 480p, 720p, 1080p, 1440p e 4K. Qualidades disponíveis: Baixa, Padrão, Alta e Ultra.
 
 
+
+## Memória narrativa com aprovação e continuidade visual versionada
+
+Após cada resposta do chat na versão Web, o backend executa uma detecção conservadora de acontecimentos narrativos nas mensagens recentes. A análise não altera personagens automaticamente: cada proposta é gravada como pendente no IndexedDB e aparece em **Linha do tempo → Memória narrativa e continuidade visual** para aprovação ou recusa humana.
+
+- Cada proposta identifica o personagem, resume o acontecimento, classifica fatos narrativos, estados visuais temporários e mudanças permanentes de identidade.
+- A classificação é independente: o usuário pode aprovar a evolução narrativa sem alterar a identidade visual, e aprovar uma mudança permanente de identidade em uma ação separada com confirmação.
+- Cada sugestão mantém IDs e trechos de evidência das mensagens de origem. O backend descarta evidências que não correspondam às mensagens fornecidas.
+- A aprovação cria um snapshot anterior/posterior e um evento na linha do tempo. A evolução narrativa não incrementa a versão visual do personagem.
+- Alterações permanentes só aplicam campos estruturados explicitamente propostos (appearance, bodyDescription, wardrobe, personality, behavior). Mudanças temporárias são registradas como evolução/continuidade, sem sobrescrever a ficha visual permanente.
+- O painel permite enviar uma nova imagem de referência (até 8 MB), mantendo a imagem anterior em characterVersions. O histórico mostra comparação lado a lado das imagens e dos textos antes/depois.
+- Reverter uma versão restaura seu snapshot anterior, mas cria uma nova entrada de reversão; nenhuma versão histórica é apagada.
+- A confiança exibida é uma estimativa do modelo, não uma probabilidade calibrada. Sempre confira os trechos de evidência antes de aprovar.
+
+O endpoint autenticado POST /api/project-data/narrative/detect recebe as mensagens recentes e usa o provedor de chat selecionado (OpenAI, Gemini ou Claude). A detecção automática é executada no chat Web; no Tauri, a aprovação e versionamento continuam disponíveis, mas a detecção automática ainda não está integrada ao fluxo nativo. A detecção é uma chamada adicional ao modelo após a resposta do chat e pode consumir tokens. Nenhuma alteração é aplicada sem ação explícita do usuário.
+
+
+
+## Human-approved narrative memory and versioned visual continuity
+
+After each Web chat response, the backend runs conservative event extraction over recent conversation messages. It never changes a character automatically: suggestions are stored as pending IndexedDB records and shown under **Timeline → Narrative memory and visual continuity** for explicit approval or rejection.
+
+- Each suggestion identifies the character, summarizes the event, and separates narrative facts, temporary visual states, and permanent identity changes.
+- Approval is independent: users can approve narrative evolution without changing visual identity, and approve permanent identity changes separately with an additional confirmation.
+- Every suggestion retains source message IDs and evidence excerpts. The backend filters out evidence IDs that do not belong to the supplied messages.
+- Approval creates before/after snapshots and a project timeline event. Narrative-only changes do not increment the character's visual version.
+- Permanent changes apply only explicitly proposed structured fields (appearance, bodyDescription, wardrobe, personality, behavior). Temporary changes are recorded as evolution/continuity notes and do not overwrite the permanent visual profile.
+- The panel can upload a new reference image (up to 8 MB), preserving the previous image in characterVersions. Version history displays side-by-side image and text comparisons.
+- Reverting a version restores its previous snapshot while creating a new revert record; historical versions are never deleted.
+- The displayed confidence is a model estimate, not a calibrated probability. Review source excerpts before approving.
+
+The authenticated POST /api/project-data/narrative/detect endpoint receives recent messages and uses the selected chat provider (OpenAI, Gemini, or Claude). Automatic detection runs in Web chat; Tauri still supports manual review/versioning, but automatic detection is not yet wired into its native chat flow. Detection is an additional model call after each chat response and may consume tokens. No change is applied without explicit user action.
+
+
 ## Backend Node.js seguro para a versão Web
 
 A versão Web usa um backend Node.js independente; ela não acessa o cofre Tauri e nunca recebe API Keys de volta.
