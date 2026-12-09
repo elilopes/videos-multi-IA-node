@@ -44,3 +44,18 @@ No desktop, `secureProviderRequest` chama o comando nativo `secure_provider_requ
 ## Limites funcionais
 
 Este transporte é uma fronteira segura de rede, não um adaptador universal de geração. Cada provedor ainda precisa de endpoints e payloads oficiais, upload de imagens/áudio, polling, cancelamento, recuperação de jobs e tratamento de erros. A implementação do transporte não altera os provedores marcados como `planned` nem declara geração real disponível sem esses adaptadores.
+
+
+## Execução e recuperação de jobs de vídeo
+
+O backend Web também expõe `/api/video-jobs` para Kling e Veo. A criação aceita texto ou imagem inline (PNG/JPEG/WebP, até 8 MiB), valida o payload de cada provedor e encaminha a solicitação com a credencial recuperada no cofre. Kling usa os endpoints `/text-to-video/{model}` ou `/image-to-video/{model}` e consulta `GET /tasks?task_ids=...`. Veo usa `:predictLongRunning`, `:fetchPredictOperation` e o nome de operação retornado pelo Vertex AI; o projeto e a região vêm da Service Account guardada no cofre.
+
+Os jobs são gravados em arquivo JSON privado com gravação atômica e recuperados no boot. O backend retoma polling dos jobs com identificador externo, atualiza status/resultados/erros e permite consulta manual. Kling não oferece cancelamento remoto nesse contrato; a rota encerra apenas o acompanhamento local e deixa isso explícito. Veo recebe uma solicitação de cancelamento remoto por operação. Os vídeos Veo são retornados como URI GCS, e o bucket precisa estar configurado e acessível à Service Account.
+
+Rotas autenticadas:
+- `POST /api/video-jobs` cria um job.
+- `GET /api/video-jobs?projectId=...` lista jobs.
+- `GET /api/video-jobs/:id` consulta e atualiza o job.
+- `POST /api/video-jobs/:id/cancel` solicita cancelamento.
+
+A persistência server-side não substitui a etapa futura de sincronização com IndexedDB, UI de histórico, download dos arquivos de vídeo e armazenamento de mídia durável. Não marque um vídeo como pronto no histórico local até que a camada de aplicação consuma e persista o resultado real.
