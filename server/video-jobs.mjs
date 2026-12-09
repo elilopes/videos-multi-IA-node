@@ -55,7 +55,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     if (!result.ok) throw fail('Veo retornou HTTP ' + result.status + '.', 502);
     const operation = result.body || {};
     if (!operation.done) return { status: 'running', nextPollAt: new Date(Date.now() + 15000).toISOString() };
-    if (operation.error) return { status: 'failed', error: operation.error.message || 'A operação Veo falhou.' };
+    if (operation.error) return { status: operation.error.code === 1 || operation.error.status === 'CANCELLED' ? 'cancelled' : 'failed', error: operation.error.message || 'A operação Veo falhou.' };
     const videos = operation.response?.videos || operation.response?.generatedVideos || [];
     const output = videos[0]?.gcsUri || videos[0]?.video?.uri || videos[0]?.uri || null;
     return { status: 'succeeded', progress: 100, resultUrl: output, resultStorageUri: output, providerResponse: operation.response || null };
