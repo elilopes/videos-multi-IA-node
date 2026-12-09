@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Download, CloudUpload, RefreshCw, Copy, Film } from 'lucide-react';
 import { db } from '../lib/db';
 import type { GeneratedAsset } from '../lib/types';
+import { syncProjectSnapshot } from '../lib/project-sync';
 
 declare global { interface Window { google?: { accounts?: { oauth2?: { initTokenClient: (config:{client_id:string;scope:string;callback:(response:{access_token?:string;error?:string})=>void})=>{requestAccessToken:()=>void} } } } } }
 
@@ -26,11 +27,11 @@ export default function MediaLibraryPanel({projectId,onNotice}:{projectId:string
  const uploadCentral=async(file?:File)=>{if(!file)return;if(file.size>250*1024*1024){onNotice("O arquivo excede o limite de 250 MiB.");return;}setUploading(true);try{const response=await fetch("/api/storage/objects/"+crypto.randomUUID()+"?projectId="+encodeURIComponent(projectId)+"&filename="+encodeURIComponent(file.name),{method:"PUT",credentials:"same-origin",headers:{"content-type":file.type||"application/octet-stream"},body:file});const data=await response.json();if(!response.ok)throw new Error(data.error||"Falha ao armazenar arquivo.");const object=data.object;const asset:GeneratedAsset={id:crypto.randomUUID(),projectId,runId:"object-"+object.id,sourceUrl:"/api/storage/objects/"+object.id+"?projectId="+encodeURIComponent(projectId),filename:object.filename,mimeType:object.mimeType,size:object.size,status:"available",createdAt:object.createdAt,updatedAt:object.createdAt};await db.generatedAssets.add(asset);onNotice("Arquivo armazenado no object storage central do projeto.");await refresh();}catch(e){onNotice(e instanceof Error?e.message:"Falha no upload central.");}finally{setUploading(false);}};
  const saveDrive=async(asset:GeneratedAsset)=>{
   if(!clientId){onNotice('Configure VITE_GOOGLE_DRIVE_CLIENT_ID com o OAuth Client ID Web do Google Cloud para habilitar o Drive.');return;}
-  if(!asset.sourceUrl.startsWith('https://')){onNotice('Este resultado está em Google Cloud Storage (gs://). O envio ao Drive exige primeiro um fluxo autenticado de exportação do GCS.');return;}
+  if(!asset.sourceUrl.startsWith('https://')&&!asset.sourceUrl.startsWith('/api/storage/')){onNotice('Este resultado está em Google Cloud Storage (gs://). O envio ao Drive exige primeiro um fluxo autenticado de exportação do GCS.');return;}
   setBusy(asset.id);
   try{
    const token=await driveToken();
-   const source=await fetch(asset.sourceUrl,{mode:'cors'});
+   const source=await fetch(asset.sourceUrl,{mode:'cors',credentials:'same-origin'});
    if(!source.ok)throw new Error('O provedor não permitiu buscar o arquivo para transferência ao Drive (HTTP '+source.status+').');
    const blob=await source.blob();
    if(!blob.size)throw new Error('O arquivo remoto retornou vazio.');
