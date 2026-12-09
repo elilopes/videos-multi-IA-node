@@ -180,6 +180,22 @@ export default function App() {
       while(history.length>1&&estimateTokenCount(history.map(m=>m.content).join('\n'))>historyCap)history=history.slice(1);
       if(history.length){const last=history[history.length-1];const remaining=Math.max(64,historyCap-estimateTokenCount(history.slice(0,-1).map(m=>m.content).join('\n')));if(estimateTokenCount(last.content)>remaining)history[history.length-1]={...last,content:last.content.slice(0,Math.floor(remaining*2.8))};}
 
+      let measuredContextTokens:number|undefined;
+      if(!isTauri()){
+        for(let attempt=0;attempt<6;attempt++){
+          try{
+            const countResponse=await fetch('/api/context/count',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({providerId:chatProvider,model:chatModel,system:systemPrompt,messages:history,images:imageReferences.map(ref=>({dataUrl:ref.dataUrl,detail:'high'}))})});
+            const countData=await countResponse.json();
+            if(!countResponse.ok)throw new Error(countData.error||'Contagem de tokens indisponível.');
+            measuredContextTokens=Number(countData.inputTokens)||undefined;
+            if(!measuredContextTokens||measuredContextTokens<=budget)break;
+            if(history.length>1){history=history.slice(1);continue;}
+            if(context.length>500){context=context.slice(0,Math.floor(context.length*0.72));systemPrompt='Você é o assistente de produção audiovisual deste projeto. Responda em português, salvo pedido contrário. Preserve decisões e continuidade. Não invente fatos ausentes.\n\n'+context;continue;}
+            break;
+          }catch(error){console.warn('Provider token counting unavailable; using conservative local budget.',error);break;}
+        }
+      }
+      if(measuredContextTokens&&measuredContextTokens>budget)throw new Error('O contexto multimodal ainda excede o orçamento configurado ('+measuredContextTokens+' / '+budget+' tokens). Reduza as referências ou aumente o orçamento.');
       let endpoint='',authMode='bearer',baseUrl='',body:any;
       if(chatProvider==='openai'){
         baseUrl='https://api.openai.com';endpoint='/v1/chat/completions';authMode='bearer';
