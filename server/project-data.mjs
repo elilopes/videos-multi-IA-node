@@ -123,6 +123,7 @@ export async function createProjectDataService({ dataPath, encryptData, decryptD
     const events = (p.events||[]).filter(e=>Date.parse(e.createdAt)<before).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).slice(0,limit);
     return { events, nextCursor:events.length===limit?events[events.length-1].createdAt:null };
   }
+  function projectIds(){ return Object.keys(state.projects); }
   function snapshot(projectId) {
     const p = project(projectId);
     if (!p) return { projectId, collections:{} };
@@ -145,5 +146,5 @@ export async function createProjectDataService({ dataPath, encryptData, decryptD
     return { results:results.slice(0,limit),total:results.length,strategy:'lexical-bm25-lite',updatedAt:p.updatedAt };
   }
   await load();
-  return { sync, appendEvent, timeline, retrieve, snapshot };
+  return { sync, appendEvent, timeline, retrieve, snapshot, projectIds };
 }
