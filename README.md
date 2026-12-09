@@ -166,6 +166,6 @@ Para Veo, use `providerId: "veo"`, um modelo `veo-3.1-generate-001` ou `veo-3.1-
 
 A Kling não oferece cancelamento remoto para esses endpoints; nesse caso o job recebe `cancelled_local` e o retorno explica que a geração/cobrança pode continuar no provedor. Para Veo, o backend envia a operação de cancelamento ao Vertex AI. Um cancelamento solicitado não deve ser confundido com confirmação final do provedor.
 
-Imagens inline PNG/JPEG/WebP são limitadas a 8 MiB e transmitidas pelo backend; o browser nunca recebe nem encaminha credenciais. Os URLs de mídia retornados pelo Kling têm retenção limitada pelo provedor; faça o download/arquivamento do resultado em uma etapa de armazenamento dedicada. Para Veo, o resultado é um URI GCS, não um link público.
+Imagens inline PNG/JPEG são limitadas a 8 MiB e transmitidas pelo backend; o browser nunca recebe nem encaminha credenciais. Os URLs de mídia retornados pelo Kling têm retenção limitada pelo provedor; faça o download/arquivamento do resultado em uma etapa de armazenamento dedicada. Para Veo, o resultado é um URI GCS, não um link público.
 
 O endpoint cria uma geração individual por chamada. A quantidade de variantes Veo é configurável via `sampleCount` (1–4); para Kling, variantes paralelas exigem chamadas separadas e controle de custo no orquestrador. A API atual não implementa download automático dos vídeos nem sincronização do job para IndexedDB/UI; a persistência server-side é a fonte de recuperação dos jobs Web.
