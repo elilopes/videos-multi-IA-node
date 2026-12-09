@@ -34,12 +34,13 @@ function score(query, record) {
   return value + exact + 1/(1+ageDays/30);
 }
 
-export function createProjectDataService({ dataPath }) {
+export function createProjectDataService({ dataPath, encryptData, decryptData }) {
   let state = { version:1, projects:{} };
   let writeQueue = Promise.resolve();
   async function load() {
     try {
-      const parsed = JSON.parse(await fs.readFile(dataPath,'utf8'));
+      const stored = JSON.parse(await fs.readFile(dataPath,'utf8'));
+      const parsed = stored?.encrypted === true && stored.payload ? JSON.parse(decryptData(stored.payload)) : stored;
       if (parsed && parsed.version === 1 && parsed.projects && typeof parsed.projects === 'object') state = parsed;
     } catch (error) { if (error.code !== 'ENOENT') throw new Error('Armazenamento de projetos ilegível; arquivo preservado.'); }
   }
@@ -48,7 +49,8 @@ export function createProjectDataService({ dataPath }) {
     writeQueue = writeQueue.then(async()=>{
       await fs.mkdir(path.dirname(dataPath),{recursive:true,mode:0o700});
       const temp = dataPath+'.'+process.pid+'.'+randomUUID()+'.tmp';
-      await fs.writeFile(temp,snapshot,{mode:0o600,flag:'wx'});
+      const persisted = typeof encryptData === 'function' ? JSON.stringify({ encrypted:true, payload:encryptData(snapshot) }) : snapshot;
+      await fs.writeFile(temp,persisted,{mode:0o600,flag:'wx'});
       await fs.rename(temp,dataPath);
       await fs.chmod(dataPath,0o600).catch(()=>{});
     });
