@@ -28,7 +28,10 @@ test('Node web vault authenticates sessions and encrypts provider credentials', 
     },
     stdio: ['ignore','pipe','pipe'],
   });
-  let startupOutput='';\n  child.stdout.on('data',chunk=>startupOutput+=chunk.toString());\n  child.stderr.on('data',chunk=>startupOutput+=chunk.toString());\n  const headers = { origin, 'sec-fetch-site': 'same-origin' };
+  let startupOutput='';
+  child.stdout.on('data',chunk=>startupOutput+=chunk.toString());
+  child.stderr.on('data',chunk=>startupOutput+=chunk.toString());
+  const headers = { origin, 'sec-fetch-site': 'same-origin' };
   let cookie = '';
   try {
     let ready = false;
