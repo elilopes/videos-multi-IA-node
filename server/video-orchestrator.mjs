@@ -68,7 +68,7 @@ export function createVideoOrchestrator({statePath,submitVideo,getVideoJobs=()=>
       for(const job of jobs){
         if(!job.videoJobId||!['submitted','running'].includes(job.status))continue;
         const remote=providerJobs.get(job.videoJobId);if(!remote)continue;
-        const next=remote.status==='succeeded'?'succeeded':remote.status==='failed'?'failed':remote.status==='cancelled'||remote.status==='cancelled_local'?'cancelled':'submitted';
+        const next=remote.status==='succeeded'?'succeeded':remote.status==='failed'?'failed':remote.status==='cancelled'||remote.status==='cancelled_local'?'cancelled':remote.status==='running'?'running':'submitted';
         if(job.status!==next||job.providerProgress!==remote.progress||job.providerError!==(remote.error||null)){
           const wasActive=['submitted','running'].includes(job.status);job.status=next;job.providerProgress=remote.progress;job.providerError=remote.error||null;job.updatedAt=now();changed=true;
           if(wasActive&&terminal.has(next)){active=Math.max(0,active-1);activeByProject.set(job.projectId,Math.max(0,(activeByProject.get(job.projectId)||1)-1));}
@@ -85,6 +85,7 @@ export function createVideoOrchestrator({statePath,submitVideo,getVideoJobs=()=>
   };
   const enqueue=async input=>{
     if(!validId(input.projectId)||!validId(input.videoId))throw fail('projectId e videoId são obrigatórios.');
+    if(queue.length>=Number(process.env.MULTIAI_VIDEO_MAX_QUEUE||100))throw fail('A fila global atingiu o limite de itens. Aguarde a conclusão de jobs antes de adicionar mais cenas.',429);
     const count=Math.max(1,Math.min(3,Number(input.variantsCount||1)));
     if(!Number.isInteger(count))throw fail('variantsCount deve ser inteiro entre 1 e 3.');
     const selectedPlan=plan(input);const unit=selectedPlan.estimatedCost;
