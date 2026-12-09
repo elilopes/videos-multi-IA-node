@@ -149,6 +149,7 @@ async fn secure_provider_request(
     };
     let allowed_hosts: &[&str] = match provider_id.as_str() {
         "openai" | "openai-image" => &["api.openai.com"],
+        "openai-compatible" => &[],
         "gemini" | "veo" => &["generativelanguage.googleapis.com", "aiplatform.googleapis.com"],
         "claude" => &["api.anthropic.com"],
         "kling" => &["api-singapore.klingai.com", "api.klingai.com"],
@@ -159,9 +160,12 @@ async fn secure_provider_request(
         _ => return Err("Provedor sem política de host aprovada para transporte autenticado.".into()),
     };
     let base = reqwest::Url::parse(&base_url).map_err(|_| "Base URL inválida.".to_string())?;
-    if base.scheme() != "https" || base.host_str().is_none() || !allowed_hosts.contains(&base.host_str().unwrap_or("")) || base.username() != "" || base.password().is_some()
+    let custom_compatible = provider_id == "openai-compatible";
+    let local_host = matches!(base.host_str(), Some("localhost" | "127.0.0.1" | "::1"));
+    let scheme_ok = base.scheme() == "https" || (custom_compatible && base.scheme() == "http" && local_host);
+    if !scheme_ok || base.host_str().is_none() || (!custom_compatible && !allowed_hosts.contains(&base.host_str().unwrap_or(""))) || base.username() != "" || base.password().is_some()
         || base.query().is_some() || base.fragment().is_some() {
-        return Err("O endpoint do provedor deve ser uma URL HTTPS válida, sem usuário, senha, query ou fragmento.".into());
+        return Err("O endpoint deve usar HTTPS; HTTP só é permitido para endpoints locais OpenAI-compatible em localhost.".into());
     }
     if endpoint.is_empty() || endpoint.starts_with("//") || endpoint.contains('\\') ||
         endpoint.split('/').any(|part| part == ".." || part == ".") ||
@@ -170,9 +174,10 @@ async fn secure_provider_request(
     }
     let mut normalized_base = base.clone();
     if !normalized_base.path().ends_with('/') { normalized_base.set_path(&format!("{}/", normalized_base.path())); }
-    let url = normalized_base.join(endpoint.trim_start_matches('/')).map_err(|_| "Caminho de API inválido.".to_string())?;
-    if url.scheme() != "https" || url.host_str() != base.host_str() || url.port_or_known_default() != base.port_or_known_default() {
-        return Err("A requisição não pode sair da origem HTTPS configurada.".into());
+    let endpoint_path = if custom_compatible && base.path().trim_end_matches('/') == "/v1" && endpoint.starts_with("/v1/") { &endpoint[3..] } else { endpoint.trim_start_matches('/') };
+    let url = normalized_base.join(endpoint_path).map_err(|_| "Caminho de API inválido.".to_string())?;
+    if url.scheme() != base.scheme() || url.host_str() != base.host_str() || url.port_or_known_default() != base.port_or_known_default() {
+        return Err("A requisição não pode sair da origem configurada.".into());
     }
     let method = match method.to_ascii_uppercase().as_str() {
         "GET" => reqwest::Method::GET,
@@ -185,13 +190,13 @@ async fn secure_provider_request(
         .redirect(reqwest::redirect::Policy::none())
         .build().map_err(|e| format!("Não foi possível preparar transporte seguro: {e}"))?;
     let mut request = client.request(method, url);
-    match auth_mode.as_str() {
+    if api_key != "__NO_AUTH__" { match auth_mode.as_str() {
         "bearer" => { request = request.bearer_auth(&api_key); }
         "x-api-key" => { request = request.header("x-api-key", &api_key); }
         "xi-api-key" => { request = request.header("xi-api-key", &api_key); }
         "x-goog-api-key" => { request = request.header("x-goog-api-key", &api_key); }
         _ => return Err("Modo de autenticação não permitido.".into()),
-    }
+    }}
     if provider_id == "claude" { request = request.header("anthropic-version", "2023-06-01"); }
     if let Some(payload) = body {
         request = request.json(&payload);
