@@ -190,9 +190,10 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/session' && req.method === 'GET') return send(res, authenticated(req) ? 200 : 401, { authenticated: authenticated(req) });
     if (url.pathname === '/api/session' && req.method === 'DELETE') return send(res, 200, { authenticated: false }, { 'set-cookie': cookie('', 0) });
     if (!authenticated(req)) return send(res, 401, { error: 'Sessão expirada ou não autenticada.' });
-    const match = url.pathname.match(/^\\/api\\/provider-credentials\\/([a-z0-9-]+)$/);
-    if (match && ['GET', 'PUT', 'DELETE'].includes(req.method)) {
-      const id = match[1]; provider(id); const vault = await readVault();
+    const credentialPrefix = '/api/provider-credentials/';
+    const credentialId = url.pathname.startsWith(credentialPrefix) ? url.pathname.slice(credentialPrefix.length) : '';
+    if (credentialId && /^[a-z0-9-]+$/.test(credentialId) && ['GET', 'PUT', 'DELETE'].includes(req.method)) {
+      const id = credentialId; provider(id); const vault = await readVault();
       if (req.method === 'GET') return send(res, 200, { configured: Boolean(vault[id]) });
       if (req.method === 'DELETE') { delete vault[id]; await writeVault(vault); return send(res, 200, { configured: false }); }
       const input = await bodyJson(req, 32768);
