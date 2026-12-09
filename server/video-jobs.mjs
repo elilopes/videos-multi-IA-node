@@ -1,0 +1,172 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+
+const terminal = new Set(['succeeded', 'failed', 'cancelled', 'cancelled_local']);
+const now = () => new Date().toISOString();
+const cleanJob = job => {
+  const { sourceImage, ...safe } = job;
+  return safe;
+};
+const fail = (message, status = 400) => Object.assign(new Error(message), { status });
+const parseJson = value => { try { return JSON.parse(value || '{}'); } catch { return {}; } };
+const imageData = value => {
+  if (typeof value !== 'string' || !value.startsWith('data:image/')) throw fail('Imagem inválida. Envie uma imagem em formato data URL.');
+  const match = value.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) throw fail('Formato de imagem não suportado. Use PNG, JPEG ou WebP.');
+  const bytes = Buffer.from(match[2], 'base64');
+  if (!bytes.length || bytes.length > 8 * 1024 * 1024) throw fail('A imagem deve ter entre 1 byte e 8 MiB.');
+  return { mimeType: match[1], base64: bytes.toString('base64') };
+};
+const validId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
+
+export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs = 15000 }) {
+  let jobs = [];
+  let writeChain = Promise.resolve();
+  let timer;
+  const persist = () => {
+    writeChain = writeChain.then(async () => {
+      await fs.mkdir(path.dirname(jobsPath), { recursive: true, mode: 0o700 });
+      const temp = jobsPath + '.' + process.pid + '.tmp';
+      await fs.writeFile(temp, JSON.stringify({ version: 1, jobs }), { mode: 0o600 });
+      await fs.rename(temp, jobsPath);
+      await fs.chmod(jobsPath, 0o600).catch(() => {});
+    });
+    return writeChain;
+  };
+  const update = async (id, patch) => {
+    const index = jobs.findIndex(j => j.id === id);
+    if (index < 0) throw fail('Job não encontrado.', 404);
+    jobs[index] = { ...jobs[index], ...patch, updatedAt: now() };
+    await persist();
+    return cleanJob(jobs[index]);
+  };
+  const remoteStatus = async job => {
+    if (job.providerId === 'kling') {
+      const result = await callProvider('kling', '/tasks?task_ids=' + encodeURIComponent(job.providerTaskId), 'GET');
+      if (!result.ok) throw fail('Kling retornou HTTP ' + result.status + '.', 502);
+      const item = result.body?.data?.[0];
+      if (!item) return { status: 'running' };
+      const status = ({ submitted: 'queued', processing: 'running', succeeded: 'succeeded', failed: 'failed' })[item.status] || 'running';
+      const video = (item.outputs || []).find(x => x.type === 'video');
+      return { status, progress: status === 'succeeded' ? 100 : job.progress || 0, resultUrl: video?.url || null, error: status === 'failed' ? (item.message || 'Kling informou falha na geração.') : null, providerMessage: item.message || '' };
+    }
+    const endpoint = '/' + job.operationName.split('/').map(encodeURIComponent).join('/') + ':fetchPredictOperation';
+    const result = await callProvider('veo', endpoint, 'POST', { operationName: job.operationName });
+    if (!result.ok) throw fail('Veo retornou HTTP ' + result.status + '.', 502);
+    const operation = result.body || {};
+    if (!operation.done) return { status: 'running' };
+    if (operation.error) return { status: 'failed', error: operation.error.message || 'A operação Veo falhou.' };
+    const videos = operation.response?.videos || operation.response?.generatedVideos || [];
+    const output = videos[0]?.gcsUri || videos[0]?.video?.uri || videos[0]?.uri || null;
+    return { status: 'succeeded', progress: 100, resultUrl: output, resultStorageUri: output, providerResponse: operation.response || null };
+  };
+  const pollOne = async job => {
+    if (terminal.has(job.status) || job.cancelRequested) return cleanJob(job);
+    try {
+      const state = await remoteStatus(job);
+      return await update(job.id, { ...state, lastPolledAt: now(), pollError: null });
+    } catch (error) {
+      return update(job.id, { lastPolledAt: now(), pollError: error.message || 'Falha ao consultar provedor.', pollAttempts: (job.pollAttempts || 0) + 1 });
+    }
+  };
+  const pollAll = async () => {
+    for (const job of [...jobs]) if (!terminal.has(job.status) && !job.cancelRequested && job.providerTaskId || (!terminal.has(job.status) && !job.cancelRequested && job.operationName)) await pollOne(job);
+  };
+  const recover = async () => {
+    try {
+      const stored = JSON.parse(await fs.readFile(jobsPath, 'utf8'));
+      jobs = Array.isArray(stored.jobs) ? stored.jobs.filter(j => j && validId(j.id)) : [];
+      jobs = jobs.map(j => ({ ...j, status: terminal.has(j.status) ? j.status : (j.status === 'submitting' ? 'submission_unknown' : j.status), recoveredAt: now() }));
+      await persist();
+    } catch (error) { if (error.code !== 'ENOENT') throw new Error('Arquivo de jobs ilegível; não foi sobrescrito.'); }
+    timer = setInterval(() => { void pollAll(); }, pollIntervalMs);
+    timer.unref?.();
+    await pollAll();
+  };
+  const submit = async input => {
+    const providerId = input.providerId;
+    if (!['kling', 'veo'].includes(providerId)) throw fail('Nesta etapa, geração direta está habilitada somente para Kling e Veo.');
+    if (!validId(input.projectId) || !validId(input.videoId)) throw fail('projectId e videoId são obrigatórios e devem ser identificadores válidos.');
+    const prompt = String(input.prompt || '').trim();
+    if (!prompt || prompt.length > 2500) throw fail('Informe um prompt de 1 a 2500 caracteres.');
+    const mode = input.mode === 'image-to-video' ? 'image-to-video' : 'text-to-video';
+    const image = mode === 'image-to-video' ? imageData(input.sourceImage) : null;
+    const id = randomUUID();
+    const job = { id, projectId: input.projectId, videoId: input.videoId, sceneId: validId(input.sceneId) ? input.sceneId : null, providerId, mode, prompt, model: String(input.model || (providerId === 'veo' ? 'veo-3.1-generate-001' : 'kling-3.0')), status: 'submitting', progress: 0, createdAt: now(), updatedAt: now(), pollAttempts: 0, cancelSupported: providerId === 'veo' };
+    jobs.unshift(job); await persist();
+    try {
+      let endpoint, payload;
+      if (providerId === 'kling') {
+        const model = job.model;
+        if (!/^kling-(?:3\.0|2\.6|2\.5-turbo)$/.test(model)) throw fail('Modelo Kling não permitido nesta integração.');
+        const duration = Number(input.durationSeconds || 5);
+        if (!Number.isInteger(duration) || duration < 3 || duration > 15) throw fail('Kling aceita duração entre 3 e 15 segundos.');
+        const resolution = ({ '720p': '720p', '1080p': '1080p', '4K': '4k', '4k': '4k' })[input.resolution] || '720p';
+        const aspectRatio = ['16:9', '9:16', '1:1'].includes(input.aspectRatio) ? input.aspectRatio : '16:9';
+        const settings = { resolution, aspect_ratio: aspectRatio, duration, audio: input.audioMode === 'with-audio' ? 'native' : 'off', multi_shot: false };
+        endpoint = '/' + (mode === 'image-to-video' ? 'image-to-video/' : 'text-to-video/') + model;
+        payload = { prompt, settings, options: { watermark_info: { enabled: false }, external_task_id: id } };
+        if (image) payload.image = image.base64;
+      } else {
+        const model = job.model;
+        if (!/^veo-3(?:\.1)?-(?:generate|fast-generate)-00[1-9]$/.test(model)) throw fail('Modelo Veo não permitido nesta integração.');
+        const storageUri = String(input.outputGcsUri || '').trim();
+        if (!/^gs:\/\/[a-z0-9._-]{3,222}\/[A-Za-z0-9_./=-]*$/.test(storageUri)) throw fail('Configure um destino de saída gs://bucket/prefixo para o Veo.');
+        const instance = { prompt };
+        if (image) instance.image = { bytesBase64Encoded: image.base64, mimeType: image.mimeType };
+        const parameters = { storageUri, sampleCount: Math.max(1, Math.min(4, Number(input.sampleCount || 1))), aspectRatio: ['16:9', '9:16'].includes(input.aspectRatio) ? input.aspectRatio : '16:9', durationSeconds: Number(input.durationSeconds || 8), generateAudio: input.audioMode === 'with-audio' };
+        if (!Number.isInteger(parameters.durationSeconds) || parameters.durationSeconds < 4 || parameters.durationSeconds > 8) throw fail('Veo aceita duração entre 4 e 8 segundos neste adaptador.');
+        if (['720p', '1080p', '4k'].includes(String(input.resolution || '').toLowerCase())) parameters.resolution = String(input.resolution).toLowerCase();
+        endpoint = '/v1/projects/' + encodeURIComponent(String(input.googleProjectId || '')) + '/locations/' + encodeURIComponent(String(input.googleLocation || 'us-central1')) + '/publishers/google/models/' + model + ':predictLongRunning';
+        payload = { instances: [instance], parameters };
+      }
+      const result = await callProvider(providerId, endpoint, 'POST', payload);
+      if (!result.ok) throw fail('O provedor rejeitou a criação do job (HTTP ' + result.status + '). ' + (result.body?.message || result.body?.error?.message || ''), 502);
+      const taskId = providerId === 'kling' ? result.body?.data?.id : result.body?.name;
+      if (typeof taskId !== 'string' || !taskId) throw fail('O provedor respondeu sem identificador de tarefa/operação.', 502);
+      const updated = await update(id, { status: 'queued', providerTaskId: providerId === 'kling' ? taskId : null, operationName: providerId === 'veo' ? taskId : null, providerStatus: result.body?.data?.status || 'submitted' });
+      return updated;
+    } catch (error) {
+      await update(id, { status: 'failed', error: error.message || 'Falha ao enviar geração.' });
+      throw error;
+    }
+  };
+  const cancel = async id => {
+    const job = jobs.find(j => j.id === id);
+    if (!job) throw fail('Job não encontrado.', 404);
+    if (terminal.has(job.status)) return cleanJob(job);
+    if (job.providerId === 'kling') return update(id, { status: 'cancelled_local', cancelRequested: true, cancelSupported: false, cancellationNote: 'A API Kling não oferece cancelamento remoto para este tipo de tarefa. O acompanhamento local foi encerrado; a geração e eventual cobrança podem continuar no provedor.' });
+    const endpoint = '/' + job.operationName.split('/').map(encodeURIComponent).join('/') + ':cancel';
+    const result = await callProvider('veo', endpoint, 'POST', {});
+    if (!result.ok) throw fail('O Veo não confirmou o pedido de cancelamento (HTTP ' + result.status + ').', 502);
+    return update(id, { status: 'cancelled', cancelRequested: true, cancelSupported: true, cancellationNote: 'Pedido de cancelamento remoto enviado ao Vertex AI; a confirmação final depende do provedor.' });
+  };
+  const handle = async (req, res, url, io) => {
+    const base = '/api/video-jobs';
+    if (url.pathname === base && req.method === 'POST') {
+      const input = await io.readJson(req, 12 * 1024 * 1024);
+      try { return io.send(res, 202, { job: await submit(input) }); }
+      catch (error) { return io.send(res, error.status || 502, { error: error.message || 'Falha ao criar job.' }); }
+    }
+    if (url.pathname === base && req.method === 'GET') {
+      const projectId = url.searchParams.get('projectId');
+      const filtered = jobs.filter(j => !projectId || j.projectId === projectId).map(cleanJob);
+      return io.send(res, 200, { jobs: filtered });
+    }
+    const match = url.pathname.match(/^\/api\/video-jobs\/([a-f0-9-]{36})(?:\/(cancel))?$/);
+    if (!match) return false;
+    const [, id, action] = match;
+    if (action === 'cancel' && req.method === 'POST') {
+      try { return io.send(res, 200, { job: await cancel(id) }); }
+      catch (error) { return io.send(res, error.status || 502, { error: error.message || 'Falha ao cancelar job.' }); }
+    }
+    if (!action && req.method === 'GET') {
+      const job = jobs.find(j => j.id === id);
+      if (!job) return io.send(res, 404, { error: 'Job não encontrado.' });
+      return io.send(res, 200, { job: await pollOne(job) });
+    }
+    return false;
+  };
+  return { handle, recover, close: () => clearInterval(timer), list: () => jobs.map(cleanJob) };
+}
