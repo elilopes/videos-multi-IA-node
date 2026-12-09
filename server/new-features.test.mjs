@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import { createVectorIndexService } from './vector-index.mjs';
 import { createObjectStorageService } from './object-storage.mjs';
 import { createCharacterMemoryService } from './character-memory.mjs';
+import { countContextTokens } from './context-tokens.mjs';
 
 test('vector index incrementally embeds changed records and retrieves semantically',async()=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-vector-'));
@@ -39,4 +40,43 @@ test('character memory returns reviewable AI suggestions without mutating the ch
  const service=createCharacterMemoryService({projectData,callProvider:async(provider,endpoint,method,body)=>{requested=true;assert.equal(provider,'openai');return {ok:true,body:{choices:[{message:{content:JSON.stringify({summary:'Enfrentou a criatura.',events:['Enfrentou a criatura'],permanentChanges:[],temporaryChanges:['Roupa suja'],unresolvedQuestions:[],confidence:0.8,evidenceIds:['m1']})}}]}};}});
  const suggestion=await service({projectId:'project-a',characterId:'rick'});
  assert.equal(requested,true);assert.equal(suggestion.events[0],'Enfrentou a criatura');assert.equal(character.continuityNotes,'Identidade preservada');
+});
+
+test('vector index caches repeated query embeddings and prunes deleted records',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-vector-cache-'));
+ try{
+  let calls=0;const embed=async inputs=>{calls++;return inputs.map(text=>[text.toLowerCase().includes('rick')?1:0,text.toLowerCase().includes('castle')?1:0]);};
+  const index=await createVectorIndexService({indexPath:path.join(dir,'vectors.json'),embed});
+  await index.indexProject('p1',{collections:{characters:[{id:'rick',name:'Rick'}],scenes:[{id:'castle',title:'Castle'}]}});
+  const afterIndex=calls;
+  await index.search('p1','Rick',[],5);const afterFirstSearch=calls;
+  await index.search('p1','Rick',[],5);assert.equal(calls,afterFirstSearch);
+  assert.equal(index.stats('p1').queryCacheEntries,1);
+  assert.ok(afterFirstSearch>afterIndex);
+  const pruned=await index.indexProject('p1',{collections:{characters:[{id:'rick',name:'Rick'}]}});
+  assert.equal(pruned.removed,1);assert.equal(index.stats('p1').documents,1);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('corrupt vector index is quarantined and can be rebuilt from project snapshot',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-vector-recovery-'));
+ try{
+  const file=path.join(dir,'vectors.json');await (await import('node:fs/promises')).writeFile(file,'{broken json');
+  const index=await createVectorIndexService({indexPath:file,embed:async inputs=>inputs.map(()=>[1,0])});
+  assert.equal(index.stats('p1').recovery.corrupt,true);
+  const result=await index.indexProject('p1',{collections:{scenes:[{id:'s1',title:'Cena'}]}});
+  assert.equal(result.indexed,1);assert.equal(index.stats('p1').documents,1);assert.equal(index.stats('p1').recovery.recovered,true);
+  const names=await (await import('node:fs/promises')).readdir(dir);assert.ok(names.some(name=>name.includes('.corrupt-')));
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('provider token counting uses Gemini and Claude multimodal count endpoints',async()=>{
+ const calls=[];
+ const callProvider=async(provider,endpoint,method,body)=>{calls.push({provider,endpoint,body});return provider==='gemini'?{ok:true,status:200,body:{totalTokens:123}}:{ok:true,status:200,body:{input_tokens:77}};};
+ const gemini=await countContextTokens({providerId:'gemini',model:'gemini-2.0-flash',system:'system',messages:[{role:'user',content:'hello'}],images:[{mimeType:'image/png',data:'AAAA'}],callProvider});
+ const claude=await countContextTokens({providerId:'claude',model:'claude-3-5-haiku-latest',system:'system',messages:[{role:'user',content:'hello'}],images:[{mimeType:'image/jpeg',data:'BBBB'}],callProvider});
+ assert.equal(gemini.inputTokens,123);assert.equal(claude.inputTokens,77);
+ assert.match(calls[0].endpoint,/countTokens$/);assert.match(calls[1].endpoint,/count_tokens$/);
+ assert.equal(calls[0].body.contents[0].parts[1].inlineData.mimeType,'image/png');
+ assert.equal(calls[1].body.messages[0].content[1].source.media_type,'image/jpeg');
 });
