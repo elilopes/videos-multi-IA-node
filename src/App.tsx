@@ -22,7 +22,8 @@ const projectNav: {id: ProjectSection; label: string; icon: typeof Film}[] = [
   {id:'characters',label:'Personagens',icon:Users},
   {id:'conversations',label:'Conversas',icon:MessageSquare},
   {id:'videos',label:'Vídeos gerados',icon:Video},
-  {id:'assets',label:'Biblioteca de mídia',icon:FolderOpen}
+  {id:'assets',label:'Biblioteca de mídia',icon:FolderOpen},
+  {id:'timeline',label:'Linha do tempo',icon:Clock}
 ];
 
 export default function App() {
