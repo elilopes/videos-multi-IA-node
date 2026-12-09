@@ -58,4 +58,4 @@ Rotas autenticadas:
 - `GET /api/video-jobs/:id` consulta e atualiza o job.
 - `POST /api/video-jobs/:id/cancel` solicita cancelamento.
 
-A persistência server-side não substitui a etapa futura de sincronização com IndexedDB, UI de histórico, download dos arquivos de vídeo e armazenamento de mídia durável. Não marque um vídeo como pronto no histórico local até que a camada de aplicação consuma e persista o resultado real.
+A interface de histórico Web consulta esses jobs e sincroniza o estado do vídeo no IndexedDB quando há sucesso ou falha. Permanecem separados o download automático dos arquivos, a cópia para armazenamento durável e a sincronização multi-dispositivo. Não marque um vídeo como pronto no histórico local até que a camada de aplicação consuma e persista o resultado real.
