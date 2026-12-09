@@ -10,6 +10,8 @@ As chamadas autenticadas a provedores devem passar por `secureProviderRequest` e
 4. Desativa redirecionamentos para impedir que a credencial seja encaminhada a outro host.
 5. Exige HTTPS, restringe o caminho à origem configurada, permite apenas GET/POST/DELETE e limita a resposta textual a 8 MiB.
 6. Devolve status HTTP, cabeçalhos operacionais selecionados e corpo textual para o adaptador interpretar.
+7. Aplica allowlist de hosts oficiais por identificador de provedor, reduzindo o risco de uma configuração adulterada encaminhar a chave para um host arbitrário.
+8. Normaliza a barra final da URL-base antes de resolver caminhos relativos.
 
 Exemplo:
 
@@ -33,4 +35,4 @@ O comando nativo não existe no navegador. A versão web falha explicitamente co
 
 ## Limites
 
-Este transporte é a fronteira segura de rede, não um adaptador universal de geração de vídeo. Cada provedor ainda precisa de implementação específica de endpoints, payloads, upload de mídia, polling, cancelamento e interpretação de erros. Respostas binárias e downloads grandes devem usar um fluxo de arquivo dedicado, nunca o limite JSON deste comando. URLs-base personalizadas devem ser confiáveis: a chave será enviada ao host HTTPS que o usuário configurou.
+Este transporte é a fronteira segura de rede, não um adaptador universal de geração de vídeo. Cada provedor ainda precisa de implementação específica de endpoints, payloads, upload de mídia, polling, cancelamento e interpretação de erros. Respostas binárias e downloads grandes devem usar um fluxo de arquivo dedicado, nunca o limite JSON deste comando. URLs-base são limitadas a hosts oficiais aprovados por provedor. Endpoints alternativos/compatíveis precisam de uma política nativa de confiança explícita antes de serem aceitos; não altere a allowlist para contornar validações.
