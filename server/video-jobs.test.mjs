@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createVideoJobService } from './video-jobs.mjs';
+
+const io = {
+  readJson: async req => req.payload,
+  send: (res, status, data) => { res.status = status; res.data = data; return data; },
+};
+const request = async (service, method, route, payload) => {
+  const res = {};
+  await service.handle({ method, payload }, res, new URL('http://local' + route), io);
+  return res;
+};
+
+test('Kling adapter submits provider payload, polls results and records local-only cancellation', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-jobs-'));
+  const jobsPath = path.join(dir, 'jobs.json');
+  const calls = [];
+  let status = 'processing';
+  const service = createVideoJobService({ jobsPath, pollIntervalMs: 60000, callProvider: async (...args) => {
+    calls.push(args);
+    if (args[2] === 'GET') return { ok: true, status: 200, body: { data: [{ id: 'k-task-1', status, outputs: status === 'succeeded' ? [{ type: 'video', url: 'https://cdn.example/video.mp4' }] : [] }] } };
+    return { ok: true, status: 200, body: { data: { id: 'k-task-1', status: 'submitted' } } };
+  } });
+  try {
+    await service.recover();
+    const created = await request(service, 'POST', '/api/video-jobs', { providerId: 'kling', projectId: 'project-1', videoId: 'video-1', prompt: 'A cinematic shot', durationSeconds: 5, resolution: '1080p' });
+    assert.equal(created.status, 202);
+    assert.equal(created.data.job.status, 'queued');
+    assert.equal(calls[0][1], '/text-to-video/kling-3.0');
+    assert.equal(calls[0][3].settings.resolution, '1080p');
+    status = 'succeeded';
+    const refreshed = await request(service, 'GET', '/api/video-jobs/' + created.data.job.id);
+    assert.equal(refreshed.data.job.status, 'succeeded');
+    assert.equal(refreshed.data.job.resultUrl, 'https://cdn.example/video.mp4');
+    const second = await request(service, 'POST', '/api/video-jobs', { providerId: 'kling', projectId: 'project-1', videoId: 'video-2', prompt: 'Another shot' });
+    const cancelled = await request(service, 'POST', '/api/video-jobs/' + second.data.job.id + '/cancel');
+    assert.equal(cancelled.data.job.status, 'cancelled_local');
+    assert.equal(cancelled.data.job.cancelSupported, false);
+    const disk = JSON.parse(await readFile(jobsPath, 'utf8'));
+    assert.equal(disk.jobs.length, 2);
+  } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('Veo adapter uses long-running operations and persists recovery metadata', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-veo-jobs-'));
+  const jobsPath = path.join(dir, 'jobs.json');
+  const calls = [];
+  const service = createVideoJobService({ jobsPath, pollIntervalMs: 60000, callProvider: async (...args) => {
+    calls.push(args);
+    if (args[1].includes('fetchPredictOperation')) return { ok: true, status: 200, body: { done: true, response: { videos: [{ gcsUri: 'gs://bucket/out/video.mp4', mimeType: 'video/mp4' }] } } };
+    return { ok: true, status: 200, body: { name: 'projects/p/locations/us-central1/publishers/google/models/veo-3.1-generate-001/operations/op-1' } };
+  } });
+  try {
+    await service.recover();
+    const created = await request(service, 'POST', '/api/video-jobs', { providerId: 'veo', projectId: 'project-1', videoId: 'video-1', prompt: 'A wide cinematic landscape', outputGcsUri: 'gs://bucket/output', durationSeconds: 8 });
+    assert.equal(created.status, 202);
+    assert.equal(calls[0][1], '/v1/projects/_/locations/_/publishers/google/models/veo-3.1-generate-001:predictLongRunning');
+    assert.equal(calls[0][3].parameters.storageUri, 'gs://bucket/output');
+    const saved = JSON.parse(await readFile(jobsPath, 'utf8'));
+    assert.equal(saved.jobs[0].operationName.endsWith('/op-1'), true);
+    const refreshed = await request(service, 'GET', '/api/video-jobs/' + created.data.job.id);
+    assert.equal(refreshed.data.job.status, 'succeeded');
+    assert.equal(refreshed.data.job.resultStorageUri, 'gs://bucket/out/video.mp4');
+  } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('image-to-video rejects unsupported data URLs before calling provider', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-image-jobs-'));
+  let called = false;
+  const service = createVideoJobService({ jobsPath: path.join(dir, 'jobs.json'), callProvider: async () => { called = true; return { ok: true, status: 200, body: {} }; } });
+  try {
+    await service.recover();
+    const response = await request(service, 'POST', '/api/video-jobs', { providerId: 'kling', projectId: 'p', videoId: 'v', prompt: 'test', mode: 'image-to-video', sourceImage: 'data:image/gif;base64,R0lGODlh' });
+    assert.equal(response.status, 400);
+    assert.equal(called, false);
+  } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
+});
