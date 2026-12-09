@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 const terminal = new Set(['succeeded', 'failed', 'cancelled', 'cancelled_local']);
 const now = () => new Date().toISOString();
 const cleanJob = job => {
-  const { sourceImage, ...safe } = job;
+  const { sourceImage, referenceImages, ...safe } = job;
   return safe;
 };
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -91,10 +91,15 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     const prompt = String(input.prompt || '').trim();
     if (!prompt || prompt.length > 2500) throw fail('Informe um prompt de 1 a 2500 caracteres.');
     const mode = input.mode === 'image-to-video' ? 'image-to-video' : 'text-to-video';
-    const image = mode === 'image-to-video' ? imageData(input.sourceImage) : null;
-    if (providerId === 'kling' && image && !['image/png', 'image/jpeg'].includes(image.mimeType)) throw fail('A Kling aceita somente PNG ou JPEG como quadro de referência.');
+    const supplied=Array.isArray(input.referenceImages)?input.referenceImages:[];
+    const images=mode==='image-to-video'?(supplied.length?supplied.map((item,i)=>({...imageData(item.dataUrl||item),role:item.role|| (i===0?'first_frame':'refer_image'),id:item.id||'image_'+(i+1)})):(input.sourceImage?[{...imageData(input.sourceImage),role:'first_frame',id:'image_1'}]:[])):[];
+    if(mode==='image-to-video'&&!images.length)throw fail('Imagem-para-vídeo exige ao menos uma imagem de referência.');
+    if(images.length>10)throw fail('O limite deste adaptador é de 10 imagens.');
+    if(images.reduce((n,x)=>n+Buffer.byteLength(x.base64,'base64'),0)>8*1024*1024)throw fail('O conjunto de imagens excede 8 MiB; reduza o tamanho ou a quantidade.');
+    const image=images[0]||null;
+    if (providerId === 'kling' && images.some(x=>!['image/png','image/jpeg'].includes(x.mimeType))) throw fail('A Kling aceita somente PNG ou JPEG como quadro/referência.');
     const id = randomUUID();
-    const job = { id, projectId: input.projectId, videoId: input.videoId, sceneId: validId(input.sceneId) ? input.sceneId : null, providerId, mode, prompt, model: String(input.model || (providerId === 'veo' ? 'veo-3.1-generate-001' : 'kling-3.0')), status: 'submitting', progress: 0, createdAt: now(), updatedAt: now(), pollAttempts: 0, cancelSupported: providerId === 'veo' };
+    const job = { id, projectId: input.projectId, videoId: input.videoId, referenceImageCount:images.length, referenceRoles:images.map(x=>x.role), sceneId: validId(input.sceneId) ? input.sceneId : null, providerId, mode, prompt, model: String(input.model || (providerId === 'veo' ? 'veo-3.1-generate-001' : 'kling-3.0')), status: 'submitting', progress: 0, createdAt: now(), updatedAt: now(), pollAttempts: 0, cancelSupported: providerId === 'veo' };
     jobs.unshift(job); await persist();
     try {
       let endpoint, payload;
@@ -110,7 +115,11 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
         if (!image) settings.aspect_ratio = aspectRatio;
         endpoint = '/' + (mode === 'image-to-video' ? 'image-to-video/' : 'text-to-video/') + model;
         payload = { prompt, settings, options: { watermark_info: { enabled: false }, external_task_id: id } };
-        if (image) { delete payload.prompt; payload.contents = [{ type: 'prompt', text: prompt }, { type: 'first_frame', url: image.base64 }]; }
+        if (image) {
+          if(images.length>1&&!['kling-4.0','kling-4.0-flash'].includes(model))throw fail('Este modelo Kling aceita somente uma imagem neste adaptador. Selecione Kling 4.0 ou 4.0 Flash para múltiplas referências.');
+          payload.contents=[{type:'prompt',text:prompt},...images.map((img,i)=>({type:img.role==='last_frame'?'last_frame':img.role==='middle_frame'?'middle_frame':i===0?'first_frame':'refer_image',url:img.base64,id:img.id}))];
+          delete payload.prompt;
+        }
       } else {
         const model = job.model;
         if (!/^veo-3(?:\.1)?-(?:generate|fast-generate)-00[1-9]$/.test(model)) throw fail('Modelo Veo não permitido nesta integração.');
