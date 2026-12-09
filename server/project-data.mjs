@@ -111,6 +111,13 @@ export function createProjectDataService({ dataPath }) {
     const events = (p.events||[]).filter(e=>Date.parse(e.createdAt)<before).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).slice(0,limit);
     return { events, nextCursor:events.length===limit?events[events.length-1].createdAt:null };
   }
+  function snapshot(projectId) {
+    const p = project(projectId);
+    if (!p) return { projectId, collections:{} };
+    const collections = {};
+    for (const [name,records] of Object.entries(p.collections||{})) collections[name] = Object.values(records);
+    return { projectId, collections, events:p.events||[], updatedAt:p.updatedAt };
+  }
   function retrieve(projectId, query, options={}) {
     const p = project(projectId);
     if (!p) return { results:[], strategy:'lexical', total:0 };
@@ -126,5 +133,5 @@ export function createProjectDataService({ dataPath }) {
     return { results:results.slice(0,limit),total:results.length,strategy:'lexical-bm25-lite',updatedAt:p.updatedAt };
   }
   await load();
-  return { sync, appendEvent, timeline, retrieve };
+  return { sync, appendEvent, timeline, retrieve, snapshot };
 }
