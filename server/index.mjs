@@ -2,7 +2,7 @@ import http from 'node:http';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createCipheriv, createDecipheriv, createHmac, createSign, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, createSign, createPrivateKey, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 try {
@@ -133,6 +133,10 @@ function validateServiceAccount(value) {
       (account.token_uri && account.token_uri !== 'https://oauth2.googleapis.com/token')) {
     throw Object.assign(new Error('A credencial precisa ser um JSON válido de Service Account do Google, com project_id, client_email e private_key.'), { status: 400 });
   }
+  let parsedPrivateKey;
+  try { parsedPrivateKey = createPrivateKey(account.private_key); }
+  catch { throw Object.assign(new Error('A private_key da Service Account não é uma chave privada PEM válida.'), { status: 400 }); }
+  if (parsedPrivateKey.asymmetricKeyType !== 'rsa') throw Object.assign(new Error('A private_key da Service Account precisa usar RSA.'), { status: 400 });
   return { type: 'service_account', project_id: account.project_id, client_email: account.client_email, private_key: account.private_key, token_uri: 'https://oauth2.googleapis.com/token' };
 }
 function klingJwt(accessKey, secretKey) {
