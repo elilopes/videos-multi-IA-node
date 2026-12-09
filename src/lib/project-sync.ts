@@ -23,9 +23,26 @@ export async function syncProjectSnapshot(projectId:string){
     db.comfyRuns.where('projectId').equals(projectId).toArray(),
     db.contextMemories.where('projectId').equals(projectId).toArray()
   ]);
-  return request<{projectId:string;accepted:number;updatedAt:string}>('/api/project-data/sync',{method:'POST',body:JSON.stringify({projectId,collections:{
-    projects,conversations,messages,scenes,characters,videos,assets,jobs:[...comfyJobs,...remoteJobResult.jobs],memories
-  }})});
+  const collections:Record<string,Array<unknown>>={projects,conversations,messages,scenes,characters,videos,assets,jobs:[...comfyJobs,...remoteJobResult.jobs],memories};
+  let accepted=0;
+  for(const [name,records] of Object.entries(collections)){
+    let chunk:Array<unknown>=[];
+    let bytes=0;
+    for(const record of records){
+      const size=new TextEncoder().encode(JSON.stringify(record)).byteLength;
+      if(size>12*1024*1024)throw new Error('Registro '+name+' excede o limite de sincronização de 12 MiB.');
+      if(chunk.length&&bytes+size>12*1024*1024){
+        const result=await request<{accepted:number}>('/api/project-data/sync',{method:'POST',body:JSON.stringify({projectId,collections:{[name]:chunk}})});
+        accepted+=result.accepted;chunk=[];bytes=0;
+      }
+      chunk.push(record);bytes+=size;
+    }
+    if(chunk.length){
+      const result=await request<{accepted:number}>('/api/project-data/sync',{method:'POST',body:JSON.stringify({projectId,collections:{[name]:chunk}})});
+      accepted+=result.accepted;
+    }
+  }
+  return {projectId,accepted};
 }
 
 export async function hydrateProjectSnapshot(projectId:string){
