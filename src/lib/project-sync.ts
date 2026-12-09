@@ -1,6 +1,9 @@
 import { db } from './db';
 
 export type ProjectSearchHit = { collection:string; record:Record<string,unknown>; relevance:number };
+const syncedSignatures=new Map<string,string>();
+const signature=(value:unknown)=>{const source=JSON.stringify(value);let hash=2166136261;for(let i=0;i<source.length;i++){hash^=source.charCodeAt(i);hash=Math.imul(hash,16777619);}return (hash>>>0).toString(16);};
+
 export type ProjectTimelineEvent = { id:string; projectId:string; type:string; title:string; description?:string; entityId?:string; entityType?:string; createdAt:string; metadata?:Record<string,unknown> };
 
 async function request<T>(path:string, init?:RequestInit):Promise<T>{
@@ -23,9 +26,10 @@ export async function syncProjectSnapshot(projectId:string){
     db.comfyRuns.where('projectId').equals(projectId).toArray(),
     db.contextMemories.where('projectId').equals(projectId).toArray()
   ]);
-  const collections:Record<string,Array<unknown>>={projects,conversations,messages,scenes,characters,videos,assets,jobs:[...comfyJobs,...remoteJobResult.jobs],memories};
+  const collections:Record<string,Array<any>>={projects,conversations,messages,scenes,characters,videos,assets,jobs:[...comfyJobs,...remoteJobResult.jobs],memories};
   let accepted=0;
-  for(const [name,records] of Object.entries(collections)){
+  for(const [name,allRecords] of Object.entries(collections)){
+    const records=allRecords.filter(record=>{const key=projectId+':'+name+':'+record.id;const next=signature(record);if(syncedSignatures.get(key)===next)return false;syncedSignatures.set(key,next);return true;});
     let chunk:Array<unknown>=[];
     let bytes=0;
     for(const record of records){
