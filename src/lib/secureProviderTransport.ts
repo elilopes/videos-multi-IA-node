@@ -5,7 +5,7 @@ export type ProviderHttpMethod = 'GET' | 'POST' | 'DELETE';
 
 export interface SecureProviderRequest {
   providerId: string;
-  baseUrl: string;
+  baseUrl?: string;
   endpoint: string;
   method?: ProviderHttpMethod;
   authMode?: ProviderAuthMode;
@@ -21,26 +21,38 @@ export interface SecureProviderResponse {
 }
 
 /**
- * Sends provider traffic through the native Tauri process. The API key is
- * resolved from the OS credential vault and is never passed to the webview.
- * A web deployment must use its own authenticated server-side proxy; it must
- * not fall back to browser fetch with a secret.
+ * Desktop resolves the credential inside the Tauri process. Web sends only
+ * the provider operation to the same-origin Node backend; the API key stays
+ * in the server-side encrypted vault and is never sent by this module.
  */
 export async function secureProviderRequest(
   request: SecureProviderRequest,
 ): Promise<SecureProviderResponse> {
-  if (!isTauri()) {
-    throw new Error(
-      'Chamadas autenticadas exigem o desktop Tauri. Na versão web, configure um backend seguro; a chave nunca será enviada pelo navegador.',
-    );
+  if (isTauri()) {
+    return invoke<SecureProviderResponse>('secure_provider_request', {
+      providerId: request.providerId,
+      baseUrl: request.baseUrl ?? '',
+      endpoint: request.endpoint,
+      method: request.method ?? 'POST',
+      authMode: request.authMode ?? 'bearer',
+      body: request.body ?? null,
+    });
   }
-  const response = await invoke<SecureProviderResponse>('secure_provider_request', {
-    providerId: request.providerId,
-    baseUrl: request.baseUrl,
-    endpoint: request.endpoint,
-    method: request.method ?? 'POST',
-    authMode: request.authMode ?? 'bearer',
-    body: request.body ?? null,
+
+  const response = await fetch('/api/providers/request', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      providerId: request.providerId,
+      endpoint: request.endpoint,
+      method: request.method ?? 'POST',
+      body: request.body,
+    }),
   });
-  return response;
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || 'Falha no transporte autenticado do backend.');
+  }
+  return data as SecureProviderResponse;
 }
