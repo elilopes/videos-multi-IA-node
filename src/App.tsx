@@ -82,6 +82,7 @@ export default function App() {
     await db.characters.add(character);
     const memoryContent=['Aparência: '+(character.appearance||''),'Corpo: '+(character.bodyDescription||''),'Figurino: '+(character.wardrobe||''),'Personalidade: '+(character.personality||''),'Comportamento: '+(character.behavior||''),'Evolução/continuidade: '+(character.continuityNotes||'')].join('\\n');
     await db.contextMemories.add({id:makeId(),projectId:activeProject,title:'Ficha de continuidade: '+name,content:memoryContent,category:'personagem',priority:'high',updatedAt:now()});
+    await recordProjectEvent({id:makeId(),projectId:activeProject,type:'character.created',title:'Personagem e ficha de continuidade criados: '+name,description:memoryContent.slice(0,240),entityId:character.id,entityType:'character',createdAt:now()});void syncProjectSnapshot(activeProject).catch(()=>{});
     setModal(null);await refresh();setSection('characters');
   };
   const createConversation=async(title:string)=>{
