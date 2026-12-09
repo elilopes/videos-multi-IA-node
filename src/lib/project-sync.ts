@@ -26,7 +26,7 @@ export async function syncProjectSnapshot(projectId:string){
     db.comfyRuns.where('projectId').equals(projectId).toArray(),
     db.contextMemories.where('projectId').equals(projectId).toArray()
   ]);
-  const collections:Record<string,Array<any>>={projects,conversations,messages,scenes,characters,videos,assets:assets.map(({blob,...metadata})=>metadata),jobs:[...comfyJobs,...remoteJobResult.jobs],memories};
+  const collections:Record<string,Array<any>>={projects,conversations,messages,scenes,characters,videos,assets:assets.map(asset=>{const metadata={...asset};delete metadata.blob;return metadata;}),jobs:[...comfyJobs,...remoteJobResult.jobs],memories};
   let accepted=0;
   for(const [name,allRecords] of Object.entries(collections)){
     const records=allRecords.filter(record=>syncedSignatures.get(projectId+':'+name+':'+record.id)!==signature(record));
