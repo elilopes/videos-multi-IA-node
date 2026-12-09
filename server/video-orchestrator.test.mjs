@@ -9,11 +9,13 @@ test('automatic routing compares configured prices and enforces global/project c
  const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-'));
  try{
   let active=0,maxActive=0;const submitted=[];
-  const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>true,maxConcurrent:2,maxProjectConcurrent:1,pricing:{kling:{'kling-4.0':0.12},veo:{'veo-3.1-fast-generate-001':0.08}},submitVideo:async input=>{active++;maxActive=Math.max(maxActive,active);submitted.push(input.providerId);await new Promise(r=>setTimeout(r,15));active--;return {id:'remote-'+submitted.length};}});
+  const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>true,maxConcurrent:2,maxProjectConcurrent:1,pricing:{kling:{'kling-4.0':0.12},veo:{'veo-3.1-fast-generate-001':0.08}},getVideoJobs:()=>submitted.map((_,i)=>({id:'remote-'+(i+1),status:'succeeded'})),submitVideo:async input=>{active++;maxActive=Math.max(maxActive,active);submitted.push(input.providerId);await new Promise(r=>setTimeout(r,15));active--;return {id:'remote-'+submitted.length};}});
   await orchestrator.recover();
   const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_a',videoId:'video_a',durationSeconds:8,outputGcsUri:'gs://bucket/out',variantsCount:2}),send:(res,status,data)=>({status,data})});
   assert.equal(result.status,202);assert.equal(result.data.jobs.length,2);assert.equal(result.data.plan.selected.providerId,'veo');
-  await new Promise(r=>setTimeout(r,100));
+  await new Promise(r=>setTimeout(r,35));
+  await orchestrator.handle({method:'GET'},{},new URL('http://local/api/video-orchestrator/jobs?projectId=project_a'),{readJson:async()=>({}),send:(res,status,data)=>({status,data})});
+  await new Promise(r=>setTimeout(r,40));
   assert.equal(maxActive,1);assert.equal(submitted.length,2);assert.ok(orchestrator.list().every(j=>j.status==='submitted'));
   orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
