@@ -239,6 +239,7 @@ const { createProjectDataService } = await import('./project-data.mjs');
 const { createVectorIndexService } = await import('./vector-index.mjs');
 const { createObjectStorageService } = await import('./object-storage.mjs');
 const { createCharacterMemoryService } = await import('./character-memory.mjs');
+const { createNarrativeDetectionService } = await import('./narrative-detection.mjs');
 const { countContextTokens } = await import('./context-tokens.mjs');
 const videoJobs = createVideoJobService({ jobsPath: path.resolve(process.env.MULTIAI_VIDEO_JOBS_PATH || path.join(ROOT, 'data', 'video-jobs.json')), callProvider: providerCall });
 await videoJobs.recover().catch(error => process.stderr.write('Video job recovery failed: ' + error.message + '\\n'));
@@ -257,6 +258,7 @@ if(vectorVaultState.openai){
   }
 }
 const suggestCharacterMemory = createCharacterMemoryService({ callProvider: providerCall, projectData });
+const detectNarrativeChanges = createNarrativeDetectionService({ callProvider: providerCall, projectData });
 const attempts = new Map();
 const server = http.createServer(async (req, res) => {
   try {
@@ -353,6 +355,7 @@ const server = http.createServer(async (req, res) => {
       return send(res,200,{...result,stats:vectorIndex.stats(projectId)});
     }
     if (url.pathname === '/api/project-data/vector-index' && req.method === 'GET') return send(res,200,vectorIndex.stats(url.searchParams.get('projectId')||''));
+    if(url.pathname==='/api/project-data/narrative/detect'&&req.method==='POST'){const input=await bodyJson(req,1024*1024);const result=await detectNarrativeChanges({projectId:String(input.projectId||''),conversationId:String(input.conversationId||''),providerId:input.providerId,model:input.model,messages:Array.isArray(input.messages)?input.messages.slice(-16):[]});return send(res,200,result);}
     const memoryMatch=url.pathname.match(/^\/api\/project-data\/characters\/([a-zA-Z0-9_-]{1,128})\/memory-suggestions$/);
     if(memoryMatch&&req.method==='POST'){const input=await bodyJson(req,256*1024);return send(res,200,{suggestion:await suggestCharacterMemory({projectId:String(input.projectId||''),characterId:memoryMatch[1],providerId:input.providerId,model:input.model})});}
     const objectMatch=url.pathname.match(/^\/api\/storage\/objects\/([a-zA-Z0-9_-]{1,128})$/);
