@@ -34,7 +34,7 @@ function score(query, record) {
   return value + exact + 1/(1+ageDays/30);
 }
 
-export function createProjectDataService({ dataPath, encryptData, decryptData }) {
+export async function createProjectDataService({ dataPath, encryptData, decryptData }) {
   let state = { version:1, projects:{} };
   let writeQueue = Promise.resolve();
   async function load() {
