@@ -11,7 +11,7 @@ import { createCharacterMemoryService } from './character-memory.mjs';
 test('vector index incrementally embeds changed records and retrieves semantically',async()=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-vector-'));
  try{
-  let calls=0;const embed=async inputs=>{calls++;return inputs.map(text=>{const t=text.toLowerCase();return [t.includes('rick')?1:0,t.includes('caveira')||t.includes('mascara')?1:0,t.includes('mansion')?1:0];});};
+  let calls=0;const embed=async inputs=>{calls++;return inputs.map(text=>{const t=text.toLowerCase();return [t.includes('rick')||t.includes('aparência')||t.includes('protagonista')?1:0,t.includes('caveira')||t.includes('mascara')||t.includes('aparência')||t.includes('protagonista')?1:0,t.includes('mansion')?1:0];});};
   const index=await createVectorIndexService({indexPath:path.join(dir,'vectors.json'),embed});
   const snapshot={collections:{characters:[{id:'rick',name:'Rick Taylor',appearance:'Máscara branca de caveira'}],scenes:[{id:'hall',title:'Mansão',synopsis:'Corredor escuro'}]}};
   const first=await index.indexProject('project-a',snapshot);assert.equal(first.indexed,2);assert.equal(calls,1);
