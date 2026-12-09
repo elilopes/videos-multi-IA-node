@@ -98,11 +98,11 @@ Após cada resposta do chat na versão Web, o backend executa uma detecção con
 - Cada sugestão mantém IDs e trechos de evidência das mensagens de origem. O backend descarta evidências que não correspondam às mensagens fornecidas.
 - A aprovação cria um snapshot anterior/posterior e um evento na linha do tempo. A evolução narrativa não incrementa a versão visual do personagem.
 - Alterações permanentes só aplicam campos estruturados explicitamente propostos (appearance, bodyDescription, wardrobe, personality, behavior). Mudanças temporárias são registradas como evolução/continuidade, sem sobrescrever a ficha visual permanente.
-- O painel permite enviar uma nova imagem de referência (até 8 MB), mantendo a imagem anterior em characterVersions. O histórico mostra comparação lado a lado das imagens e dos textos antes/depois.
+- O painel permite enviar uma nova imagem de referência (até 8 MB), mantendo a imagem anterior em characterVersions. Edições da ficha no visualizador também criam snapshots antes/depois; alterações apenas narrativas não incrementam a versão visual. O histórico mostra comparação lado a lado das imagens e dos textos antes/depois.
 - Reverter uma versão restaura seu snapshot anterior, mas cria uma nova entrada de reversão; nenhuma versão histórica é apagada.
 - A confiança exibida é uma estimativa do modelo, não uma probabilidade calibrada. Sempre confira os trechos de evidência antes de aprovar.
 
-O endpoint autenticado POST /api/project-data/narrative/detect recebe as mensagens recentes e usa o provedor de chat selecionado (OpenAI, Gemini ou Claude). A detecção automática é executada no chat Web; no Tauri, a aprovação e versionamento continuam disponíveis, mas a detecção automática ainda não está integrada ao fluxo nativo. A detecção é uma chamada adicional ao modelo após a resposta do chat e pode consumir tokens. Nenhuma alteração é aplicada sem ação explícita do usuário.
+O endpoint autenticado POST /api/project-data/narrative/detect recebe as mensagens recentes e usa o provedor de chat selecionado (OpenAI, Gemini ou Claude). A detecção automática é executada após respostas no chat Web e Tauri, usando o cofre de credenciais correspondente. No Tauri, a chamada é feita pelo comando nativo seguro e as sugestões ficam no IndexedDB local. A detecção é uma chamada adicional ao modelo após a resposta do chat e pode consumir tokens. Nenhuma alteração é aplicada sem ação explícita do usuário.
 
 
 
@@ -115,11 +115,11 @@ After each Web chat response, the backend runs conservative event extraction ove
 - Every suggestion retains source message IDs and evidence excerpts. The backend filters out evidence IDs that do not belong to the supplied messages.
 - Approval creates before/after snapshots and a project timeline event. Narrative-only changes do not increment the character's visual version.
 - Permanent changes apply only explicitly proposed structured fields (appearance, bodyDescription, wardrobe, personality, behavior). Temporary changes are recorded as evolution/continuity notes and do not overwrite the permanent visual profile.
-- The panel can upload a new reference image (up to 8 MB), preserving the previous image in characterVersions. Version history displays side-by-side image and text comparisons.
+- The panel can upload a new reference image (up to 8 MB), preserving the previous image in characterVersions. Character profile edits in the viewer also create before/after snapshots; narrative-only edits do not increment the visual version. Version history displays side-by-side image and text comparisons.
 - Reverting a version restores its previous snapshot while creating a new revert record; historical versions are never deleted.
 - The displayed confidence is a model estimate, not a calibrated probability. Review source excerpts before approving.
 
-The authenticated POST /api/project-data/narrative/detect endpoint receives recent messages and uses the selected chat provider (OpenAI, Gemini, or Claude). Automatic detection runs in Web chat; Tauri still supports manual review/versioning, but automatic detection is not yet wired into its native chat flow. Detection is an additional model call after each chat response and may consume tokens. No change is applied without explicit user action.
+The authenticated POST /api/project-data/narrative/detect endpoint receives recent messages and uses the selected chat provider (OpenAI, Gemini, or Claude). Automatic detection runs after chat responses in both Web and Tauri, using the corresponding secure credential vault. Tauri calls the selected provider through its native secure command and stores suggestions in local IndexedDB. Detection is an additional model call after each chat response and may consume tokens. No change is applied without explicit user action.
 
 
 ## Backend Node.js seguro para a versão Web
