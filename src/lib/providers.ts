@@ -3,9 +3,9 @@ export type ProviderDefinition = {
   capabilities: string[]; connection: 'planned' | 'adapter-ready';
 };
 export const providers: ProviderDefinition[] = [
-  { id: 'openai', name: 'OpenAI', category: 'Texto', capabilities: ['roteiro', 'resumo', 'texto'], connection: 'planned' },
-  { id: 'gemini', name: 'Google Gemini', category: 'Texto', capabilities: ['roteiro', 'análise', 'texto'], connection: 'planned' },
-  { id: 'claude', name: 'Anthropic Claude', category: 'Texto', capabilities: ['roteiro', 'contexto', 'texto'], connection: 'planned' },
+  { id: 'openai', name: 'OpenAI', category: 'Texto', capabilities: ['chat', 'contexto de projeto', 'roteiro', 'resumo'], connection: 'adapter-ready' },
+  { id: 'gemini', name: 'Google Gemini', category: 'Texto', capabilities: ['chat', 'contexto de projeto', 'roteiro', 'análise'], connection: 'adapter-ready' },
+  { id: 'claude', name: 'Anthropic Claude', category: 'Texto', capabilities: ['chat', 'contexto de projeto', 'roteiro', 'análise'], connection: 'adapter-ready' },
   { id: 'openai-image', name: 'OpenAI Images', category: 'Imagem', capabilities: ['text-to-image', 'referência'], connection: 'planned' },
   { id: 'veo', name: 'Google Veo', category: 'Vídeo', capabilities: ['text-to-video', 'image-to-video', 'jobs', 'polling', 'recovery'], connection: 'adapter-ready' },
   { id: 'kling', name: 'Kling', category: 'Vídeo', capabilities: ['text-to-video', 'image-to-video', 'jobs', 'polling'], connection: 'adapter-ready' },
