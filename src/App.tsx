@@ -142,7 +142,8 @@ export default function App() {
       const baseContext=[
         'Projeto: '+(project?.title||'Projeto audiovisual'),
         project?.description?'Descrição: '+project.description:'',
-        project?.contextSummary?'Memória compartilhada do projeto: '+project.contextSummary:'',\n        retrievedContext?'Recuperação de histórico de todas as conversas e registros do projeto (trechos relevantes):\\n'+retrievedContext:'',
+        project?.contextSummary?'Memória compartilhada do projeto: '+project.contextSummary:'',
+        retrievedContext?'Recuperação de histórico de todas as conversas e registros do projeto (trechos relevantes):\\n'+retrievedContext:'',
         currentConversation.contextSummary?'Resumo desta conversa: '+currentConversation.contextSummary:'',
         memoryText?'Memórias estruturadas compartilhadas entre conversas:\n'+memoryText:'',
         narrativeText?'Referências narrativas do projeto:\n'+narrativeText:''
