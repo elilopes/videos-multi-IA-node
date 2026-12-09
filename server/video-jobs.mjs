@@ -12,8 +12,8 @@ const fail = (message, status = 400) => Object.assign(new Error(message), { stat
 const parseJson = value => { try { return JSON.parse(value || '{}'); } catch { return {}; } };
 const imageData = value => {
   if (typeof value !== 'string' || !value.startsWith('data:image/')) throw fail('Imagem inválida. Envie uma imagem em formato data URL.');
-  const match = value.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
-  if (!match) throw fail('Formato de imagem não suportado. Use PNG, JPEG ou WebP.');
+  const match = value.match(/^data:(image\/(?:png|jpeg));base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) throw fail('Formato de imagem não suportado. Use PNG ou JPEG.');
   const bytes = Buffer.from(match[2], 'base64');
   if (!bytes.length || bytes.length > 8 * 1024 * 1024) throw fail('A imagem deve ter entre 1 byte e 8 MiB.');
   return { mimeType: match[1], base64: bytes.toString('base64') };
