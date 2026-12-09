@@ -91,6 +91,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     if (!prompt || prompt.length > 2500) throw fail('Informe um prompt de 1 a 2500 caracteres.');
     const mode = input.mode === 'image-to-video' ? 'image-to-video' : 'text-to-video';
     const image = mode === 'image-to-video' ? imageData(input.sourceImage) : null;
+    if (providerId === 'kling' && image && !['image/png', 'image/jpeg'].includes(image.mimeType)) throw fail('A Kling aceita somente PNG ou JPEG como quadro de referência.');
     const id = randomUUID();
     const job = { id, projectId: input.projectId, videoId: input.videoId, sceneId: validId(input.sceneId) ? input.sceneId : null, providerId, mode, prompt, model: String(input.model || (providerId === 'veo' ? 'veo-3.1-generate-001' : 'kling-3.0')), status: 'submitting', progress: 0, createdAt: now(), updatedAt: now(), pollAttempts: 0, cancelSupported: providerId === 'veo' };
     jobs.unshift(job); await persist();
@@ -104,7 +105,8 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
         if (!Number.isInteger(duration) || duration < 3 || duration > maxDuration) throw fail('Duração incompatível com o modelo Kling selecionado (3 a ' + maxDuration + ' segundos).');
         const resolution = String(input.resolution || '720p').toLowerCase() === '4k' && model === 'kling-4.0' ? '4k' : (['720p','1080p'].includes(String(input.resolution || '').toLowerCase()) ? String(input.resolution).toLowerCase() : '720p');
         const aspectRatio = ['16:9', '9:16', '1:1'].includes(input.aspectRatio) ? input.aspectRatio : '16:9';
-        const settings = { resolution, aspect_ratio: aspectRatio, duration, audio: input.audioMode === 'with-audio' ? 'native' : 'off', multi_shot: false };
+        const settings = { resolution, duration, audio: input.audioMode === 'with-audio' ? 'native' : 'off', multi_shot: false };
+        if (!image) settings.aspect_ratio = aspectRatio;
         endpoint = '/' + (mode === 'image-to-video' ? 'image-to-video/' : 'text-to-video/') + model;
         payload = { prompt, settings, options: { watermark_info: { enabled: false }, external_task_id: id } };
         if (image) { delete payload.prompt; payload.contents = [{ type: 'prompt', text: prompt }, { type: 'first_frame', url: image.base64 }]; }
@@ -136,7 +138,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     const job = jobs.find(j => j.id === id);
     if (!job) throw fail('Job não encontrado.', 404);
     if (terminal.has(job.status)) return cleanJob(job);
-    if (job.providerId === 'kling') return update(id, { status: 'cancelled_local', cancelRequested: true, cancelSupported: false, cancellationNote: 'A API Kling não oferece cancelamento remoto para este tipo de tarefa. O acompanhamento local foi encerrado; a geração e eventual cobrança podem continuar no provedor.' });
+    if (job.providerId === 'kling' || (!job.providerTaskId && !job.operationName)) return update(id, { status: 'cancelled_local', cancelRequested: true, cancelSupported: false, cancellationNote: job.providerId === 'kling' ? 'A API Kling não oferece cancelamento remoto para este tipo de tarefa. O acompanhamento local foi encerrado; a geração e eventual cobrança podem continuar no provedor.' : 'O backend não recuperou o identificador remoto da operação. O job foi encerrado localmente; verifique a conta do provedor antes de reenviar para evitar duplicidade.' });
     const endpoint = '/' + job.operationName.split('/').map(encodeURIComponent).join('/') + ':cancel';
     const result = await callProvider('veo', endpoint, 'POST', {});
     if (!result.ok) throw fail('O Veo não confirmou o pedido de cancelamento (HTTP ' + result.status + ').', 502);
