@@ -71,7 +71,7 @@ export function createProjectDataService({ dataPath }) {
       for (const record of records) {
         if (!record || typeof record.id !== 'string' || record.id.length > 128) continue;
         const encoded = JSON.stringify(record);
-        if (Buffer.byteLength(encoded) > MAX_RECORD_BYTES) throw Object.assign(new Error('Registro excede 1 MiB.'),{status:413});
+        if (Buffer.byteLength(encoded) > MAX_RECORD_BYTES) throw Object.assign(new Error('Registro excede 12 MiB.'),{status:413});
         const previous = target[record.id];
         const incomingTime = Date.parse(record.updatedAt || record.createdAt || '') || 0;
         const previousTime = Date.parse(previous?.updatedAt || previous?.createdAt || '') || 0;
@@ -89,7 +89,8 @@ export function createProjectDataService({ dataPath }) {
       }
       if (Object.keys(target).length > MAX_RECORDS) throw Object.assign(new Error('Limite de registros por coleção excedido.'),{status:413});
     }
-    p.events.sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));\n    if (p.events.length > 20000) p.events.splice(0,p.events.length-20000);\n    p.updatedAt = new Date().toISOString();
+    p.events.sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));
+    if (p.events.length > 20000) p.events.splice(0,p.events.length-20000);\n    p.updatedAt = new Date().toISOString();
     await persist();
     return { projectId, accepted:changes.length, updatedAt:p.updatedAt };
   }
