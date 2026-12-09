@@ -66,7 +66,7 @@ O envio usa `POST /prompt`; o acompanhamento consulta `/history/{prompt_id}`. A 
 
 Quando o job termina, cada saída identificada é exibida no histórico. **Baixar e salvar no projeto** baixa o binário real pela rota `/view`, valida resposta HTTP e tamanho não vazio, armazena o Blob no IndexedDB na tabela `generatedAssets` (com projeto, job, nome, MIME type, tamanho e data) e inicia o download local. O arquivo continua disponível no armazenamento local do navegador/Tauri mesmo se a URL temporária do servidor mudar. O armazenamento é por dispositivo/perfil e não sincroniza automaticamente com nuvem.
 
-A aplicação só marca a execução como concluída quando o histórico do ComfyUI reporta sucesso. Falhas e respostas HTTP são exibidas sem converter erros em sucesso.
+A aplicação só marca a execução como concluída quando o histórico do ComfyUI reporta sucesso. Falhas e respostas HTTP são exibidas sem converter erros em sucesso. Para jobs que tenham snapshot de workflow salvo, o histórico oferece **Tentar novamente com o mesmo workflow**; a nova tentativa recebe outro `prompt_id` e fica registrada separadamente, mantendo o job original. Referências de imagem enviadas ao ComfyUI podem precisar ser reenviadas se o servidor tiver sido reiniciado ou se seus arquivos temporários tiverem sido removidos.
 
 ## Limites desta integração
 
