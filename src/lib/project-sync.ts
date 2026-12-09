@@ -29,22 +29,23 @@ export async function syncProjectSnapshot(projectId:string){
   const collections:Record<string,Array<any>>={projects,conversations,messages,scenes,characters,videos,assets,jobs:[...comfyJobs,...remoteJobResult.jobs],memories};
   let accepted=0;
   for(const [name,allRecords] of Object.entries(collections)){
-    const records=allRecords.filter(record=>{const key=projectId+':'+name+':'+record.id;const next=signature(record);if(syncedSignatures.get(key)===next)return false;syncedSignatures.set(key,next);return true;});
-    let chunk:Array<unknown>=[];
+    const records=allRecords.filter(record=>syncedSignatures.get(projectId+':'+name+':'+record.id)!==signature(record));
+    let chunk:Array<any>=[];
     let bytes=0;
+    const sendChunk=async()=>{
+      if(!chunk.length)return;
+      const result=await request<{accepted:number}>('/api/project-data/sync',{method:'POST',body:JSON.stringify({projectId,collections:{[name]:chunk}})});
+      accepted+=result.accepted;
+      for(const record of chunk)syncedSignatures.set(projectId+':'+name+':'+record.id,signature(record));
+      chunk=[];bytes=0;
+    };
     for(const record of records){
       const size=new TextEncoder().encode(JSON.stringify(record)).byteLength;
       if(size>12*1024*1024)throw new Error('Registro '+name+' excede o limite de sincronização de 12 MiB.');
-      if(chunk.length&&bytes+size>12*1024*1024){
-        const result=await request<{accepted:number}>('/api/project-data/sync',{method:'POST',body:JSON.stringify({projectId,collections:{[name]:chunk}})});
-        accepted+=result.accepted;chunk=[];bytes=0;
-      }
+      if(chunk.length&&bytes+size>12*1024*1024)await sendChunk();
       chunk.push(record);bytes+=size;
     }
-    if(chunk.length){
-      const result=await request<{accepted:number}>('/api/project-data/sync',{method:'POST',body:JSON.stringify({projectId,collections:{[name]:chunk}})});
-      accepted+=result.accepted;
-    }
+    await sendChunk();
   }
   return {projectId,accepted};
 }
