@@ -193,10 +193,10 @@ async function providerCall(id, endpointValue, method, body) {
     let base;
     try { base = new URL(credential.baseUrl); } catch { throw Object.assign(new Error('Base URL OpenAI-compatible inválida.'), { status: 400 }); }
     const localHost = ['localhost','127.0.0.1','::1'].includes(base.hostname);
-    if ((base.protocol !== 'https:' && !(base.protocol === 'http:' && localHost)) || !base.hostname || base.username || base.password || base.search || base.hash || !['','/','/v1'].includes(base.pathname.replace(/\\/$/, ''))) throw Object.assign(new Error('Base URL deve usar HTTPS ou HTTP somente para Ollama/serviços locais em localhost, sem credenciais ou parâmetros.'), { status: 400 });
+    const basePath = base.pathname.endsWith('/') ? base.pathname.slice(0, -1) : base.pathname;
+    if ((base.protocol !== 'https:' && !(base.protocol === 'http:' && localHost)) || !base.hostname || base.username || base.password || base.search || base.hash || !['','/v1'].includes(basePath)) throw Object.assign(new Error('Base URL deve usar HTTPS ou HTTP somente para Ollama/serviços locais em localhost, sem credenciais ou parâmetros.'), { status: 400 });
     origin = base.origin;
-    const prefix = base.pathname.replace(/\\/$/, '');
-    finalPath = prefix === '/v1' ? '/v1' + endpoint.pathname.replace(/^\\/v1(?=\\/)/, '') : endpoint.pathname;
+    finalPath = basePath === '/v1' ? basePath + (endpoint.pathname.startsWith('/v1/') ? endpoint.pathname.slice(3) : endpoint.pathname) : endpoint.pathname;
   }
   if (id === 'kling') {
     if (credential.kind === 'kling-ak-sk') headers.set('authorization', 'Bearer ' + klingJwt(credential.accessKey, credential.secretKey));
@@ -310,10 +310,11 @@ const server = http.createServer(async (req, res) => {
       } else if (id === 'openai-compatible') {
         let base; try { base = new URL(String(input.baseUrl || '')); } catch { return send(res, 400, { error: 'Informe uma Base URL válida.' }); }
         const localHost = ['localhost','127.0.0.1','::1'].includes(base.hostname);
-        if ((base.protocol !== 'https:' && !(base.protocol === 'http:' && localHost)) || !base.hostname || base.username || base.password || base.search || base.hash || !['','/','/v1'].includes(base.pathname.replace(/\\/$/, ''))) return send(res, 400, { error: 'Base URL deve usar HTTPS ou HTTP somente para serviços locais em localhost, sem credenciais ou parâmetros.' });
+        const basePath = base.pathname.endsWith('/') ? base.pathname.slice(0, -1) : base.pathname;
+        if ((base.protocol !== 'https:' && !(base.protocol === 'http:' && localHost)) || !base.hostname || base.username || base.password || base.search || base.hash || !['','/v1'].includes(basePath)) return send(res, 400, { error: 'Base URL deve usar HTTPS ou HTTP somente para serviços locais em localhost, sem credenciais ou parâmetros.' });
         const apiKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
         if (apiKey.length > 16384) return send(res, 400, { error: 'API Key excede o limite permitido.' });
-        credential = { kind: 'openai-compatible', baseUrl: base.origin + base.pathname.replace(/\\/$/, ''), apiKey: apiKey || '__NO_AUTH__' };
+        credential = { kind: 'openai-compatible', baseUrl: base.origin + basePath, apiKey: apiKey || '__NO_AUTH__' };
       } else if (id === 'veo') {
         const serviceAccount = validateServiceAccount(input.serviceAccount);
         const location = String(input.location || 'us-central1');
@@ -374,7 +375,7 @@ const server = http.createServer(async (req, res) => {
       return send(res,200,{...result,stats:vectorIndex.stats(projectId)});
     }
     if (url.pathname === '/api/project-data/vector-index' && req.method === 'GET') return send(res,200,vectorIndex.stats(url.searchParams.get('projectId')||''));
-    if(url.pathname==='/api/project-data/narrative/detect'&&req.method==='POST'){const input=await bodyJson(req,1024*1024);const result=await detectNarrativeChanges({projectId:String(input.projectId||''),conversationId:String(input.conversationId||''),providerId:input.providerId,model:input.model,messages:Array.isArray(input.messages)?input.messages.slice(-16):[]});return send(res,200,result);}
+    if(url.pathname==='/api/project-data/narrative/detect'&&req.method==='POST'){const input=await bodyJson(req,1024*1024);const result=await detectNarrativeChanges({projectId:String(input.projectId||''),conversationId:String(input.conversationId||''),providerId:input.providerId,model:input.model,fallbacks:Array.isArray(input.fallbacks)?input.fallbacks.slice(0,3):[],messages:Array.isArray(input.messages)?input.messages.slice(-16):[]});return send(res,200,result);}
     const memoryMatch=url.pathname.match(/^\/api\/project-data\/characters\/([a-zA-Z0-9_-]{1,128})\/memory-suggestions$/);
     if(memoryMatch&&req.method==='POST'){const input=await bodyJson(req,256*1024);return send(res,200,{suggestion:await suggestCharacterMemory({projectId:String(input.projectId||''),characterId:memoryMatch[1],providerId:input.providerId,model:input.model})});}
     const objectMatch=url.pathname.match(/^\/api\/storage\/objects\/([a-zA-Z0-9_-]{1,128})$/);
