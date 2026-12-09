@@ -18,7 +18,9 @@ export async function detectNarrativeChangesNative({providerId,model,characters,
  const sourceById=new Map<string,SourceMessage>(messages.map(m=>[m.id,m] as const));
  const suggestions=(Array.isArray(parsed.suggestions)?parsed.suggestions:[]).filter((s:any)=>validCharacters.has(s.characterId)).map((s:any)=>{
   const supplied=Array.isArray(s.evidence)?s.evidence:[];
-  const evidenceMessageIds=[...new Set((Array.isArray(s.evidenceMessageIds)?s.evidenceMessageIds:[]).filter((id:string)=>sourceById.has(id)).concat(supplied.filter((e:any)=>sourceById.has(e.messageId)).map((e:any)=>e.messageId)))];
+  const modelIds:string[]=Array.isArray(s.evidenceMessageIds)?s.evidenceMessageIds.filter((id:unknown):id is string=>typeof id==='string'):[];
+  const suppliedIds:string[]=supplied.filter((e:any)=>typeof e.messageId==='string'&&sourceById.has(e.messageId)).map((e:any)=>e.messageId as string);
+  const evidenceMessageIds:string[]=[...new Set<string>(modelIds.filter(id=>sourceById.has(id)).concat(suppliedIds))];
   const evidence=evidenceMessageIds.map(messageId=>{const source=sourceById.get(messageId)!,candidate=String(supplied.find((e:any)=>e.messageId===messageId)?.excerpt||'').trim();const excerpt=candidate&&source.content.includes(candidate)?candidate:source.content.slice(0,400);return {messageId,role:source.role,excerpt};});
   const proposedIdentity:Record<string,string>={};for(const key of ['appearance','bodyDescription','wardrobe','personality','behavior'])if(typeof s.proposedIdentity?.[key]==='string'&&s.proposedIdentity[key].trim())proposedIdentity[key]=s.proposedIdentity[key].trim().slice(0,2000);
   return {characterId:s.characterId,characterName:characters.find(c=>c.id===s.characterId)?.name||'Personagem',summary:String(s.summary||'').slice(0,1200),narrativeEvents:strings(s.narrativeEvents),temporaryVisualChanges:strings(s.temporaryVisualChanges),permanentIdentityChanges:strings(s.permanentIdentityChanges),proposedIdentity,confidence:Math.max(0,Math.min(1,Number(s.confidence)||0)),evidenceMessageIds,evidence};
