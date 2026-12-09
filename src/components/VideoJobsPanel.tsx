@@ -5,7 +5,7 @@ import type { GeneratedVideo } from '../lib/types';
 type Job = { id:string; projectId:string; videoId:string; providerId:'kling'|'veo'; status:string; prompt:string; resultUrl?:string|null; resultStorageUri?:string|null; error?:string; cancellationNote?:string; pollError?:string; cancelSupported?:boolean; createdAt?:string; updatedAt?:string };
 const labels:Record<string,string>={submitting:'Enviando',queued:'Na fila',running:'Gerando',succeeded:'Concluído',failed:'Falhou',cancelled:'Cancelado',cancelled_local:'Acompanhamento encerrado',submission_unknown:'Verificação necessária'};
 
-export default function VideoJobsPanel({projectId,videos,onNotice}:{projectId:string;videos:GeneratedVideo[];onNotice:(message:string)=>void}){
+export default function VideoJobsPanel({projectId,videos,onNotice}:{projectId:string;videos:GeneratedVideo[];onNotice:(message:string)=>void;onRefresh:()=>Promise<void>}){
  const [jobs,setJobs]=useState<Job[]>([]);
  const [videoId,setVideoId]=useState(videos[0]?.id||'');
  const [providerId,setProviderId]=useState<'kling'|'veo'>('kling');
@@ -27,7 +27,7 @@ export default function VideoJobsPanel({projectId,videos,onNotice}:{projectId:st
    if(job.status==='succeeded'||job.status==='failed'){
     const video=await db.videos.get(job.videoId);
     if(video&&video.status!==(job.status==='succeeded'?'ready':'failed')){
-     await db.videos.update(job.videoId,{status:job.status==='succeeded'?'ready':'failed',url:job.resultUrl||job.resultStorageUri||undefined});
+     await db.videos.update(job.videoId,{status:job.status==='succeeded'?'ready':'failed',url:job.resultUrl||job.resultStorageUri||undefined});await onRefresh();
     }
    }
   }
@@ -53,12 +53,12 @@ export default function VideoJobsPanel({projectId,videos,onNotice}:{projectId:st
    if(!response.ok)throw new Error(data.error||'Falha ao criar job.');
    await db.videos.update(videoId,{status:'generating',provider:providerId==='veo'?'Google Veo':'Kling'});
    onNotice('Job enviado ao provedor. O status será atualizado pelo backend.');
-   setPrompt('');await refresh();
+   setPrompt('');await refresh();await onRefresh();
   }catch(error){onNotice(error instanceof Error?error.message:'Falha ao enviar geração.');}
   finally{setBusy(false);}
  };
  const cancel=async(id:string)=>{
-  try{const response=await fetch('/api/video-jobs/'+id+'/cancel',{method:'POST',credentials:'same-origin'});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha ao cancelar.');onNotice(data.job.cancellationNote||'Solicitação de cancelamento enviada.');await refresh();}
+  try{const response=await fetch('/api/video-jobs/'+id+'/cancel',{method:'POST',credentials:'same-origin'});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha ao cancelar.');onNotice(data.job.cancellationNote||'Solicitação de cancelamento enviada.');await refresh();await onRefresh();}
   catch(error){onNotice(error instanceof Error?error.message:'Falha ao cancelar job.');}
  };
  const active=jobs.filter(j=>['submitting','queued','running','submission_unknown'].includes(j.status));
