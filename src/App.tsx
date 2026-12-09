@@ -64,7 +64,7 @@ export default function App() {
   const conversationMessages=messages.filter(m=>m.conversationId===activeConversation).sort((a,b)=>a.createdAt.localeCompare(b.createdAt));
   const filteredProjects=projects.filter(p=>p.title.toLowerCase().includes(query.toLowerCase()));
 
-  const openProject=(id:string,tab:ProjectSection='overview')=>{setActiveProject(id);setSection(tab);setActiveConversation('');setPage('projects');};
+  const openProject=(id:string,tab:ProjectSection='overview')=>{setActiveProject(id);setSection(tab);setActiveConversation('');setPage('projects');void syncProjectSnapshot(id).catch(()=>{});};
   const createProject=async(title:string,genre:string)=>{
     const p:Project={id:makeId(),title,description:'',genre,updatedAt:now()};
     await db.projects.add(p);await recordProjectEvent({id:makeId(),projectId:p.id,type:'project.created',title:'Projeto criado',description:p.title,entityId:p.id,entityType:'project',createdAt:now()});void syncProjectSnapshot(p.id).catch(()=>{});setModal(null);await refresh();openProject(p.id);
