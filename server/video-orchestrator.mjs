@@ -1,0 +1,104 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+
+const terminal = new Set(['succeeded','failed','cancelled']);
+const now=()=>new Date().toISOString();
+const safeJob=({payload,...job})=>job;
+const validId=v=>typeof v==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(v);
+const fail=(message,status=400)=>Object.assign(new Error(message),{status});
+
+function pricingFromEnv(raw=process.env.MULTIAI_VIDEO_PRICING_JSON||'{}'){
+  let parsed;try{parsed=JSON.parse(raw);}catch{throw new Error('MULTIAI_VIDEO_PRICING_JSON precisa ser JSON válido.');}
+  const result={};
+  for(const [provider,models] of Object.entries(parsed||{})){
+    if(!['kling','veo'].includes(provider)||!models||typeof models!=='object')continue;
+    result[provider]={};
+    for(const [model,rate] of Object.entries(models)){
+      const value=Number(rate);
+      if(Number.isFinite(value)&&value>=0)result[provider][model]=value;
+    }
+  }
+  return result;
+}
+
+export function createVideoOrchestrator({statePath,submitVideo,isConfigured,pricing=pricingFromEnv(),maxConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_CONCURRENT||3),maxProjectConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_PROJECT_CONCURRENT||2)}){
+  let jobs=[];let queue=[];let active=0;const activeByProject=new Map();let chain=Promise.resolve();
+  const persist=()=>{chain=chain.then(async()=>{await fs.mkdir(path.dirname(statePath),{recursive:true,mode:0o700});const tmp=statePath+'.'+process.pid+'.tmp';await fs.writeFile(tmp,JSON.stringify({version:1,jobs:jobs.map(safeJob)}),{mode:0o600});await fs.rename(tmp,statePath);await fs.chmod(statePath,0o600).catch(()=>{});});return chain;};
+  const cost=(provider,model,duration)=>{const rate=pricing?.[provider]?.[model];return Number.isFinite(rate)?Math.round(rate*duration*10000)/10000:null;};
+  const candidates=input=>['kling','veo'].filter(p=>isConfigured(p)&&(!input.allowedProviders||input.allowedProviders.includes(p))).map(providerId=>({providerId,model:input.models?.[providerId]|| (providerId==='veo'?'veo-3.1-fast-generate-001':'kling-4.0'),estimatedCost:cost(providerId,input.models?.[providerId]||(providerId==='veo'?'veo-3.1-fast-generate-001':'kling-4.0'),Number(input.durationSeconds|| (providerId==='veo'?8:5)))}));
+  const plan=input=>{
+    const options=candidates(input);
+    if(!options.length)throw fail('Nenhum provedor Kling/Veo permitido está configurado no cofre.');
+    const priced=options.filter(x=>x.estimatedCost!==null).sort((a,b)=>a.estimatedCost-b.estimatedCost);
+    const preferred=input.providerId&&options.find(x=>x.providerId===input.providerId);
+    const selected=input.strategy==='manual'&&preferred?preferred:(priced[0]||preferred||options[0]);
+    const fallback=options.filter(x=>x.providerId!==selected.providerId).sort((a,b)=>(a.estimatedCost??Infinity)-(b.estimatedCost??Infinity))[0]||null;
+    return {selected,fallback,options,pricingAvailable:options.every(x=>x.estimatedCost!==null),estimatedCost:selected.estimatedCost};
+  };
+  const projectSpend=projectId=>jobs.filter(j=>j.projectId===projectId&&j.status!=='cancelled').reduce((sum,j)=>sum+(j.reservedCost||0),0);
+  const pump=()=>{
+    while(active<maxConcurrent){
+      const index=queue.findIndex(item=>(activeByProject.get(item.projectId)||0)<maxProjectConcurrent);
+      if(index<0)return;
+      const item=queue.splice(index,1)[0];active++;activeByProject.set(item.projectId,(activeByProject.get(item.projectId)||0)+1);
+      void (async()=>{
+        const job=jobs.find(j=>j.id===item.id);if(!job)return;
+        job.status='submitting';job.startedAt=now();await persist();
+        let current=job.plan.selected;let result;
+        try{
+          try{result=await submitVideo({...item.payload,providerId:current.providerId,model:current.model,orchestratorJobId:job.id});}
+          catch(first){
+            if(!job.plan.fallback)throw first;
+            job.fallbackFrom=current.providerId;job.fallbackReason=String(first.message||first).slice(0,500);
+            current=job.plan.fallback;
+            result=await submitVideo({...item.payload,providerId:current.providerId,model:current.model,orchestratorJobId:job.id});
+          }
+          job.status='submitted';job.videoJobId=result.id;job.providerId=current.providerId;job.model=current.model;job.actualEstimatedCost=current.estimatedCost;job.finishedAt=now();
+        }catch(error){job.status='failed';job.error=String(error.message||error).slice(0,1000);job.finishedAt=now();}
+        finally{job.updatedAt=now();active--;activeByProject.set(item.projectId,Math.max(0,(activeByProject.get(item.projectId)||1)-1));await persist();pump();}
+      })();
+    }
+  };
+  const recover=async()=>{
+    try{const data=JSON.parse(await fs.readFile(statePath,'utf8'));jobs=Array.isArray(data.jobs)?data.jobs.filter(j=>j&&validId(j.id)):[];for(const j of jobs)if(['queued','submitting'].includes(j.status)){j.status='interrupted';j.error='O processo Node foi reiniciado antes da submissão. Reenvie esta cena para retomar.';j.updatedAt=now();}}
+    catch(e){if(e.code!=='ENOENT')throw new Error('Arquivo do orquestrador ilegível; não foi sobrescrito.');}
+    await persist();
+  };
+  const enqueue=async input=>{
+    if(!validId(input.projectId)||!validId(input.videoId))throw fail('projectId e videoId são obrigatórios.');
+    const count=Math.max(1,Math.min(3,Number(input.variantsCount||1)));
+    if(!Number.isInteger(count))throw fail('variantsCount deve ser inteiro entre 1 e 3.');
+    const selectedPlan=plan(input);const unit=selectedPlan.estimatedCost;
+    if(unit===null&&input.budgetLimit!==undefined&&input.budgetLimit!==null)throw fail('Configure preços em MULTIAI_VIDEO_PRICING_JSON antes de aplicar limite de gastos.');
+    const limit=input.budgetLimit===undefined||input.budgetLimit===null?null:Number(input.budgetLimit);
+    if(limit!==null&&(!Number.isFinite(limit)||limit<0))throw fail('Limite de gastos inválido.');
+    const reserved=unit===null?0:unit*count;
+    if(limit!==null&&projectSpend(input.projectId)+reserved>limit)throw fail('Limite de gastos do projeto excedido. Estimativa: '+reserved+'; comprometido: '+projectSpend(input.projectId)+'; limite: '+limit+'.',409);
+    const created=[];
+    for(let n=0;n<count;n++){
+      const id=randomUUID();const planForVariant=plan(input);
+      const job={id,projectId:input.projectId,videoId:input.videoId,sceneId:input.sceneId||null,variant:n+1,variantsCount:count,status:'queued',plan:planForVariant,reservedCost:unit===null?null:unit,createdAt:now(),updatedAt:now()};
+      jobs.unshift(job);queue.push({id,projectId:input.projectId,payload:{...input,variantsCount:undefined}});
+      created.push(safeJob(job));
+    }
+    await persist();pump();return {jobs:created,queuePosition:queue.length,plan:selectedPlan};
+  };
+  const retry=async id=>{
+    const job=jobs.find(j=>j.id===id);if(!job)throw fail('Job não encontrado.',404);
+    if(!['failed','interrupted'].includes(job.status))throw fail('Somente jobs com falha ou interrompidos podem ser reexecutados.');
+    const original=job.payload||null;
+    if(!original)throw fail('Payload original não foi mantido após reinicialização. Reenvie a cena pelo storyboard.');
+    return enqueue({...original,variantsCount:1});
+  };
+  const handle=async(req,res,url,io)=>{
+    const base='/api/video-orchestrator';
+    if(url.pathname===base+'/plan'&&req.method==='POST'){const input=await io.readJson(req);return io.send(res,200,{plan:plan(input)});}
+    if(url.pathname===base+'/jobs'&&req.method==='POST'){const input=await io.readJson(req,12*1024*1024);const result=await enqueue(input);return io.send(res,202,result);}
+    if(url.pathname===base+'/jobs'&&req.method==='GET'){const projectId=url.searchParams.get('projectId');return io.send(res,200,{jobs:jobs.filter(j=>!projectId||j.projectId===projectId).map(safeJob),queued:queue.length,active});}
+    const match=url.pathname.match(/^\/api\/video-orchestrator\/jobs\/([a-f0-9-]{36})\/(retry)$/);
+    if(match&&req.method==='POST'){try{return io.send(res,202,{result:await retry(match[1])});}catch(e){return io.send(res,e.status||400,{error:e.message});}}
+    return false;
+  };
+  return {recover,handle,list:()=>jobs.map(safeJob),close:()=>{}};
+}
