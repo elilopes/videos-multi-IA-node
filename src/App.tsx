@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Film, Clapperboard, Users, Images, MessageSquare, Bot, Settings, Plus, Search, Bell, Cloud, HardDrive, Sparkles, MoreHorizontal, Play, FolderOpen, ChevronRight, X, ShieldCheck, Video, Send, ArrowLeft, KeyRound, Download, ExternalLink, Cpu, LoaderCircle } from 'lucide-react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { db, estimateTokenCount, makeId, now } from './lib/db';
+import { recordProjectEvent, searchProjectHistory, syncProjectSnapshot } from './lib/project-sync';
 import { providers } from './lib/providers';
 import ProductionPlanner from './components/ProductionPlanner';
 import ComfyUIPage from './components/ComfyUIPage';
@@ -66,7 +67,7 @@ export default function App() {
   const openProject=(id:string,tab:ProjectSection='overview')=>{setActiveProject(id);setSection(tab);setActiveConversation('');setPage('projects');};
   const createProject=async(title:string,genre:string)=>{
     const p:Project={id:makeId(),title,description:'',genre,updatedAt:now()};
-    await db.projects.add(p);setModal(null);await refresh();openProject(p.id);
+    await db.projects.add(p);await recordProjectEvent({id:makeId(),projectId:p.id,type:'project.created',title:'Projeto criado',description:p.title,entityId:p.id,entityType:'project',createdAt:now()});void syncProjectSnapshot(p.id).catch(()=>{});setModal(null);await refresh();openProject(p.id);
   };
   const createScene=async(title:string,synopsis:string,characterIds:string[])=>{
     if(!activeProject)return;
@@ -81,7 +82,7 @@ export default function App() {
   const createConversation=async(title:string)=>{
     if(!activeProject)return;
     const c:Conversation={id:makeId(),projectId:activeProject,title,createdAt:now(),updatedAt:now()};
-    await db.conversations.add(c);setModal(null);await refresh();setActiveConversation(c.id);
+    await db.conversations.add(c);await recordProjectEvent({id:makeId(),projectId:activeProject,type:'conversation.created',title:'Conversa criada: '+title,entityId:c.id,entityType:'conversation',createdAt:now()});void syncProjectSnapshot(activeProject).catch(()=>{});setModal(null);await refresh();setActiveConversation(c.id);
   };
   const createVideoDraft=async(title:string,sceneId:string,resolution:VideoResolution,quality:VideoQuality,durationSeconds:VideoDuration,variantsCount:VideoVariants,audioMode:'with-audio'|'no-audio',sourceImage?:string,characterIds:string[]=[],style?:VideoStyle,cameraStyle?:CameraStyle,lightingStyle?:LightingStyle,structuredPrompt?:string)=>{
     if(!activeProject)return;
@@ -110,6 +111,15 @@ export default function App() {
         db.characters.where('projectId').equals(activeProject).toArray(),
         db.contextMemories.where('projectId').equals(activeProject).toArray()
       ]);
+      let retrievedContext='';
+      try{
+        const retrieval=await searchProjectHistory(activeProject,prompt,14);
+        retrievedContext=retrieval.results.map(hit=>{
+          const r=hit.record as any;
+          const text=[r.title||r.name,r.content||r.text||r.synopsis||r.description||r.visualIdentity||r.summary,r.personality,r.appearance,r.wardrobe,r.evolution].filter(Boolean).join(' — ');
+          return '['+hit.collection+' · relevância '+hit.relevance.toFixed(2)+'] '+text;
+        }).filter(Boolean).join('\\n');
+      }catch{/* backend central opcional; contexto local continua disponível */}
       const budget=project?.contextBudgetTokens||8000;
       const memoryText=memories.sort((a,b)=>(a.priority==='high'?-1:0)-(b.priority==='high'?-1:0))
         .map(m=>'['+m.category+' · '+m.priority+'] '+m.title+': '+m.content).join('\n');
@@ -120,7 +130,7 @@ export default function App() {
       const baseContext=[
         'Projeto: '+(project?.title||'Projeto audiovisual'),
         project?.description?'Descrição: '+project.description:'',
-        project?.contextSummary?'Memória compartilhada do projeto: '+project.contextSummary:'',
+        project?.contextSummary?'Memória compartilhada do projeto: '+project.contextSummary:'',\n        retrievedContext?'Recuperação de histórico de todas as conversas e registros do projeto (trechos relevantes):\\n'+retrievedContext:'',
         currentConversation.contextSummary?'Resumo desta conversa: '+currentConversation.contextSummary:'',
         memoryText?'Memórias estruturadas compartilhadas entre conversas:\n'+memoryText:'',
         narrativeText?'Referências narrativas do projeto:\n'+narrativeText:''
@@ -157,7 +167,7 @@ export default function App() {
       else if(chatProvider==='gemini')answer=(responseBody.candidates?.[0]?.content?.parts||[]).map((p:any)=>p.text||'').join('\n');
       else answer=(responseBody.content||[]).map((p:any)=>p.text||'').join('\n');
       if(!answer.trim())throw new Error('O provedor concluiu a chamada, mas não retornou texto de resposta.');
-      await db.messages.add({id:makeId(),projectId:activeProject,conversationId:currentConversation.id,role:'assistant',content:answer,tokenCount:estimateTokenCount(answer),createdAt:now()});
+      const assistantMessage={id:makeId(),projectId:activeProject,conversationId:currentConversation.id,role:'assistant' as const,content:answer,tokenCount:estimateTokenCount(answer),createdAt:now()};await db.messages.add(assistantMessage);await recordProjectEvent({id:makeId(),projectId:activeProject,type:'message.created',title:'Resposta do assistente',description:answer.slice(0,240),entityId:assistantMessage.id,entityType:'message',createdAt:assistantMessage.createdAt,metadata:{conversationId:currentConversation.id,role:'assistant'}});void syncProjectSnapshot(activeProject).catch(()=>{});
       await db.conversations.update(currentConversation.id,{updatedAt:now()});
       await refresh();
     }catch(error){
