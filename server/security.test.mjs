@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, generateKeyPairSync } from 'node:crypto';
 
 test('Node web vault authenticates sessions and encrypts provider credentials', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-vault-test-'));
@@ -78,11 +78,12 @@ test('Node web vault authenticates sessions and encrypts provider credentials', 
       body: JSON.stringify({ kind: 'kling-ak-sk', accessKey: 'test-access-id', secretKey: 'test-secret-key' }),
     });
     assert.equal(klingSave.status, 200, 'Kling legacy Access Key + Secret Key should be accepted');
+    const { privateKey: googlePrivateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     const googleServiceAccount = {
       type: 'service_account',
       project_id: 'test-project-123',
       private_key_id: 'test-key-id',
-      private_key: '-----BEGIN PRIVATE KEY-----\\nnot-a-real-private-key-for-storage-test\\n-----END PRIVATE KEY-----',
+      private_key: googlePrivateKey.export({ type: 'pkcs8', format: 'pem' }),
       client_email: 'video-worker@test-project-123.iam.gserviceaccount.com',
       token_uri: 'https://oauth2.googleapis.com/token',
     };
@@ -98,7 +99,7 @@ test('Node web vault authenticates sessions and encrypts provider credentials', 
     assert.equal(secureVault.includes('test-access-id'), false, 'Kling Access Key must not be stored in plaintext');
     assert.equal(secureVault.includes('test-secret-key'), false, 'Kling Secret Key must not be stored in plaintext');
     assert.equal(secureVault.includes(googleServiceAccount.client_email), false, 'Service account identity must be encrypted');
-    assert.equal(secureVault.includes('not-a-real-private-key-for-storage-test'), false, 'Google private key must not be stored in plaintext');
+    assert.equal(secureVault.includes('BEGIN PRIVATE KEY'), false, 'Google private key must not be stored in plaintext');
 
     const invalidServiceAccount = await fetch(origin + '/api/provider-credentials/veo', {
       method: 'PUT',
