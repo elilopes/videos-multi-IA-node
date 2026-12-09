@@ -1,0 +1,45 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createVideoOrchestrator } from './video-orchestrator.mjs';
+
+test('automatic routing compares configured prices and enforces global/project concurrency',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-'));
+ try{
+  let active=0,maxActive=0;const submitted=[];
+  const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>true,maxConcurrent:2,maxProjectConcurrent:1,pricing:{kling:{'kling-4.0':0.12},veo:{'veo-3.1-fast-generate-001':0.08}},submitVideo:async input=>{active++;maxActive=Math.max(maxActive,active);submitted.push(input.providerId);await new Promise(r=>setTimeout(r,15));active--;return {id:'remote-'+submitted.length};}});
+  await orchestrator.recover();
+  const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_a',videoId:'video_a',durationSeconds:8,outputGcsUri:'gs://bucket/out',variantsCount:2}),send:(res,status,data)=>({status,data})});
+  assert.equal(result.status,202);assert.equal(result.data.jobs.length,2);assert.equal(result.data.plan.selected.providerId,'veo');
+  await new Promise(r=>setTimeout(r,100));
+  assert.equal(maxActive,1);assert.equal(submitted.length,2);assert.ok(orchestrator.list().every(j=>j.status==='submitted'));
+  orchestrator.close();
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('fallback is attempted after primary provider submission fails',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-fallback-'));
+ try{
+  const calls=[];const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>true,maxConcurrent:1,pricing:{kling:{'kling-4.0':0.1},veo:{'veo-3.1-fast-generate-001':0.2}},submitVideo:async input=>{calls.push(input.providerId);if(input.providerId==='kling')throw new Error('provider unavailable');return {id:'remote-ok'};}});
+  await orchestrator.recover();
+  await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_b',videoId:'video_b',durationSeconds:8,outputGcsUri:'gs://bucket/out'}),send:(res,status,data)=>({status,data})});
+  await new Promise(r=>setTimeout(r,60));
+  assert.deepEqual(calls,['kling','veo']);
+  assert.equal(orchestrator.list()[0].status,'submitted');
+  assert.equal(orchestrator.list()[0].fallbackFrom,'kling');
+  orchestrator.close();
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('project budget blocks a batch of variants before enqueue',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-budget-'));
+ try{
+  const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>true,pricing:{kling:{'kling-4.0':0.5}},submitVideo:async()=>({id:'remote'})});
+  await orchestrator.recover();
+  const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_c',videoId:'video_c',durationSeconds:5,variantsCount:3,budgetLimit:1}),send:(res,status,data)=>({status,data})});
+  assert.equal(result.status,409);assert.match(result.data.error,/Limite de gastos/);
+  orchestrator.close();
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
