@@ -192,7 +192,7 @@ async function providerCall(id, endpointValue, method, body) {
   if (id === 'openai-compatible') {
     let base;
     try { base = new URL(credential.baseUrl); } catch { throw Object.assign(new Error('Base URL OpenAI-compatible inválida.'), { status: 400 }); }
-    const localHost = ['localhost','127.0.0.1','::1'].includes(base.hostname);
+    const localHost = ['localhost','127.0.0.1','::1','[::1]'].includes(base.hostname);
     const basePath = base.pathname.endsWith('/') ? base.pathname.slice(0, -1) : base.pathname;
     if ((base.protocol !== 'https:' && !(base.protocol === 'http:' && localHost)) || !base.hostname || base.username || base.password || base.search || base.hash || basePath.includes('\\\\') || basePath.split('/').some(part => part === '..' || part === '.')) throw Object.assign(new Error('Base URL deve usar HTTPS ou HTTP somente para Ollama/serviços locais em localhost, sem credenciais ou parâmetros.'), { status: 400 });
     origin = base.origin;
