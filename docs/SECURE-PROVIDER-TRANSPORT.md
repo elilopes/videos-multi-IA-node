@@ -30,7 +30,12 @@ O modelo de autenticação é atualmente um workspace único com senha compartil
 
 ### Provedores e autenticação
 
-OpenAI, Gemini, Claude, Runway, ElevenLabs, MiniMax e Hugging Face possuem políticas fixas de host e cabeçalho no backend. Kling exige JWT assinado com Access Key e Secret Key; Veo/Vertex requer fluxo Google OAuth apropriado. Esses dois casos não são falsamente tratados como Bearer API Keys e permanecem bloqueados até seus adaptadores de autenticação específicos serem implementados.
+OpenAI, Gemini, Claude, Runway, ElevenLabs, MiniMax e Hugging Face possuem políticas fixas de host e cabeçalho no backend.
+
+- **Kling:** o formulário web oferece API Key atual (Bearer) ou Access Key + Secret Key (legado). No modo legado, o backend assina um JWT HS256 a cada chamada, com `iss=Access Key`, `exp=agora+1800s` e `nbf=agora-5s`. As credenciais permanecem no cofre; o host regional fixo é `https://api-singapore.klingai.com`.
+- **Veo / Vertex AI:** o formulário web recebe o JSON da Service Account e a região. O backend valida o tipo e os campos obrigatórios, cifra o JSON no cofre e usa a chave privada para assinar uma assertion JWT RS256. A assertion é trocada no endpoint OAuth oficial por um access token com escopo `https://www.googleapis.com/auth/cloud-platform`. O token fica somente em cache de memória e é renovado antes da expiração. O host é derivado da região (`https://LOCATION-aiplatform.googleapis.com`) e o caminho precisa corresponder ao `project_id` e à região armazenados.
+
+A Service Account precisa ter Vertex AI habilitado no projeto e permissões IAM suficientes. O adaptador de autenticação não declara que o modelo Veo está liberado para o projeto, nem substitui os adaptadores de geração, upload, polling e gestão de jobs. O desktop Tauri ainda não implementa os formatos Kling AK/SK ou Google Service Account; estes formulários e adaptadores estão disponíveis no backend Node da versão web.
 
 ## Desktop Tauri
 
