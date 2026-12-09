@@ -34,6 +34,7 @@ const MAX_BODY = 2 * 1024 * 1024;
 const MAX_RESPONSE = 8 * 1024 * 1024;
 const PROVIDERS = Object.freeze({
   openai: { origin: 'https://api.openai.com', auth: 'authorization' },
+  'openai-compatible': { origin: 'https://api.openai.com', auth: 'authorization' },
   'openai-image': { origin: 'https://api.openai.com', auth: 'authorization' },
   gemini: { origin: 'https://generativelanguage.googleapis.com', auth: 'x-goog-api-key' },
   claude: { origin: 'https://api.anthropic.com', auth: 'x-api-key' },
@@ -188,6 +189,15 @@ async function providerCall(id, endpointValue, method, body) {
   const headers = new Headers({ accept: 'application/json' });
   let origin = config.origin;
   let finalPath = endpoint.pathname;
+  if (id === 'openai-compatible') {
+    let base;
+    try { base = new URL(credential.baseUrl); } catch { throw Object.assign(new Error('Base URL OpenAI-compatible inválida.'), { status: 400 }); }
+    const localHost = ['localhost','127.0.0.1','::1'].includes(base.hostname);
+    if ((base.protocol !== 'https:' && !(base.protocol === 'http:' && localHost)) || !base.hostname || base.username || base.password || base.search || base.hash || !['','/','/v1'].includes(base.pathname.replace(/\\/$/, ''))) throw Object.assign(new Error('Base URL deve usar HTTPS ou HTTP somente para Ollama/serviços locais em localhost, sem credenciais ou parâmetros.'), { status: 400 });
+    origin = base.origin;
+    const prefix = base.pathname.replace(/\\/$/, '');
+    finalPath = (prefix === '/v1' ? '/v1' : '') + endpoint.pathname;
+  }
   if (id === 'kling') {
     if (credential.kind === 'kling-ak-sk') headers.set('authorization', 'Bearer ' + klingJwt(credential.accessKey, credential.secretKey));
     else if (credential.kind === 'api-key' && typeof credential.apiKey === 'string') headers.set('authorization', 'Bearer ' + credential.apiKey);
@@ -200,6 +210,8 @@ async function providerCall(id, endpointValue, method, body) {
     if (!finalPath.includes('/projects/' + account.project_id + '/locations/' + location + '/')) throw Object.assign(new Error('O endpoint Veo deve apontar para o project_id e a região configurados na conta de serviço.'), { status: 400 });
     origin = 'https://' + location + '-aiplatform.googleapis.com';
     headers.set('authorization', 'Bearer ' + await googleAccessToken(account));
+  } else if (id === 'openai-compatible') {
+    if (typeof credential.apiKey === 'string' && credential.apiKey && credential.apiKey !== '__NO_AUTH__') headers.set('authorization', 'Bearer ' + credential.apiKey);
   } else if (config.auth === 'authorization') headers.set('authorization', 'Bearer ' + credential.apiKey);
   else headers.set(config.auth, credential.apiKey);
   if (id === 'claude') headers.set('anthropic-version', '2023-06-01');
@@ -295,6 +307,13 @@ const server = http.createServer(async (req, res) => {
           if (typeof input.apiKey !== 'string' || !input.apiKey.trim() || input.apiKey.length > 16384) return send(res, 400, { error: 'Informe uma API Key válida da Kling.' });
           credential = { kind: 'api-key', apiKey: input.apiKey.trim() };
         }
+      } else if (id === 'openai-compatible') {
+        let base; try { base = new URL(String(input.baseUrl || '')); } catch { return send(res, 400, { error: 'Informe uma Base URL válida.' }); }
+        const localHost = ['localhost','127.0.0.1','::1'].includes(base.hostname);
+        if ((base.protocol !== 'https:' && !(base.protocol === 'http:' && localHost)) || !base.hostname || base.username || base.password || base.search || base.hash || !['','/','/v1'].includes(base.pathname.replace(/\\/$/, ''))) return send(res, 400, { error: 'Base URL deve usar HTTPS ou HTTP somente para serviços locais em localhost, sem credenciais ou parâmetros.' });
+        const apiKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
+        if (apiKey.length > 16384) return send(res, 400, { error: 'API Key excede o limite permitido.' });
+        credential = { kind: 'openai-compatible', baseUrl: base.origin + base.pathname.replace(/\\/$/, ''), apiKey: apiKey || '__NO_AUTH__' };
       } else if (id === 'veo') {
         const serviceAccount = validateServiceAccount(input.serviceAccount);
         const location = String(input.location || 'us-central1');
