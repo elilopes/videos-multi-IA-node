@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 
 const COLLECTIONS = new Set(['projects','conversations','messages','scenes','characters','videos','assets','jobs','memories']);
 const MAX_RECORDS = 10000;
-const MAX_RECORD_BYTES = 1024 * 1024;
+const MAX_RECORD_BYTES = 8 * 1024 * 1024;
 const STOP = new Set(['a','o','os','as','um','uma','de','do','da','dos','das','e','em','no','na','nos','nas','para','por','com','que','the','and','of','to','in','is','it']);
 
 function tokens(value) {
