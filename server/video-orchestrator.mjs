@@ -69,6 +69,12 @@ export function createVideoOrchestrator({statePath,submitVideo,getVideoJobs=()=>
         if(!job.videoJobId||!['submitted','running'].includes(job.status))continue;
         const remote=providerJobs.get(job.videoJobId);if(!remote)continue;
         const next=remote.status==='succeeded'?'succeeded':remote.status==='failed'?'failed':remote.status==='cancelled'||remote.status==='cancelled_local'?'cancelled':remote.status==='running'?'running':'submitted';
+        if(next==='failed'&&job.plan?.fallback&&!job.fallbackFrom&&job.providerId===job.plan.selected?.providerId&&job.payload){
+          if(['submitted','running'].includes(job.status)){active=Math.max(0,active-1);activeByProject.set(job.projectId,Math.max(0,(activeByProject.get(job.projectId)||1)-1));}
+          job.fallbackFrom=job.providerId;job.fallbackReason=String(remote.error||'Falha na geração remota.').slice(0,500);
+          job.plan={...job.plan,selected:job.plan.fallback,fallback:null};job.providerId=null;job.videoJobId=null;job.status='queued';job.error=null;job.providerError=null;job.updatedAt=now();
+          queue.push({id:job.id,projectId:job.projectId,payload:job.payload});changed=true;continue;
+        }
         if(job.status!==next||job.providerProgress!==remote.progress||job.providerError!==(remote.error||null)){
           const wasActive=['submitted','running'].includes(job.status);job.status=next;job.providerProgress=remote.progress;job.providerError=remote.error||null;job.updatedAt=now();changed=true;
           if(wasActive&&terminal.has(next)){active=Math.max(0,active-1);activeByProject.set(job.projectId,Math.max(0,(activeByProject.get(job.projectId)||1)-1));}
