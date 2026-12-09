@@ -204,7 +204,7 @@ async function providerCall(id, endpointValue, method, body) {
   if (id === 'claude') headers.set('anthropic-version', '2023-06-01');
   if (id === 'runway') headers.set('X-Runway-Version', '2024-11-06');
   const payload = body === undefined || method === 'GET' ? undefined : JSON.stringify(body);
-  const limit = id === 'kling' || id === 'veo' ? 12 * 1024 * 1024 : MAX_BODY;
+  const limit = ['kling','veo','openai','gemini','claude'].includes(id) ? 12 * 1024 * 1024 : MAX_BODY;
   if (payload && Buffer.byteLength(payload) > limit) throw Object.assign(new Error('Payload excede o limite permitido.'), { status: 413 });
   if (payload) headers.set('content-type', 'application/json');
   const target = new URL(finalPath + endpoint.search, origin);
