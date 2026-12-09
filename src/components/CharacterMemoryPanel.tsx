@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { db, makeId, now } from '../lib/db';
 import type { Character } from '../lib/types';
-import { recordProjectEvent } from '../lib/project-sync';
+import { recordProjectEvent, syncProjectSnapshot } from '../lib/project-sync';
 
 type ApprovalState='pending'|'approved'|'rejected'|'not-applicable';
 type Suggestion={id:string;projectId:string;conversationId:string;characterId:string;characterName:string;status:'pending'|'approved'|'rejected';narrativeStatus?:ApprovalState;visualStatus?:ApprovalState;summary:string;narrativeEvents:string[];temporaryVisualChanges:string[];permanentIdentityChanges:string[];proposedIdentity:Record<string,string>;confidence:number;evidenceMessageIds:string[];evidence:{messageId:string;role:string;excerpt:string}[];createdAt:string};
@@ -26,6 +26,7 @@ export default function CharacterMemoryPanel({projectId,characters,onNotice,onRe
   const version=(history.reduce((n,v)=>Math.max(n,v.version),0)||0)+1;
   await db.characters.put(after);
   await db.characterVersions.add({id:makeId(),projectId,characterId:character.id,version,changeType,title,before:{...character},after:{...after},evidenceMessageIds,evidence,sourceSuggestionId,revertsVersionId,createdAt:now()});
+  void syncProjectSnapshot(projectId).catch(()=>{});
   await recordProjectEvent({id:makeId(),projectId,type:'character.version.created',title,description:'Versão '+version+' · '+changeType,entityId:character.id,entityType:'character',createdAt:now(),metadata:{version,changeType,evidenceMessageIds,sourceSuggestionId,revertsVersionId}});
  };
  const updateSuggestion=async(s:Suggestion,patch:Partial<Suggestion>)=>{
