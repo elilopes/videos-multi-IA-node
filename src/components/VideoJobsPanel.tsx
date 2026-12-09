@@ -8,8 +8,11 @@ const labels:Record<string,string>={submitting:'Enviando',queued:'Na fila',runni
 
 export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{projectId:string;videos:GeneratedVideo[];onNotice:(message:string)=>void;onRefresh:()=>Promise<void>}){
  const [jobs,setJobs]=useState<Job[]>([]);
+ const [orchestrationJobs,setOrchestrationJobs]=useState<Array<{id:string;status:string;videoId:string;sceneId?:string;variant:number;variantsCount:number;providerId?:string;fallbackFrom?:string;error?:string;reservedCost?:number|null}>>([]);
  const [videoId,setVideoId]=useState(videos[0]?.id||'');
- const [providerId,setProviderId]=useState<'kling'|'veo'>('kling');
+ const [providerId,setProviderId]=useState<'automatic'|'kling'|'veo'>('automatic');
+ const [variantsCount,setVariantsCount]=useState('1');
+ const [budgetLimit,setBudgetLimit]=useState('');
  const [mode,setMode]=useState<'text-to-video'|'image-to-video'>('text-to-video');
  const [prompt,setPrompt]=useState('');
  const [image,setImage]=useState('');
@@ -35,6 +38,8 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
     next=await invoke<Job[]>('tauri_video_jobs_list',{projectId});
    }catch(error){onNotice(error instanceof Error?error.message:'Não foi possível listar jobs desktop.');return;}
   }else{
+   const orchestrationResponse=await fetch('/api/video-orchestrator/jobs?projectId='+encodeURIComponent(projectId),{credentials:'same-origin'});
+   if(orchestrationResponse.ok){const orchestrationData=await orchestrationResponse.json();setOrchestrationJobs(orchestrationData.jobs||[]);}
    const response=await fetch('/api/video-jobs?projectId='+encodeURIComponent(projectId),{credentials:'same-origin'});
    if(!response.ok){if(response.status===401)onNotice('Autentique o backend Node na configuração de credenciais para gerenciar jobs.');return;}
    const data=await response.json();next=data.jobs||[];
@@ -67,7 +72,7 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
   const sourceImage=image||selected?.sourceImage||'';
   const refs=referenceImages.length?referenceImages:(sourceImage?[{dataUrl:sourceImage,role:'first_frame',id:'image_1'}]:[]);
   if(mode==='image-to-video'&&!refs.length){onNotice('Imagem-para-vídeo exige uma imagem de origem.');return;}
-  if(providerId==='veo'&&!outputGcsUri.trim()){onNotice('Informe o destino gs://bucket/prefixo configurado para a saída Veo.');return;}
+  if((providerId==='veo'||providerId==='automatic')&&!outputGcsUri.trim()){onNotice('Informe o destino gs://bucket/prefixo configurado para a saída Veo.');return;}
   setBusy(true);
   try{
    const scene=selected?.sceneId?await db.scenes.get(selected.sceneId):undefined;
@@ -75,17 +80,17 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
    const bible=productionSettings?.visualBible;
    const continuityParts=[scene?.cameraPrompt?'Camera direction: '+scene.cameraPrompt:'',scene?.locationDescription?'Scene location: '+scene.locationDescription:'',scene?.wardrobeNotes?'Scene wardrobe: '+scene.wardrobeNotes:'',scene?.lightingNotes?'Scene lighting and palette: '+scene.lightingNotes:'',bible?.cinematicStyle?'Project cinematic style: '+bible.cinematicStyle:'',bible?.colorPalette?'Project color palette: '+bible.colorPalette:'',...(cast||[]).filter(Boolean).map(ch=>'Character continuity — '+ch!.name+': '+[ch!.appearance||ch!.visualIdentity,ch!.bodyDescription,ch!.wardrobe].filter(Boolean).join('; '))].filter(Boolean);
    const providerPrompt=[prompt.trim(),...continuityParts].join('\n\n').slice(0,2500);
-   const body:any={providerId,projectId,videoId,sceneId:selected?.sceneId,mode,prompt:providerPrompt,model,durationSeconds:Number(duration),resolution,aspectRatio,audioMode:audio,sourceImage,referenceImages:refs};
-   if(providerId==='veo')body.outputGcsUri=outputGcsUri.trim();
+   const body:any={providerId:providerId==='automatic'?'':providerId,strategy:providerId==='automatic'?'automatic':'manual',allowedProviders:providerId==='automatic'?undefined:[providerId],models:providerId==='automatic'?undefined:{[providerId]:model},projectId,videoId,sceneId:selected?.sceneId,mode,prompt:providerPrompt,model,durationSeconds:Number(duration),resolution,aspectRatio,audioMode:audio,sourceImage,referenceImages:refs,variantsCount:Number(variantsCount),budgetLimit:budgetLimit.trim()?Number(budgetLimit):null};
+   if(providerId==='veo'||providerId==='automatic')body.outputGcsUri=outputGcsUri.trim();
    if(desktop){
     await invoke<Job>('tauri_video_job_submit',{input:body});
    }else{
-    const response=await fetch('/api/video-jobs',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    const response=await fetch('/api/video-orchestrator/jobs',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
     const data=await response.json();
     if(!response.ok)throw new Error(data.error||'Falha ao criar job.');
    }
-   await db.videos.update(videoId,{status:'generating',provider:providerId==='veo'?'Google Veo':'Kling'});
-   onNotice('Job enviado ao provedor. O status será atualizado pelo backend.');
+   await db.videos.update(videoId,{status:'queued',provider:providerId==='automatic'?'Orquestrador multi-IA':providerId==='veo'?'Google Veo':'Kling'});
+   onNotice('Cena adicionada à fila global. Provedor e fallback serão escolhidos conforme capacidades, credenciais e preços configurados.');
    setPrompt('');await refresh();await onRefresh();
   }catch(error){onNotice(error instanceof Error?error.message:'Falha ao enviar geração.');}
   finally{setBusy(false);}
@@ -105,21 +110,24 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
   <div className="planner-panel">
    <div className="planner-fields">
     <label>Vídeo do projeto<select value={videoId} onChange={e=>setVideoId(e.target.value)}><option value="">Selecione</option>{videos.map(v=><option key={v.id} value={v.id}>{v.title}</option>)}</select></label>
-    <label>Provedor<select value={providerId} onChange={e=>{const value=e.target.value as 'kling'|'veo';setProviderId(value);setModel(value==='veo'?'veo-3.1-generate-001':'kling-4.0');setDuration(value==='veo'?'8':'5');}}><option value="kling">Kling</option><option value="veo">Google Veo</option></select></label>
+    <label>Provedor<select value={providerId} onChange={e=>{const value=e.target.value as 'kling'|'veo';setProviderId(value);setModel(value==='veo'?'veo-3.1-generate-001':'kling-4.0');setDuration(value==='veo'?'8':'5');}}><option value="automatic">Automático (comparar provedores)</option><option value="kling">Kling (manual)</option><option value="veo">Google Veo (manual)</option></select></label>
     <label>Tipo de geração<select value={mode} onChange={e=>setMode(e.target.value as 'text-to-video'|'image-to-video')}><option value="text-to-video">Texto para vídeo</option><option value="image-to-video">Imagem para vídeo</option></select></label>
     <label>Modelo<select value={model} onChange={e=>setModel(e.target.value)}>{(providerId==='kling'?['kling-4.0','kling-4.0-flash','kling-3.0','kling-2.6','kling-2.5-turbo']:['veo-3.1-generate-001','veo-3.1-fast-generate-001']).map(m=><option key={m}>{m}</option>)}</select></label>
     <label>Duração<select value={duration} onChange={e=>setDuration(e.target.value)}>{(providerId==='kling'?Array.from({length:model==='kling-4.0'?28:model==='kling-4.0-flash'?18:13},(_,i)=>i+3):[4,6,8]).map(n=><option key={n} value={n}>{n} segundos</option>)}</select></label>
     <label>Resolução<select value={resolution} onChange={e=>setResolution(e.target.value)}><option>720p</option><option>1080p</option>{(providerId==='veo'||model==='kling-4.0')&&<option>4K</option>}</select></label>
+    <label>Variantes<select value={variantsCount} onChange={e=>setVariantsCount(e.target.value)}><option value="1">1 variante</option><option value="2">2 variantes</option><option value="3">3 variantes</option></select></label>
+    <label>Limite de gastos do projeto (opcional)<input type="number" min="0" step="0.01" value={budgetLimit} onChange={e=>setBudgetLimit(e.target.value)} placeholder="Ex.: 25.00"/></label>
     <label>Proporção<select value={aspectRatio} onChange={e=>setAspectRatio(e.target.value)}><option>16:9</option><option>9:16</option><option>1:1</option></select></label>
     <label>Áudio<select value={audio} onChange={e=>setAudio(e.target.value as 'with-audio'|'no-audio')}><option value="no-audio">Sem áudio</option><option value="with-audio">Com áudio</option></select></label>
    </div>
    <label>Prompt<textarea rows={3} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Descreva a cena e os movimentos desejados…"/></label>
    {mode==='image-to-video'&&<label>Imagens de referência (PNG/JPEG)<input type="file" accept="image/png,image/jpeg" multiple onChange={e=>uploadImages(e.target.files)}/>{referenceImages.length>0&&<small>{referenceImages.length} imagem(ns) carregada(s). A primeira é o quadro inicial; as demais são referências.</small>}<small>Kling 4.0/4.0 Flash: até 10 imagens. Kling 3.x: somente primeiro quadro. Veo 3.1: até 3 referências de asset.</small></label>}
-   {providerId==='veo'&&<label>Destino de saída no Google Cloud Storage<input value={outputGcsUri} onChange={e=>setOutputGcsUri(e.target.value)} placeholder="gs://meu-bucket/videos/"/></label>}
+   {(providerId==='veo'||providerId==='automatic')&&<label>Destino de saída no Google Cloud Storage<input value={outputGcsUri} onChange={e=>setOutputGcsUri(e.target.value)} placeholder="gs://meu-bucket/videos/"/></label>}
    {desktop&&<p className="planner-note">Modo desktop nativo: nesta versão, jobs estão habilitados somente para Kling com API Key. Veo/Vertex Service Account e Kling AK/SK ainda não estão disponíveis no Tauri.</p>}
    <button className="primary-button" disabled={busy||!videoId||!prompt.trim()||(desktop&&providerId==='veo')} onClick={()=>void submit()}>{busy?'Enviando…':'Iniciar geração real'}</button>
   </div>
-  <div className="section-heading"><div><h3>Jobs deste projeto</h3><p>{active.length} em andamento · {jobs.length} registrados no backend</p></div></div>
+  <div className="section-heading"><div><h3>Jobs deste projeto</h3><p>{active.length} jobs de provedor em andamento · {orchestrationJobs.filter(j=>j.status==='queued'||j.status==='submitting').length} na fila · {orchestrationJobs.length} itens orquestrados</p></div></div>
+  {orchestrationJobs.length>0&&<div className="conversation-list">{orchestrationJobs.map(job=><article className="conversation-row" key={job.id}><div><strong>{job.sceneId?'Cena '+job.sceneId:'Vídeo'} · Variante {job.variant}/{job.variantsCount}</strong><small>{job.status} · {job.providerId||'aguardando seleção'}{job.fallbackFrom?' · fallback após '+job.fallbackFrom:''}</small>{job.reservedCost!==null&&job.reservedCost!==undefined&&<small>Reserva estimada: {job.reservedCost.toFixed(4)}</small>}{job.error&&<small>{job.error}</small>}</div>{['failed','interrupted'].includes(job.status)&&<button className="secondary-button" onClick={async()=>{try{const r=await fetch('/api/video-orchestrator/jobs/'+job.id+'/retry',{method:'POST',credentials:'same-origin'});const d=await r.json();if(!r.ok)throw new Error(d.error||'Falha ao reexecutar');onNotice('Cena reenfileirada.');await refresh();}catch(e){onNotice(e instanceof Error?e.message:'Falha ao reexecutar.');}}}>Reexecutar</button>}</article>)}</div>}
   {jobs.length? <div className="conversation-list">{jobs.map(job=><article className="conversation-row" key={job.id}><div><strong>{job.providerId==='veo'?'Google Veo':'Kling'} · {videos.find(v=>v.id===job.videoId)?.title||job.videoId}</strong><small>{labels[job.status]||job.status} · {new Date(job.updatedAt||job.createdAt||Date.now()).toLocaleString()}</small>{job.resultUrl&&<a href={job.resultUrl} target="_blank" rel="noreferrer">Abrir vídeo gerado</a>}{job.resultStorageUri&&<small>Resultado GCS: {job.resultStorageUri}</small>}{job.error&&<small>{job.error}</small>}{job.pollError&&<small>Falha temporária de consulta: {job.pollError}</small>}{job.cancellationNote&&<small>{job.cancellationNote}</small>}</div>{active.some(j=>j.id===job.id)&&<button className="secondary-button" onClick={()=>void cancel(job.id)}>Cancelar</button>}</article>)}</div>:<p className="planner-note">Nenhum job enviado neste projeto.</p>}
  </section>;
 }
