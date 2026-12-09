@@ -88,6 +88,35 @@ Cada vídeo pode ter uma configuração própria salva no projeto, com resoluç�
 - Resoluções disponíveis: 240p, 480p, 720p, 1080p, 1440p e 4K. Qualidades disponíveis: Baixa, Padrão, Alta e Ultra.
 
 
+## Backend Node.js seguro para a versão Web
+
+A versão Web usa um backend Node.js independente; ela não acessa o cofre Tauri e nunca recebe API Keys de volta.
+
+### Desenvolvimento local
+
+1. Copie .env.example para .env.
+2. Gere os segredos no terminal Node:
+   `node -e "const c=require('node:crypto'); console.log('MULTIAI_API_SESSION='+c.randomBytes(48).toString('hex')); console.log('MULTIAI_MASTER_KEY='+c.randomBytes(32).toString('hex'))"`
+3. Defina MULTIAI_LOGIN_PASSWORD com pelo menos 12 caracteres e configure APP_ORIGIN=http://localhost:3000.
+4. Abra um terminal e execute `npm run server`.
+5. Em outro terminal execute `npm run dev` e abra http://localhost:3000.
+6. Na tela de credenciais, informe a senha do backend e a API Key do provedor. A senha de acesso não é armazenada no navegador.
+
+### Produção
+
+Configure NODE_ENV=production, APP_ORIGIN com a origem HTTPS pública, HOST=127.0.0.1 (ou a interface privada da infraestrutura), PORT, MULTIAI_LOGIN_PASSWORD, MULTIAI_API_SESSION e MULTIAI_MASTER_KEY. Execute `npm run build` e depois `npm run server:prod`. Coloque o serviço atrás de um proxy TLS e não exponha a porta Node diretamente à Internet. Faça backup seguro do arquivo do cofre e da chave mestra; perder a chave mestra torna os segredos criptografados irrecuperáveis.
+
+### Segurança e escopo
+
+- Sessão assinada em cookie HttpOnly, SameSite=Strict, com expiração de 12 horas; proteção de origem e limitação básica de tentativas de login.
+- API Keys criptografadas no servidor com AES-256-GCM; arquivo fora do bundle, permissões restritas no sistema de arquivos e exclusão do Git.
+- O browser envia a chave apenas no cadastro/substituição, por HTTPS em produção; ela não é gravada em IndexedDB, localStorage, cookies ou retornada ao React.
+- O proxy de provedor não aceita host ou Base URL arbitrários. Usa origens oficiais fixas, bloqueia redirects, limita payload a 2 MiB e resposta a 8 MiB e permite GET/POST/DELETE.
+- A sessão atual é de workspace único, protegida por uma senha de acesso compartilhada configurada no servidor. Para hospedagem multiusuário pública, ainda é necessário adicionar identidade individual, autorização por projeto, rate limiting distribuído, auditoria e isolamento de tenants.
+- Kling permanece bloqueado neste adaptador porque exige JWT assinado com Access Key e Secret Key; Veo/Vertex requer fluxo de autenticação Google compatível. Não são tratados como Bearer API Keys.
+- Endpoints personalizados e modelos informados na interface continuam como metadados locais; o transporte seguro web não usa Base URL personalizada para evitar encaminhar segredos a hosts arbitrários.
+- O transporte fornece autenticação e encaminhamento HTTP, não implementa por si só os adaptadores de geração, payloads específicos, upload de mídia, polling ou execução de jobs.
+
 ## Integração ComfyUI
 
 Consulte [docs/COMFYUI.md](docs/COMFYUI.md) para instalação, CORS, conexão, workflows em API format, execução e limitações conhecidas.
