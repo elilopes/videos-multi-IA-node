@@ -98,3 +98,26 @@ test('Kling image-to-video sends the documented contents/first_frame payload', a
     assert.equal('image' in sent, false);
   } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
 });
+
+test('unfinished provider jobs are polled again after backend restart', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-job-recovery-'));
+  const jobsPath = path.join(dir, 'jobs.json');
+  const first = createVideoJobService({ jobsPath, pollIntervalMs: 60000, callProvider: async () => ({ ok: true, status: 200, body: { data: { id: 'recover-task', status: 'submitted' } } }) });
+  let recoveredCalls = 0;
+  try {
+    await first.recover();
+    const created = await request(first, 'POST', '/api/video-jobs', { providerId: 'kling', projectId: 'project-1', videoId: 'video-recovery', prompt: 'Persist this job' });
+    assert.equal(created.data.job.status, 'queued');
+    first.close();
+    const restarted = createVideoJobService({ jobsPath, pollIntervalMs: 60000, callProvider: async () => {
+      recoveredCalls++;
+      return { ok: true, status: 200, body: { data: [{ id: 'recover-task', status: 'succeeded', outputs: [{ type: 'video', url: 'https://cdn.example/recovered.mp4' }] }] } };
+    } });
+    try {
+      await restarted.recover();
+      assert.equal(recoveredCalls, 1);
+      assert.equal(restarted.list()[0].status, 'succeeded');
+      assert.equal(restarted.list()[0].resultUrl, 'https://cdn.example/recovered.mp4');
+    } finally { restarted.close(); }
+  } finally { first.close(); await rm(dir, { recursive: true, force: true }); }
+});
