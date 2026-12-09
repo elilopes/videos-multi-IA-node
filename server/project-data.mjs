@@ -66,6 +66,12 @@ export async function createProjectDataService({ dataPath, encryptData, decryptD
     const projectId = input.projectId;
     const p = project(projectId,true);
     const changes = [];
+    for (const deletion of Array.isArray(input.deletions)?input.deletions:[]) {
+      const name=deletion?.collection,id=deletion?.id;
+      if(!COLLECTIONS.has(name)||typeof id!=='string'||id.length>128)continue;
+      const target=p.collections?.[name];
+      if(target&&Object.prototype.hasOwnProperty.call(target,id)){delete target[id];changes.push({collection:name,id,deleted:true});}
+    }
     for (const [name,records] of Object.entries(input.collections || {})) {
       if (!COLLECTIONS.has(name) || !Array.isArray(records)) continue;
       if (records.length > 1000) throw Object.assign(new Error('Máximo de 1000 registros por coleção e sincronização.'),{status:413});
