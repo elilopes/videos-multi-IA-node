@@ -23,6 +23,8 @@ function pricingFromEnv(raw=process.env.MULTIAI_VIDEO_PRICING_JSON||'{}'){
 }
 
 export function createVideoOrchestrator({statePath,submitVideo,getVideoJobs=()=>[],isConfigured,pricing=pricingFromEnv(),maxConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_CONCURRENT||3),maxProjectConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_PROJECT_CONCURRENT||2)}){
+  const globalLimit=Number.isFinite(maxConcurrent)?Math.max(1,Math.min(32,Math.floor(maxConcurrent))):3;
+  const projectLimit=Number.isFinite(maxProjectConcurrent)?Math.max(1,Math.min(globalLimit,Math.floor(maxProjectConcurrent))):Math.min(2,globalLimit);
   let jobs=[];let budgets={};let queue=[];let active=0;let timer;let refreshing=false;const activeByProject=new Map();let chain=Promise.resolve();
   const persist=()=>{chain=chain.then(async()=>{await fs.mkdir(path.dirname(statePath),{recursive:true,mode:0o700});const tmp=statePath+'.'+process.pid+'.tmp';await fs.writeFile(tmp,JSON.stringify({version:1,jobs:jobs.map(safeJob),budgets}),{mode:0o600});await fs.rename(tmp,statePath);await fs.chmod(statePath,0o600).catch(()=>{});});return chain;};
   const cost=(provider,model,duration)=>{const rate=pricing?.[provider]?.[model];return Number.isFinite(rate)?Math.round(rate*duration*10000)/10000:null;};
@@ -39,8 +41,8 @@ export function createVideoOrchestrator({statePath,submitVideo,getVideoJobs=()=>
   };
   const projectSpend=projectId=>jobs.filter(j=>j.projectId===projectId&&j.status!=='cancelled').reduce((sum,j)=>sum+(j.reservedCost||0),0);
   const pump=()=>{
-    while(active<maxConcurrent){
-      const index=queue.findIndex(item=>(activeByProject.get(item.projectId)||0)<maxProjectConcurrent);
+    while(active<globalLimit){
+      const index=queue.findIndex(item=>(activeByProject.get(item.projectId)||0)<projectLimit);
       if(index<0)return;
       const item=queue.splice(index,1)[0];active++;activeByProject.set(item.projectId,(activeByProject.get(item.projectId)||0)+1);
       void (async()=>{
