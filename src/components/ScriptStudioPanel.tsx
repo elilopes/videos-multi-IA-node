@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { runScriptStudioNative } from '../lib/script-studio-native';
 import { db, makeId, now } from '../lib/db';
+import { importScriptAssets } from '../lib/script-asset-import';
 
 type Task='generate'|'analyze';
 type SavedScript={id:string;projectId:string;task:Task;title:string;sourceText:string;result:any;providerId:string;model:string;createdAt:string;updatedAt:string};
@@ -24,6 +25,13 @@ export default function ScriptStudioPanel({projectId,projectTitle,onNotice}:{pro
  const [busy,setBusy]=useState(false);
  const [saved,setSaved]=useState<SavedScript[]>([]);
  const [showSaved,setShowSaved]=useState(false);
+ const [includeCharacters,setIncludeCharacters]=useState(true);
+ const [includeLocations,setIncludeLocations]=useState(true);
+ const [includeProps,setIncludeProps]=useState(true);
+ const [includeOtherAssets,setIncludeOtherAssets]=useState(false);
+ const [includeScenes,setIncludeScenes]=useState(true);
+ const [approvedForImport,setApprovedForImport]=useState(false);
+ const [importing,setImporting]=useState(false);
  const refresh=async()=>setSaved(await db.scriptDocuments.where('projectId').equals(projectId).reverse().sortBy('createdAt'));
  useEffect(()=>{void refresh();},[projectId]);
  const chooseProvider=(id:string)=>{setProviderId(id);setModel(providers.find(p=>p.id===id)?.model||'');};
@@ -48,7 +56,8 @@ export default function ScriptStudioPanel({projectId,projectTitle,onNotice}:{pro
   const record:SavedScript={id:makeId(),projectId,task,title,sourceText,result,providerId,model,createdAt:now(),updatedAt:now()};
   await db.scriptDocuments.add(record);await refresh();onNotice('Documento salvo na biblioteca de roteiros do projeto.');
  };
- const openSaved=async(id:string)=>{const item=await db.scriptDocuments.get(id);if(!item)return;setTask(item.task);setResult(item.result);setSourceText(item.sourceText);if(item.task==='generate')setIdea(item.sourceText);else setScript(item.sourceText);setProviderId(item.providerId);setModel(item.model);setShowSaved(false);};
+ const openSaved=async(id:string)=>{const item=await db.scriptDocuments.get(id);if(!item)return;setTask(item.task);setResult(item.result);setSourceText(item.sourceText);if(item.task==='generate')setIdea(item.sourceText);else setScript(item.sourceText);setProviderId(item.providerId);setModel(item.model);setShowSaved(false);setApprovedForImport(false);};
+ const saveAndImport=async()=>{if(!result||!approvedForImport)return;setImporting(true);try{let document=await db.scriptDocuments.where('projectId').equals(projectId).filter(x=>x.result===result&&x.sourceText===sourceText).first();if(!document){const timestamp=now();document={id:makeId(),projectId,task,title:String(result.title||'Roteiro / análise'),sourceText,result,providerId,model,createdAt:timestamp,updatedAt:timestamp};await db.scriptDocuments.add(document);await refresh();}const counts=await importScriptAssets({projectId,documentId:document.id,result,includeCharacters,includeLocations,includeProps,includeOtherAssets,includeScenes});onNotice('Importação concluída: '+counts.characters+' personagens novos, '+counts.assets+' ativos novos, '+counts.scenes+' cenas no storyboard; '+counts.reusedCharacters+' personagens e '+counts.reusedAssets+' ativos já existentes foram reutilizados.');setApprovedForImport(false);}catch(error){onNotice(error instanceof Error?error.message:'Falha ao importar ativos do roteiro.');}finally{setImporting(false);}};
  const renderAsset=(item:any)=>typeof item==='string'?item:[item.name,item.description,item.scenes?.length?'Cenas: '+item.scenes.join(', '):'',item.importance?'Prioridade: '+item.importance:'',item.notes].filter(Boolean).join(' — ');
  return <section className="section-block">
   <div className="section-heading"><div><h2>Estúdio de roteiros</h2><p>Desenvolva narrativas e converta roteiros em inventários de produção para {projectTitle}.</p></div><button className="text-button" onClick={()=>{setShowSaved(v=>!v);void refresh();}}>{showSaved?'Fechar biblioteca':'Roteiros salvos ('+saved.length+')'}</button></div>
@@ -76,6 +85,21 @@ export default function ScriptStudioPanel({projectId,projectTitle,onNotice}:{pro
   {result&&<div className="section-block">
    <div className="section-heading"><div><h2>{task==='generate'?(result.title||'Roteiro gerado'):'Inventário de ativos extraídos'}</h2><p>{task==='generate'?'Revise o roteiro integral antes de incorporá-lo à produção.':'Ativos identificados no texto, organizados por categoria.'}</p></div><button className="primary-button" onClick={()=>void save()}>Salvar no projeto</button></div>
    {task==='generate'?<div className="planner-panel"><h3>{result.title}</h3>{result.logline&&<p><strong>Logline:</strong> {result.logline}</p>}{result.synopsis&&<p><strong>Sinopse:</strong> {result.synopsis}</p>}{result.theme&&<p><strong>Tema:</strong> {result.theme}</p>}{Array.isArray(result.characters)&&<><h3>Personagens</h3>{result.characters.map((x:any,i:number)=><p key={i}><strong>{x.name}</strong> — {x.description} {x.arc?'· Arco: '+x.arc:''}</p>)}</>}{Array.isArray(result.acts)&&<><h3>Estrutura dramática</h3>{result.acts.map((x:any,i:number)=><p key={i}><strong>{x.name}</strong> — {x.purpose}</p>)}</>}{Array.isArray(result.scenes)&&<><h3>Cenas ({result.scenes.length})</h3>{result.scenes.map((x:any,i:number)=><article className="conversation-row" key={i}><div><strong>{x.number||i+1}. {x.heading}</strong><small>{x.action}</small>{Array.isArray(x.dialogue)&&x.dialogue.map((d:any,j:number)=><p key={j}><strong>{d.character}:</strong> {d.line}</p>)}{x.productionNotes&&<small>Produção: {x.productionNotes}</small>}</div></article>)}</>}{result.fullScript&&<><h3>Roteiro integral</h3><pre style={{whiteSpace:'pre-wrap',fontFamily:'inherit',lineHeight:1.6}}>{result.fullScript}</pre></>}{result.ending&&<p><strong>Desfecho:</strong> {result.ending}</p>}</div>:<div className="planner-panel">{result.productionSummary&&<p>{result.productionSummary}</p>}{groups.map(([key,label])=><div key={key}><h3>{label} ({result[key]?.length||0})</h3>{result[key]?.length?<ul>{result[key].map((x:any,i:number)=><li key={i}>{renderAsset(x)}</li>)}</ul>:<p className="planner-note">Nenhum item identificado.</p>}</div>)}{Array.isArray(result.scenes)&&<><h3>Cenas analisadas ({result.scenes.length})</h3>{result.scenes.map((x:any,i:number)=><article className="conversation-row" key={i}><div><strong>Cena {x.scene||i+1} · {x.heading||''}</strong><small>{x.summary}</small><small>Personagens: {(x.characters||[]).join(', ')||'—'} · Locações: {(x.locations||[]).join(', ')||'—'}</small><small>Ativos: {(x.requiredAssets||[]).join(', ')||'—'}</small></div></article>)}</>}{result.continuityRisks?.length>0&&<><h3>Riscos de continuidade</h3><ul>{result.continuityRisks.map((x:any,i:number)=><li key={i}>{renderAsset(x)}</li>)}</ul></>}{result.missingInformation?.length>0&&<><h3>Informações ausentes</h3><ul>{result.missingInformation.map((x:any,i:number)=><li key={i}>{renderAsset(x)}</li>)}</ul></>}{result.estimatedAssetCounts&&<p><strong>Contagem estimada:</strong> {JSON.stringify(result.estimatedAssetCounts)}</p>}</div>}
+  </div>}
+  {result&&<div className="section-block">   <div className="planner-panel">
+    <h3>Incorporar ao projeto</h3>
+    <p>Revise o inventário acima e escolha o que será convertido em registros reutilizáveis. Itens existentes são reconhecidos por nome e categoria; cenas importadas são identificadas pelo roteiro e número.</p>
+    <div className="planner-fields">
+     <label><input type="checkbox" checked={includeCharacters} onChange={e=>setIncludeCharacters(e.target.checked)}/> Personagens — biblioteca e memória de continuidade</label>
+     <label><input type="checkbox" checked={includeLocations} onChange={e=>setIncludeLocations(e.target.checked)}/> Cenários e locações — biblioteca de ativos</label>
+     <label><input type="checkbox" checked={includeProps} onChange={e=>setIncludeProps(e.target.checked)}/> Objetos de cena — biblioteca de ativos</label>
+     <label><input type="checkbox" checked={includeOtherAssets} onChange={e=>setIncludeOtherAssets(e.target.checked)}/> Figurinos, veículos, criaturas, VFX, SFX e música</label>
+     <label><input type="checkbox" checked={includeScenes} onChange={e=>setIncludeScenes(e.target.checked)}/> Cenas — criar storyboard e vincular personagens/ativos</label>
+    </div>
+    <label><input type="checkbox" checked={approvedForImport} onChange={e=>setApprovedForImport(e.target.checked)}/> Revisei os ativos e aprovo sua incorporação ao projeto.</label>
+    <button className="primary-button" disabled={!approvedForImport||importing||(!includeCharacters&&!includeLocations&&!includeProps&&!includeOtherAssets&&!includeScenes)} onClick={()=>void saveAndImport()}>{importing?'Importando ativos…':'Aprovar e incorporar ao projeto'}</button>
+    <p className="planner-note">Os personagens entram na biblioteca existente com ficha inicial, versão 1 e memória de continuidade. Cenários e objetos entram na biblioteca de ativos do projeto. As cenas ficam no storyboard como rascunhos e podem alimentar os formulários de geração; nenhuma geração é iniciada automaticamente.</p>
+   </div>
   </div>}
  </section>;
 }
