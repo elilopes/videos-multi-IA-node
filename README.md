@@ -210,6 +210,10 @@ O backend Node oferece um ciclo de vida persistente para os adaptadores Kling e 
 
 Para Veo, use `providerId: "veo"`, um modelo `veo-3.1-generate-001` ou `veo-3.1-fast-generate-001`, duração 4/6/8 segundos e informe `outputGcsUri: "gs://bucket/prefixo"`. A Service Account precisa ter acesso de escrita ao bucket. O projeto e a região são derivados da credencial Veo cadastrada no cofre; não são aceitos do browser.
 
+### Transição entre dois quadros (Start Frame → End Frame)
+
+No modo React, selecione **Transição entre duas imagens (início → final)** e carregue separadamente a imagem inicial e a imagem final. O sistema envia os papéis `first_frame` e `last_frame` para o adaptador Kling, junto com o prompt que descreve o movimento intermediário. Use Kling 4.0 ou 4.0 Flash; a seleção automática considera somente esses modelos/provedor para esse tipo de job, sem fallback para um provedor que trate o quadro final apenas como referência. A transição exige exatamente dois arquivos PNG/JPEG (até 4 MiB cada; 8 MiB combinados). Exemplo de prompt: `A pessoa começa parada na posição da primeira imagem, caminha naturalmente em direção à direita, gira o corpo e termina exatamente na pose e posição da segunda imagem. Preserve rosto, roupas, proporções e cenário; movimento contínuo, sem cortes.` O modo Tauri não oferece essa interface nesta implementação.
+
 ### Consultar e cancelar
 
 - `GET /api/video-jobs?projectId=...`: lista jobs do projeto.
