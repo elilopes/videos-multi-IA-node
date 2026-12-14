@@ -19,6 +19,7 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
  const [startFrame,setStartFrame]=useState('');
  const [endFrame,setEndFrame]=useState('');
  const [prompt,setPrompt]=useState('');
+ const [visualStyle,setVisualStyle]=useState('');
  const [image,setImage]=useState('');
  const [referenceImages,setReferenceImages]=useState<Array<{dataUrl:string;role:string;id:string}>>([]);
  const [model,setModel]=useState('kling-3.0');
@@ -90,7 +91,8 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
    const [productionSettings,cast]=await Promise.all([db.productionSettings.get(projectId),scene?.characterIds?.length?db.characters.bulkGet(scene.characterIds):Promise.resolve([])]);
    const bible=productionSettings?.visualBible;
    const continuityParts=[scene?.cameraPrompt?'Camera direction: '+scene.cameraPrompt:'',scene?.locationDescription?'Scene location: '+scene.locationDescription:'',scene?.wardrobeNotes?'Scene wardrobe: '+scene.wardrobeNotes:'',scene?.lightingNotes?'Scene lighting and palette: '+scene.lightingNotes:'',bible?.cinematicStyle?'Project cinematic style: '+bible.cinematicStyle:'',bible?.colorPalette?'Project color palette: '+bible.colorPalette:'',...(cast||[]).filter(Boolean).map(ch=>'Character continuity — '+ch!.name+': '+[ch!.appearance||ch!.visualIdentity,ch!.bodyDescription,ch!.wardrobe].filter(Boolean).join('; '))].filter(Boolean);
-   const providerPrompt=[prompt.trim(),...continuityParts].join('\n\n').slice(0,2500);
+   const stylePart=visualStyle?'Visual style: '+visualStyle+'. Apply this style consistently to the entire video, including characters, environments, materials, lighting and animation.':'';
+   const providerPrompt=[prompt.trim(),stylePart,...continuityParts].filter(Boolean).join('\n\n').slice(0,2500);
    const requestedVariants=desktop?1:Number(variantsCount);
    const variantVideoIds=requestedVariants>1?Array.from({length:requestedVariants},()=>crypto.randomUUID()):[videoId];
    if(requestedVariants>1){extraVariantIds=variantVideoIds;await db.videos.bulkAdd(variantVideoIds.map((id,index)=>({...selected!,id,title:(selected?.title||'Cena')+' — Variante '+(index+1),status:'queued' as const,provider:providerId==='automatic'?'Orquestrador multi-IA':providerId==='veo'?'Google Veo':'Kling',url:undefined,createdAt:new Date().toISOString()})));}
@@ -135,6 +137,7 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
     <label>Limite de gastos do projeto (opcional)<input type="number" min="0" step="0.01" disabled={desktop} value={budgetLimit} onChange={e=>setBudgetLimit(e.target.value)} placeholder="Ex.: 25.00"/></label>
     <label>Proporção<select value={aspectRatio} onChange={e=>setAspectRatio(e.target.value)}><option>16:9</option><option>9:16</option><option>1:1</option></select></label>
     <label>Áudio<select value={audio} onChange={e=>setAudio(e.target.value as 'with-audio'|'no-audio')}><option value="no-audio">Sem áudio</option><option value="with-audio">Com áudio</option></select></label>
+    <label>Estilo visual<select value={visualStyle} onChange={e=>setVisualStyle(e.target.value)}><option value="">Sem preferência de estilo</option><option value="Cartoon">Cartoon</option><option value="Anime">Anime</option><option value="Pixar-inspired 3D animation">Pixar</option><option value="Stop motion">Stop motion</option><option value="Photorealistic">Fotorrealista</option><option value="Live-action">Live-action</option><option value="Stylized">Estilizado</option><option value="Gothic">Gótico</option><option value="Retro">Retro</option><option value="Claymation">Claymation</option><option value="Rotoscope animation">Rotoscopia</option><option value="LEGO brick animation">Lego</option><option value="Vector illustration animation">Vetorial</option><option value="Traditional hand-drawn frame-by-frame animation">Animação tradicional frame a frame</option></select></label>
    </div>
    <label>Prompt<textarea rows={3} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={transitionMode?'Descreva o movimento entre as duas poses: deslocamento, caminhada, giro, gesto e como a pessoa deve terminar na imagem final…':'Descreva a cena e os movimentos desejados…'}/></label>
    {transitionMode&&<div className="planner-actions"><button type="button" className="secondary-button" onClick={()=>setPrompt(transitionPromptExample)}>Usar prompt de exemplo</button></div>}
