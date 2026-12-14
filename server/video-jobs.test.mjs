@@ -159,3 +159,30 @@ test('Veo cancellation remains pending until polling confirms a terminal provide
     assert.equal(finalPoll.data.job.status, 'succeeded');
   } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
 });
+
+test('Kling start-to-end transition sends distinct first_frame and last_frame contents', async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-start-end-'));let sent;
+ const service=createVideoJobService({jobsPath:path.join(dir,'jobs.json'),pollIntervalMs:60000,callProvider:async(...args)=>{sent=args[3];return {ok:true,status:200,body:{data:{id:'start-end-task',status:'submitted'}}};}});
+ try{
+  await service.recover();
+  const start='data:image/png;base64,'+Buffer.from('start-image').toString('base64');
+  const end='data:image/jpeg;base64,'+Buffer.from('end-image').toString('base64');
+  const response=await request(service,'POST','/api/video-jobs',{providerId:'kling',projectId:'project-1',videoId:'video-transition',model:'kling-4.0',prompt:'Animate the person smoothly from the first pose to the final pose.',mode:'image-to-video',transitionMode:true,referenceImages:[{dataUrl:start,role:'first_frame',id:'start_frame'},{dataUrl:end,role:'last_frame',id:'end_frame'}]});
+  assert.equal(response.status,202);
+  assert.deepEqual(sent.contents.map(item=>item.type),['prompt','first_frame','last_frame']);
+  assert.equal(sent.contents[1].id,'start_frame');
+  assert.equal(sent.contents[2].id,'end_frame');
+  assert.equal(response.data.job.transitionMode,true);
+  assert.deepEqual(response.data.job.referenceRoles,['first_frame','last_frame']);
+ }finally{service.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('start-to-end transition rejects missing final frame before provider call',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-start-end-invalid-'));let called=false;
+ const service=createVideoJobService({jobsPath:path.join(dir,'jobs.json'),callProvider:async()=>{called=true;return {ok:true,status:200,body:{data:{id:'unexpected'}}};}});
+ try{
+  await service.recover();const start='data:image/png;base64,'+Buffer.from('start').toString('base64');
+  const response=await request(service,'POST','/api/video-jobs',{providerId:'kling',projectId:'p',videoId:'v',model:'kling-4.0',prompt:'transition',mode:'image-to-video',transitionMode:true,referenceImages:[{dataUrl:start,role:'first_frame',id:'start_frame'}]});
+  assert.equal(response.status,400);assert.equal(called,false);
+ }finally{service.close();await rm(dir,{recursive:true,force:true});}
+});
