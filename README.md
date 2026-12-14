@@ -419,3 +419,13 @@ Every project includes a **Script Studio** with two AI workflows:
 - Cenas podem ser criadas no storyboard a partir da análise, com vínculos para personagens e ativos, diálogos, notas de produção, número da cena e referência ao documento de roteiro. A importação é idempotente por documento/número de cena.
 - As cenas entram como rascunhos. O ComfyUI e os fluxos de vídeo podem selecioná-las; o prompt de cena e os personagens vinculados fornecem o contexto inicial. A importação não dispara jobs nem gera mídia automaticamente.
 - A biblioteca de ativos, o roteiro e as novas relações são persistidos no IndexedDB local (Dexie). Esta etapa não altera a sincronização central Node dos documentos e ativos.
+
+
+### Validação manual do fluxo de roteiro
+
+1. Gere ou analise um roteiro na área **Roteiros** e confira personagens, locações, props e cenas.
+2. Marque as categorias desejadas, confirme a revisão e selecione **Aprovar e incorporar ao projeto**.
+3. Confira os personagens em **Personagens** e cenários/objetos em **Biblioteca de mídia → Biblioteca de ativos do projeto**.
+4. Abra **Cenas e storyboard** e confira o número, diálogos, personagens e ativos associados a cada cena.
+5. Crie um rascunho de vídeo associado a uma dessas cenas e use a geração por provedor ou o ComfyUI. O prompt deve receber a descrição da cena, a ficha dos personagens e os ativos vinculados.
+6. Repita a importação do mesmo documento: personagens/ativos existentes devem ser reutilizados e as cenas do mesmo documento/número não devem ser duplicadas.
