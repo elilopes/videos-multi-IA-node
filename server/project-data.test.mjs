@@ -26,5 +26,8 @@ test('central project store persists encrypted snapshots, retrieves history and 
   assert.ok(store.retrieve('project-1','madeira',10).results.some(item=>item.collection==='projectAssets'));
   const restored=await createProjectDataService({dataPath,encryptData,decryptData});
   assert.equal(restored.retrieve('project-1','corajosa',10).total>0,true);
+  const restoredSnapshot=restored.snapshot('project-1');
+  assert.equal(restoredSnapshot.collections.scripts[0].id,'sc1');
+  assert.equal(restoredSnapshot.collections.projectAssets[0].name,'Casa abandonada');
  }finally{await rm(dir,{recursive:true,force:true});}
 });
