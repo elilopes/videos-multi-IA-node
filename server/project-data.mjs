@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-const COLLECTIONS = new Set(['projects','conversations','messages','scenes','characters','videos','assets','jobs','memories']);
+const COLLECTIONS = new Set(['projects','conversations','messages','scenes','characters','videos','assets','jobs','memories','scripts','projectAssets']);
 const MAX_RECORDS = 10000;
 const MAX_RECORD_BYTES = 12 * 1024 * 1024;
 const STOP = new Set(['a','o','os','as','um','uma','de','do','da','dos','das','e','em','no','na','nos','nas','para','por','com','que','the','and','of','to','in','is','it']);
@@ -14,7 +14,7 @@ function tokens(value) {
 function searchable(record) {
   return [record.title,record.name,record.content,record.text,record.description,record.visualIdentity,
     record.synopsis,record.summary,record.promptText,record.filename,record.category,record.status,
-    record.personality,record.appearance,record.wardrobe,record.evolution].filter(Boolean).join(' ').slice(0,50000);
+    record.personality,record.appearance,record.wardrobe,record.evolution,record.sourceText,record.category,record.sceneNames,record.description].filter(Boolean).join(' ').slice(0,50000);
 }
 function score(query, record) {
   const terms = [...new Set(tokens(query))];
@@ -90,7 +90,7 @@ export async function createProjectDataService({ dataPath, encryptData, decryptD
           const stateChanged = Boolean(previous && record.status && previous.status !== record.status);
           const eventId = 'sync:' + name + ':' + record.id + (stateChanged ? ':' + record.status + ':' + (record.updatedAt || incomingTime) : '');
           if (!p.events.some(item=>item.id===eventId || (!stateChanged && item.entityId===record.id))) {
-            const eventTitle = stateChanged ? 'Estado do job alterado: ' + record.status : (({messages:'Mensagem registrada',jobs:'Job de geração registrado',assets:'Arquivo adicionado à biblioteca',characters:'Personagem registrado',scenes:'Cena registrada',videos:'Vídeo registrado',conversations:'Conversa registrada',memories:'Memória registrada',projects:'Projeto sincronizado'})[name] || 'Registro atualizado');
+            const eventTitle = stateChanged ? 'Estado do job alterado: ' + record.status : (({messages:'Mensagem registrada',jobs:'Job de geração registrado',assets:'Arquivo adicionado à biblioteca',characters:'Personagem registrado',scenes:'Cena registrada',videos:'Vídeo registrado',conversations:'Conversa registrada',memories:'Memória registrada',scripts:'Roteiro sincronizado',projectAssets:'Ativo de projeto sincronizado',projects:'Projeto sincronizado'})[name] || 'Registro atualizado');
             p.events.push({id:eventId,projectId,type:stateChanged ? name+'.status.changed' : name+'.recorded',title:eventTitle,description:(String(label)+' · '+String(record.status || '')).slice(0,240),entityId:record.id,entityType:name,createdAt:record.updatedAt || record.createdAt || new Date().toISOString()});
           }
         }
