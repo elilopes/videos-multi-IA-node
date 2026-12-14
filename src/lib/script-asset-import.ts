@@ -4,7 +4,7 @@ import type { Character, Scene } from './types';
 type ImportOptions={projectId:string;documentId:string;result:any;includeCharacters:boolean;includeLocations:boolean;includeProps:boolean;includeOtherAssets:boolean;includeScenes:boolean};
 const text=(value:unknown)=>typeof value==='string'?value.trim():value==null?'':String(value).trim();
 const nameOf=(value:any)=>text(typeof value==='string'?value:value?.name||value?.title);
-const norm=(value:string)=>value.normalize('NFKD').replace(/[\\u0300-\\u036f]/g,'').toLocaleLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const norm=(value:string)=>value.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const asList=(value:any):any[]=>Array.isArray(value)?value:[];
 const describe=(value:any)=>text(value?.description||value?.summary||value?.details||value?.notes||value?.appearance||value?.purpose);
 const categoryMap=[['wardrobe','wardrobe'],['vehicles','vehicle'],['creatures','creature'],['visualEffects','visualEffect'],['soundEffects','soundEffect'],['music','music'],['specialRequirements','specialRequirement']] as const;
@@ -62,7 +62,11 @@ export async function importScriptAssets(options:ImportOptions){
    const dialogue=asList(item?.dialogue).map(d=>({character:text(d?.character),line:text(d?.line)})).filter(d=>d.character||d.line);
    const summary=text(item?.summary||item?.action||item?.description);
    const synopsis=[summary,dialogue.length?'Diálogos: '+dialogue.map(d=>d.character+': '+d.line).join(' | '):'',text(item?.productionNotes)?'Notas de produção: '+text(item.productionNotes):''].filter(Boolean).join('\\n\\n');
-   const scene:Scene={id:makeId(),projectId,title,synopsis,status:'draft',characterIds:[...new Set(sceneCharacterIds)],createdAt:now(),scriptDocumentId:documentId,sceneNumber:number,assetIds:[...new Set(linkedAssetIds)],dialogue,productionNotes:text(item?.productionNotes),locationDescription:asList(item?.locations).map(nameOf).filter(Boolean).join(', ')};
+   const linkedAssets=[...assetByKey.values()].filter(asset=>linkedAssetIds.includes(asset.id));
+   const characterContext=sceneCharacterIds.map(id=>characterByName.values()).flatMap(values=>[...values]).filter(character=>sceneCharacterIds.includes(character.id)).map(character=>character.name+': '+[character.appearance||character.description,character.bodyDescription,character.wardrobe].filter(Boolean).join('; '));
+   const assetContext=linkedAssets.map(asset=>asset.category+' — '+asset.name+(asset.description?': '+asset.description:''));
+   const enrichedSynopsis=[synopsis,characterContext.length?'Personagens e continuidade: '+characterContext.join(' | '):'',assetContext.length?'Ativos e cenários vinculados: '+assetContext.join(' | '):''].filter(Boolean).join('\\n\\n');
+   const scene:Scene={id:makeId(),projectId,title,synopsis:enrichedSynopsis,status:'draft',characterIds:[...new Set(sceneCharacterIds)],createdAt:now(),scriptDocumentId:documentId,sceneNumber:number,assetIds:[...new Set(linkedAssetIds)],dialogue,productionNotes:text(item?.productionNotes),locationDescription:asList(item?.locations).map(nameOf).filter(Boolean).join(', ')};
    await db.scenes.add(scene);created.scenes++;
    await db.projectEvents.add({id:makeId(),projectId,type:'scene.imported-from-script',title:'Cena adicionada ao storyboard: '+title,description:synopsis.slice(0,240),entityId:scene.id,entityType:'scene',createdAt:scene.createdAt,metadata:{scriptDocumentId:documentId,sceneNumber:number,assetIds:scene.assetIds}});
   }
