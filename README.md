@@ -429,3 +429,12 @@ Every project includes a **Script Studio** with two AI workflows:
 4. Abra **Cenas e storyboard** e confira o número, diálogos, personagens e ativos associados a cada cena.
 5. Crie um rascunho de vídeo associado a uma dessas cenas e use a geração por provedor ou o ComfyUI. O prompt deve receber a descrição da cena, a ficha dos personagens e os ativos vinculados.
 6. Repita a importação do mesmo documento: personagens/ativos existentes devem ser reutilizados e as cenas do mesmo documento/número não devem ser duplicadas.
+
+
+## Sincronização central de roteiros e ativos
+
+- O snapshot central Node agora aceita as coleções `scripts` (documentos de roteiro e análises) e `projectAssets` (cenários, objetos e demais ativos do projeto), além de cenas e personagens.
+- `syncProjectSnapshot` envia essas tabelas em lotes incrementais junto com as demais coleções do projeto; a hidratação restaura roteiros e ativos ao abrir o projeto em outro navegador ou computador autenticado no mesmo backend.
+- O armazenamento central continua usando o arquivo `MULTIAI_PROJECT_DATA_PATH` e a criptografia AES-256-GCM já configurada no serviço Node.
+- Salvar um roteiro e aprovar a importação de ativos acionam sincronização central. Se o backend estiver indisponível, os dados permanecem no IndexedDB local e a interface informa que a sincronização está pendente; abrir novamente o projeto tenta sincronizar os registros locais.
+- As relações são preservadas pelos IDs estáveis: cenas referenciam `scriptDocumentId`, `characterIds` e `assetIds`; os ativos mantêm `sourceScriptId`. A sincronização não serializa blobs locais de mídia.
