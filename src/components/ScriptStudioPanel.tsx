@@ -30,6 +30,8 @@ export default function ScriptStudioPanel({projectId,projectTitle,onNotice}:{pro
  const run=async()=>{
   const source=task==='generate'?idea.trim():script.trim();
   if(!source){onNotice(task==='generate'?'Descreva a ideia que deseja transformar em roteiro.':'Cole o roteiro que deseja analisar.');return;}
+  if(task==='generate'&&source.length>12000){onNotice('A ideia deve ter no máximo 12.000 caracteres.');return;}
+  if(task==='analyze'&&source.length>60000){onNotice('O roteiro deve ter no máximo 60.000 caracteres.');return;}
   setBusy(true);setResult(null);
   try{
    const payload={task,projectId,providerId,model,idea:task==='generate'?source:undefined,script:task==='analyze'?source:undefined,genre,format,targetDuration,audience,tone,language};
@@ -66,8 +68,8 @@ export default function ScriptStudioPanel({projectId,projectTitle,onNotice}:{pro
      <label>Tom narrativo<input value={tone} onChange={e=>setTone(e.target.value)}/></label>
      <label>Idioma<input value={language} onChange={e=>setLanguage(e.target.value)}/></label>
     </div>
-    <label>Ideia / conceito<textarea rows={7} value={idea} onChange={e=>setIdea(e.target.value)} placeholder="Descreva a ideia, premissa, personagens, conflito, universo, acontecimentos ou final desejado. Quanto mais contexto, mais direcionado será o roteiro."/></label>
-   </>:<label>Roteiro para análise<textarea rows={12} value={script} onChange={e=>setScript(e.target.value)} placeholder="Cole o roteiro completo com cenas, ações e diálogos. O sistema identificará os ativos e relacionará sua utilização às cenas."/></label>}
+    <label>Ideia / conceito<textarea rows={7} maxLength={12000} value={idea} onChange={e=>setIdea(e.target.value)} placeholder="Descreva a ideia, premissa, personagens, conflito, universo, acontecimentos ou final desejado. Quanto mais contexto, mais direcionado será o roteiro."/></label>
+   </>:<label>Roteiro para análise<textarea rows={12} maxLength={60000} value={script} onChange={e=>setScript(e.target.value)} placeholder="Cole o roteiro completo com cenas, ações e diálogos. O sistema identificará os ativos e relacionará sua utilização às cenas."/></label>}
    <button className="primary-button" disabled={busy||!model.trim()} onClick={()=>void run()}>{busy?'Processando com IA…':task==='generate'?'Gerar roteiro completo':'Analisar roteiro e extrair ativos'}</button>
    <p className="planner-note">A execução usa o provedor selecionado e as credenciais configuradas no cofre Node. O resultado só é salvo no projeto quando você selecionar Salvar.</p>
   </div>
