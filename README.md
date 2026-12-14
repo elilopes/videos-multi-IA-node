@@ -388,3 +388,24 @@ Authenticated endpoints:
 - `POST /api/video-orchestrator/jobs/:id/retry`: selectively resubmit a failed item while its payload remains in the current process memory.
 
 Operational limitations: queue coordination is local to one Node instance; do not run multiple workers against the same state file. Queue metadata and reservations persist in `data/video-orchestrator.json`, while original payloads (including base64 images) remain in memory only. A process restart marks queued/submitting items as `interrupted`; users must reattach/resubmit those scenes. Estimates are not final invoices, and remote-accepted failures may still incur charges, so reservations are conservatively retained.
+
+
+## Estúdio de roteiros / Script Studio
+
+### Português
+Cada projeto possui a área **Roteiros**, com dois fluxos de IA:
+- **Gerar roteiro:** transforma uma ideia em um roteiro desenvolvido, com título, logline, sinopse, tema, personagens e arcos, estrutura de atos, cenas numeradas, cabeçalhos INT./EXT., ações, diálogos, notas de produção, desfecho e duração estimada. O usuário informa gênero, formato, duração pretendida, público, tom e idioma.
+- **Analisar roteiro:** recebe o texto de um roteiro e extrai inventário de personagens, locações, objetos de cena, figurinos/maquiagem, veículos, criaturas, VFX, SFX, música, requisitos especiais e cenas, incluindo vínculos por cena, importância, confiança, riscos de continuidade e informações ausentes.
+- O provedor e o modelo são selecionáveis entre OpenAI, Gemini, Claude e endpoints OpenAI-compatible (incluindo Ollama/LM Studio), usando credenciais do cofre Node. A execução requer sessão autenticada e credencial configurada.
+- Os documentos e resultados só são gravados quando o usuário seleciona **Salvar no projeto**. São persistidos localmente no IndexedDB (Dexie v13), vinculados ao projeto, e podem ser reabertos na biblioteca de roteiros.
+- A geração de roteiro produz um primeiro roteiro integral, que deve ser revisado editorialmente. A análise é uma extração assistida por IA; itens inferidos e estimativas devem ser validados pela equipe de produção.
+- Limite de entrada: 12.000 caracteres para ideias e 60.000 caracteres para roteiros em análise. Os documentos ainda não fazem parte da sincronização central Node de project-data.
+
+### English
+Every project includes a **Script Studio** with two AI workflows:
+- **Generate screenplay:** expands an idea into a developed screenplay with title, logline, synopsis, theme, character arcs, acts, numbered scenes, INT./EXT. headings, action, dialogue, production notes, ending and estimated duration. Genre, format, target duration, audience, tone and language are configurable.
+- **Analyze screenplay:** extracts a production inventory of characters, locations, props, wardrobe/makeup, vehicles, creatures, VFX, SFX, music, special requirements and scenes, with scene references, priority, confidence, continuity risks and missing information.
+- Providers/models can be selected from OpenAI, Gemini, Claude and OpenAI-compatible endpoints (including Ollama/LM Studio). Calls use the authenticated Node backend and its encrypted credential vault.
+- Results are persisted only after the user selects **Save to project**. Documents are stored in local IndexedDB (Dexie v13), scoped to the project, and can be reopened from the script library.
+- AI-generated screenplays require editorial review. Extracted assets and inferred estimates must be validated by production staff.
+- Input limits: 12,000 characters for ideas and 60,000 characters for screenplay analysis. Script documents are not yet included in central Node project-data synchronization.
