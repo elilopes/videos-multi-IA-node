@@ -22,7 +22,7 @@ export async function importScriptAssets(options:ImportOptions){
  const assetByKey=new Map(existingAssets.map(a=>[a.category+'|'+norm(a.name),a]));
  const characterIds=new Map<string,string>();
  const assetIds=new Map<string,string>();
- await db.transaction('rw',db.characters,db.characterVersions,db.contextMemories,db.projectAssets,db.scenes,db.projectEvents,async()=>{
+ await db.transaction('rw',[db.characters,db.characterVersions,db.contextMemories,db.projectAssets,db.scenes,db.projectEvents],async()=>{
   if(options.includeCharacters)for(const item of characterRecords){
    const name=nameOf(item);if(!name)continue;
    const key=norm(name);let character=characterByName.get(key);
