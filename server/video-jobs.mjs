@@ -96,10 +96,12 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     if(mode==='image-to-video'&&!images.length)throw fail('Imagem-para-vídeo exige ao menos uma imagem de referência.');
     if(images.length>10)throw fail('O limite deste adaptador é de 10 imagens.');
     if(images.reduce((n,x)=>n+Buffer.byteLength(x.base64,'base64'),0)>8*1024*1024)throw fail('O conjunto de imagens excede 8 MiB; reduza o tamanho ou a quantidade.');
-    const image=images[0]||null;
+    const transitionMode=input.transitionMode===true;
+    if(transitionMode){const starts=images.filter(x=>x.role==='first_frame'),ends=images.filter(x=>x.role==='last_frame');if(providerId!=='kling')throw fail('A transição Start Frame → End Frame está disponível neste fluxo somente para Kling.');if(starts.length!==1||ends.length!==1||images.length!==2)throw fail('A transição exige exatamente um quadro inicial (first_frame) e um quadro final (last_frame).');if(!['kling-4.0','kling-4.0-flash'].includes(String(input.model||'kling-4.0')))throw fail('A transição entre dois quadros exige Kling 4.0 ou Kling 4.0 Flash.');}
+    const image=images.find(x=>x.role==='first_frame')||images[0]||null;
     if (providerId === 'kling' && images.some(x=>!['image/png','image/jpeg'].includes(x.mimeType))) throw fail('A Kling aceita somente PNG ou JPEG como quadro/referência.');
     const id = randomUUID();
-    const job = { id, projectId: input.projectId, videoId: input.videoId, referenceImageCount:images.length, referenceRoles:images.map(x=>x.role), sceneId: validId(input.sceneId) ? input.sceneId : null, providerId, mode, prompt, model: String(input.model || (providerId === 'veo' ? 'veo-3.1-generate-001' : 'kling-3.0')), status: 'submitting', progress: 0, createdAt: now(), updatedAt: now(), pollAttempts: 0, cancelSupported: providerId === 'veo' };
+    const job = { id, projectId: input.projectId, videoId: input.videoId, referenceImageCount:images.length, referenceRoles:images.map(x=>x.role), transitionMode, sceneId: validId(input.sceneId) ? input.sceneId : null, providerId, mode, prompt, model: String(input.model || (providerId === 'veo' ? 'veo-3.1-generate-001' : 'kling-3.0')), status: 'submitting', progress: 0, createdAt: now(), updatedAt: now(), pollAttempts: 0, cancelSupported: providerId === 'veo' };
     jobs.unshift(job); await persist();
     try {
       let endpoint, payload;
