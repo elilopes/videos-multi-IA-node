@@ -37,7 +37,7 @@ export async function importScriptAssets(options:ImportOptions){
    character={id:makeId(),projectId,name,description,visualIdentity:[appearance,bodyDescription,wardrobe].filter(Boolean).join('; ')||description,appearance,bodyDescription,wardrobe,personality,behavior,continuityNotes,visualVersion:1,updatedAt:now()} as Character;
    await db.characters.add(character);created.characters++;characterByName.set(key,character);characterIds.set(key,character.id);
    await db.characterVersions.add({id:makeId(),projectId,characterId:character.id,version:1,changeType:'reference-image',title:'Personagem importado do roteiro: '+name,before:{},after:{...character},evidenceMessageIds:[],evidence:[],createdAt:now()});
-   await db.contextMemories.add({id:makeId(),projectId,title:'Ficha de continuidade: '+name,content:['Aparência: '+appearance,'Corpo: '+bodyDescription,'Figurino: '+wardrobe,'Personalidade: '+personality,'Comportamento: '+behavior,'Evolução/continuidade: '+continuityNotes].join('\\n'),category:'personagem',priority:'high',updatedAt:now()});
+   await db.contextMemories.add({id:makeId(),projectId,title:'Ficha de continuidade: '+name,content:['Aparência: '+appearance,'Corpo: '+bodyDescription,'Figurino: '+wardrobe,'Personalidade: '+personality,'Comportamento: '+behavior,'Evolução/continuidade: '+continuityNotes].join('\n'),category:'personagem',priority:'high',updatedAt:now()});
    await db.projectEvents.add({id:makeId(),projectId,type:'character.imported-from-script',title:'Personagem importado: '+name,description:description.slice(0,240),entityId:character.id,entityType:'character',createdAt:now(),metadata:{scriptDocumentId:documentId}});
   }
   const addAsset=async(item:any,category:'location'|'prop'|'wardrobe'|'vehicle'|'creature'|'visualEffect'|'soundEffect'|'music'|'specialRequirement')=>{
@@ -61,11 +61,11 @@ export async function importScriptAssets(options:ImportOptions){
    for(const required of asList(item?.requiredAssets)){const n=nameOf(required);const match=[...assetByKey.entries()].find(([key])=>key.endsWith('|'+norm(n)));if(match)linkedAssetIds.push(match[1].id);}
    const dialogue=asList(item?.dialogue).map(d=>({character:text(d?.character),line:text(d?.line)})).filter(d=>d.character||d.line);
    const summary=text(item?.summary||item?.action||item?.description);
-   const synopsis=[summary,dialogue.length?'Diálogos: '+dialogue.map(d=>d.character+': '+d.line).join(' | '):'',text(item?.productionNotes)?'Notas de produção: '+text(item.productionNotes):''].filter(Boolean).join('\\n\\n');
+   const synopsis=[summary,dialogue.length?'Diálogos: '+dialogue.map(d=>d.character+': '+d.line).join(' | '):'',text(item?.productionNotes)?'Notas de produção: '+text(item.productionNotes):''].filter(Boolean).join('\n\n');
    const linkedAssets=[...assetByKey.values()].filter(asset=>linkedAssetIds.includes(asset.id));
    const characterContext=[...characterByName.values()].filter(character=>sceneCharacterIds.includes(character.id)).map(character=>character.name+': '+[character.appearance||character.description,character.bodyDescription,character.wardrobe].filter(Boolean).join('; '));
    const assetContext=linkedAssets.map(asset=>asset.category+' — '+asset.name+(asset.description?': '+asset.description:''));
-   const enrichedSynopsis=[synopsis,characterContext.length?'Personagens e continuidade: '+characterContext.join(' | '):'',assetContext.length?'Ativos e cenários vinculados: '+assetContext.join(' | '):''].filter(Boolean).join('\\n\\n');
+   const enrichedSynopsis=[synopsis,characterContext.length?'Personagens e continuidade: '+characterContext.join(' | '):'',assetContext.length?'Ativos e cenários vinculados: '+assetContext.join(' | '):''].filter(Boolean).join('\n\n');
    const scene:Scene={id:makeId(),projectId,title,synopsis:enrichedSynopsis,status:'draft',characterIds:[...new Set(sceneCharacterIds)],createdAt:now(),scriptDocumentId:documentId,sceneNumber:number,assetIds:[...new Set(linkedAssetIds)],dialogue,productionNotes:text(item?.productionNotes),locationDescription:asList(item?.locations).map(nameOf).filter(Boolean).join(', ')};
    await db.scenes.add(scene);created.scenes++;
    await db.projectEvents.add({id:makeId(),projectId,type:'scene.imported-from-script',title:'Cena adicionada ao storyboard: '+title,description:synopsis.slice(0,240),entityId:scene.id,entityType:'scene',createdAt:scene.createdAt,metadata:{scriptDocumentId:documentId,sceneNumber:number,assetIds:scene.assetIds}});
