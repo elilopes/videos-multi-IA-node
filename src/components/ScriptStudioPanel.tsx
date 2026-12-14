@@ -23,7 +23,6 @@ export default function ScriptStudioPanel({projectId,projectTitle,onNotice}:{pro
  const [sourceText,setSourceText]=useState('');
  const [busy,setBusy]=useState(false);
  const [saved,setSaved]=useState<SavedScript[]>([]);
- const [selectedId,setSelectedId]=useState('');
  const [showSaved,setShowSaved]=useState(false);
  const refresh=async()=>setSaved(await db.scriptDocuments.where('projectId').equals(projectId).reverse().sortBy('createdAt'));
  useEffect(()=>{void refresh();},[projectId]);
@@ -45,16 +44,16 @@ export default function ScriptStudioPanel({projectId,projectTitle,onNotice}:{pro
   if(!result)return;
   const title=String(result.title||((task==='generate'?'Roteiro':'Análise de ativos')+' — '+new Date().toLocaleDateString('pt-BR')));
   const record:SavedScript={id:makeId(),projectId,task,title,sourceText,result,providerId,model,createdAt:now(),updatedAt:now()};
-  await db.scriptDocuments.add(record);await refresh();setSelectedId(record.id);onNotice('Documento salvo na biblioteca de roteiros do projeto.');
+  await db.scriptDocuments.add(record);await refresh();onNotice('Documento salvo na biblioteca de roteiros do projeto.');
  };
- const openSaved=async(id:string)=>{const item=await db.scriptDocuments.get(id);if(!item)return;setSelectedId(id);setTask(item.task);setResult(item.result);setSourceText(item.sourceText);if(item.task==='generate')setIdea(item.sourceText);else setScript(item.sourceText);setProviderId(item.providerId);setModel(item.model);setShowSaved(false);};
+ const openSaved=async(id:string)=>{const item=await db.scriptDocuments.get(id);if(!item)return;setTask(item.task);setResult(item.result);setSourceText(item.sourceText);if(item.task==='generate')setIdea(item.sourceText);else setScript(item.sourceText);setProviderId(item.providerId);setModel(item.model);setShowSaved(false);};
  const renderAsset=(item:any)=>typeof item==='string'?item:[item.name,item.description,item.scenes?.length?'Cenas: '+item.scenes.join(', '):'',item.importance?'Prioridade: '+item.importance:'',item.notes].filter(Boolean).join(' — ');
  return <section className="section-block">
   <div className="section-heading"><div><h2>Estúdio de roteiros</h2><p>Desenvolva narrativas e converta roteiros em inventários de produção para {projectTitle}.</p></div><button className="text-button" onClick={()=>{setShowSaved(v=>!v);void refresh();}}>{showSaved?'Fechar biblioteca':'Roteiros salvos ('+saved.length+')'}</button></div>
   {showSaved&&<div className="conversation-list">{saved.length?saved.map(item=><article className="conversation-row" key={item.id}><div><strong>{item.title}</strong><small>{item.task==='generate'?'Roteiro completo':'Análise de ativos'} · {new Date(item.createdAt).toLocaleString('pt-BR')}</small></div><button className="secondary-button" onClick={()=>void openSaved(item.id)}>Abrir</button></article>):<p className="planner-note">Ainda não há roteiros ou análises salvos neste projeto.</p>}</div>}
   <div className="planner-panel">
    <div className="planner-fields">
-    <label>Função<select value={task} onChange={e=>{setTask(e.target.value as Task);setResult(null);setSelectedId('');}}><option value="generate">Gerar roteiro — ideia para roteiro completo</option><option value="analyze">Analisar roteiro — extrair ativos</option></select></label>
+    <label>Função<select value={task} onChange={e=>{setTask(e.target.value as Task);setResult(null);}}><option value="generate">Gerar roteiro — ideia para roteiro completo</option><option value="analyze">Analisar roteiro — extrair ativos</option></select></label>
     <label>Provedor<select value={providerId} onChange={e=>chooseProvider(e.target.value)}>{providers.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</select></label>
     <label>Modelo<input value={model} onChange={e=>setModel(e.target.value)} placeholder="ID do modelo configurado"/></label>
    </div>
