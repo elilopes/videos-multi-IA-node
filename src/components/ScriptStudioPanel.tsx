@@ -25,6 +25,7 @@ export default function ScriptStudioPanel({projectId,projectTitle,onNotice}:{pro
  const [busy,setBusy]=useState(false);
  const [saved,setSaved]=useState<SavedScript[]>([]);
  const [showSaved,setShowSaved]=useState(false);
+ const [savedDocumentId,setSavedDocumentId]=useState('');
  const [includeCharacters,setIncludeCharacters]=useState(true);
  const [includeLocations,setIncludeLocations]=useState(true);
  const [includeProps,setIncludeProps]=useState(true);
@@ -46,7 +47,7 @@ export default function ScriptStudioPanel({projectId,projectTitle,onNotice}:{pro
    let generated:any;
    if(isTauri())generated=await runScriptStudioNative(payload as any);
    else{const response=await fetch('/api/script-studio',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha ao executar a tarefa.');generated=data.result;}
-   setResult(generated);setSourceText(source);onNotice(task==='generate'?'Roteiro gerado. Revise o conteúdo e salve no projeto.':'Análise concluída. Revise os ativos extraídos e salve no projeto.');
+   setResult(generated);setSourceText(source);setSavedDocumentId('');setApprovedForImport(false);onNotice(task==='generate'?'Roteiro gerado. Revise o conteúdo e salve no projeto.':'Análise concluída. Revise os ativos extraídos e salve no projeto.');
   }catch(error){onNotice(error instanceof Error?error.message:'Falha ao consultar o provedor.');}
   finally{setBusy(false);}
  };
@@ -54,10 +55,10 @@ export default function ScriptStudioPanel({projectId,projectTitle,onNotice}:{pro
   if(!result)return;
   const title=String(result.title||((task==='generate'?'Roteiro':'Análise de ativos')+' — '+new Date().toLocaleDateString('pt-BR')));
   const record:SavedScript={id:makeId(),projectId,task,title,sourceText,result,providerId,model,createdAt:now(),updatedAt:now()};
-  await db.scriptDocuments.add(record);await refresh();onNotice('Documento salvo na biblioteca de roteiros do projeto.');
+  await db.scriptDocuments.add(record);setSavedDocumentId(record.id);await refresh();onNotice('Documento salvo na biblioteca de roteiros do projeto.');
  };
- const openSaved=async(id:string)=>{const item=await db.scriptDocuments.get(id);if(!item)return;setTask(item.task);setResult(item.result);setSourceText(item.sourceText);if(item.task==='generate')setIdea(item.sourceText);else setScript(item.sourceText);setProviderId(item.providerId);setModel(item.model);setShowSaved(false);setApprovedForImport(false);};
- const saveAndImport=async()=>{if(!result||!approvedForImport)return;setImporting(true);try{let document=await db.scriptDocuments.where('projectId').equals(projectId).filter(x=>x.result===result&&x.sourceText===sourceText).first();if(!document){const timestamp=now();document={id:makeId(),projectId,task,title:String(result.title||'Roteiro / análise'),sourceText,result,providerId,model,createdAt:timestamp,updatedAt:timestamp};await db.scriptDocuments.add(document);await refresh();}const counts=await importScriptAssets({projectId,documentId:document.id,result,includeCharacters,includeLocations,includeProps,includeOtherAssets,includeScenes});onNotice('Importação concluída: '+counts.characters+' personagens novos, '+counts.assets+' ativos novos, '+counts.scenes+' cenas no storyboard; '+counts.reusedCharacters+' personagens e '+counts.reusedAssets+' ativos já existentes foram reutilizados.');setApprovedForImport(false);}catch(error){onNotice(error instanceof Error?error.message:'Falha ao importar ativos do roteiro.');}finally{setImporting(false);}};
+ const openSaved=async(id:string)=>{const item=await db.scriptDocuments.get(id);if(!item)return;setTask(item.task);setResult(item.result);setSourceText(item.sourceText);if(item.task==='generate')setIdea(item.sourceText);else setScript(item.sourceText);setProviderId(item.providerId);setModel(item.model);setSavedDocumentId(item.id);setShowSaved(false);setApprovedForImport(false);};
+ const saveAndImport=async()=>{if(!result||!approvedForImport)return;setImporting(true);try{let documentId=savedDocumentId;if(!documentId){const timestamp=now();documentId=makeId();const document={id:documentId,projectId,task,title:String(result.title||'Roteiro / análise'),sourceText,result,providerId,model,createdAt:timestamp,updatedAt:timestamp};await db.scriptDocuments.add(document);setSavedDocumentId(documentId);await refresh();}const counts=await importScriptAssets({projectId,documentId,result,includeCharacters,includeLocations,includeProps,includeOtherAssets,includeScenes});onNotice('Importação concluída: '+counts.characters+' personagens novos, '+counts.assets+' ativos novos, '+counts.scenes+' cenas no storyboard; '+counts.reusedCharacters+' personagens e '+counts.reusedAssets+' ativos já existentes foram reutilizados.');setApprovedForImport(false);}catch(error){onNotice(error instanceof Error?error.message:'Falha ao importar ativos do roteiro.');}finally{setImporting(false);}};
  const renderAsset=(item:any)=>typeof item==='string'?item:[item.name,item.description,item.scenes?.length?'Cenas: '+item.scenes.join(', '):'',item.importance?'Prioridade: '+item.importance:'',item.notes].filter(Boolean).join(' — ');
  return <section className="section-block">
   <div className="section-heading"><div><h2>Estúdio de roteiros</h2><p>Desenvolva narrativas e converta roteiros em inventários de produção para {projectTitle}.</p></div><button className="text-button" onClick={()=>{setShowSaved(v=>!v);void refresh();}}>{showSaved?'Fechar biblioteca':'Roteiros salvos ('+saved.length+')'}</button></div>
