@@ -15,6 +15,9 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
  const [variantsCount,setVariantsCount]=useState('1');
  const [budgetLimit,setBudgetLimit]=useState('');
  const [mode,setMode]=useState<'text-to-video'|'image-to-video'>('text-to-video');
+ const [transitionMode,setTransitionMode]=useState(false);
+ const [startFrame,setStartFrame]=useState('');
+ const [endFrame,setEndFrame]=useState('');
  const [prompt,setPrompt]=useState('');
  const [image,setImage]=useState('');
  const [referenceImages,setReferenceImages]=useState<Array<{dataUrl:string;role:string;id:string}>>([]);
@@ -62,18 +65,24 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
  };
  useEffect(()=>{if(!videoId&&videos[0])setVideoId(videos[0].id);},[videos,videoId]);
  useEffect(()=>{void refresh();const timer=window.setInterval(()=>void refresh(),15000);return()=>window.clearInterval(timer);},[projectId]);
+ const readImageFile=(file:File)=>new Promise<string>((resolve,reject)=>{if(!['image/png','image/jpeg'].includes(file.type)||file.size>4*1024*1024){reject(new Error('Cada quadro deve ser PNG/JPEG e ter no máximo 4 MiB.'));return;}const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||''));reader.onerror=()=>reject(new Error('Falha ao ler a imagem.'));reader.readAsDataURL(file);});
  const uploadImages=(files:FileList|null)=>{
   if(!files)return;const selected=Array.from(files);
-  if(selected.length>10||selected.some(f=>!['image/png','image/jpeg'].includes(f.type)||f.size>8*1024*1024)||selected.reduce((n,f)=>n+f.size,0)>8*1024*1024){onNotice('Use até 10 imagens PNG/JPEG, 8 MiB cada e 8 MiB no total para caber no payload seguro.');return;}
+  if(selected.length>10||selected.some(f=>!['image/png','image/jpeg'].includes(f.type)||f.size>8*1024*1024)||selected.reduce((n,f)=>n+f.size,0)>8*1024*1024){onNotice('Use até 10 imagens PNG/JPEG, 8 MiB cada e 8 MiB no total para referências comuns.');return;}
   Promise.all(selected.map(file=>new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||''));reader.onerror=()=>reject(new Error('Falha ao ler uma imagem.'));reader.readAsDataURL(file);}))).then(values=>{setReferenceImages(values.map((dataUrl,index)=>({dataUrl,role:index===0?'first_frame':'refer_image',id:'image_'+(index+1)})));setImage(values[0]||'');}).catch(e=>onNotice(e.message));
+ };
+ const uploadTransitionFrame=async(file:File|null,setter:(value:string)=>void)=>{
+  if(!file)return;try{const value=await readImageFile(file);setter(value);}catch(error){onNotice(error instanceof Error?error.message:'Falha ao carregar quadro.');}
  };
  const submit=async()=>{
   if(!videoId||!prompt.trim()){onNotice('Selecione um vídeo do projeto e informe o prompt.');return;}
   const selected=videos.find(v=>v.id===videoId);
   const sourceImage=image||selected?.sourceImage||'';
   const refs=referenceImages.length?referenceImages:(sourceImage?[{dataUrl:sourceImage,role:'first_frame',id:'image_1'}]:[]);
-  if(mode==='image-to-video'&&!refs.length){onNotice('Imagem-para-vídeo exige uma imagem de origem.');return;}
-  if((providerId==='veo'||providerId==='automatic')&&!outputGcsUri.trim()){onNotice('Informe o destino gs://bucket/prefixo configurado para a saída Veo.');return;}
+  if(transitionMode&&(!startFrame||!endFrame)){onNotice('A transição exige as duas imagens: quadro inicial e quadro final.');return;}
+  if(transitionMode&&providerId==='veo'){onNotice('A transição entre quadro inicial e final está habilitada neste fluxo para Kling 4.0/4.0 Flash. O Veo está configurado aqui apenas com imagens de referência.');return;}
+  if(mode==='image-to-video'&&!transitionMode&&!refs.length){onNotice('Imagem-para-vídeo exige uma imagem de origem.');return;}
+  if(!transitionMode&&(providerId==='veo'||providerId==='automatic')&&!outputGcsUri.trim()){onNotice('Informe o destino gs://bucket/prefixo configurado para a saída Veo.');return;}
   setBusy(true);let extraVariantIds:string[]=[];let acceptedByBackend=false;
   try{
    const scene=selected?.sceneId?await db.scenes.get(selected.sceneId):undefined;
@@ -84,8 +93,9 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
    const requestedVariants=desktop?1:Number(variantsCount);
    const variantVideoIds=requestedVariants>1?Array.from({length:requestedVariants},()=>crypto.randomUUID()):[videoId];
    if(requestedVariants>1){extraVariantIds=variantVideoIds;await db.videos.bulkAdd(variantVideoIds.map((id,index)=>({...selected!,id,title:(selected?.title||'Cena')+' — Variante '+(index+1),status:'queued' as const,provider:providerId==='automatic'?'Orquestrador multi-IA':providerId==='veo'?'Google Veo':'Kling',url:undefined,createdAt:new Date().toISOString()})));}
-   const body:any={providerId:providerId==='automatic'?'':providerId,strategy:providerId==='automatic'?'automatic':'manual',allowedProviders:providerId==='automatic'?undefined:[providerId],models:providerId==='automatic'?undefined:{[providerId]:model},projectId,videoId:variantVideoIds[0],variantVideoIds,sceneId:selected?.sceneId,mode,prompt:providerPrompt,model,durationSeconds:Number(duration),resolution,aspectRatio,audioMode:audio,sourceImage,referenceImages:refs,variantsCount:requestedVariants,budgetLimit:desktop?null:(budgetLimit.trim()?Number(budgetLimit):null)};
-   if(providerId==='veo'||providerId==='automatic')body.outputGcsUri=outputGcsUri.trim();
+   const transitionImages=transitionMode?[{dataUrl:startFrame,role:'first_frame',id:'start_frame'},{dataUrl:endFrame,role:'last_frame',id:'end_frame'}]:refs;
+   const body:any={providerId:providerId==='automatic'?'':providerId,strategy:providerId==='automatic'?'automatic':'manual',allowedProviders:providerId==='automatic'?undefined:[providerId],models:providerId==='automatic'?undefined:{[providerId]:transitionMode?'kling-4.0':model},projectId,videoId:variantVideoIds[0],variantVideoIds,sceneId:selected?.sceneId,mode:transitionMode?'image-to-video':mode,transitionMode,prompt:providerPrompt,model:transitionMode?'kling-4.0':model,durationSeconds:Number(duration),resolution,aspectRatio,audioMode:audio,sourceImage:transitionMode?startFrame:sourceImage,referenceImages:transitionImages,variantsCount:requestedVariants,budgetLimit:desktop?null:(budgetLimit.trim()?Number(budgetLimit):null)};
+   if(!transitionMode&&(providerId==='veo'||providerId==='automatic'))body.outputGcsUri=outputGcsUri.trim();
    if(desktop){
     await invoke<Job>('tauri_video_job_submit',{input:body});
    }else{
@@ -116,8 +126,8 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
    <div className="planner-fields">
     <label>Vídeo do projeto<select value={videoId} onChange={e=>setVideoId(e.target.value)}><option value="">Selecione</option>{videos.map(v=><option key={v.id} value={v.id}>{v.title}</option>)}</select></label>
     <label>Provedor<select value={providerId} onChange={e=>{const value=e.target.value as 'automatic'|'kling'|'veo';setProviderId(value);setModel(value==='veo'?'veo-3.1-generate-001':'kling-4.0');setDuration(value==='kling'?'5':'8');}}><option value="automatic" disabled={desktop}>Automático (comparar provedores)</option><option value="kling">Kling (manual)</option><option value="veo">Google Veo (manual)</option></select></label>
-    <label>Tipo de geração<select value={mode} onChange={e=>setMode(e.target.value as 'text-to-video'|'image-to-video')}><option value="text-to-video">Texto para vídeo</option><option value="image-to-video">Imagem para vídeo</option></select></label>
-    <label>Modelo<select value={model} onChange={e=>setModel(e.target.value)}>{(providerId==='kling'?['kling-4.0','kling-4.0-flash','kling-3.0','kling-2.6','kling-2.5-turbo']:['veo-3.1-generate-001','veo-3.1-fast-generate-001']).map(m=><option key={m}>{m}</option>)}</select></label>
+    <label>Tipo de geração<select value={transitionMode?'start-end-transition':mode} onChange={e=>{const value=e.target.value;if(value==='start-end-transition'){setMode('image-to-video');setTransitionMode(true);setModel('kling-4.0');}else{setTransitionMode(false);setMode(value as 'text-to-video'|'image-to-video');}}}><option value="text-to-video">Texto para vídeo</option><option value="image-to-video">Imagem para vídeo (um quadro inicial)</option><option value="start-end-transition">Transição entre duas imagens (início → final)</option></select></label>
+    <label>Modelo<select value={transitionMode?'kling-4.0':model} disabled={transitionMode} onChange={e=>setModel(e.target.value)}>{(transitionMode?['kling-4.0','kling-4.0-flash']:providerId==='kling'?['kling-4.0','kling-4.0-flash','kling-3.0','kling-2.6','kling-2.5-turbo']:['veo-3.1-generate-001','veo-3.1-fast-generate-001']).map(m=><option key={m}>{m}</option>)}</select></label>
     <label>Duração<select value={duration} onChange={e=>setDuration(e.target.value)}>{(providerId==='kling'?Array.from({length:model==='kling-4.0'?28:model==='kling-4.0-flash'?18:13},(_,i)=>i+3):[4,6,8]).map(n=><option key={n} value={n}>{n} segundos</option>)}</select></label>
     <label>Resolução<select value={resolution} onChange={e=>setResolution(e.target.value)}><option>720p</option><option>1080p</option>{(providerId==='veo'||model==='kling-4.0')&&<option>4K</option>}</select></label>
     <label>Variantes<select value={variantsCount} disabled={desktop} onChange={e=>setVariantsCount(e.target.value)}><option value="1">1 variante</option><option value="2">2 variantes</option><option value="3">3 variantes</option></select></label>
@@ -126,10 +136,10 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
     <label>Áudio<select value={audio} onChange={e=>setAudio(e.target.value as 'with-audio'|'no-audio')}><option value="no-audio">Sem áudio</option><option value="with-audio">Com áudio</option></select></label>
    </div>
    <label>Prompt<textarea rows={3} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Descreva a cena e os movimentos desejados…"/></label>
-   {mode==='image-to-video'&&<label>Imagens de referência (PNG/JPEG)<input type="file" accept="image/png,image/jpeg" multiple onChange={e=>uploadImages(e.target.files)}/>{referenceImages.length>0&&<small>{referenceImages.length} imagem(ns) carregada(s). A primeira é o quadro inicial; as demais são referências.</small>}<small>Kling 4.0/4.0 Flash: até 10 imagens. Kling 3.x: somente primeiro quadro. Veo 3.1: até 3 referências de asset.</small></label>}
-   {(providerId==='veo'||providerId==='automatic')&&<label>Destino de saída no Google Cloud Storage<input value={outputGcsUri} onChange={e=>setOutputGcsUri(e.target.value)} placeholder="gs://meu-bucket/videos/"/></label>}
+   {transitionMode?<div className="planner-fields"><label>Imagem inicial — Start Frame (PNG/JPEG)<input type="file" accept="image/png,image/jpeg" onChange={e=>void uploadTransitionFrame(e.target.files?.[0]||null,setStartFrame)}/>{startFrame&&<img src={startFrame} alt="Prévia do quadro inicial" style={{width:'100%',maxHeight:180,objectFit:'contain',borderRadius:8}}/>}<small>Define a pose, posição e composição no início do vídeo.</small></label><label>Imagem final — End Frame (PNG/JPEG)<input type="file" accept="image/png,image/jpeg" onChange={e=>void uploadTransitionFrame(e.target.files?.[0]||null,setEndFrame)}/>{endFrame&&<img src={endFrame} alt="Prévia do quadro final" style={{width:'100%',maxHeight:180,objectFit:'contain',borderRadius:8}}/>}<small>Define a pose, posição e composição que a animação deve alcançar.</small></label><p className="planner-note">O sistema envia os dois quadros com papéis distintos: first_frame e last_frame. Selecione Kling 4.0 ou 4.0 Flash. O prompt descreve o movimento entre as duas poses.</p></div>:mode==='image-to-video'&&<label>Imagens de referência (PNG/JPEG)<input type="file" accept="image/png,image/jpeg" multiple onChange={e=>uploadImages(e.target.files)}/>{referenceImages.length>0&&<small>{referenceImages.length} imagem(ns) carregada(s). A primeira é o quadro inicial; as demais são referências.</small>}<small>Kling 4.0/4.0 Flash: até 10 imagens. Kling 3.x: somente primeiro quadro. Veo 3.1: até 3 referências de asset.</small></label>}
+   {!transitionMode&&(providerId==='veo'||providerId==='automatic')&&<label>Destino de saída no Google Cloud Storage<input value={outputGcsUri} onChange={e=>setOutputGcsUri(e.target.value)} placeholder="gs://meu-bucket/videos/"/></label>}
    {desktop&&<p className="planner-note">Modo desktop nativo: nesta versão, jobs estão habilitados somente para Kling com API Key. Veo/Vertex Service Account e Kling AK/SK ainda não estão disponíveis no Tauri.</p>}
-   <button className="primary-button" disabled={busy||!videoId||!prompt.trim()||(desktop&&providerId==='veo')} onClick={()=>void submit()}>{busy?'Enviando…':'Iniciar geração real'}</button>
+   <button className="primary-button" disabled={busy||!videoId||!prompt.trim()||(desktop&&providerId==='veo')||(transitionMode&&desktop)} onClick={()=>void submit()}>{busy?'Enviando…':'Iniciar geração real'}</button>
   </div>
   <div className="section-heading"><div><h3>Jobs deste projeto</h3><p>{active.length} jobs de provedor em andamento · {orchestrationJobs.filter(j=>j.status==='queued'||j.status==='submitting').length} na fila · {orchestrationJobs.length} itens orquestrados</p></div></div>
   {orchestrationJobs.length>0&&<div className="conversation-list">{orchestrationJobs.map(job=><article className="conversation-row" key={job.id}><div><strong>{job.sceneId?'Cena '+job.sceneId:'Vídeo'} · Variante {job.variant}/{job.variantsCount}</strong><small>{orchestrationLabels[job.status]||job.status} · {job.providerId||'aguardando seleção'}{job.fallbackFrom?' · fallback após '+job.fallbackFrom:''}</small>{job.providerProgress!==undefined&&<small>Progresso informado pelo provedor: {job.providerProgress}%</small>}{job.reservedCost!==null&&job.reservedCost!==undefined&&<small>Reserva estimada: {job.reservedCost.toFixed(4)}</small>}{job.error&&<small>{job.error}</small>}</div>{['failed','interrupted'].includes(job.status)&&<button className="secondary-button" onClick={async()=>{try{const r=await fetch('/api/video-orchestrator/jobs/'+job.id+'/retry',{method:'POST',credentials:'same-origin'});const d=await r.json();if(!r.ok)throw new Error(d.error||'Falha ao reexecutar');onNotice('Cena reenfileirada.');await refresh();}catch(e){onNotice(e instanceof Error?e.message:'Falha ao reexecutar.');}}}>Reexecutar</button>}</article>)}</div>}
