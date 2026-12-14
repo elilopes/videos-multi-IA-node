@@ -12,7 +12,7 @@ test('central project store persists encrypted snapshots, retrieves history and 
  const decryptData=value=>value.cipher.split('').reverse().join('');
  try{
   const store=await createProjectDataService({dataPath,encryptData,decryptData});
-  await store.sync({projectId:'project-1',collections:{messages:[{id:'m1',content:'A protagonista usa casaco vermelho',role:'user',createdAt:'2026-12-01T10:00:00.000Z'}],characters:[{id:'c1',name:'Lia',appearance:'cabelo preto',personality:'corajosa',createdAt:'2026-12-01T10:00:00.000Z'}],jobs:[{id:'j1',status:'queued',providerId:'kling',createdAt:'2026-12-01T10:00:00.000Z',updatedAt:'2026-12-01T10:00:00.000Z'}]}});
+  await store.sync({projectId:'project-1',collections:{messages:[{id:'m1',content:'A protagonista usa casaco vermelho',role:'user',createdAt:'2026-12-01T10:00:00.000Z'}],characters:[{id:'c1',name:'Lia',appearance:'cabelo preto',personality:'corajosa',createdAt:'2026-12-01T10:00:00.000Z'}],jobs:[{id:'j1',status:'queued',providerId:'kling',createdAt:'2026-12-01T10:00:00.000Z',updatedAt:'2026-12-01T10:00:00.000Z'}],scripts:[{id:'sc1',title:'Roteiro da floresta',sourceText:'A protagonista encontra um mapa',createdAt:'2026-12-01T10:00:00.000Z',updatedAt:'2026-12-01T10:00:00.000Z'}],projectAssets:[{id:'pa1',name:'Casa abandonada',category:'location',description:'Casa de madeira na floresta',createdAt:'2026-12-01T10:00:00.000Z',updatedAt:'2026-12-01T10:00:00.000Z'}]}}});
   const first=store.retrieve('project-1','casaco vermelho',10);
   assert.ok(first.results.some(item=>item.collection==='messages'));
   await store.sync({projectId:'project-1',collections:{jobs:[{id:'j1',status:'succeeded',providerId:'kling',createdAt:'2026-12-01T10:00:00.000Z',updatedAt:'2026-12-01T11:00:00.000Z'}]}});
@@ -20,6 +20,10 @@ test('central project store persists encrypted snapshots, retrieves history and 
   assert.ok(timeline.events.some(event=>event.type==='jobs.status.changed'));
   const snapshot=store.snapshot('project-1');
   assert.equal(snapshot.collections.characters[0].name,'Lia');
+  assert.equal(snapshot.collections.scripts[0].sourceText,'A protagonista encontra um mapa');
+  assert.equal(snapshot.collections.projectAssets[0].category,'location');
+  assert.ok(store.retrieve('project-1','floresta',10).results.some(item=>item.collection==='scripts'));
+  assert.ok(store.retrieve('project-1','madeira',10).results.some(item=>item.collection==='projectAssets'));
   const restored=await createProjectDataService({dataPath,encryptData,decryptData});
   assert.equal(restored.retrieve('project-1','corajosa',10).total>0,true);
  }finally{await rm(dir,{recursive:true,force:true});}
