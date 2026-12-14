@@ -409,3 +409,13 @@ Every project includes a **Script Studio** with two AI workflows:
 - Results are persisted only after the user selects **Save to project**. Documents are stored in local IndexedDB (Dexie v13), scoped to the project, and can be reopened from the script library.
 - AI-generated screenplays require editorial review. Extracted assets and inferred estimates must be validated by production staff.
 - Input limits: 12,000 characters for ideas and 60,000 characters for screenplay analysis. Script documents are not yet included in central Node project-data synchronization.
+
+
+## Roteiro → ativos → storyboard → geração
+
+- O Estúdio de roteiros oferece uma etapa explícita de revisão/aprovação para incorporar os ativos extraídos ao projeto.
+- Personagens novos são criados na biblioteca de personagens existente, com ficha de identidade, versão inicial e memória de continuidade. Personagens já cadastrados são reutilizados por correspondência normalizada de nome; a importação não sobrescreve identidades existentes.
+- Cenários/locações e objetos de cena são registros da biblioteca de ativos do projeto, separados por categoria. Figurinos, veículos, criaturas, VFX, SFX e música podem ser importados opcionalmente.
+- Cenas podem ser criadas no storyboard a partir da análise, com vínculos para personagens e ativos, diálogos, notas de produção, número da cena e referência ao documento de roteiro. A importação é idempotente por documento/número de cena.
+- As cenas entram como rascunhos. O ComfyUI e os fluxos de vídeo podem selecioná-las; o prompt de cena e os personagens vinculados fornecem o contexto inicial. A importação não dispara jobs nem gera mídia automaticamente.
+- A biblioteca de ativos, o roteiro e as novas relações são persistidos no IndexedDB local (Dexie). Esta etapa não altera a sincronização central Node dos documentos e ativos.
