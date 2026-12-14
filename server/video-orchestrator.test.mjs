@@ -62,3 +62,22 @@ test('an accepted provider job that fails is automatically resubmitted to its fa
   orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('automatic routing keeps start/end transitions on Kling and disables Veo fallback',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-start-end-'));
+ try{
+  let submitted;
+  const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>true,maxConcurrent:1,pricing:{kling:{'kling-4.0':0.12},veo:{'veo-3.1-fast-generate-001':0.05}},submitVideo:async input=>{submitted=input;return {id:'remote-transition'};}});
+  await orchestrator.recover();
+  const image='data:image/png;base64,ZmFrZQ==';
+  const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_transition',videoId:'video_transition',mode:'image-to-video',transitionMode:true,model:'kling-4.0',durationSeconds:5,referenceImages:[{dataUrl:image,role:'first_frame',id:'start_frame'},{dataUrl:image,role:'last_frame',id:'end_frame'}]}),send:(res,status,data)=>({status,data})});
+  assert.equal(result.status,202);
+  assert.deepEqual(result.data.plan.options.map(x=>x.providerId),['kling']);
+  assert.equal(result.data.plan.fallback,null);
+  await new Promise(resolve=>setTimeout(resolve,25));
+  assert.equal(submitted.providerId,'kling');
+  assert.equal(submitted.model,'kling-4.0');
+  assert.equal(submitted.referenceImages[1].role,'last_frame');
+  orchestrator.close();
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
