@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { isTauri } from '@tauri-apps/api/core';
+import { runScriptStudioNative } from '../lib/script-studio-native';
 import { db, makeId, now } from '../lib/db';
 
 type Task='generate'|'analyze';
@@ -31,9 +33,11 @@ export default function ScriptStudioPanel({projectId,projectTitle,onNotice}:{pro
   if(!source){onNotice(task==='generate'?'Descreva a ideia que deseja transformar em roteiro.':'Cole o roteiro que deseja analisar.');return;}
   setBusy(true);setResult(null);
   try{
-   const response=await fetch('/api/script-studio',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({task,projectId,providerId,model,idea:task==='generate'?source:undefined,script:task==='analyze'?source:undefined,genre,format,targetDuration,audience,tone,language})});
-   const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha ao executar a tarefa.');
-   setResult(data.result);setSourceText(source);onNotice(task==='generate'?'Roteiro gerado. Revise o conteúdo e salve no projeto.':'Análise concluída. Revise os ativos extraídos e salve no projeto.');
+   const payload={task,projectId,providerId,model,idea:task==='generate'?source:undefined,script:task==='analyze'?source:undefined,genre,format,targetDuration,audience,tone,language};
+   let generated:any;
+   if(isTauri())generated=await runScriptStudioNative(payload as any);
+   else{const response=await fetch('/api/script-studio',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha ao executar a tarefa.');generated=data.result;}
+   setResult(generated);setSourceText(source);onNotice(task==='generate'?'Roteiro gerado. Revise o conteúdo e salve no projeto.':'Análise concluída. Revise os ativos extraídos e salve no projeto.');
   }catch(error){onNotice(error instanceof Error?error.message:'Falha ao consultar o provedor.');}
   finally{setBusy(false);}
  };
