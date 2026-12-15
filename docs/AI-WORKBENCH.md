@@ -80,3 +80,22 @@ A persona precisa receber a permissão correspondente em seu editor. A ferrament
 As versões são registradas no IndexedDB e sincronizadas na coleção `timelineVersions` do backend Node, permitindo recuperar o histórico em outros dispositivos após a sincronização do projeto. Cada registro guarda número da versão, sequência, clipes, motivo, origem (usuário/agente/restauração), persona responsável quando aplicável e timestamp. A execução mutável permanece sujeita a aprovação humana individual; a aprovação geral do plano não autoriza automaticamente alterações na timeline.
 
 As operações cobrem os controles audiovisuais que já existem no editor. Elas não prometem renderização de efeitos/transições que o exportador WebM ainda não implemente: o pipeline atual aplica brilho, contraste, saturação, ganho de áudio e fade visual, enquanto dissolve/wipe permanecem descritores de montagem até que o renderizador ofereça esses efeitos.
+
+
+## Exportação WebM, objetos e pós-produção sonora
+
+O exportador WebM do editor renderiza as transições `dissolve` e `wipe` no canvas durante a reprodução dos clipes. A transição usa o último frame do clipe anterior como base visual e revela o próximo clipe progressivamente (mistura alfa ou varredura horizontal). O fade continua disponível. A reprodução e a exportação dependem de MediaRecorder, codecs WebM e URLs de vídeo acessíveis por CORS.
+
+### Objetos na composição
+
+O editor permite inserir objetos por imagem PNG/WebP com transparência, posicionamento percentual e intervalo temporal. Também permite criar máscaras retangulares temporizadas que ocultam regiões com desfoque durante a renderização. Os arquivos são enviados ao armazenamento privado do backend Node e seus metadados são sincronizados no projeto.
+
+**Limite técnico importante:** a máscara implementada oculta a região com desfoque; ela não reconstrói o fundo nem executa remoção sem vestígios por inpainting generativo. Para remoção generativa de objetos em vídeo é necessário um pipeline de video inpainting com segmentação/tracking temporal (máscara consistente entre frames), modelo compatível e endpoint de execução. O projeto ainda não possui esse pipeline configurado, portanto a interface não apresenta a máscara como remoção generativa.
+
+### Áudio e mixagem
+
+A sequência suporta trilhas independentes `music`, `sfx` e `narration`, com início na timeline, duração, ganho, fade-in, fade-out e mute. Os arquivos de áudio são enviados para `/api/storage/objects/:id` no backend Node; a exportação decodifica os arquivos e agenda as fontes no AudioContext, misturando-as com o áudio original de cada clipe. A mixagem final é incorporada ao WebM via MediaRecorder/Opus.
+
+### Ferramentas de agentes
+
+`timeline.inspect` retorna clipes, trilhas sonoras e edições visuais. `timeline.edit` aceita os arrays completos `audioTracks` e `visualEdits`, além da montagem de clipes. Cada edição exige a permissão da persona e aprovação individual; a versão anterior preserva clipes, trilhas e composições. `timeline.restore_version` restaura o pacote inteiro e cria checkpoint do estado substituído. Agentes podem planejar mixagem, sincronização e sobreposições/máscaras; não podem alegar inpainting de vídeo enquanto o pipeline generativo não estiver instalado e configurado.
