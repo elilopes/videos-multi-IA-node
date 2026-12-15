@@ -1,0 +1,184 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Bot, Users, GitCompareArrows, ListChecks, Plus, Trash2, Play, CheckCircle2, LoaderCircle, Route, Video, Save, RefreshCw } from 'lucide-react';
+import { db, estimateTokenCount, makeId, now } from '../lib/db';
+import { recordProjectEvent, syncProjectSnapshot } from '../lib/project-sync';
+import { isProviderEnabled } from '../lib/provider-preferences';
+import type { Character, Project, Scene } from '../lib/types';
+
+type ProviderId='openai'|'gemini'|'claude'|'openai-compatible';
+type Persona={id:string;projectId:string;name:string;role:string;description:string;systemPrompt:string;providerId?:ProviderId;model?:string;capabilities:string[];enabled:boolean;updatedAt:string};
+type Crew={id:string;projectId:string;name:string;personaIds:string[];coordinatorPersonaId?:string;enabled:boolean;updatedAt:string};
+type AgentTask={id:string;personaId:string;objective:string;status:'pending'|'running'|'completed'|'failed';output?:string;providerId?:string;model?:string;error?:string};
+type AgentRun={id:string;projectId:string;title:string;request:string;status:'draft'|'approved'|'running'|'completed'|'failed';plan:AgentTask[];outputs:Array<{personaId:string;personaName:string;providerId:string;model:string;content:string}>;createdAt:string;updatedAt:string};
+type Comparison={id:string;projectId:string;prompt:string;results:Array<{providerId:string;model:string;content?:string;error?:string;durationMs:number}>;createdAt:string};
+type Props={project:Project;scenes:Scene[];characters:Character[];onRefresh:()=>Promise<void>;onNotice:(message:string)=>void};
+
+const providers:ProviderId[]=['openai','gemini','claude','openai-compatible'];
+const providerNames:Record<ProviderId,string>={openai:'OpenAI',gemini:'Gemini',claude:'Claude', 'openai-compatible':'OpenAI-compatible / Ollama / LM Studio'};
+const defaults:Record<ProviderId,string>={openai:'gpt-4o-mini',gemini:'gemini-2.0-flash',claude:'claude-3-5-haiku-latest','openai-compatible':'llama3.1'};
+const starterRoles=[
+ {name:'Roteirista',role:'roteirista',description:'Desenvolve história, estrutura dramática, diálogos e ritmo.',capabilities:['planejar','roteiro','analisar'],prompt:'Você é roteirista audiovisual. Desenvolva histórias coerentes, personagens tridimensionais, conflitos, cenas e diálogos. Preserve o cânone do projeto.'},
+ {name:'Analista de roteiro',role:'analista',description:'Analisa estrutura, continuidade, lógica e extrai ativos.',capabilities:['analisar','revisar','ativos'],prompt:'Você é analista de roteiro. Identifique estrutura, furos narrativos, inconsistências, arcos, personagens, cenários, objetos e necessidades de produção. Separe fatos do roteiro de inferências.'},
+ {name:'Diretor cinematográfico',role:'diretor',description:'Define linguagem visual, enquadramentos e direção de cena.',capabilities:['planejar','storyboard','video'],prompt:'Você é diretor cinematográfico. Traduza a intenção narrativa em linguagem visual, planos, movimentos de câmera, iluminação, composição, ritmo e prompts de vídeo.'},
+ {name:'Diretor de arte',role:'arte',description:'Mantém identidade visual, paleta, cenários e figurinos.',capabilities:['planejar','revisar','continuidade'],prompt:'Você é diretor de arte. Defina identidade visual, paleta, materiais, cenários, figurinos e coerência estética. Não altere identidades permanentes sem aprovação.'},
+ {name:'Supervisor de continuidade',role:'continuidade',description:'Verifica personagens, figurino, cenários e sequência temporal.',capabilities:['analisar','revisar','continuidade'],prompt:'Você é supervisor de continuidade. Compare as decisões com a bíblia visual e narrativa do projeto. Aponte conflitos, lacunas e riscos; nunca invente fatos.'},
+ {name:'Engenheiro de prompts',role:'prompt-engineer',description:'Prepara prompts específicos para cada modelo de geração.',capabilities:['planejar','prompt','video'],prompt:'Você é engenheiro de prompts multimodais. Crie prompts objetivos e tecnicamente adequados ao modelo de destino, com câmera, movimento, iluminação, ação, estilo e restrições.'},
+ {name:'Produtor técnico',role:'produtor',description:'Coordena provedores, dependências, jobs, custos e execução.',capabilities:['coordenar','revisar','video'],prompt:'Você é produtor técnico audiovisual. Organize dependências, etapas, provedores, modelos, riscos, custos e critérios de aceite. Não afirme que um job foi executado sem confirmação do sistema.'}
+];
+
+async function callText(providerId:ProviderId,model:string,system:string,user:string){
+ const started=performance.now();
+ let endpoint='',body:any;
+ if(providerId==='openai'||providerId==='openai-compatible'){endpoint='/v1/chat/completions';body={model,messages:[{role:'system',content:system},{role:'user',content:user}],temperature:0.55};}
+ else if(providerId==='gemini'){endpoint='/v1beta/models/'+encodeURIComponent(model)+':generateContent';body={systemInstruction:{parts:[{text:system}]},contents:[{role:'user',parts:[{text:user}]}],generationConfig:{temperature:0.55}};}
+ else {endpoint='/v1/messages';body={model,max_tokens:3000,system,messages:[{role:'user',content:user}]};}
+ const response=await fetch('/api/providers/request',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({providerId,endpoint,method:'POST',body})});
+ const data=await response.json().catch(()=>({}));
+ if(!response.ok||!data.ok)throw new Error(data.error||data.body?.error?.message||'Falha HTTP '+response.status+' em '+providerNames[providerId]);
+ const raw=typeof data.body==='string'?JSON.parse(data.body):data.body;
+ const text=providerId==='gemini'?(raw.candidates?.[0]?.content?.parts||[]).map((x:any)=>x.text||'').join('\n'):providerId==='claude'?(raw.content||[]).map((x:any)=>x.text||'').join('\n'):raw.choices?.[0]?.message?.content||'';
+ if(!text.trim())throw new Error('O modelo não retornou conteúdo textual.');
+ return {content:text,durationMs:Math.round(performance.now()-started)};
+}
+function enabledProviders(){return providers.filter(id=>isProviderEnabled(id));}
+function modelFor(id:ProviderId){if(id!=='openai-compatible')return defaults[id];try{return JSON.parse(localStorage.getItem('multiai-provider-openai-compatible')||'{}').model||defaults[id];}catch{return defaults[id];}}
+function extractJson(text:string){const match=text.match(/\{[\s\S]*\}/);if(!match)throw new Error('O modelo não retornou JSON de plano.');return JSON.parse(match[0]);}
+
+export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,onNotice}:Props){
+ const [tab,setTab]=useState<'personas'|'crew'|'split'|'agents'|'routing'>('personas');
+ const [personas,setPersonas]=useState<Persona[]>([]);
+ const [crews,setCrews]=useState<Crew[]>([]);
+ const [comparisons,setComparisons]=useState<Comparison[]>([]);
+ const [runs,setRuns]=useState<AgentRun[]>([]);
+ const [selectedCrew,setSelectedCrew]=useState('');
+ const [personaDraft,setPersonaDraft]=useState({name:'',role:'especialista',description:'',systemPrompt:'',providerId:'' as string,model:''});
+ const [editingPersona,setEditingPersona]=useState('');
+ const [crewName,setCrewName]=useState('Equipe de produção');
+ const [crewSelection,setCrewSelection]=useState<string[]>([]);
+ const [coordinator,setCoordinator]=useState('');
+ const [splitPrompt,setSplitPrompt]=useState('');
+ const [splitSelection,setSplitSelection]=useState<ProviderId[]>([]);
+ const [splitBusy,setSplitBusy]=useState(false);
+ const [task,setTask]=useState('');
+ const [runBusy,setRunBusy]=useState(false);
+ const [activeRun,setActiveRun]=useState('');
+ const [routingMode,setRoutingMode]=useState<'automatic'|'manual'>('automatic');
+ const [preferredProvider,setPreferredProvider]=useState<ProviderId>('openai');
+ const [fallbackEnabled,setFallbackEnabled]=useState(true);
+ const [videoProvider,setVideoProvider]=useState<'kling'|'runway'>('kling');
+ const [videoBusy,setVideoBusy]=useState(false);
+ const [videoPrompt,setVideoPrompt]=useState('');
+ const available=useMemo(()=>enabledProviders(),[]);
+ const activeRunRecord=runs.find(x=>x.id===activeRun)||runs[0];
+
+ const load=async()=>{
+  const [p,c,x,r]=await Promise.all([db.personas.where('projectId').equals(project.id).toArray(),db.crews.where('projectId').equals(project.id).toArray(),db.splitComparisons.where('projectId').equals(project.id).toArray(),db.agentRuns.where('projectId').equals(project.id).toArray()]);
+  if(!p.length){const seeded=starterRoles.map((v,i)=>({id:makeId(),projectId:project.id,...v,systemPrompt:v.prompt,providerId:undefined,model:undefined,enabled:true,updatedAt:now()} as Persona));await db.personas.bulkAdd(seeded);setPersonas(seeded);}else setPersonas(p);
+  setCrews(c);setComparisons(x.sort((a,b)=>b.createdAt.localeCompare(a.createdAt)));setRuns(r.sort((a,b)=>b.createdAt.localeCompare(a.createdAt)));
+  if(c.length&&!selectedCrew)setSelectedCrew(c[0].id);
+ };
+ useEffect(()=>{void load();},[project.id]);
+ const saveRecords=async()=>{await syncProjectSnapshot(project.id).catch(()=>{});await onRefresh();};
+ const event=async(type:string,title:string,description:string,entityId?:string,entityType?:string)=>recordProjectEvent({id:makeId(),projectId:project.id,type,title,description,entityId,entityType,createdAt:now()});
+ const savePersona=async()=>{
+  if(!personaDraft.name.trim()||!personaDraft.systemPrompt.trim()){onNotice('Informe o nome e as instruções da persona.');return;}
+  const record:Persona={id:editingPersona||makeId(),projectId:project.id,name:personaDraft.name.trim(),role:personaDraft.role.trim()||'especialista',description:personaDraft.description.trim(),systemPrompt:personaDraft.systemPrompt.trim(),providerId:(personaDraft.providerId||undefined) as ProviderId|undefined,model:personaDraft.model.trim()||undefined,capabilities:['planejar','analisar','revisar','coordenar','video'],enabled:true,updatedAt:now()};
+  await db.personas.put(record);await event('persona.saved','Persona salva: '+record.name,record.description,record.id,'persona');setEditingPersona('');setPersonaDraft({name:'',role:'especialista',description:'',systemPrompt:'',providerId:'',model:''});await load();await saveRecords();onNotice('Persona salva neste projeto.');
+ };
+ const editPersona=(p:Persona)=>{setEditingPersona(p.id);setPersonaDraft({name:p.name,role:p.role,description:p.description,systemPrompt:p.systemPrompt,providerId:p.providerId||'',model:p.model||''});setTab('personas');};
+ const deletePersona=async(id:string)=>{await db.personas.delete(id);await db.crews.toCollection().modify(c=>{if(c.projectId===project.id)c.personaIds=c.personaIds.filter(x=>x!==id);});await event('persona.deleted','Persona removida',id,id,'persona');await load();await saveRecords();};
+ const saveCrew=async()=>{
+  const selected=crewSelection.filter(id=>personas.some(p=>p.id===id));if(!crewName.trim()||!selected.length){onNotice('Defina um nome e selecione ao menos uma persona.');return;}
+  const record:Crew={id:makeId(),projectId:project.id,name:crewName.trim(),personaIds:selected,coordinatorPersonaId:coordinator||undefined,enabled:true,updatedAt:now()};
+  await db.crews.add(record);setCrewName('Equipe de produção');setCrewSelection([]);setCoordinator('');await event('crew.created','Equipe criada: '+record.name,selected.map(id=>personas.find(p=>p.id===id)?.name).join(', '),record.id,'crew');await load();await saveRecords();setSelectedCrew(record.id);onNotice('Equipe criada e vinculada ao projeto.');
+ };
+ const route=async(persona?:Persona,exclude:ProviderId[]=[]):Promise<{providerId:ProviderId;model:string}>=>{
+  const candidates= routingMode==='manual'?[preferredProvider,...(fallbackEnabled?available:[])]:[persona?.providerId,...available];
+  const unique=[...new Set(candidates.filter((x):x is ProviderId=>Boolean(x)&&available.includes(x as ProviderId)))].filter(x=>!exclude.includes(x));
+  if(!unique.length)throw new Error('Nenhum provedor de texto habilitado. Ative um em Provedores de IA.');
+  const first=unique[0];return {providerId:first,model:persona?.providerId===first&&persona.model?persona.model:modelFor(first)};
+ };
+ const executePersona=async(persona:Persona,userPrompt:string,prior:string,exclude:ProviderId[]=[] )=>{
+  const candidates=[...new Set([persona.providerId,...(routingMode==='manual'?[preferredProvider]:[]),...available].filter((x):x is ProviderId=>Boolean(x)&&available.includes(x as ProviderId)))].filter(x=>!exclude.includes(x));
+  let last:unknown;
+  for(const providerId of candidates){
+   const model=persona.providerId===providerId&&persona.model?persona.model:modelFor(providerId);
+   try{
+    const result=await callText(providerId,model,persona.systemPrompt+'\n\nVocê trabalha no projeto audiovisual "'+project.title+'". Use o contexto fornecido e responda em português. Não alegue ter executado ações externas.',[
+     'CONTEXTO DO PROJETO\n'+project.description+'\nGênero: '+project.genre,
+     'CENAS\n'+scenes.slice(0,40).map(s=>s.title+': '+s.synopsis).join('\n'),
+     'PERSONAGENS\n'+characters.slice(0,40).map(c=>c.name+': '+(c.appearance||c.visualIdentity||c.description)+'; figurino: '+(c.wardrobe||'não definido')).join('\n'),
+     prior?'CONTRIBUIÇÕES ANTERIORES DA EQUIPE\n'+prior:'',
+     'TAREFA\n'+userPrompt
+    ].filter(Boolean).join('\n\n'));
+    return {...result,providerId,model};
+   }catch(error){last=error;}
+  }
+  throw last instanceof Error?last:new Error('Todos os provedores disponíveis falharam.');
+ };
+ const runSplit=async()=>{
+  const targets=splitSelection.filter(id=>available.includes(id));if(!splitPrompt.trim()||!targets.length){onNotice('Escreva um prompt e selecione modelos habilitados.');return;}
+  setSplitBusy(true);
+  try{
+   const results=await Promise.all(targets.map(async providerId=>{const model=modelFor(providerId);try{return {providerId,model,...await callText(providerId,model,'Você é um consultor de produção audiovisual. Responda em português, com análise objetiva.',splitPrompt)};}catch(e){return {providerId,model,error:String(e),durationMs:0};}}));
+   const record:Comparison={id:makeId(),projectId:project.id,prompt:splitPrompt,results,createdAt:now()};await db.splitComparisons.add(record);await event('model.comparison.completed','Comparação de modelos concluída',splitPrompt.slice(0,220),record.id,'comparison');await load();await saveRecords();
+  }catch(e){onNotice(String(e));}finally{setSplitBusy(false);}
+ };
+ const createAgentPlan=async()=>{
+  if(!task.trim()){onNotice('Descreva a tarefa que a equipe deve executar.');return;}
+  const crew=crews.find(c=>c.id===selectedCrew);const members=(crew?.personaIds||personas.filter(p=>p.enabled).map(p=>p.id)).map(id=>personas.find(p=>p.id===id)).filter(Boolean) as Persona[];
+  if(!members.length){onNotice('Crie uma equipe ou habilite personas para planejar a tarefa.');return;}
+  setRunBusy(true);
+  try{
+   const coordinatorPersona=members.find(p=>p.id===crew?.coordinatorPersonaId)||members[0];const routed=await route(coordinatorPersona);
+   const planText=await callText(routed.providerId,routed.model,coordinatorPersona.systemPrompt,'Crie um plano de produção audiovisual para a solicitação abaixo. Responda SOMENTE JSON válido com formato {"title":"...","tasks":[{"personaRole":"nome exato da persona","objective":"objetivo específico"}],"videoPrompt":"prompt de vídeo se houver geração de vídeo, caso contrário string vazia"}. Use de 2 a 6 tarefas, selecione somente estas personas: '+members.map(p=>p.name+' ('+p.role+')').join('; ')+'. Não declare execução, apenas planeje.\nSolicitação: '+task);
+   const parsed=extractJson(planText.content);const tasks=(Array.isArray(parsed.tasks)?parsed.tasks:[]).slice(0,6).map((t:any)=>{const persona=members.find(p=>p.name.toLowerCase()===String(t.personaRole||'').toLowerCase()||p.role.toLowerCase()===String(t.personaRole||'').toLowerCase())||members[0];return {id:makeId(),personaId:persona.id,objective:String(t.objective||'Contribuir para a tarefa'),status:'pending' as const};});
+   if(!tasks.length)throw new Error('O plano retornado não contém tarefas executáveis.');
+   const record:AgentRun={id:makeId(),projectId:project.id,title:String(parsed.title||'Plano de produção'),request:task,status:'draft',plan:tasks,outputs:[],createdAt:now(),updatedAt:now()};
+   await db.agentRuns.add(record);setVideoPrompt(String(parsed.videoPrompt||''));await event('agent.plan.created','Plano criado: '+record.title,task,record.id,'agent-run');setTask('');setActiveRun(record.id);await load();await saveRecords();
+  }catch(e){onNotice('Não foi possível criar o plano: '+String(e));}finally{setRunBusy(false);}
+ };
+ const approveAndExecute=async(run:AgentRun)=>{
+  const approved={...run,status:'approved' as const,updatedAt:now()};await db.agentRuns.put(approved);await event('agent.plan.approved','Plano aprovado: '+run.title,'A execução foi autorizada pelo usuário.',run.id,'agent-run');setRunBusy(true);
+  const outputs=[...run.outputs];let tasks=[...run.plan];
+  try{
+   for(let i=0;i<tasks.length;i++){
+    tasks[i]={...tasks[i],status:'running'};await db.agentRuns.update(run.id,{plan:[...tasks],status:'running',updatedAt:now()});await load();
+    const persona=personas.find(p=>p.id===tasks[i].personaId);if(!persona)throw new Error('Persona removida durante a execução.');
+    const prior=outputs.map(o=>o.personaName+' ('+o.providerId+'/'+o.model+'):\n'+o.content).join('\n\n');
+    const result=await executePersona(persona,tasks[i].objective+'\n\nSolicitação original: '+run.request,prior);
+    outputs.push({personaId:persona.id,personaName:persona.name,providerId:result.providerId,model:result.model,content:result.content});
+    tasks[i]={...tasks[i],status:'completed',providerId:result.providerId,model:result.model,output:result.content};
+    await db.agentRuns.update(run.id,{plan:[...tasks],outputs:[...outputs],status:'running',updatedAt:now()});
+   }
+   await db.agentRuns.update(run.id,{plan:tasks,outputs,status:'completed',updatedAt:now()});await event('agent.run.completed','Equipe concluiu: '+run.title,outputs.map(o=>o.personaName+' → '+o.providerId+'/'+o.model).join('; '),run.id,'agent-run');await load();await saveRecords();onNotice('Equipe concluiu as tarefas. Revise as contribuições antes de incorporar decisões permanentes.');
+  }catch(e){
+   await db.agentRuns.update(run.id,{plan:tasks,outputs,status:'failed',updatedAt:now()});await event('agent.run.failed','Execução da equipe falhou',String(e),run.id,'agent-run');await load();await saveRecords();onNotice('A execução foi interrompida: '+String(e));
+  }finally{setRunBusy(false);}
+ };
+ const submitVideo=async()=>{
+  if(!activeRunRecord||!videoPrompt.trim()){onNotice('Crie um plano com prompt de vídeo antes de enviar.');return;}
+  setVideoBusy(true);
+  try{
+   const videoId=makeId();const providerId=videoProvider;const model=providerId==='kling'?'kling-4.0':'Gen-4.5';
+   const video={id:videoId,projectId:project.id,sceneId:scenes[0]?.id,title:'Vídeo gerado pela equipe · '+activeRunRecord.title,provider:providerId,status:'queued' as const,createdAt:now()};
+   await db.videos.add(video);
+   const input={projectId:project.id,videoId,sceneId:scenes[0]?.id,providerId,strategy:'manual',allowedProviders:[providerId],models:{[providerId]:model},model,prompt:videoPrompt.slice(0,2500),mode:'text-to-video',durationSeconds:5,variantsCount:1,resolution:'720p',quality:'standard'};
+   const planResponse=await fetch('/api/video-orchestrator/plan',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(input)});const planData=await planResponse.json();if(!planResponse.ok)throw new Error(planData.error||'O provedor não está configurado ou não é compatível.');
+   const response=await fetch('/api/video-orchestrator/jobs',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(input)});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha ao enviar job de vídeo.');
+   await db.videos.update(videoId,{provider:providerId,status:'generating',structuredPrompt:videoPrompt});
+   await event('agent.video.submitted','Geração de vídeo enviada pela equipe',providerId+' / '+model,videoId,'video');await saveRecords();onNotice('Job enviado ao orquestrador de vídeo. Acompanhe em Vídeos gerados.');
+  }catch(e){onNotice('Não foi possível enviar o vídeo: '+String(e));}finally{setVideoBusy(false);}
+ };
+
+ return <section className="ai-workbench">
+  <header className="aiw-header"><div><div className="eyebrow"><Bot size={15}/> AI WORKBENCH</div><h2>Equipe de IA do projeto</h2><p>Personas, equipes, comparação de modelos e agentes com execução aprovada.</p></div><span className="aiw-project">{project.title}</span></header>
+  <nav className="aiw-tabs">{([['personas','Personas'],['crew','Crew Mode'],['split','Split Chat'],['agents','Agent Studio'],['routing','Roteamento']] as const).map(([id,label])=><button key={id} className={tab===id?'active':''} onClick={()=>setTab(id)}>{label}</button>)}</nav>
+  {tab==='personas'&&<div className="aiw-grid"><div className="aiw-panel"><h3>{editingPersona?'Editar persona':'Nova persona'}</h3><label>Nome<input value={personaDraft.name} onChange={e=>setPersonaDraft({...personaDraft,name:e.target.value})} placeholder="Ex.: Supervisor de continuidade"/></label><label>Função<input value={personaDraft.role} onChange={e=>setPersonaDraft({...personaDraft,role:e.target.value})} placeholder="Ex.: continuidade"/></label><label>Descrição<input value={personaDraft.description} onChange={e=>setPersonaDraft({...personaDraft,description:e.target.value})}/></label><label>Provedor preferencial<select value={personaDraft.providerId} onChange={e=>setPersonaDraft({...personaDraft,providerId:e.target.value})}><option value="">Roteamento automático</option>{available.map(p=><option value={p}>{providerNames[p]}</option>)}</select></label><label>Modelo preferencial<input value={personaDraft.model} onChange={e=>setPersonaDraft({...personaDraft,model:e.target.value})} placeholder="Usa o modelo padrão do provedor"/></label><label>Instruções de sistema<textarea rows={7} value={personaDraft.systemPrompt} onChange={e=>setPersonaDraft({...personaDraft,systemPrompt:e.target.value})} placeholder="Defina a especialidade e as regras desta persona."/></label><div className="aiw-actions"><button className="primary-button" onClick={()=>void savePersona()}><Save size={14}/> Salvar persona</button>{editingPersona&&<button className="secondary-button" onClick={()=>{setEditingPersona('');setPersonaDraft({name:'',role:'especialista',description:'',systemPrompt:'',providerId:'',model:''});}}>Cancelar</button>}</div></div><div className="aiw-panel"><h3>Personas do projeto ({personas.length})</h3>{personas.map(p=><article className="aiw-persona" key={p.id}><div><strong>{p.name}</strong><small>{p.role} · {p.description}</small><p>{p.systemPrompt.slice(0,180)}{p.systemPrompt.length>180?'…':''}</p><small>{p.providerId?providerNames[p.providerId]+'/'+(p.model||modelFor(p.providerId)):'Roteamento automático'}</small></div><div className="aiw-actions"><button className="secondary-button" onClick={()=>editPersona(p)}>Editar</button><button className="icon-button" title="Excluir persona" onClick={()=>void deletePersona(p.id)}><Trash2 size={14}/></button></div></article>)}</div></div>}
+  {tab==='crew'&&<div className="aiw-grid"><div className="aiw-panel"><h3>Montar equipe</h3><label>Nome da equipe<input value={crewName} onChange={e=>setCrewName(e.target.value)}/></label><div className="aiw-checklist">{personas.map(p=><label key={p.id}><input type="checkbox" checked={crewSelection.includes(p.id)} onChange={e=>setCrewSelection(e.target.checked?[...crewSelection,p.id]:crewSelection.filter(x=>x!==p.id))}/><span><b>{p.name}</b><small>{p.description}</small></span></label>)}</div><label>Coordenador<select value={coordinator} onChange={e=>setCoordinator(e.target.value)}><option value="">Primeira persona da equipe</option>{crewSelection.map(id=>personas.find(p=>p.id===id)).filter(Boolean).map(p=><option value={p!.id}>{p!.name}</option>)}</select></label><button className="primary-button" onClick={()=>void saveCrew()}><Users size={14}/> Salvar equipe</button></div><div className="aiw-panel"><h3>Equipes salvas</h3>{crews.length?crews.map(c=><article className="aiw-persona" key={c.id}><div><strong>{c.name}</strong><small>{c.personaIds.map(id=>personas.find(p=>p.id===id)?.name).filter(Boolean).join(' · ')}</small></div><div className="aiw-actions"><button className={selectedCrew===c.id?'primary-button':'secondary-button'} onClick={()=>setSelectedCrew(c.id)}>{selectedCrew===c.id?'Selecionada':'Selecionar'}</button><button className="icon-button" onClick={async()=>{await db.crews.delete(c.id);await load();await saveRecords();}}><Trash2 size={14}/></button></div></article>):<p>Nenhuma equipe criada ainda.</p>}</div></div>}
+  {tab==='split'&&<div className="aiw-panel"><div className="aiw-panel-title"><GitCompareArrows/><div><h3>Comparação simultânea de modelos</h3><p>O mesmo prompt é enviado em paralelo. Cada resposta é independente e fica registrada no projeto.</p></div></div><label>Prompt<textarea rows={4} value={splitPrompt} onChange={e=>setSplitPrompt(e.target.value)} placeholder="Compare abordagens para uma cena, roteiro, prompt ou análise..."/></label><div className="aiw-checklist aiw-inline">{providers.map(p=><label key={p}><input type="checkbox" checked={splitSelection.includes(p)} disabled={!available.includes(p)} onChange={e=>setSplitSelection(e.target.checked?[...splitSelection,p]:splitSelection.filter(x=>x!==p))}/><span><b>{providerNames[p]}</b><small>{available.includes(p)?modelFor(p):'Provedor desativado'}</small></span></label>)}</div><button className="primary-button" disabled={splitBusy||!splitPrompt.trim()||!splitSelection.length} onClick={()=>void runSplit()}>{splitBusy?<LoaderCircle className="spin" size={14}/>:<Play size={14}/>} Comparar modelos em paralelo</button>{comparisons.slice(0,6).map(c=><article className="aiw-comparison" key={c.id}><h4>{c.prompt}</h4><div className="aiw-results">{c.results.map(r=><div className="aiw-result" key={r.providerId}><strong>{providerNames[r.providerId as ProviderId]||r.providerId} · {r.model}</strong><small>{r.durationMs} ms</small>{r.error?<p className="error-text">{r.error}</p>:<p>{r.content}</p>}</div>)}</div></article>)}</div>}
+  {tab==='agents'&&<div className="aiw-panel"><div className="aiw-panel-title"><ListChecks/><div><h3>Agent Studio</h3><p>O coordenador planeja, você aprova, e as personas executam as etapas em sequência.</p></div></div><label>Equipe<select value={selectedCrew} onChange={e=>setSelectedCrew(e.target.value)}><option value="">Personas habilitadas do projeto</option>{crews.map(c=><option value={c.id}>{c.name}</option>)}</select></label><label>Solicitação<textarea rows={4} value={task} onChange={e=>setTask(e.target.value)} placeholder="Ex.: analise o roteiro, encontre problemas de continuidade, proponha storyboard e prepare um prompt de geração de vídeo."/></label><button className="primary-button" disabled={runBusy||!task.trim()} onClick={()=>void createAgentPlan()}>{runBusy?<LoaderCircle className="spin" size={14}/>:<ListChecks size={14}/>} Criar plano para aprovação</button>{runs.slice(0,8).map(r=><article className="aiw-run" key={r.id}><div className="aiw-run-head"><div><strong>{r.title}</strong><small>{new Date(r.createdAt).toLocaleString('pt-BR')} · {r.status}</small></div>{r.status==='draft'&&<button className="primary-button" disabled={runBusy} onClick={()=>void approveAndExecute(r)}><CheckCircle2 size={14}/> Aprovar e executar</button>}</div><p>{r.request}</p><ol>{r.plan.map(t=><li key={t.id}><b>{personas.find(p=>p.id===t.personaId)?.name||'Persona removida'}</b> — {t.objective} <small>({t.status}{t.providerId?' · '+t.providerId+'/'+t.model:''})</small>{t.error&&<p className="error-text">{t.error}</p>}{t.output&&<details><summary>Ver resultado</summary><pre>{t.output}</pre></details>}</li>)}</ol>{r.outputs.length>0&&<div className="aiw-outputs">{r.outputs.map((o,i)=><details key={i}><summary>{o.personaName} · {o.providerId}/{o.model}</summary><pre>{o.content}</pre></details>)}</div>}</article>)}</div>}
+  {tab==='routing'&&<div className="aiw-panel"><div className="aiw-panel-title"><Route/><div><h3>Roteamento de modelos</h3><p>Defina roteamento automático ou preferência manual. O sistema tenta alternativas habilitadas em caso de falha e registra o provedor efetivo.</p></div></div><label>Estratégia<select value={routingMode} onChange={e=>setRoutingMode(e.target.value as 'automatic'|'manual')}><option value="automatic">Automático: primeira rota habilitada, com fallback</option><option value="manual">Manual: provedor preferencial, com fallback opcional</option></select></label><label>Provedor preferencial<select value={preferredProvider} onChange={e=>setPreferredProvider(e.target.value as ProviderId)}>{available.map(p=><option value={p}>{providerNames[p]}</option>)}</select></label><label><input type="checkbox" checked={fallbackEnabled} onChange={e=>setFallbackEnabled(e.target.checked)}/> Permitir fallback para outros provedores habilitados</label><div className="aiw-route-list">{providers.map(p=><div key={p}><span>{providerNames[p]}</span><b>{isProviderEnabled(p)?'Habilitado':'Desabilitado'}</b><small>{modelFor(p)}</small></div>)}</div></div>}
+  {activeRunRecord?.status==='completed'&&<div className="aiw-panel aiw-video-panel"><div className="aiw-panel-title"><Video/><div><h3>Geração de vídeo a partir do trabalho da equipe</h3><p>Envie o prompt preparado pela equipe ao orquestrador existente. A geração só é iniciada após este comando.</p></div></div><label>Prompt final<textarea rows={4} value={videoPrompt} onChange={e=>setVideoPrompt(e.target.value)}/></label><label>Provedor de vídeo<select value={videoProvider} onChange={e=>setVideoProvider(e.target.value as 'kling'|'runway')}><option value="kling">Kling 4.0</option><option value="runway">Runway Gen-4.5</option></select></label><button className="primary-button" disabled={videoBusy||!videoPrompt.trim()} onClick={()=>void submitVideo()}>{videoBusy?<LoaderCircle className="spin" size={14}/>:<Video size={14}/>} Enviar para geração real de vídeo</button></div>}
+ </section>;
+}
