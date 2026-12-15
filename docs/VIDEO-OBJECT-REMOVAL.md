@@ -18,6 +18,12 @@ O grafo precisa conter efetivamente:
 
 O editor não instala modelos nem inventa nós: envia entradas aos nós mapeados e procura recursivamente, no histórico do ComfyUI, um artefato final com extensão MP4, WebM, MOV ou MKV. Sequências de imagens PNG/JPEG não são aceitas como vídeo final. A extensão e o MIME do artefato são preservados ao armazenar o resultado. Um workflow que contenha apenas Load Image + blur não satisfaz o pipeline.
 
+## Prévia de tracking e revisão manual
+
+O Editor de Produção também oferece o painel **Tracking visual · revisão das máscaras**. Ele usa um workflow API separado, configurável pelo usuário, com nós de entrada de vídeo e máscara-semente. O workflow precisa publicar uma imagem por frame/amostra temporal em `outputs` do histórico ComfyUI; o painel baixa essas imagens, permite navegar entre elas e desenhar correções brancas sobre a máscara selecionada. Cada correção pode ser baixada individualmente em PNG.
+
+Esta revisão não declara que a máscara está correta e não injeta automaticamente os PNGs corrigidos no workflow de inpainting. O contrato de sequência varia entre custom nodes (batch de imagens, diretório, lista de arquivos ou outro formato); por isso, a ligação com o inpainting final precisa ser configurada e validada para o nó efetivamente instalado. Até essa integração, use as máscaras corrigidas exportadas apenas em um workflow cuja entrada de sequência corresponda ao formato produzido. Se o workflow retornar apenas vídeo ou imagens de preview do vídeo, e não máscaras, a revisão não representa tracking de máscara válido.
+
 ## Execução e preservação
 - Antes de enviar o job, o editor verifica se a máscara é decodificável, tem as mesmas dimensões do vídeo e contém ao menos uma região branca visível (branco = remover; preto = preservar). Cliques repetidos durante a validação ou execução não criam jobs concorrentes para a mesma ação.
 
