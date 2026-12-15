@@ -365,7 +365,7 @@ def generate_official(payload):
             from PIL import Image
             from diffusers.utils import export_to_video
             from pyramid_dit import PyramidDiTForVideoGeneration
-            model_name = "pyramid_mmdit" if model_id == "pyramid" else "pyramid_flux"
+            model_name = "pyramid_flux" if model_id == "pyramid-mini" or str(payload.get("modelVariant") or "") == "miniflux" else "pyramid_mmdit"
             model_variant = "diffusion_transformer_384p" if str(payload.get("resolution", "")).lower() in ("240p", "480p") else "diffusion_transformer_768p"
             model_dtype = "bf16"
             if not torch.cuda.is_available():
