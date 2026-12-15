@@ -44,7 +44,7 @@ test('official native adapter modules compile and only declared models expose na
  for(const candidate of candidates){const probe=spawnSync(candidate, candidate==='py'?['-3','--version']:['--version'],{encoding:'utf8'});if(!probe.error){command=candidate;break;}}
  if(!command){return;}
  const args=command==='py'?['-3','-m','py_compile']:['-m','py_compile'];
- const files=['server/local-pipelines/official_adapter.py',...['wan21','wan21-14b','wan22','wan22-14b','hunyuan15','skyv3'].map(id=>'server/local-pipelines/'+id+'/pipeline.py')];
+ const files=['server/local-pipelines/official_adapter.py',...['wan21','wan21-14b','wan22','wan22-14b','hunyuan15','skyv3','ltx2'].map(id=>'server/local-pipelines/'+id+'/pipeline.py')];
  const compiled=spawnSync(command,[...args,...files],{encoding:'utf8'});
  assert.equal(compiled.status,0,compiled.stderr||compiled.stdout);
  const {createLocalVideoRuntime}=await import('./local-video-runtime.mjs?native-registry='+randomUUID());
