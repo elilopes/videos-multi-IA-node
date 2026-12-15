@@ -22,9 +22,9 @@ const registry={
  hunyuan13:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeLinuxOnly:true,nativeTorch:['torch==2.7.1','torchvision==0.22.1','torchaudio==2.7.1'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo',branch:'main'}},
  hunyuan15:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeLinuxOnly:true,nativeTorch:['torch==2.6.0','torchvision==0.21.0','torchaudio==2.6.0'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5',branch:'main'}},
  mochi:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeSource:{repo:'https://github.com/genmoai/mochi',branch:'main'}},
- cog2:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',native:false},
- cog5:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',native:false},
- cog15:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',native:false},
+ cog2:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',diffusersImageClass:'CogVideoXImageToVideoPipeline',native:false},
+ cog5:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',diffusersImageClass:'CogVideoXImageToVideoPipeline',native:false},
+ cog15:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',diffusersImageClass:'CogVideoXImageToVideoPipeline',native:false},
  skyv1:{runtime:['comfyui'],native:false},
  skyv2:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-V2',branch:'main'}},
  skyv3:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeTorch:['torch==2.8.0','torchvision==0.23.0'],nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-V3',branch:'main'}},
@@ -236,7 +236,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const {modelId,runtime}=input;
   if(runtime==='comfyui')return runComfyUI(input);
   if(input.transitionMode)throw Object.assign(new Error('Transição com quadro inicial e final ainda não está implementada nos adaptadores offline.'),{status:400});
-  if(runtime==='diffusers'&&input.mode==='image-to-video'&&modelId!=='svd')throw Object.assign(new Error('O adaptador Diffusers atual oferece imagem-para-vídeo apenas para Stable Video Diffusion.'),{status:400});
+  if(runtime==='diffusers'&&input.mode==='image-to-video'&&modelId!=='svd'&&!registry[modelId]?.diffusersImageClass)throw Object.assign(new Error('Este modelo não declara um pipeline Diffusers imagem-para-vídeo.'),{status:400});
   if(runtime==='diffusers'&&input.mode==='text-to-video'&&modelId==='svd')throw Object.assign(new Error('Stable Video Diffusion exige uma imagem inicial.'),{status:400});
   const check=await validate({modelId,runtime});
   if(!check.ready)throw Object.assign(new Error(check.notes||'Ambiente local não está pronto. Instale o runtime e os pesos, depois valide novamente.'),{status:409});
@@ -254,7 +254,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const outputDir=path.join(DATA,'outputs');await fs.mkdir(outputDir,{recursive:true});
   const output=path.join(outputDir,(input.validationTest?'validation-':'')+modelId+'-'+Date.now()+'.mp4');
   const py=pythonFor('diffusers');
-  const args=[path.join(ROOT,'server','local_runtime_worker.py'),'generate','--model-id',modelId,'--model-path',(await modelPath(modelId)),'--prompt',String(input.prompt||''),'--output',output,'--duration',String(Math.max(1,Math.min(20,Number(input.durationSeconds)||5))),'--width',String(input.resolution==='1080p'?1920:['240p','480p'].includes(String(input.resolution).toLowerCase())?832:1280),'--height',String(input.resolution==='1080p'?1080:['240p','480p'].includes(String(input.resolution).toLowerCase())?480:720)];
+  const args=[path.join(ROOT,'server','local_runtime_worker.py'),'generate','--model-id',modelId,'--model-path',(await modelPath(modelId)),'--prompt',String(input.prompt||''),'--output',output,'--duration',String(Math.max(1,Math.min(20,Number(input.durationSeconds)||5))),'--width',String(input.resolution==='1080p'?1920:['240p','480p'].includes(String(input.resolution).toLowerCase())?832:1280),'--height',String(input.resolution==='1080p'?1080:['240p','480p'].includes(String(input.resolution).toLowerCase())?480:720),'--mode',input.mode==='image-to-video'?'image-to-video':'text-to-video','--seed',String(Number.isFinite(Number(input.seed))?Number(input.seed):42)];
   if(input.validationTest)args.push('--test-mode');
   let tempImage=null;
   if(input.sourceImage){
@@ -270,7 +270,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   if(!SAFE_ID.test(String(modelId||''))||!registry[modelId])throw Object.assign(new Error('Modelo offline desconhecido.'),{status:400});
   if(!registry[modelId].runtime.includes(runtime))throw Object.assign(new Error('Runtime não declarado para este modelo.'),{status:400});
   if(!['native','diffusers','comfyui'].includes(runtime))throw Object.assign(new Error('Runtime de validação desconhecido.'),{status:400});
-  if(modelId==='skyv3'&&runtime==='native'&&!sourceImage)throw Object.assign(new Error('SkyReels-V3 Reference-to-Video exige uma imagem de referência para o teste.'),{status:400});
+  if(modelId==='skyv3'&&runtime==='native'&&!sourceImage)throw Object.assign(new Error('SkyReels-V3 Reference-to-Video exige uma imagem de referência para o teste.'),{status:400});\n  if(runtime==='diffusers'&&['cog2','cog5','cog15'].includes(modelId)&&sourceImage===undefined){}
   if(runtime==='diffusers'&&modelId==='svd'&&!sourceImage)throw Object.assign(new Error('Stable Video Diffusion exige uma imagem inicial para o teste.'),{status:400});
   if(sourceImage&&runtime==='native'&&!registry[modelId].nativeImageToVideo)throw Object.assign(new Error('Este adaptador nativo não declara suporte a imagem-para-vídeo; execute o teste de texto-para-vídeo sem imagem.'),{status:400});
   const input={modelId,runtime,mode:sourceImage?'image-to-video':'text-to-video',sourceImage:sourceImage||undefined,comfySettings,prompt:'A cinematic validation shot: a red vintage car drives slowly along a quiet tree-lined road at golden hour, stable camera, natural motion, consistent lighting.',durationSeconds:1,resolution:'480p',seed:42,testMode:true,validationTest:true};
