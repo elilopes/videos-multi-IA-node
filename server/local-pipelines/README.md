@@ -59,7 +59,7 @@ A ação **Executar geração real de teste** inicia uma inferência curta com p
 Os seguintes adaptadores chamam diretamente os pipelines oficiais, sem depender de ComfyUI:
 
 - `skyv1`: `video_generate.py`, T2V/I2V; escolha a variante T2V/I2V e forneça imagem quando I2V.
-- `skya1`: `inference.py`, animação de retrato; exige imagem + vídeo de condução. Usa symlinks locais para os assets FLAME/MediaPipe/SMIRK do repositório de pesos.
+- `skya1`: `inference.py`, animação de retrato; exige imagem + vídeo ou áudio de condução. Usa assets FLAME/MediaPipe/SMIRK e baixa DiffPoseTalk para a tarefa audio-driven.
 - `skya`: composição A2 oficial com três imagens de referência (pessoa/elemento, objeto e cenário).
 - `onlyflow`: video-to-video oficial condicionado por fluxo óptico; baixa Stable Diffusion 1.5, IP-Adapter SD15, AnimateDiff e pesos RAFT, além do checkpoint OnlyFlow.
 - `ltx23`: `ltx_pipelines.distilled` do repositório LTX-2, checkpoint distilled 1.1, spatial upscaler e Gemma 3 12B.
@@ -67,4 +67,4 @@ Os seguintes adaptadores chamam diretamente os pipelines oficiais, sem depender 
 - `pyramid` / `pyramid-mini`: `PyramidDiTForVideoGeneration`; o ambiente isolado usa Python 3.8.10 e PyTorch 2.1.2.
 - `opensora`: script oficial Open-Sora 2.0 via `torchrun`, Linux e checkpoint oficial.
 
-OnlyFlow está integrado como video-to-video especializado; não é T2V/I2V autônomo. SkyReels-A1 audio-driven ainda não está habilitado; a implementação atual cobre imagem + vídeo de condução.
+OnlyFlow está integrado como video-to-video especializado; não é T2V/I2V autônomo. SkyReels-A1 cobre os modos video-driven e audio-driven com entradas específicas.
