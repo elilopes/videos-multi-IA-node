@@ -116,7 +116,7 @@ def generate_official(payload):
             default_width, default_height = (960, 544) if resolution in ("240p", "480p") else (1920, 1088) if resolution == "1080p" else (1280, 704)
             width = int(payload.get("width") or default_width)
             height = int(payload.get("height") or default_height)
-            frames = max(9, ((duration * 30 - 1 + 7) // 8) * 8 + 1)
+            frames = 9 if payload.get("testMode") else max(9, ((duration * 30 - 1 + 7) // 8) * 8 + 1)
             command = [sys.executable, str(source / "inference.py"), "--prompt", prompt,
                        "--height", str(height), "--width", str(width), "--num_frames", str(frames),
                        "--seed", str(int(payload.get("seed") or 42)), "--pipeline_config", temp_config.name,
