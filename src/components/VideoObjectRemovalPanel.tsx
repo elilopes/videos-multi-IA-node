@@ -30,7 +30,28 @@ async function validateRemovalWorkflow(base:string,workflow:any,mapping:Mapping,
   const declared=[...Object.keys(definition.input?.required||{}),...Object.keys(definition.input?.optional||{})];
   if(declared.length&&!declared.includes(input))throw Error('O input '+input+' não é declarado por '+node.class_type+' nesta instalação.');
  }
+ if(usesSequence){const node=workflow[mapping.maskSequenceNodeId],definition=info[node.class_type];for(const name of ['expected_frames','expected_width','expected_height']){if(!(name in node.inputs))throw Error('O nó MultiAIMaskSequenceLoader precisa expor o input '+name+'. Atualize o custom node e reimporte o workflow API.');const declared=[...Object.keys(definition.input?.required||{}),...Object.keys(definition.input?.optional||{})];if(!declared.includes(name))throw Error('A instalação do MultiAIMaskSequenceLoader não declara '+name+'. Atualize o custom node e reinicie o ComfyUI.');}}
  return Object.keys(workflow).length;
+}
+
+function validateMaskSequence(sequence:any,projectId:string,sourceKey:string,baseUrl:string,width:number,height:number){
+ if(!sequence||sequence.projectId!==projectId)throw Error('A sequência de máscaras não pertence a este projeto.');
+ if(sequence.sourceKey!==sourceKey)throw Error('A sequência revisada pertence a outra origem. Execute novamente o tracking para o vídeo atual.');
+ if(String(sequence.baseUrl||'').replace(/\\/+$/,'')!==baseUrl.replace(/\\/+$/,''))throw Error('A sequência revisada foi publicada em outra instância ComfyUI. Reexecute o tracking nesta instância.');
+ if(sequence.width!==width||sequence.height!==height)throw Error('A resolução da sequência revisada ('+sequence.width+' × '+sequence.height+') difere do vídeo ('+width+' × '+height+').');
+ if(sequence.frameOrderVersion!==1)throw Error('A sequência não possui metadados de ordem temporal compatíveis. Publique novamente as máscaras no painel de tracking.');
+ if(!Array.isArray(sequence.frames)||!sequence.frames.length||sequence.frames.length>1000)throw Error('A sequência deve conter entre 1 e 1.000 máscaras.');
+ if(sequence.frameCount!==sequence.frames.length)throw Error('A contagem declarada de frames não corresponde à quantidade de máscaras. Publique novamente a sequência.');
+ const unique=new Set<string>();
+ sequence.frames.forEach((frame:any,index:number)=>{
+  if(!frame||frame.index!==index)throw Error('Ordem temporal inválida na máscara '+(index+1)+'. Os índices devem ser contínuos, começando em zero.');
+  if(typeof frame.filename!=='string'||!frame.filename.trim()||frame.filename==='.'||frame.filename==='..'||/[\\\\/]/.test(frame.filename))throw Error('Nome de arquivo inválido na máscara '+(index+1)+'.');
+  const subfolder=String(frame.subfolder||'').replace(/\\\\/g,'/');
+  if(subfolder.split('/').some((part:string)=>part==='..'||part==='.'||!part.trim()))throw Error('Subpasta inválida na máscara '+(index+1)+'.');
+  const key=subfolder+'/'+frame.filename;if(unique.has(key))throw Error('A sequência contém arquivo de máscara duplicado: '+key+'.');unique.add(key);
+  if(frame.type&&frame.type!=='input')throw Error('A máscara '+(index+1)+' não está registrada no diretório input do ComfyUI. Publique novamente a sequência.');
+ });
+ return sequence.frames;
 }
 function findOutputVideo(history:any):{filename:string;subfolder:string;type:string;extension:string}|null{
  const accepted=/\.(mp4|webm|mov|mkv)$/i;
@@ -86,7 +107,7 @@ export default function VideoObjectRemovalPanel({project,videos,onNotice,onAddTo
   const preview=videoPreviewRef.current;if(!preview?.videoWidth||!preview.videoHeight){reject('Aguarde o carregamento dos metadados do vídeo antes de enviar a máscara.');return;}
   let maskSequence=activeSettings.inpaintMaskSequence;const timeline=await loadProjectTimeline(project.id,100).catch(()=>({events:[]} as any));const remoteSequence=[...(timeline.events||[])].reverse().find((event:any)=>event.type==='video.mask_sequence.published'&&event.metadata?.maskSequence?.projectId===project.id&&event.metadata?.maskSequence?.sourceKey===sourceKey)?.metadata?.maskSequence;if(remoteSequence)maskSequence=remoteSequence;const sameSequenceSource=!!maskSequence&&maskSequence.projectId===project.id&&maskSequence.sourceKey===sourceKey;if(sameSequenceSource&&maskSequence.baseUrl&&maskSequence.baseUrl!==activeSettings.baseUrl){reject('A sequência revisada foi enviada a outra instância ComfyUI. Reexecute o tracking e publique as máscaras na instância atualmente configurada.');return;}const useMaskSequence=sameSequenceSource;if(remoteSequence){const refreshed={...activeSettings,inpaintMaskSequence:remoteSequence};await db.comfySettings.put(refreshed);setSettings(refreshed);}
   if(useMaskSequence&&(!mapping.maskSequenceNodeId||!mapping.maskSequenceInput)){reject('Existe uma sequência de máscaras revisada para este vídeo. Configure o nó e o input de sequência antes de executar, ou remova a sequência para usar somente a máscara-semente.');return;}
-  if(useMaskSequence&&maskSequence&&(maskSequence.width!==preview.videoWidth||maskSequence.height!==preview.videoHeight)){reject('A sequência revisada não corresponde à resolução do vídeo atual. Gere novamente o tracking.');return;}
+  if(useMaskSequence&&maskSequence&&(maskSequence.width!==preview.videoWidth||maskSequence.height!==preview.videoHeight)){reject('A sequência revisada não corresponde à resolução do vídeo atual. Gere novamente o tracking.');return;}if(useMaskSequence){try{validateMaskSequence(maskSequence,project.id,sourceKey,String(activeSettings.baseUrl).trim().replace(/\\/+$/,''),preview.videoWidth,preview.videoHeight);}catch(error){reject(error instanceof Error?error.message:String(error));return;}}
   if(!maskFile){reject('Envie a máscara-semente PNG do objeto a remover.');return;}
   if(maskSourceKey!==maskSourceIdentity){reject('A máscara não corresponde ao vídeo atualmente selecionado. Desenhe ou carregue a máscara novamente.');return;}
   try{const dimensions=await readImageSize(maskFile);if(dimensions.width!==preview.videoWidth||dimensions.height!==preview.videoHeight){reject('A máscara PNG precisa ter exatamente '+preview.videoWidth+' × '+preview.videoHeight+' pixels para corresponder ao vídeo ('+dimensions.width+' × '+dimensions.height+' recebido).');return;}if(!await hasRemovalPixels(maskFile)){reject('A máscara não contém áreas brancas de remoção. Pinte o objeto de branco ou selecione um PNG com pixels brancos; preto significa preservar.');return;}}catch(error){reject(error instanceof Error?'Não foi possível validar a máscara PNG: '+error.message:'Não foi possível decodificar a máscara PNG. Selecione um arquivo PNG válido.');return;}
@@ -107,7 +128,7 @@ export default function VideoObjectRemovalPanel({project,videos,onNotice,onAddTo
    const [uploadedVideo,uploadedMask]=await Promise.all([uploadComfy(base,sourceFile),uploadComfy(base,maskFile)]);
    patch(mapping.videoNodeId,mapping.videoInput,uploadedVideo.name);patch(mapping.maskNodeId,mapping.maskInput,uploadedMask.name);
    if(mapping.promptNodeId&&prompt.trim())patch(mapping.promptNodeId,mapping.promptInput,prompt.trim());
-   if(useMaskSequence&&maskSequence){const sequenceNode=workflow[mapping.maskSequenceNodeId];if(!sequenceNode?.inputs||!(mapping.maskSequenceInput in sequenceNode.inputs))throw Error('Mapeamento inválido: nó de sequência não possui a entrada '+mapping.maskSequenceInput+'.');if(sequenceNode.class_type!=='MultiAIMaskSequenceLoader')throw Error('O nó configurado não é MultiAIMaskSequenceLoader. Adicione o custom node MultiAI ao workflow API e use seu input filenames_json.');const names=maskSequence.frames.slice().sort((a:any,b:any)=>a.index-b.index).map((frame:any)=>frame.subfolder?frame.subfolder+'/'+frame.filename:frame.filename);if(!names.length)throw Error('A sequência revisada está vazia.');sequenceNode.inputs[mapping.maskSequenceInput]=JSON.stringify(names);}
+   if(useMaskSequence&&maskSequence){const sequenceNode=workflow[mapping.maskSequenceNodeId];if(!sequenceNode?.inputs||!(mapping.maskSequenceInput in sequenceNode.inputs))throw Error('Mapeamento inválido: nó de sequência não possui a entrada '+mapping.maskSequenceInput+'.');if(sequenceNode.class_type!=='MultiAIMaskSequenceLoader')throw Error('O nó configurado não é MultiAIMaskSequenceLoader. Adicione o custom node MultiAI ao workflow API.');const orderedFrames=validateMaskSequence(maskSequence,project.id,sourceKey,base,preview.videoWidth,preview.videoHeight);const names=orderedFrames.map((frame:any)=>frame.subfolder?frame.subfolder+'/'+frame.filename:frame.filename);sequenceNode.inputs[mapping.maskSequenceInput]=JSON.stringify(names);sequenceNode.inputs.expected_frames=orderedFrames.length;sequenceNode.inputs.expected_width=preview.videoWidth;sequenceNode.inputs.expected_height=preview.videoHeight;}
    const queue=await fetch(base+'/prompt',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({prompt:workflow,client_id:'multiai-video-inpainting-'+makeId()})});
    const queued=await queue.json().catch(()=>({}));if(!queue.ok||!queued.prompt_id)throw Error(queued.error?.message||queued.error||'ComfyUI não aceitou o workflow.');
    const promptId=String(queued.prompt_id),runId=makeId(),createdAt=now();activeRunId=runId;
