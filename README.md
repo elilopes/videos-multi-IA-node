@@ -528,3 +528,32 @@ O downloader usa uma allowlist de repositórios oficiais explicitamente mapeados
 Para repositórios gated/privados, configure opcionalmente `HF_TOKEN` no ambiente do backend Node e aceite previamente os termos/licenças na Hugging Face. Nunca coloque o token no navegador nem no manifesto. Downloads grandes podem exigir dezenas ou centenas de GiB e bastante tempo; o backend deve permanecer ativo durante a operação. Após baixar, execute a validação de instalação e a geração real de teste. O download e o cálculo de hashes não comprovam, por si só, que o pipeline consegue executar inferência.
 
 O gerenciador não instala nem altera automaticamente pesos dentro de workflows ComfyUI; nesse runtime, o usuário ainda precisa configurar os modelos exigidos pelos nodes do workflow. O recurso Tauri/Rust também não está conectado ao gerenciador Node nesta etapa.
+
+
+### ComfyUI: configuração automática de checkpoints
+
+Na aba **Sistema → ComfyUI → Workflows**, depois de conectar ao ComfyUI e importar um workflow em formato API, selecione a família do modelo e use **Detectar e configurar checkpoints automaticamente**. O estúdio consulta `/models/checkpoints`, `/models/diffusion_models`, `/models/unet`, `/models/vae`, `/models/text_encoders`, `/models/clip` e `/models/loras`; identifica loaders padrão (CheckpointLoaderSimple, UNETLoader, VAELoader, CLIPLoader, DualCLIPLoader e LoraLoader), preenche as entradas com os arquivos instalados que correspondem à família selecionada e salva o JSON atualizado. Entradas que não têm correspondência são reportadas para revisão.
+
+**Limite importante:** o ComfyUI não expõe uma API padrão para instalar arquivos arbitrários em seu diretório de modelos. Esta automação configura os loaders usando checkpoints já visíveis para a instância. Ela não baixa arquivos ausentes, não instala custom nodes e não cria um workflow completo do zero. O workflow API compatível e os custom nodes necessários ainda precisam existir; o usuário não precisa mais localizar e preencher manualmente os IDs/nomes dos loaders reconhecidos. Para modelos divididos em transformer, VAE, text encoder e LoRAs, cada componente é mapeado somente quando o nome/arquivo permite uma correspondência segura; os demais são listados como pendentes.
+
+### Catálogo de modelos offline: cobertura de fontes
+
+O gerenciador automático usa uma allowlist de repositórios Hugging Face revisados, não tenta adivinhar URLs. As variantes T2V/I2V disponíveis no seletor de download são registradas no manifesto com repositório e variante específicos.
+
+| Família do catálogo | Repositórios oficiais mapeados / situação |
+|---|---|
+| Wan 2.1 | T2V 1.3B, T2V 14B e I2V 14B 480P |
+| Wan 2.2 | TI2V 5B, T2V A14B e I2V A14B |
+| LTX | 0.9.6, 0.9.8, 2.5 e 2.3 |
+| MiniMax H3 | FL2VA e Ref2VA no repositório oficial; licença comunitária e hardware multi-GPU devem ser considerados |
+| HunyuanVideo | 13B e 1.5 |
+| Mochi | Mochi 1 Preview |
+| CogVideoX | 2B, 5B T2V/I2V e 1.5 5B T2V/I2V |
+| SkyReels | V1, V2 I2V 14B 720P / Diffusion Forcing 14B 720P / T2V 14B 540P, V3 R2V/V2V/A2V, A1 e A2 |
+| Pyramid-Flow | SD3 e miniFLUX |
+| Stable Video Diffusion | SVD XT |
+| OnlyFlow | Componente auxiliar de condicionamento por fluxo óptico; não é gerador autônomo |
+
+**Itens do catálogo que não são modelos geradores de vídeo autônomos:** GGUF é um formato de quantização; FramePack e Pinokio são ferramentas/launchers; One-2-3-45 é reconstrução 3D; PRIME-3B e Whisper PRIME são modelos de linguagem/transcrição; OnlyFlow é condicionamento de movimento. "Ditor" permanece sem identificação inequívoca e não recebe URL ou download automático inventado. Open-Sora permanece com código oficial referenciado, mas sem um checkpoint Hugging Face único/versionado validado para este catálogo. Coleções SkyReels que não correspondem a um repositório único não são baixadas como se fossem um checkpoint único.
+
+O download de MiniMax H3, SkyReels, HunyuanVideo e outros pesos grandes pode exigir aceite de licença, autenticação Hugging Face, armazenamento amplo e GPU/múltiplas GPUs. O download verifica integridade dos arquivos, mas não prova que a combinação de nodes, custom nodes, CUDA e hardware conseguirá executar inferência; valide o workflow e faça um teste real.
