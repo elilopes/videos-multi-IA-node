@@ -26,6 +26,11 @@ O workflow precisa conter nós reais que atendam às funções abaixo. Os nomes 
 
 O workflow pode usar modelos de vídeo/inpainting/composição compatíveis instalados no host. A escolha e a instalação desses modelos/nós são responsabilidade da configuração local do ComfyUI.
 
+### Nós-base conhecidos para entrada e saída de vídeo
+
+Uma instalação com **ComfyUI-VideoHelperSuite (VHS)** pode usar o nó API `VHS_LoadVideo` para carregar o arquivo de vídeo enviado (input `video`) e `VHS_VideoCombine` para codificar a sequência final. O painel injeta o nome retornado pelo upload no input do loader. Esses nós resolvem apenas I/O de vídeo: ainda é necessário conectar entre eles o pipeline de geração/composição temporal adequado ao objeto e à cena. O workflow API deve ser exportado da própria instalação e validado pelo botão do painel.
+
+
 ## Mapeamento dos inputs
 
 Os campos obrigatórios são nó e input de vídeo e nó e input da imagem do objeto. Os campos de prompt, início, fim, X, Y e escala são opcionais. Quando mapeados, os valores são injetados diretamente no input indicado. Os nomes e tipos precisam corresponder exatamente ao workflow API exportado pelo ComfyUI. Antes do envio, o painel consulta /object_info, valida a existência de cada class_type e confere se os inputs configurados aparecem tanto no workflow quanto na definição do nó instalado. A validação de metadados não garante que o workflow produza uma composição visual correta; a execução e a inspeção do vídeo continuam necessárias.
