@@ -18,15 +18,30 @@ def _run(command, cwd):
         raise RuntimeError("Pipeline oficial terminou com erro:\n" + completed.stdout[-12000:])
 
 
+def _decode_upload(value, allowed_prefix, max_bytes, label):
+    if not isinstance(value, str):
+        raise RuntimeError(label + " inválido.")
+    match = re.fullmatch(r"data:(" + allowed_prefix + r");base64,([A-Za-z0-9+/=]+)", value)
+    if not match:
+        raise RuntimeError(label + " deve usar um data URL base64 válido.")
+    try:
+        data = base64.b64decode(match.group(2), validate=True)
+    except Exception as exc:
+        raise RuntimeError(label + " contém base64 inválido.") from exc
+    if not data or len(data) > max_bytes:
+        raise RuntimeError(label + " excede o limite de tamanho permitido.")
+    return match.group(1), data
+
+
 def _image(payload):
     value = payload.get("sourceImage")
     if not value:
         return None, None
     if isinstance(value, str) and value.startswith("data:image/"):
-        header, encoded = value.split(",", 1)
-        suffix = ".jpg" if "jpeg" in header else ".png"
+        mime, data = _decode_upload(value, r"image/(?:png|jpeg)", 8 * 1024 * 1024, "Imagem de referência")
+        suffix = ".jpg" if mime.endswith("jpeg") else ".png"
         handle = tempfile.NamedTemporaryFile(prefix="multiai-ref-", suffix=suffix, delete=False)
-        handle.write(base64.b64decode(encoded))
+        handle.write(data)
         handle.close()
         return handle.name, handle.name
     candidate = Path(str(value))
@@ -40,10 +55,10 @@ def _video(payload):
     if not value:
         return None, None
     if isinstance(value, str) and value.startswith("data:video/"):
-        header, encoded = value.split(",", 1)
-        suffix = ".webm" if "webm" in header else ".mov" if "quicktime" in header else ".mp4"
+        mime, data = _decode_upload(value, r"video/(?:mp4|quicktime|webm)", 8 * 1024 * 1024, "Vídeo de condução")
+        suffix = ".webm" if mime.endswith("webm") else ".mov" if mime.endswith("quicktime") else ".mp4"
         handle = tempfile.NamedTemporaryFile(prefix="multiai-driving-", suffix=suffix, delete=False)
-        handle.write(base64.b64decode(encoded))
+        handle.write(data)
         handle.close()
         return handle.name, handle.name
     candidate = Path(str(value))
@@ -60,10 +75,10 @@ def _reference_images(payload):
     for value in values:
         if not isinstance(value, str) or not value.startswith("data:image/"):
             raise RuntimeError("As referências MiniMax H3 devem ser imagens PNG/JPEG.")
-        header, encoded = value.split(",", 1)
-        suffix = ".jpg" if "jpeg" in header else ".png"
+        mime, data = _decode_upload(value, r"image/(?:png|jpeg)", 2 * 1024 * 1024, "Referência MiniMax H3")
+        suffix = ".jpg" if mime.endswith("jpeg") else ".png"
         handle = tempfile.NamedTemporaryFile(prefix="multiai-h3-ref-", suffix=suffix, delete=False)
-        handle.write(base64.b64decode(encoded))
+        handle.write(data)
         handle.close()
         paths.append(handle.name)
     return paths
@@ -76,10 +91,10 @@ def _images(payload):
     for value in values:
         if not isinstance(value, str) or not value.startswith("data:image/"):
             raise RuntimeError("As três referências do SkyReels-A2 devem ser imagens PNG/JPEG enviadas pelo estúdio.")
-        header, encoded = value.split(",", 1)
-        suffix = ".jpg" if "jpeg" in header else ".png"
+        mime, data = _decode_upload(value, r"image/(?:png|jpeg)", 8 * 1024 * 1024, "Referência SkyReels-A2")
+        suffix = ".jpg" if mime.endswith("jpeg") else ".png"
         handle = tempfile.NamedTemporaryFile(prefix="multiai-a2-ref-", suffix=suffix, delete=False)
-        handle.write(base64.b64decode(encoded))
+        handle.write(data)
         handle.close()
         paths.append(handle.name)
     return paths
