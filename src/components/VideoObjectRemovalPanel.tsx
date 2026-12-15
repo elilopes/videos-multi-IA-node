@@ -74,10 +74,11 @@ export default function VideoObjectRemovalPanel({project,videos,onNotice}:Props)
     const status=String(result?.status?.status_str||'').toLowerCase();
     if(activeRunId&&status!=='error')await db.comfyRuns.update(activeRunId,{status:'running',updatedAt:now()});
     if(status==='error'||result?.status?.messages?.some((m:any)=>JSON.stringify(m).includes('execution_error')))throw Error('Workflow ComfyUI falhou: '+JSON.stringify(result.status.messages||result.status).slice(0,1200));
-    if(result?.outputs&&Object.keys(result.outputs).length)break;
+    if(findOutputVideo(result))break;
+    if(status==='success'||status==='completed')break;
    }
-   if(!result?.outputs||!Object.keys(result.outputs).length)throw Error('Tempo limite de 12 minutos: o ComfyUI ainda não publicou os resultados.');
-   const output=findOutputVideo(result);if(!output)throw Error('O workflow terminou, mas não retornou vídeo em outputs.videos/gifs. Configure um nó de saída de vídeo (ex.: VHS Video Combine).');
+   const output=findOutputVideo(result);
+   if(!output){const status=String(result?.status?.status_str||'').toLowerCase();if(status==='success'||status==='completed')throw Error('O workflow terminou, mas não retornou um arquivo de vídeo. Configure um nó de saída (ex.: VHS Video Combine); uma sequência de PNGs não é tratada como vídeo final.');throw Error('Tempo limite de 12 minutos: o ComfyUI não publicou um artefato de vídeo.');}
    setProgress('Baixando vídeo reconstruído do ComfyUI…');
    const view=new URL(base+'/view');view.searchParams.set('filename',output.filename);view.searchParams.set('subfolder',output.subfolder);view.searchParams.set('type',output.type);
    const rendered=await fetch(view.toString());if(!rendered.ok)throw Error('Não foi possível baixar o vídeo reconstruído do ComfyUI.');
