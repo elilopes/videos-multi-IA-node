@@ -105,6 +105,40 @@ def generate_official(payload):
             if image_path:
                 command.extend(["--image", image_path, "0", "1.0"])
             _run(command, source)
+        elif model_id == "hunyuan13":
+            frames = max(49, min(257, duration * 24 + 9))
+            size = _dimensions(payload, "hunyuan")
+            height, width = (720, 1280) if size == "1280*720" else (480, 832)
+            if width < height:
+                height, width = width, height
+            run_dir = output.parent / (output.stem + "-official-output")
+            run_dir.mkdir(parents=True, exist_ok=True)
+            command = [sys.executable, str(source / "sample_video.py"), "--model-base", str(weights),
+                       "--prompt", prompt, "--video-size", str(height), str(width),
+                       "--video-length", str(frames), "--infer-steps", "50",
+                       "--flow-reverse", "--use-cpu-offload", "--save-path", str(run_dir)]
+            _run(command, source)
+            generated = [Path(p) for p in glob.glob(str(run_dir / "*.mp4"))]
+            if not generated:
+                raise RuntimeError("HunyuanVideo terminou sem produzir MP4 em " + str(run_dir))
+            shutil.copy2(max(generated, key=lambda p: p.stat().st_mtime), output)
+        elif model_id == "skyv2":
+            if image_path:
+                pass
+            resolution = "540P" if str(payload.get("resolution", "")).lower() in ("240p", "480p") else "720P"
+            frames = 97 if resolution == "540P" else 121
+            run_dir = output.parent / (output.stem + "-official-output")
+            run_dir.mkdir(parents=True, exist_ok=True)
+            command = [sys.executable, str(source / "generate_video.py"), "--model_id", str(weights),
+                       "--prompt", prompt, "--resolution", resolution, "--num_frames", str(frames),
+                       "--inference_steps", "50", "--fps", "24", "--offload", "--outdir", str(run_dir)]
+            if image_path:
+                command.extend(["--image", image_path])
+            _run(command, source)
+            generated = [Path(p) for p in glob.glob(str(run_dir / "*.mp4"))]
+            if not generated:
+                raise RuntimeError("SkyReels-V2 terminou sem produzir MP4 em " + str(run_dir))
+            shutil.copy2(max(generated, key=lambda p: p.stat().st_mtime), output)
         elif model_id == "hunyuan15":
             resolution = "480p" if str(payload.get("resolution", "720p")).lower() in ("240p", "480p") else "720p"
             frames = max(49, min(241, duration * 24 + 1))
