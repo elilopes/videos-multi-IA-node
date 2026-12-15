@@ -192,12 +192,15 @@ def generate_official(payload):
                 raise RuntimeError("HunyuanVideo terminou sem produzir MP4 em " + str(run_dir))
             shutil.copy2(max(generated, key=lambda p: p.stat().st_mtime), output)
         elif model_id == "skyv2":
+            sky_model_dir = weights / ("I2V" if image_path else "T2V")
+            if not sky_model_dir.is_dir():
+                raise RuntimeError("SkyReels-V2 exige pesos separados em modelos/skyv2/T2V ou modelos/skyv2/I2V, conforme a tarefa.")
             resolution = "540P" if str(payload.get("resolution", "")).lower() in ("240p", "480p") else "720P"
             base_frames = 97 if resolution == "540P" else 121
             frames = max(base_frames, min(1457, ((duration * 24 - 1 + 3) // 4) * 4 + 1))
             run_dir = output.parent / (output.stem + "-official-output")
             run_dir.mkdir(parents=True, exist_ok=True)
-            command = [sys.executable, str(source / "generate_video.py"), "--model_id", str(weights),
+            command = [sys.executable, str(source / "generate_video.py"), "--model_id", str(sky_model_dir),
                        "--prompt", prompt, "--resolution", resolution, "--num_frames", str(frames),
                        "--inference_steps", "50", "--fps", "24", "--offload", "--outdir", str(run_dir)]
             if image_path:
