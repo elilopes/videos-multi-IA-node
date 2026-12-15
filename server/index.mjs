@@ -41,7 +41,7 @@ const PROVIDERS = Object.freeze({
   xai: { origin: 'https://api.x.ai', auth: 'authorization' },
   bfl: { origin: 'https://api.bfl.ai', auth: 'authorization' },
   hpcai: { origin: 'https://api.hpc-ai.com', auth: 'authorization' },
-  fal: { origin: 'https://fal.run', auth: 'authorization' },
+  fal: { origin: 'https://queue.fal.run', auth: 'fal-key' },
   replicate: { origin: 'https://api.replicate.com', auth: 'authorization' },
   siliconflow: { origin: 'https://api.siliconflow.com', auth: 'authorization' },
   apiframe: { origin: 'https://api.apiframe.ai', auth: 'authorization' },
@@ -237,7 +237,8 @@ async function providerCall(id, endpointValue, method, body) {
     headers.set('authorization', 'Bearer ' + await googleAccessToken(account));
   } else if (id === 'openai-compatible') {
     if (typeof credential.apiKey === 'string' && credential.apiKey && credential.apiKey !== '__NO_AUTH__') headers.set('authorization', 'Bearer ' + credential.apiKey);
-  } else if (config.auth === 'authorization') headers.set('authorization', 'Bearer ' + credential.apiKey);
+  } else if (config.auth === 'fal-key') headers.set('authorization', 'Key ' + credential.apiKey);
+  else if (config.auth === 'authorization') headers.set('authorization', 'Bearer ' + credential.apiKey);
   else headers.set(config.auth, credential.apiKey);
   if (id === 'claude') headers.set('anthropic-version', '2023-06-01');
   if (id === 'runway') headers.set('X-Runway-Version', '2024-11-06');
