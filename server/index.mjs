@@ -194,7 +194,7 @@ async function providerCall(id, endpointValue, method, body) {
   const config = provider(id);
   const endpoint = endpointPath(endpointValue);
   method = String(method || 'POST').toUpperCase();
-  if (!['GET', 'POST', 'DELETE'].includes(method)) throw Object.assign(new Error('Método HTTP não permitido.'), { status: 400 });
+  if (!['GET', 'POST', 'DELETE', 'PUT'].includes(method)) throw Object.assign(new Error('Método HTTP não permitido.'), { status: 400 });
   const vault = await readVault();
   if (!vault[id]) throw Object.assign(new Error('Nenhuma credencial cadastrada para ' + id + '.'), { status: 404 });
   const storedSecret = decrypt(vault[id]);
@@ -283,7 +283,7 @@ const { countContextTokens } = await import('./context-tokens.mjs');
 const videoJobs = createVideoJobService({ jobsPath: path.resolve(process.env.MULTIAI_VIDEO_JOBS_PATH || path.join(ROOT, 'data', 'video-jobs.json')), callProvider: providerCall });
 await videoJobs.recover().catch(error => process.stderr.write('Video job recovery failed: ' + error.message + '\\n'));
 const orchestratorVault = await readVault();
-const configuredVideoProviders = new Set(['kling','veo','runway'].filter(id=>Boolean(orchestratorVault[id])));
+const configuredVideoProviders = new Set(['kling','veo','runway','replicate','fal'].filter(id=>Boolean(orchestratorVault[id])));
 const videoOrchestrator = createVideoOrchestrator({ statePath: path.resolve(process.env.MULTIAI_VIDEO_ORCHESTRATOR_PATH || path.join(ROOT, 'data', 'video-orchestrator.json')), submitVideo: input => videoJobs.submit(input), getVideoJobs: () => videoJobs.list(), isConfigured: id => configuredVideoProviders.has(id) });
 await videoOrchestrator.recover().catch(error => process.stderr.write('Video orchestrator recovery failed: ' + error.message + '\\n'));
 const projectData = await createProjectDataService({ dataPath: path.resolve(process.env.MULTIAI_PROJECT_DATA_PATH || path.join(ROOT, 'data', 'project-data.json')), encryptData: encrypt, decryptData: decrypt });
