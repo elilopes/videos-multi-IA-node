@@ -12,22 +12,22 @@ const MODELS=path.resolve(process.env.MULTIAI_MODELS_PATH||path.join(ROOT,'model
 const PYTHON=process.env.MULTIAI_PYTHON|| (process.platform==='win32'?'python':'python3');
 const SAFE_ID=/^[a-z0-9][a-z0-9-]{0,63}$/;
 const registry={
- wan21:{runtime:['native','comfyui'],diffusersClass:null,native:true,nativeRequiresCuda:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.1',branch:'main'}},
- 'wan21-14b':{runtime:['native','comfyui'],diffusersClass:null,native:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.1',branch:'main'}},
- wan22:{runtime:['native','comfyui'],diffusersClass:null,native:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.2',branch:'main'}},
- 'wan22-14b':{runtime:['native','comfyui'],diffusersClass:null,native:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.2',branch:'main'}},
- ltx096:{runtime:['native','comfyui'],native:true,nativeSource:{repo:'https://github.com/Lightricks/LTX-Video',branch:'main'}},
- ltx098:{runtime:['native','comfyui'],native:true,nativeSource:{repo:'https://github.com/Lightricks/LTX-Video',branch:'main'}},
- ltx2:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeTorch:['torch==2.7.1','torchvision==0.22.1','torchaudio==2.7.1'],nativeSource:{repo:'https://github.com/Lightricks/LTX-2',branch:'main'}},
- hunyuan13:{runtime:['native','comfyui'],native:true,nativeLinuxOnly:true,nativeTorch:['torch==2.7.1','torchvision==0.22.1','torchaudio==2.7.1'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo',branch:'main'}},
- hunyuan15:{runtime:['native','comfyui'],native:true,nativeLinuxOnly:true,nativeTorch:['torch==2.6.0','torchvision==0.21.0','torchaudio==2.6.0'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5',branch:'main'}},
- mochi:{runtime:['native','comfyui'],native:true,nativeSource:{repo:'https://github.com/genmoai/mochi',branch:'main'}},
+ wan21:{runtime:['native','comfyui'],diffusersClass:null,native:true,nativeRequiresCuda:true,nativeRequiresCuda:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.1',branch:'main'}},
+ 'wan21-14b':{runtime:['native','comfyui'],diffusersClass:null,native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.1',branch:'main'}},
+ wan22:{runtime:['native','comfyui'],diffusersClass:null,native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.2',branch:'main'}},
+ 'wan22-14b':{runtime:['native','comfyui'],diffusersClass:null,native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.2',branch:'main'}},
+ ltx096:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Lightricks/LTX-Video',branch:'main'}},
+ ltx098:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Lightricks/LTX-Video',branch:'main'}},
+ ltx2:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeRequiresCuda:true,nativeTorch:['torch==2.7.1','torchvision==0.22.1','torchaudio==2.7.1'],nativeSource:{repo:'https://github.com/Lightricks/LTX-2',branch:'main'}},
+ hunyuan13:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeLinuxOnly:true,nativeTorch:['torch==2.7.1','torchvision==0.22.1','torchaudio==2.7.1'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo',branch:'main'}},
+ hunyuan15:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeLinuxOnly:true,nativeTorch:['torch==2.6.0','torchvision==0.21.0','torchaudio==2.6.0'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5',branch:'main'}},
+ mochi:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeSource:{repo:'https://github.com/genmoai/mochi',branch:'main'}},
  cog2:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',native:false},
  cog5:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',native:false},
  cog15:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',native:false},
  skyv1:{runtime:['comfyui'],native:false},
- skyv2:{runtime:['native','comfyui'],native:true,nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-V2',branch:'main'}},
- skyv3:{runtime:['native','comfyui'],native:true,nativeTorch:['torch==2.8.0','torchvision==0.23.0'],nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-V3',branch:'main'}},
+ skyv2:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-V2',branch:'main'}},
+ skyv3:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeTorch:['torch==2.8.0','torchvision==0.23.0'],nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-V3',branch:'main'}},
  skya:{runtime:['comfyui'],native:false},
  pyramid:{runtime:['comfyui'],native:false},
  'pyramid-mini':{runtime:['comfyui'],native:false},
@@ -253,6 +253,8 @@ export function createLocalVideoRuntime({onGenerate}={}){
  const testGeneration=async({modelId,runtime,sourceImage})=>{
   if(!['native','diffusers'].includes(runtime))throw Object.assign(new Error('O teste de inferência individual está disponível para Diffusers e pipelines nativos. Para ComfyUI, valide o workflow diretamente no ComfyUI.'),{status:400});
   if(modelId==='skyv3'&&!sourceImage)throw Object.assign(new Error('SkyReels-V3 Reference-to-Video exige uma imagem de referência para o teste.'),{status:400});
+  if(runtime==='diffusers'&&modelId==='svd'&&!sourceImage)throw Object.assign(new Error('Stable Video Diffusion exige uma imagem inicial para o teste.'),{status:400});
+  if(sourceImage&&runtime==='native'&&!registry[modelId].nativeImageToVideo)throw Object.assign(new Error('Este adaptador nativo não declara suporte a imagem-para-vídeo; execute o teste de texto-para-vídeo sem imagem.'),{status:400});
   const input={modelId,runtime,mode:sourceImage?'image-to-video':'text-to-video',sourceImage:sourceImage||undefined,prompt:'A cinematic validation shot: a red vintage car drives slowly along a quiet tree-lined road at golden hour, stable camera, natural motion, consistent lighting.',durationSeconds:1,resolution:'480p',seed:42,testMode:true,validationTest:true};
   const generated=await generate(input);
   const py=pythonFor(runtime,runtime==='native'?modelId:undefined);
