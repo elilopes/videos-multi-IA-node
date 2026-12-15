@@ -53,3 +53,27 @@ test('official native adapter modules compile and only declared models expose na
  assert.equal(supported.nativeAdapter,true);
  await assert.rejects(()=>runtime.validate({modelId:'pyramid',runtime:'native'}),/Runtime não declarado/);
 });
+
+
+test('worker verifies an actual MP4 stream with ffprobe when FFmpeg tools are available',async t=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-video-probe-'));
+ try{
+  const ffmpeg=spawnSync('ffmpeg',['-version'],{encoding:'utf8'});
+  const ffprobe=spawnSync('ffprobe',['-version'],{encoding:'utf8'});
+  if(ffmpeg.error||ffprobe.error){t.skip('FFmpeg/ffprobe não instalados no runner.');return;}
+  const output=path.join(dir,'smoke.mp4');
+  const created=spawnSync('ffmpeg',['-y','-v','error','-f','lavfi','-i','color=c=black:s=64x64:d=0.5','-pix_fmt','yuv420p','-movflags','+faststart',output],{encoding:'utf8'});
+  assert.equal(created.status,0,created.stderr||created.stdout);
+  const candidates=process.platform==='win32'?['python','py']:['python3','python'];
+  let result;
+  for(const command of candidates){
+   result=spawnSync(command,command==='py'?['-3','server/local_runtime_worker.py','verify-video','--video',output]:['server/local_runtime_worker.py','verify-video','--video',output],{encoding:'utf8'});
+   if(!result.error)break;
+  }
+  assert.equal(result?.status,0,result?.stderr||result?.stdout);
+  const report=JSON.parse(result.stdout);
+  assert.equal(report.valid,true);
+  assert.equal(report.video.codec_name,'h264');
+  assert.ok(report.durationSeconds>0);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
