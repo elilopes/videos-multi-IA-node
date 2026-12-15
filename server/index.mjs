@@ -275,6 +275,8 @@ async function providerRequest(req, res) {
 
 const { createVideoJobService } = await import('./video-jobs.mjs');
 const { createLocalVideoRuntime } = await import('./local-video-runtime.mjs');
+const { createLocalModelManager } = await import('./local-model-manager.mjs');
+const localModelManager = createLocalModelManager();
 const localVideoRuntime = createLocalVideoRuntime();
 const { createVideoOrchestrator } = await import('./video-orchestrator.mjs');
 const { createProjectDataService } = await import('./project-data.mjs');
@@ -344,6 +346,7 @@ const server = http.createServer(async (req, res) => {
       }
       return send(res, 200, result);
     }
+    if (url.pathname === '/api/local-ai/download-model' && req.method === 'POST') { const input = await bodyJson(req, 4096); try { return send(res, 200, { result: await localModelManager.download(input) }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Download dos pesos oficiais falhou.' }); } }
     if (url.pathname.startsWith('/api/local-ai/')) { const handled = await localVideoRuntime.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
     const localVideoMatch=url.pathname.match(/^\/api\/local\/videos\/([a-zA-Z0-9._-]+)$/);
     if(localVideoMatch&&req.method==='GET'){const outputRoot=path.resolve(process.env.MULTIAI_LOCAL_AI_PATH||path.join(ROOT,'data','local-ai'),'outputs');const file=path.resolve(outputRoot,localVideoMatch[1]);if(!file.startsWith(outputRoot+path.sep))return send(res,400,{error:'Caminho inválido.'});try{const stat=await fs.stat(file);res.writeHead(200,{'content-type':'video/mp4','content-length':stat.size,'cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(file).pipe(res);}catch{return send(res,404,{error:'Vídeo local não encontrado.'});}}
