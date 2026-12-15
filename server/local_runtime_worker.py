@@ -23,8 +23,16 @@ def inspect():
         result["cuda"]=cuda
         for name in ("xformers","flash_attn","triton"):
             try:
-                module=importlib.import_module(name);result["kernels"][name]={"available":True,"version":getattr(module,"__version__","unknown")}
-            except Exception as exc: result["kernels"][name]={"available":False,"error":str(exc)[:300]}
+                module=importlib.import_module(name);result["kernels"][name]={"available":True,"version":getattr(module,"__version__","unknown"),"smokeTest":None}
+                if torch.cuda.is_available() and name=="xformers":
+                    from xformers.ops import memory_efficient_attention
+                    q=torch.randn((1,16,2,64),device="cuda",dtype=torch.float16)
+                    memory_efficient_attention(q,q,q);torch.cuda.synchronize();result["kernels"][name]["smokeTest"]=True
+                elif torch.cuda.is_available() and name=="flash_attn":
+                    from flash_attn import flash_attn_func
+                    q=torch.randn((1,16,2,64),device="cuda",dtype=torch.float16)
+                    flash_attn_func(q,q,q);torch.cuda.synchronize();result["kernels"][name]["smokeTest"]=True
+            except Exception as exc: result["kernels"][name]={"available":False,"smokeTest":False,"error":str(exc)[:500]}
     except Exception as exc: result["torch"]={"available":False,"error":str(exc)[:1000]}
     try:
         check=subprocess.run([sys.executable,"-m","pip","check"],capture_output=True,text=True,timeout=30)
