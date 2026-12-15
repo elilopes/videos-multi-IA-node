@@ -9,14 +9,14 @@ test('manual routing can select the configured Runway adapter and keeps its mode
  const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-runway-'));
  try{
   let submitted;
-  const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:id=>id==='runway',maxConcurrent:1,pricing:{runway:{'Gen-4 Turbo':0.3}},submitVideo:async input=>{submitted=input;return {id:'runway-remote-job'};}});
+  const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:id=>id==='runway',maxConcurrent:1,pricing:{runway:{'Gen-4.5':0.3}},submitVideo:async input=>{submitted=input;return {id:'runway-remote-job'};}});
   await orchestrator.recover();
-  const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_runway',videoId:'video_runway',providerId:'runway',allowedProviders:['runway'],strategy:'manual',models:{runway:'Gen-4 Turbo'},durationSeconds:10}),send:(res,status,data)=>({status,data})});
+  const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_runway',videoId:'video_runway',providerId:'runway',allowedProviders:['runway'],strategy:'manual',models:{runway:'Gen-4.5'},durationSeconds:10}),send:(res,status,data)=>({status,data})});
   assert.equal(result.status,202);
   assert.equal(result.data.plan.selected.providerId,'runway');
   await new Promise(resolve=>setTimeout(resolve,25));
   assert.equal(submitted.providerId,'runway');
-  assert.equal(submitted.model,'Gen-4 Turbo');
+  assert.equal(submitted.model,'Gen-4.5');
   assert.equal(orchestrator.list()[0].status,'submitted');
   orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
