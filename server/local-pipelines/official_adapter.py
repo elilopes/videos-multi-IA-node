@@ -422,8 +422,8 @@ def generate_official(payload):
                 raise RuntimeError("Pyramid-Flow oficial requer CUDA para o caminho gerenciado.")
             torch.cuda.set_device(0)
             model = PyramidDiTForVideoGeneration(str(weights), model_dtype, model_name=model_name, model_variant=model_variant)
-            model.vae.to("cuda"); model.dit.to("cuda"); model.text_encoder.to("cuda")
             model.vae.enable_tiling()
+            model.enable_sequential_cpu_offload()
             width, height = (640, 384) if model_variant.endswith("384p") else (1280, 768)
             temp = max(1, min(31 if model_variant.endswith('768p') else 16, round(duration * 31 / 10)))
             with torch.no_grad(), torch.cuda.amp.autocast(enabled=True, dtype=torch.bfloat16):
