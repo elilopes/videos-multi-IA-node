@@ -123,8 +123,6 @@ def generate_official(payload):
                 raise RuntimeError("HunyuanVideo terminou sem produzir MP4 em " + str(run_dir))
             shutil.copy2(max(generated, key=lambda p: p.stat().st_mtime), output)
         elif model_id == "skyv2":
-            if image_path:
-                pass
             resolution = "540P" if str(payload.get("resolution", "")).lower() in ("240p", "480p") else "720P"
             frames = 97 if resolution == "540P" else 121
             run_dir = output.parent / (output.stem + "-official-output")
@@ -142,7 +140,7 @@ def generate_official(payload):
         elif model_id == "hunyuan15":
             resolution = "480p" if str(payload.get("resolution", "720p")).lower() in ("240p", "480p") else "720p"
             frames = max(49, min(241, duration * 24 + 1))
-            command = [os.environ.get("PYTHON", "python"), str(source / "generate.py"),
+            command = [sys.executable, str(source / "generate.py"),
                        "--prompt", prompt, "--resolution", resolution, "--model_path", str(weights),
                        "--video_length", str(frames), "--output_path", str(output),
                        "--offloading", "true", "--rewrite", "false"]
@@ -152,7 +150,7 @@ def generate_official(payload):
         elif model_id == "skyv3":
             if not image_path:
                 raise RuntimeError("SkyReels-V3 Reference-to-Video exige ao menos uma imagem de referência.")
-            command = [os.environ.get("PYTHON", "python"), str(source / "generate_video.py"),
+            command = [sys.executable, str(source / "generate_video.py"),
                        "--task_type", "reference_to_video", "--model_id", str(weights),
                        "--ref_imgs", image_path, "--prompt", prompt, "--duration", str(min(duration, 5)),
                        "--resolution", "480P" if str(payload.get("resolution", "")).lower() in ("240p", "480p") else "720P",
