@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState,type PointerEvent as ReactPointerEvent} from 'react';
 import {db,makeId,now} from '../lib/db';
-import {syncProjectSnapshot,recordProjectEvent} from '../lib/project-sync';
+import {syncProjectSnapshot,recordProjectEvent,loadProjectTimeline} from '../lib/project-sync';
 import type {Project,GeneratedVideo} from '../lib/types';
 type Props={project:Project;videos:GeneratedVideo[];onNotice:(message:string)=>void};
 type Mapping={videoNodeId:string;videoInput:string;maskNodeId:string;maskInput:string;promptNodeId:string;promptInput:string;maskSequenceNodeId:string;maskSequenceInput:string};
@@ -65,7 +65,7 @@ export default function VideoObjectRemovalPanel({project,videos,onNotice}:Props)
   if(!selected&&!videoFile){reject('Selecione um vídeo do projeto ou envie um arquivo de vídeo.');return;}
   const sourceKey=videoFile?'file:'+project.id+':'+videoFile.name+':'+videoFile.size+':'+videoFile.lastModified:selected?'video:'+project.id+':'+selected.id:'';
   const preview=videoPreviewRef.current;if(!preview?.videoWidth||!preview.videoHeight){reject('Aguarde o carregamento dos metadados do vídeo antes de enviar a máscara.');return;}
-  const maskSequence=activeSettings.inpaintMaskSequence;const useMaskSequence=!!maskSequence&&maskSequence.projectId===project.id&&maskSequence.sourceKey===sourceKey;
+  let maskSequence=activeSettings.inpaintMaskSequence;const timeline=await loadProjectTimeline(project.id,100).catch(()=>({events:[]} as any));const remoteSequence=[...(timeline.events||[])].reverse().find((event:any)=>event.type==='video.mask_sequence.published'&&event.metadata?.maskSequence?.projectId===project.id&&event.metadata?.maskSequence?.sourceKey===sourceKey)?.metadata?.maskSequence;if(remoteSequence)maskSequence=remoteSequence;const useMaskSequence=!!maskSequence&&maskSequence.projectId===project.id&&maskSequence.sourceKey===sourceKey&&(!maskSequence.baseUrl||maskSequence.baseUrl===activeSettings.baseUrl);if(remoteSequence){const refreshed={...activeSettings,inpaintMaskSequence:remoteSequence};await db.comfySettings.put(refreshed);setSettings(refreshed);}
   if(useMaskSequence&&(!mapping.maskSequenceNodeId||!mapping.maskSequenceInput)){reject('Existe uma sequência de máscaras revisada para este vídeo. Configure o nó e o input de sequência antes de executar, ou remova a sequência para usar somente a máscara-semente.');return;}
   if(useMaskSequence&&maskSequence&&(maskSequence.width!==preview.videoWidth||maskSequence.height!==preview.videoHeight)){reject('A sequência revisada não corresponde à resolução do vídeo atual. Gere novamente o tracking.');return;}
   if(!maskFile){reject('Envie a máscara-semente PNG do objeto a remover.');return;}
