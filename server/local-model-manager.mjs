@@ -49,8 +49,8 @@ const hashFile = async file => {
     return hash.digest('hex');
   } finally { await stream.close(); }
 };
-const shouldDownload = name => !/(^|\/)(README\\.md|LICENSE|NOTICE|\\.gitattributes|\\.gitignore)$/i.test(name)
-  && !/\\.(md|markdown|png|jpe?g|webp|gif|svg)$/i.test(name);
+const shouldDownload = name => !/(^|\/)(README\.md|LICENSE|NOTICE|\.gitattributes|\.gitignore)$/i.test(name)
+  && !/\.(md|markdown|png|jpe?g|webp|gif|svg)$/i.test(name);
 
 async function downloadFile(url, destination, expectedSize) {
   await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
