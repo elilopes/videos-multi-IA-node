@@ -384,7 +384,7 @@ def generate_official(payload):
             if not torch.cuda.is_available():
                 raise RuntimeError("MiniMax H3 exige GPU CUDA. O pipeline oficial usa BF16 e offload; memória RAM/VRAM suficiente continua obrigatória.")
             manager = ComponentsManager()
-            manager.enable_auto_cpu_offload(device="cuda", memory_reserve_margin="12GB")
+            manager.enable_auto_cpu_offload(device="cuda")
             workflow = str(payload.get("modelVariant") or "t2va")
             if workflow not in ("t2va", "fl2va", "ref2va"):
                 raise RuntimeError("MiniMax H3 task variant must be t2va, fl2va or ref2va.")
