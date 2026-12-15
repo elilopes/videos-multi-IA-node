@@ -282,6 +282,7 @@ const { createVideoOrchestrator } = await import('./video-orchestrator.mjs');
 const { createProjectDataService } = await import('./project-data.mjs');
 const { createVectorIndexService } = await import('./vector-index.mjs');
 const { createObjectStorageService } = await import('./object-storage.mjs');
+const { createVideoPostProductionService } = await import('./video-post-production.mjs');
 const { createCharacterMemoryService } = await import('./character-memory.mjs');
 const { createNarrativeDetectionService } = await import('./narrative-detection.mjs');
 const { createScriptStudioService } = await import('./script-studio.mjs');
@@ -295,6 +296,7 @@ await videoOrchestrator.recover().catch(error => process.stderr.write('Video orc
 const projectData = await createProjectDataService({ dataPath: path.resolve(process.env.MULTIAI_PROJECT_DATA_PATH || path.join(ROOT, 'data', 'project-data.json')), encryptData: encrypt, decryptData: decrypt });
 const vectorIndex = await createVectorIndexService({ indexPath: path.resolve(process.env.MULTIAI_VECTOR_INDEX_PATH || path.join(ROOT, 'data', 'project-vectors.json')), embed: async input => { const result=await providerCall('openai','/v1/embeddings','POST',{model:'text-embedding-3-small',input}); if(!result.ok) throw new Error('Embedding indisponível (HTTP '+result.status+').'); return (result.body?.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } });
 const objectStorage = createObjectStorageService({ root: path.resolve(process.env.MULTIAI_OBJECT_STORAGE_PATH || path.join(ROOT, 'data', 'object-storage')) });
+const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
 const vectorVaultState=await readVault().catch(()=>({}));
 if(vectorVaultState.openai){
   for(const projectId of projectData.projectIds()){
@@ -457,6 +459,16 @@ const server = http.createServer(async (req, res) => {
     if(objectMatch&&req.method==='PUT'){const metadata=await objectStorage.put(req,{projectId:url.searchParams.get('projectId')||'',objectId:objectMatch[1],filename:url.searchParams.get('filename')||'arquivo',mimeType:req.headers['content-type']||'application/octet-stream'});return send(res,201,{object:metadata});}
     if(objectMatch&&req.method==='GET'){const item=await objectStorage.get(url.searchParams.get('projectId')||'',objectMatch[1]);res.writeHead(200,{'content-type':item.metadata.mimeType,'content-length':item.metadata.size,'content-disposition':'inline; filename="'+item.metadata.filename.replace(/"/g,'')+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
     if(objectMatch&&req.method==='DELETE')return send(res,200,await objectStorage.remove(url.searchParams.get('projectId')||'',objectMatch[1]));
+    if(url.pathname==='/api/video-post-production/render'&&req.method==='POST'){
+      const input=await bodyJson(req,1024*1024);
+      try{return send(res,200,{result:await videoPostProduction.render(input)});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha na renderização audiovisual.'});}
+    }
+    const exportMatch=url.pathname.match(/^\\/api\\/video-post-production\\/exports\\/([a-f0-9-]{36})$/);
+    if(exportMatch&&req.method==='GET'){
+      try{const item=await videoPostProduction.get(exportMatch[1]);res.writeHead(200,{'content-type':'video/mp4','content-length':item.size,'content-disposition':'attachment; filename="multiai-export.mp4"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
+      catch(error){return send(res,error.status||404,{error:error.message||'Exportação não encontrada.'});}
+    }
     if (url.pathname === '/api/providers/request' && req.method === 'POST') return await providerRequest(req, res);
     if (url.pathname === '/api/video-orchestrator' || url.pathname.startsWith('/api/video-orchestrator/')) { const handled = await videoOrchestrator.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
     if (url.pathname === '/api/video-jobs' || url.pathname.startsWith('/api/video-jobs/')) { const handled = await videoJobs.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
