@@ -50,7 +50,7 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
    const label='v'+i;clipLabels.push(label);
    filters.push('['+i+':v:0]trim=duration='+duration.toFixed(3)+',setpts=PTS-STARTPTS,scale='+width+':'+height+':force_original_aspect_ratio=decrease,pad='+width+':'+height+':(ow-iw)/2:(oh-ih)/2:color=black,fps='+fps+',setsar=1,eq=brightness='+brightness.toFixed(3)+':contrast='+contrast.toFixed(3)+':saturation='+saturation.toFixed(3)+',format=yuv420p,settb=AVTB['+label+']');
    if(media.audioPresent&&number(clip.audioGain,100,0,200)>0){
-    const offset=clipData.slice(0,i).reduce((sum,x,j)=>sum+x.duration-(j>0&&x.transition!=='cut'?Math.min(number(x.clip.transitionSeconds,.5,0,5),x.duration/2,clipData[j-1].duration/2):0),0);
+    let offset=0;for(let j=0;j<i;j++){offset+=clipData[j].duration;const incoming=clipData[j+1];if(incoming.transition!=='cut')offset-=Math.min(number(incoming.clip.transitionSeconds,.5,0,5),clipData[j].duration/2,incoming.duration/2);}
     const a='aclip'+i;audioLabels.push(a);
     filters.push('['+i+':a:0]atrim=duration='+duration.toFixed(3)+',asetpts=PTS-STARTPTS,volume='+(number(clip.audioGain,100,0,200)/100).toFixed(3)+',adelay='+Math.round(offset*1000)+'|'+Math.round(offset*1000)+'['+a+']');
    }
