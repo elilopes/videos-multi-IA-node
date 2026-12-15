@@ -45,14 +45,10 @@ export async function submitAggregatorJob({ providerId, model, prompt, mode, mod
   if (!['replicate', 'fal'].includes(providerId)) throw fail('Agregador não suportado por esta camada.');
   if (typeof callProvider !== 'function') throw new TypeError('callProvider é obrigatório.');
   const input = validModelInput(modelInput);
-  if (!Object.keys(input).length) {
-    input.prompt = prompt;
-    if (mode === 'image-to-video' && images.length) {
-      if (providerId === 'replicate') input.image = images[0].dataUrl;
-      else throw fail('Para fal.ai, informe em Parâmetros JSON um campo de imagem com URL pública/URL de arquivo fal.media compatível com o modelo. O endpoint de fila não aceita automaticamente o arquivo local do navegador.');
-    }
-  } else if (!Object.prototype.hasOwnProperty.call(input, 'prompt') && prompt) {
-    input.prompt = prompt;
+  if (!Object.keys(input).length) input.prompt = prompt;
+  else if (!Object.prototype.hasOwnProperty.call(input, 'prompt') && prompt) input.prompt = prompt;
+  if (mode === 'image-to-video' && images.length && !Object.keys(input).some(key => /image|frame|video/i.test(key))) {
+    input[providerId === 'replicate' ? 'image' : 'image_url'] = images[0].dataUrl;
   }
   if (mode === 'image-to-video' && !images.length && !Object.keys(modelInput || {}).some(key => /image|frame|video/i.test(key))) {
     throw fail('Imagem-para-vídeo exige uma imagem de referência ou um campo de imagem em modelInput.');
