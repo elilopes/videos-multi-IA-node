@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { submitAggregatorJob, pollAggregatorJob, cancelAggregatorJob } from './aggregator-adapters.mjs';
 
 const terminal = new Set(['succeeded', 'failed', 'cancelled', 'cancelled_local']);
 const now = () => new Date().toISOString();
@@ -42,6 +43,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     return cleanJob(jobs[index]);
   };
   const remoteStatus = async job => {
+    if (job.providerId === 'replicate' || job.providerId === 'fal') return pollAggregatorJob(job, callProvider);
     if (job.providerId === 'runway') {
       const result = await callProvider('runway', '/v1/tasks/' + encodeURIComponent(job.providerTaskId), 'GET');
       if (!result.ok) throw fail('Runway retornou HTTP ' + result.status + '.', 502);
@@ -94,7 +96,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
   };
   const submit = async input => {
     const providerId = input.providerId;
-    if (!['kling', 'veo', 'runway'].includes(providerId)) throw fail('Este provedor ainda não possui adaptador de geração direta.');
+    if (!['kling', 'veo', 'runway', 'replicate', 'fal'].includes(providerId)) throw fail('Este provedor ainda não possui adaptador de geração direta.');
     if (!validId(input.projectId) || !validId(input.videoId)) throw fail('projectId e videoId são obrigatórios e devem ser identificadores válidos.');
     const prompt = String(input.prompt || '').trim();
     if (!prompt || prompt.length > 2500) throw fail('Informe um prompt de 1 a 2500 caracteres.');
@@ -111,10 +113,23 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     const image=images.find(x=>x.role==='first_frame')||images[0]||null;
     if (providerId === 'kling' && images.some(x=>!['image/png','image/jpeg'].includes(x.mimeType))) throw fail('A Kling aceita somente PNG ou JPEG como quadro/referência.');
     const id = randomUUID();
-    const job = { id, projectId: input.projectId, videoId: input.videoId, referenceImageCount:images.length, referenceRoles:images.map(x=>x.role), transitionMode, sceneId: validId(input.sceneId) ? input.sceneId : null, providerId, mode, prompt, model: String(input.model || (providerId === 'veo' ? 'veo-3.1-generate-001' : providerId === 'runway' ? 'Gen-4 Turbo' : 'kling-3.0')), status: 'submitting', progress: 0, createdAt: now(), updatedAt: now(), pollAttempts: 0, cancelSupported: providerId === 'veo' || providerId === 'runway' };
+    const job = { id, projectId: input.projectId, videoId: input.videoId, referenceImageCount:images.length, referenceRoles:images.map(x=>x.role), transitionMode, sceneId: validId(input.sceneId) ? input.sceneId : null, providerId, mode, prompt, model: String(input.model || (providerId === 'veo' ? 'veo-3.1-generate-001' : providerId === 'runway' ? 'Gen-4 Turbo' : 'kling-3.0')), status: 'submitting', progress: 0, createdAt: now(), updatedAt: now(), pollAttempts: 0, cancelSupported: ['veo', 'runway', 'replicate', 'fal'].includes(providerId) };
     jobs.unshift(job); await persist();
     try {
       let endpoint, payload;
+      if (providerId === 'replicate' || providerId === 'fal') {
+        const aggregator = await submitAggregatorJob({
+          providerId, model: job.model, prompt, mode, modelInput: input.modelInput,
+          images: images.map(img => ({ ...img, dataUrl: 'data:' + img.mimeType + ';base64,' + img.base64 })),
+          callProvider,
+        });
+        return await update(id, {
+          ...aggregator,
+          providerTaskId: aggregator.providerTaskId,
+          status: aggregator.status || 'queued',
+          cancelSupported: aggregator.cancelSupported !== false && Boolean(aggregator.providerCancelEndpoint),
+        });
+      }
       if (providerId === 'runway') {
         const modelMap = { 'Gen-4 Turbo': 'gen4_turbo', 'Gen-4.5': 'gen4.5', gen4_turbo: 'gen4_turbo', 'gen4.5': 'gen4.5' };
         const model = modelMap[job.model];
@@ -178,6 +193,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     const job = jobs.find(j => j.id === id);
     if (!job) throw fail('Job não encontrado.', 404);
     if (terminal.has(job.status) || job.status === 'cancel_requested') return cleanJob(job);
+    if (job.providerId === 'replicate' || job.providerId === 'fal') return update(id, await cancelAggregatorJob(job, callProvider));
     if (job.providerId === 'kling' || (!job.providerTaskId && !job.operationName)) return update(id, { status: 'cancelled_local', cancelRequested: true, cancelSupported: false, cancellationNote: job.providerId === 'kling' ? 'A API Kling não oferece cancelamento remoto para este tipo de tarefa. O acompanhamento local foi encerrado; a geração e eventual cobrança podem continuar no provedor.' : 'O backend não recuperou o identificador remoto da operação. O job foi encerrado localmente; verifique a conta do provedor antes de reenviar para evitar duplicidade.' });
     if (job.providerId === 'runway') {
       const result = await callProvider('runway', '/v1/tasks/' + encodeURIComponent(job.providerTaskId), 'DELETE');
