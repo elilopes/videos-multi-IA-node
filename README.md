@@ -210,7 +210,7 @@ O backend Node oferece um ciclo de vida persistente para os adaptadores Kling, V
 
 Para Veo, use `providerId: "veo"`, um modelo `veo-3.1-generate-001` ou `veo-3.1-fast-generate-001`, duração 4/6/8 segundos e informe `outputGcsUri: "gs://bucket/prefixo"`. A Service Account precisa ter acesso de escrita ao bucket. O projeto e a região são derivados da credencial Veo cadastrada no cofre; não são aceitos do browser.
 
-Para Runway, use `providerId: "runway"`, modelo `Gen-4 Turbo` ou `Gen-4.5`, duração de 5/10/15 segundos e prompt. No modo image-to-video, envie `sourceImage` ou uma referência em `referenceImages`. A imagem é enviada como data URI (PNG/JPEG, até 5 MiB). O resultado do Runway é uma URL temporária que expira em 24–48 horas; baixe e preserve o arquivo no armazenamento do projeto antes do vencimento.
+Para Runway, use `providerId: "runway"` e duração de 2 a 10 segundos. `Gen-4.5` atende texto-para-vídeo e imagem-para-vídeo; `Gen-4 Turbo` exige imagem inicial e só é aceito no endpoint image-to-video. O prompt tem limite de 1.000 caracteres. O endpoint direto aceita proporções 16:9 e 9:16 para texto-para-vídeo; imagem-para-vídeo também aceita 1:1. A resolução é determinada pelo endpoint/proporção, portanto a seleção 1080p fica desabilitada no controle Runway. Envie `sourceImage` ou uma referência em `referenceImages`; a imagem é enviada como data URI PNG/JPEG de até 5 MiB. O resultado do Runway é uma URL temporária que expira em 24–48 horas; baixe e preserve o arquivo no armazenamento do projeto antes do vencimento.
 
 ### Transição entre dois quadros (Start Frame → End Frame)
 
