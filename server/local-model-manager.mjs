@@ -20,7 +20,7 @@ const SOURCES = Object.freeze({
   ltx098: { repo: 'Lightricks/LTX-Video', version: 'LTX-Video 0.9.8 (repository snapshot)' },
   ltx2: { repo: 'Lightricks/LTX-2.5', version: 'LTX-2.5' },
   ltx23: { repo: 'Lightricks/LTX-2.3', version: 'LTX-2.3' },
-  'minimax-h3': { repo: 'MiniMaxAI/MiniMax-H3', version: 'MiniMax H3' },
+  'minimax-h3': { repo: 'MiniMaxAI/MiniMax-H3', version: 'MiniMax H3', variants: { fl2va: { repo: 'MiniMaxAI/MiniMax-H3', version: 'MiniMax H3 FL2VA' }, ref2va: { repo: 'MiniMaxAI/MiniMax-H3', version: 'MiniMax H3 Ref2VA' } } },
   onlyflow: { repo: 'obvious-research/onlyflow', version: 'OnlyFlow (optical-flow conditioning)' },
   hunyuan13: { repo: 'tencent/HunyuanVideo', version: 'HunyuanVideo' },
   hunyuan15: { repo: 'tencent/HunyuanVideo-1.5', version: 'HunyuanVideo 1.5' },
