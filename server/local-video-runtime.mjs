@@ -126,8 +126,8 @@ export function createLocalVideoRuntime({onGenerate}={}){
       adapterRequirements='official OnlyFlow custom Diffusers, inference dependencies and cached RAFT weights';
     }
     if(modelId==='skya'){
-      await run(py,['-m','pip','install','git+https://github.com/huggingface/diffusers.git'],{timeout:0});
-      adapterRequirements='official latest Diffusers required by SkyReels-A2';
+      await run(py,['-m','pip','install','git+https://github.com/huggingface/diffusers.git@3c093786ccc9ec4edcd57e59abbb112b3ca8cd2f'],{timeout:0});
+      adapterRequirements='pinned official Diffusers commit required by SkyReels-A2';
     }
     if(modelId==='minimax-h3'){
       await run(py,['-m','pip','install','-r',path.join(sourceDir,'requirements.txt')],{timeout:0});
