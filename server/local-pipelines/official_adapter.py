@@ -52,6 +52,22 @@ def _video(payload):
     raise RuntimeError("O vídeo de condução não é um arquivo local nem um data URL válido.")
 
 
+def _reference_images(payload):
+    values = payload.get("referenceImages") or []
+    if not 1 <= len(values) <= 9:
+        raise RuntimeError("MiniMax H3 Ref2VA exige de 1 a 9 imagens de referência (vídeos/áudios ainda não são aceitos pelo formulário do estúdio).")
+    paths = []
+    for value in values:
+        if not isinstance(value, str) or not value.startswith("data:image/"):
+            raise RuntimeError("As referências MiniMax H3 devem ser imagens PNG/JPEG.")
+        header, encoded = value.split(",", 1)
+        suffix = ".jpg" if "jpeg" in header else ".png"
+        handle = tempfile.NamedTemporaryFile(prefix="multiai-h3-ref-", suffix=suffix, delete=False)
+        handle.write(base64.b64decode(encoded))
+        handle.close()
+        paths.append(handle.name)
+    return paths
+
 def _images(payload):
     values = payload.get("referenceImages") or []
     if len(values) != 3:
@@ -97,6 +113,7 @@ def generate_official(payload):
         raise RuntimeError("Diretório de pesos não encontrado: " + str(weights))
     image_path, cleanup = _image(payload)
     video_path, cleanup_video = _video(payload)
+    cleanup_refs = []
     prompt = str(payload.get("prompt") or "")
     duration = max(1, min(30, int(payload.get("durationSeconds") or 5)))
     try:
@@ -324,15 +341,19 @@ def generate_official(payload):
                 raise RuntimeError("MiniMax H3 exige GPU CUDA. O pipeline oficial usa BF16 e offload; memória RAM/VRAM suficiente continua obrigatória.")
             manager = ComponentsManager()
             manager.enable_auto_cpu_offload(device="cuda", memory_reserve_margin="12GB")
-            workflow = "fl2va"
+            workflow = "ref2va" if str(payload.get("modelVariant") or "") == "ref2va" else "fl2va"
             pipe = ModularPipeline.from_pretrained(str(weights), workflow=workflow, components_manager=manager)
             pipe.load_components(dtype=torch.bfloat16)
-            frames = max(124, min(344, 17 * max(7, round((duration * 24 - 5) / 17)) + 5))
-            frames = max(124, min(344, ((frames - 5 + 16) // 17) * 17 + 5))
+            frames = max(124, min(362, 17 * max(7, round((duration * 24 - 5) / 17)) + 5))
+            frames = max(124, min(362, ((frames - 5 + 16) // 17) * 17 + 5))
             kwargs = {"prompt": prompt, "num_frames": frames,
                       "generator": torch.Generator(device="cuda").manual_seed(int(payload.get("seed") or 42)),
                       "output": ["videos", "audio", "sampling_rate"]}
-            if image_path:
+            if workflow == "ref2va":
+                from diffusers.modular_pipelines.minimax_h3 import MiniMaxH3ImageReference
+                cleanup_refs = _reference_images(payload)
+                kwargs["references"] = [MiniMaxH3ImageReference.from_file(ref) for ref in cleanup_refs]
+            elif image_path:
                 from diffusers.utils import load_image
                 kwargs["image"] = load_image(image_path)
             result = pipe(**kwargs)
@@ -483,5 +504,10 @@ def generate_official(payload):
         if cleanup_video:
             try:
                 os.unlink(cleanup_video)
+            except OSError:
+                pass
+        for reference in cleanup_refs:
+            try:
+                os.unlink(reference)
             except OSError:
                 pass
