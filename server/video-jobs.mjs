@@ -130,7 +130,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
         if (mode === 'image-to-video' && !promptImage) throw fail('Runway image-to-video exige uma imagem inicial.');
         if (promptImage && Buffer.byteLength(promptImage, 'utf8') > 5 * 1024 * 1024) throw fail('Runway aceita imagens de referência de até 5 MiB neste adaptador.');
         endpoint = mode === 'image-to-video' ? '/v1/image_to_video' : '/v1/text_to_video';
-        payload = { model, promptText: prompt, ratio, duration, audio: input.audioMode !== 'no-audio' };
+        payload = { model, promptText: prompt, ratio, duration };
         if (promptImage) payload.promptImage = promptImage;
       } else if (providerId === 'kling') {
         const model = job.model;
