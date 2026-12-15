@@ -220,23 +220,23 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const {modelId,runtime}=input;
   if(runtime==='comfyui')return runComfyUI(input);
   if(input.transitionMode)throw Object.assign(new Error('Transição com quadro inicial e final ainda não está implementada nos adaptadores offline.'),{status:400});
-  if(input.mode==='image-to-video'&&modelId!=='svd')throw Object.assign(new Error('O adaptador Diffusers atual oferece imagem-para-vídeo apenas para Stable Video Diffusion.'),{status:400});
-  if(input.mode==='text-to-video'&&modelId==='svd')throw Object.assign(new Error('Stable Video Diffusion exige uma imagem inicial.'),{status:400});
+  if(runtime==='diffusers'&&input.mode==='image-to-video'&&modelId!=='svd')throw Object.assign(new Error('O adaptador Diffusers atual oferece imagem-para-vídeo apenas para Stable Video Diffusion.'),{status:400});
+  if(runtime==='diffusers'&&input.mode==='text-to-video'&&modelId==='svd')throw Object.assign(new Error('Stable Video Diffusion exige uma imagem inicial.'),{status:400});
   const check=await validate({modelId,runtime});
   if(!check.ready)throw Object.assign(new Error(check.notes||'Ambiente local não está pronto. Instale o runtime e os pesos, depois valide novamente.'),{status:409});
   if(runtime==='native'){
    const adapter=path.join(ROOT,'server','local-pipelines',modelId,'pipeline.py');
    const payloadFile=path.join(DATA,'outputs','native-input-'+Date.now()+'.json');
-   const outputDir=path.join(DATA,'outputs',input.validationTest?'validation':'');await fs.mkdir(outputDir,{recursive:true});
-   const output=path.join(outputDir,modelId+'-'+Date.now()+'.mp4');
+   const outputDir=path.join(DATA,'outputs');await fs.mkdir(outputDir,{recursive:true});
+   const output=path.join(outputDir,(input.validationTest?'validation-':'')+modelId+'-'+Date.now()+'.mp4');
    await fs.writeFile(payloadFile,JSON.stringify({...input,modelPath:await modelPath(modelId),sourceCodePath:path.join(DATA,'sources',modelId),outputPath:output}),{mode:0o600});
    try{await run(pythonFor('native',modelId),[path.join(ROOT,'server','local_runtime_worker.py'),'native','--adapter',adapter,'--payload-file',payloadFile]);}
    finally{await fs.unlink(payloadFile).catch(()=>{});}
    await fs.access(output);
    return {id:'local-'+Date.now(),status:'succeeded',resultUrl:'/api/local/videos/'+path.basename(output),resultStorageUri:output,providerId:'local',model:modelId};
   }
-  const outputDir=path.join(DATA,'outputs',input.validationTest?'validation':'');await fs.mkdir(outputDir,{recursive:true});
-  const output=path.join(outputDir,modelId+'-'+Date.now()+'.mp4');
+  const outputDir=path.join(DATA,'outputs');await fs.mkdir(outputDir,{recursive:true});
+  const output=path.join(outputDir,(input.validationTest?'validation-':'')+modelId+'-'+Date.now()+'.mp4');
   const py=pythonFor('diffusers');
   const args=[path.join(ROOT,'server','local_runtime_worker.py'),'generate','--model-id',modelId,'--model-path',(await modelPath(modelId)),'--prompt',String(input.prompt||''),'--output',output,'--duration',String(Math.max(1,Math.min(20,Number(input.durationSeconds)||5))),'--width',String(input.resolution==='1080p'?1920:1280),'--height',String(input.resolution==='1080p'?1080:720)];
   if(input.validationTest)args.push('--test-mode');
@@ -259,10 +259,10 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const {stdout}=await run(py,[path.join(ROOT,'server','local_runtime_worker.py'),'verify-video','--video',generated.resultStorageUri],{timeout:0});
   const verification=JSON.parse(stdout);
   const report={status:'passed',modelId,runtime,generatedAt:new Date().toISOString(),installationCheck:runtime==='native'?(await validate({modelId,runtime})).installationCheck:undefined,verification,resultUrl:generated.resultUrl,resultStorageUri:generated.resultStorageUri};
-  const reportDir=path.join(DATA,'outputs','validation');await fs.mkdir(reportDir,{recursive:true});
+  const reportDir=path.join(DATA,'outputs','validation-reports');await fs.mkdir(reportDir,{recursive:true});
   await fs.writeFile(path.join(reportDir,modelId+'-latest-validation.json'),JSON.stringify(report,null,2),{mode:0o600});
-  const tests=(await fs.readdir(reportDir)).filter(name=>name.startsWith(modelId+'-')&&name.endsWith('.mp4')).sort();
-  for(const stale of tests.slice(0,Math.max(0,tests.length-3)))await fs.unlink(path.join(reportDir,stale)).catch(()=>{});
+  const tests=(await fs.readdir(path.join(DATA,'outputs'))).filter(name=>name.startsWith('validation-'+modelId+'-')&&name.endsWith('.mp4')).sort();
+  for(const stale of tests.slice(0,Math.max(0,tests.length-3)))await fs.unlink(path.join(DATA,'outputs',stale)).catch(()=>{});
   return report;
  };
  const handle=async(req,res,url,io)=>{
