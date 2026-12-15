@@ -74,7 +74,7 @@ export default function VideoObjectRemovalPanel({project,videos,onNotice}:Props)
    const queued=await queue.json().catch(()=>({}));if(!queue.ok||!queued.prompt_id)throw Error(queued.error?.message||queued.error||'ComfyUI não aceitou o workflow.');
    const promptId=String(queued.prompt_id),runId=makeId(),createdAt=now();activeRunId=runId;
    await db.comfyRuns.add({id:runId,projectId:project.id,promptId,workflowName:'Remoção generativa de objetos',status:'queued',createdAt,updatedAt:createdAt,outputs:[],workflowSnapshot:JSON.stringify(workflow),promptText:prompt});
-   await recordProjectEvent({id:makeId(),projectId,type:'video.inpainting.queued',title:'Remoção generativa enviada ao ComfyUI',description:'Job '+promptId+' · '+sourceName,entityId:promptId,entityType:'comfyRun',createdAt});await syncProjectSnapshot(project.id);
+   await recordProjectEvent({id:makeId(),projectId:project.id,type:'video.inpainting.queued',title:'Remoção generativa enviada ao ComfyUI',description:'Job '+promptId+' · '+sourceName,entityId:promptId,entityType:'comfyRun',createdAt});await syncProjectSnapshot(project.id);
    const started=Date.now();timer=setInterval(()=>setElapsed(Math.floor((Date.now()-started)/1000)),1000);let result:any=null;
    for(let attempt=0;attempt<360;attempt++){
     setProgress('ComfyUI processando · job '+promptId+' · '+Math.floor((Date.now()-started)/1000)+' s');await new Promise(resolve=>setTimeout(resolve,2000));
