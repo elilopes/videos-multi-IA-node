@@ -19,7 +19,7 @@ O estúdio não exige ComfyUI para os modelos que possuem adaptador Diffusers ou
 | SkyReels-V1 | Pipeline oficial nativo | T2V/I2V; variante de pesos selecionável |
 | SkyReels-V2 | Pipeline oficial nativo | T2V/I2V |
 | SkyReels-V3 | Pipeline oficial nativo | Reference-to-Video com imagem de referência |
-| SkyReels-A1 | Pipeline oficial nativo | Animação de retrato condicionada por imagem + vídeo de condução; Python 3.10/Linux/CUDA |
+| SkyReels-A1 | Pipeline oficial nativo | Animação de retrato condicionada por imagem + vídeo ou áudio de condução; Python 3.10/Linux/CUDA |
 | SkyReels-A2 | Pipeline oficial nativo | Composição condicionada por três imagens; CUDA |
 | OnlyFlow | Pipeline oficial nativo + Diffusers customizado | Video-to-Video condicionado por fluxo óptico; exige vídeo-fonte, SD 1.5, IP-Adapter, AnimateDiff e RAFT |
 | MiniMax H3 | Diffusers ModularPipeline oficial | FL2VA T2VA/primeiro-último frame; Ref2VA com 1–9 imagens; vídeo+áudio sincronizados |
@@ -32,7 +32,7 @@ Os seguintes IDs permanecem declarados apenas para ComfyUI e não devem aparecer
 
 Limitações conhecidas:
 - Pyramid-Flow oficial requer Python 3.8.10 e PyTorch 2.1.2; configure MULTIAI_PYTHON_PYRAMID com o executável Python 3.8.10 para criar o venv isolado.
-- SkyReels-A1 exige assets adicionais FLAME, MediaPipe e SMIRK; o adaptador atual aceita imagem de retrato + vídeo de condução. A variante audio-driven com DiffPoseTalk ainda não está habilitada.
+- SkyReels-A1 exige assets adicionais FLAME, MediaPipe, SMIRK e DiffPoseTalk; o adaptador aceita imagem de retrato + vídeo ou áudio de condução.
 - SkyReels-A2 é um pipeline de composição/controle baseado em Wan e seu repositório oficial ainda não declara suporte Diffusers.
 - Open-Sora requer stack de execução e configuração distribuída específica.
 - MiniMax H3 tem tarefas distintas: FL2VA e Ref2VA estão integradas; Ref2VA no formulário atual aceita imagens, ainda sem vídeo/áudio de referência. OnlyFlow está integrado como video-to-video, não como T2V genérico.
