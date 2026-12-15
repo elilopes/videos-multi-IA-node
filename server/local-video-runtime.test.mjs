@@ -37,3 +37,20 @@ test('Python worker has valid syntax when a Python interpreter is available',t=>
  if(!result||result.error){t.skip('Python não instalado no runner.');return;}
  assert.equal(result.status,0,result.stderr||result.stdout);
 });
+
+test('official native adapter modules compile and only declared models expose native support',async()=>{
+ const candidates=process.platform==='win32'?['python','py']:['python3','python'];
+ let command=null;
+ for(const candidate of candidates){const probe=spawnSync(candidate, candidate==='py'?['-3','--version']:['--version'],{encoding:'utf8'});if(!probe.error){command=candidate;break;}}
+ if(!command){return;}
+ const args=command==='py'?['-3','-m','py_compile']:['-m','py_compile'];
+ const files=['server/local-pipelines/official_adapter.py',...['wan21','wan21-14b','wan22','wan22-14b','hunyuan15','skyv3'].map(id=>'server/local-pipelines/'+id+'/pipeline.py')];
+ const compiled=spawnSync(command,[...args,...files],{encoding:'utf8'});
+ assert.equal(compiled.status,0,compiled.stderr||compiled.stdout);
+ const {createLocalVideoRuntime}=await import('./local-video-runtime.mjs?native-registry='+randomUUID());
+ const runtime=createLocalVideoRuntime();
+ const supported=await runtime.validate({modelId:'wan21',runtime:'native'});
+ assert.equal(supported.nativeAdapter,true);
+ const unsupported=await runtime.validate({modelId:'mochi',runtime:'native'});
+ assert.match(unsupported.notes,/Runtime não declarado|Pipeline oficial/);
+});
