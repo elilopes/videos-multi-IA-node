@@ -4,7 +4,7 @@ const MODEL_ALIASES: Record<string, string[]> = {
   ltx096: ['ltxv-2b-0.9.6', 'ltx-0.9.6'], ltx098: ['ltxv-', 'ltx-0.9.8'], ltx2: ['ltx-2.5', 'ltx2.5'], ltx23: ['ltx-2.3', 'ltx2.3'],
   'minimax-h3': ['minimax-h3', 'minimax_h3', 'h3-'], hunyuan13: ['hunyuanvideo', 'hunyuan-video'], hunyuan15: ['hunyuanvideo-1.5', 'hunyuan_video_1.5'],
   mochi: ['mochi'], cog2: ['cogvideox-2b', 'cogvideox_2b'], cog5: ['cogvideox-5b', 'cogvideox_5b'], cog15: ['cogvideox1.5', 'cogvideox_1.5'],
-  skyv1: ['skyreels'], skyv2: ['skyreels-v2', 'skyreels_v2'], skyv3: ['skyreels-v3', 'skyreels_v3'], skya: ['skyreels-v3-a2v'],
+  skyv1: ['skyreels'], skyv2: ['skyreels-v2', 'skyreels_v2'], skyv3: ['skyreels-v3', 'skyreels_v3'], skya: ['skyreels-a2', 'skyreels_a2'], skya1: ['skyreels-a1', 'skyreels_a1'],
   pyramid: ['pyramid-flow', 'pyramid_flow'], 'pyramid-mini': ['pyramid-flow-miniflux', 'miniflux'], svd: ['stable-video-diffusion', 'svd'], opensora: ['opensora', 'open-sora'], onlyflow: ['onlyflow']
 };
 export function configureComfyCheckpoints(workflow: Record<string, any>, modelId: string, inventory: ComfyModelInventory) {
