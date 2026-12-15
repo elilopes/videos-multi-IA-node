@@ -75,6 +75,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const interpreter=await run(PYTHON,['-c','import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")']);
   const pythonVersion=interpreter.stdout.trim();
   if(!['3.10','3.11','3.12'].includes(pythonVersion))throw Object.assign(new Error('O runtime local exige Python 3.10, 3.11 ou 3.12. Encontrado: '+pythonVersion+'. Configure MULTIAI_PYTHON.'),{status:400});
+  if(runtime==='native'&&modelId==='skyv3'&&pythonVersion!=='3.12')throw Object.assign(new Error('SkyReels-V3 oficial recomenda Python 3.12; configure MULTIAI_PYTHON para Python 3.12.'),{status:400});
   const envName=runtime==='native'?'native-'+modelId:runtime;
   const py=pythonFor(runtime,modelId);
   try{await fs.access(py);}catch{await fs.mkdir(path.dirname(py),{recursive:true});await run(PYTHON,['-m','venv',path.join(DATA,'venvs',envName)]);}
@@ -225,7 +226,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   return {id:'local-'+Date.now(),status:'succeeded',resultUrl:'/api/local/videos/'+path.basename(output),resultStorageUri:output,providerId:'local',model:modelId};
  };
  const handle=async(req,res,url,io)=>{
-  if(url.pathname==='/api/local-ai/status'&&req.method==='GET'){await ensureDirs();const runtimes=await Promise.all(['diffusers','native'].map(inspect));return io.send(res,200,{runtimes,models:registry});}
+  if(url.pathname==='/api/local-ai/status'&&req.method==='GET'){await ensureDirs();const runtimes=await Promise.all(['diffusers'].map(inspect));const nativeModels=await Promise.all(Object.keys(registry).filter(id=>registry[id].native).map(async modelId=>({modelId,...await inspect('native',modelId)})));return io.send(res,200,{runtimes,nativeModels,models:registry});}
   if(url.pathname==='/api/local-ai/install'&&req.method==='POST'){const input=await io.readJson(req,4096);try{return io.send(res,200,{result:await install(input.runtime,input.modelId)});}catch(e){return io.send(res,e.status||500,{error:e.message||'Instalação falhou.'});}}
   if(url.pathname==='/api/local-ai/validate'&&req.method==='POST'){const input=await io.readJson(req,4096);try{return io.send(res,200,{result:await validate(input)});}catch(e){return io.send(res,e.status||500,{error:e.message||'Validação falhou.'});}}
   if(url.pathname==='/api/local-ai/pin-model'&&req.method==='POST'){const input=await io.readJson(req,4096);try{return io.send(res,200,{result:await pinModel(input)});}catch(e){return io.send(res,e.status||500,{error:e.message||'Falha ao registrar versão dos pesos.'});}}
