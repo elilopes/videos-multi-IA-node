@@ -40,6 +40,10 @@ def _dimensions(payload, family):
     width = int(payload.get("width") or (1920 if resolution == "1080p" else 1280))
     height = int(payload.get("height") or (1080 if resolution == "1080p" else 720))
     if family.startswith("wan"):
+        if family == "wan21-1.3b":
+            return "832*480" if width >= height else "480*832"
+        if family == "wan22-5b":
+            return "1280*704" if width >= height else "704*1280"
         if width >= height:
             return "1280*720" if resolution not in ("480p", "240p") else "832*480"
         return "720*1280" if resolution not in ("480p", "240p") else "480*832"
@@ -66,8 +70,9 @@ def generate_official(payload):
                 task = "ti2v-5B" if model_id == "wan22" else ("i2v-A14B" if image_path else "t2v-A14B")
             else:
                 task = "t2v-1.3B" if model_id == "wan21" else ("i2v-14B" if image_path else "t2v-14B")
-            size = _dimensions(payload, "wan")
-            frames = max(17, min(241, duration * 24 + 1))
+            size = _dimensions(payload, "wan21-1.3b" if model_id == "wan21" else "wan22-5b" if model_id == "wan22" else "wan")
+            fps = 16 if not is_v2 else 24
+            frames = max(17, min(241, duration * fps + 1))
             command = [sys.executable, str(source / "generate.py"),
                        "--task", task, "--size", size, "--ckpt_dir", str(weights),
                        "--prompt", prompt, "--frame_num", str(frames), "--save_file", str(output),
