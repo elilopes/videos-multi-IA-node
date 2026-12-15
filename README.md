@@ -485,7 +485,7 @@ Use **Baixar para desktop** only for Hugging Face repositories exposed with a di
 - **Detectar hardware** consulta `GET /api/local/hardware` no backend Node autenticado. O endpoint informa SO, arquitetura, CPU, RAM e, quando disponível, GPUs NVIDIA e memória via `nvidia-smi`, além da versão CUDA anunciada pelo driver.
 - A detecção CUDA não comprova que o toolkit CUDA, PyTorch, bibliotecas ou kernels necessários estejam instalados. O endpoint atual não detecta de forma abrangente GPUs AMD/Intel/Apple nem substitui uma validação de inferência.
 - Em implantação remota, os dados correspondem à máquina que executa o backend Node. Para detectar o PC do usuário, o backend deve estar instalado e executando localmente nesse computador.
-- A seleção de runtime e os dados de hardware são recursos de configuração/diagnóstico; a execução real de cada pipeline independente, instalação automatizada de dependências e teste de compatibilidade por modelo permanecem etapas de integração.
+- A validação final precisa ser executada no computador que hospedará a inferência, com os pesos corretos e o hardware disponível.
 
 
 ## Runtimes offline, ambientes Python e validação de hardware
@@ -493,13 +493,24 @@ Use **Baixar para desktop** only for Hugging Face repositories exposed with a di
 - O formulário de geração agora aceita **IA offline**. O runtime salvo no modal do modelo é encaminhado junto ao job do orquestrador Node.
 - **ComfyUI:** o job pode usar o workflow API salvo na página ComfyUI. O backend aplica os mapeamentos de prompt, largura, altura, frames e imagem; acompanha o prompt até a saída de vídeo. Por segurança, a URL deve ser localhost/loopback ou coincidir com `MULTIAI_COMFYUI_BASE_URL`. Workflows sem mapeamentos compatíveis falham com mensagem explícita. A escolha de checkpoint ainda é feita dentro do próprio workflow ComfyUI.
 - **Diffusers:** ambientes isolados em `data/local-ai/venvs/diffusers`, com versões base fixadas (PyTorch 2.5.1, torchvision 0.20.1, Diffusers 0.32.2, Transformers 4.46.3, Accelerate 1.1.1 e bibliotecas de vídeo). O worker possui adaptadores de inferência explícitos para CogVideoX e Stable Video Diffusion; SVD exige imagem inicial. Outros modelos não são marcados como Diffusers compatíveis sem classe/pipeline declarado.
-- **Pipelines nativos:** ambiente isolado em `data/local-ai/venvs/native`. Adaptadores oficiais por modelo podem ser adicionados em `server/local-pipelines/<model-id>/pipeline.py`, com `requirements.txt` versionado e fixado por `==`. O adaptador implementa `generate(payload)` e grava o MP4 em `payload["outputPath"]`. Consulte `server/local-pipelines/README.md`. Ainda não há adaptadores nativos específicos incluídos para todas as famílias do catálogo.
+- **Pipelines nativos:** ambiente isolado por modelo em `data/local-ai/venvs/native-<model-id>`. Os adaptadores oficiais executam os CLIs dos respectivos projetos e gravam o MP4 em `payload["outputPath"]`. Consulte `server/local-pipelines/README.md` para as versões efetivamente suportadas.
 - **Instalação:** o modal de cada modelo oferece instalar/atualizar o ambiente Python correspondente. A instalação pode consumir vários GB e exige Python 3.10–3.12, espaço em disco e conexão para baixar pacotes.
 - **Pesos e versões:** os pesos devem ficar em `modelos/<model-id>/`. No modal, informe uma tag/versão/commit imutável e use “Registrar versão e calcular hashes SHA-256”. O backend gera `multiai-model.json`, calcula hashes em streaming e, na validação, confere arquivos, revisão, configuração do modelo e checksums. Um modelo sem manifesto/hash válido não é considerado pronto.
 - **Diagnóstico:** o worker verifica versões Python/PyTorch/Diffusers/Transformers, `pip check`, disponibilidade CUDA, execução de uma operação CUDA, GPU e memória. Também verifica importação de xFormers, FlashAttention e Triton; quando CUDA está ativa, executa smoke tests de xFormers/FlashAttention se instalados. O backend consulta versão do driver via `nvidia-smi`.
 - **Limites:** o teste CUDA confirma uma operação pequena, não valida kernels específicos de cada modelo nem garante VRAM suficiente para inferência. A instalação base não instala automaticamente xFormers/FlashAttention, porque as versões precisam corresponder ao build do PyTorch/CUDA. AMD/Intel/Apple ainda não têm diagnóstico completo. A execução Tauri/Rust não está conectada a estes ambientes Python.
 - **ComfyUI e checkpoints:** o workflow importado define o checkpoint e nodes. O identificador de modelo selecionado no catálogo não substitui a seleção/configuração do checkpoint dentro do workflow.
 
+
+
+### Validação da instalação e geração real
+
+No modal de cada modelo offline, use os dois comandos em sequência:
+
+1. **Validar instalação, CLI oficial, pesos e CUDA:** confere manifesto e hashes SHA-256, executa pip check, consulta CUDA/PyTorch e inicia o CLI oficial com --help. Esse preflight confirma que o ponto de entrada e seus imports essenciais carregam sem iniciar uma inferência pesada; não substitui a geração real.
+2. **Executar geração real de teste:** inicia uma inferência curta com prompt de validação, resolução de 480p e perfil reduzido de passos quando o pipeline oficial permite. SkyReels-V3 exige uma imagem de referência; outros modelos aceitam imagem opcional para exercitar I2V.
+3. O arquivo produzido é inspecionado por ffprobe: o teste exige stream de vídeo, codec, dimensões e duração maior que zero. O relatório JSON fica em data/local-ai/outputs/validation-reports/; até três MP4s recentes por modelo são mantidos em data/local-ai/outputs/ e podem ser reproduzidos no próprio modal.
+
+**Pré-requisito adicional:** instale FFmpeg com ffprobe disponível no PATH. O teste de inferência pode consumir VRAM, RAM e vários minutos; ele só começa após ação explícita do usuário. O perfil reduzido não garante que todos os modelos caibam na GPU, e alguns pipelines mantêm um número mínimo de frames ou etapas. Um resultado aprovado comprova uma geração real naquela máquina, com aqueles pesos, dependências e configuração — não garante todas as resoluções, variantes ou modos T2V/I2V.
 
 ## Adaptadores nativos oficiais de vídeo
 
