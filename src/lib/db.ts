@@ -21,6 +21,7 @@ class FilmStudioDatabase extends Dexie {
   narrativeSuggestions!:Table<{id:string;projectId:string;conversationId:string;characterId:string;characterName:string;status:'pending'|'approved'|'rejected';narrativeStatus?:'pending'|'approved'|'rejected'|'not-applicable';visualStatus?:'pending'|'approved'|'rejected'|'not-applicable';summary:string;narrativeEvents:string[];temporaryVisualChanges:string[];permanentIdentityChanges:string[];proposedIdentity:Record<string,string>;confidence:number;evidenceMessageIds:string[];evidence:{messageId:string;role:string;excerpt:string}[];createdAt:string;updatedAt:string},string>;
   characterVersions!:Table<{id:string;projectId:string;characterId:string;version:number;changeType:'narrative'|'visual-identity'|'reference-image'|'revert';title:string;before:Record<string,any>;after:Record<string,any>;evidenceMessageIds:string[];evidence:{messageId:string;role:string;excerpt:string}[];sourceSuggestionId?:string;revertsVersionId?:string;createdAt:string},string>;
   productionSequences!:Table<{id:string;projectId:string;title:string;clips:any[];createdAt:string;updatedAt:string},string>;
+  timelineVersions!:Table<{id:string;projectId:string;sequenceId:string;version:number;title:string;clips:any[];reason:string;source:'user'|'agent'|'restore';agentPersonaId?:string;restoresVersionId?:string;createdAt:string},string>;
   scriptDocuments!:Table<{id:string;projectId:string;task:'generate'|'analyze';title:string;sourceText:string;result:any;providerId:string;model:string;createdAt:string;updatedAt:string},string>;
   projectAssets!:Table<{id:string;projectId:string;category:'location'|'prop'|'wardrobe'|'vehicle'|'creature'|'visualEffect'|'soundEffect'|'music'|'specialRequirement';name:string;description:string;sourceScriptId?:string;sourceKey?:string;sceneNames?:string[];metadata?:Record<string,unknown>;createdAt:string;updatedAt:string},string>;
   personas!:Table<any,string>;
@@ -121,6 +122,19 @@ class FilmStudioDatabase extends Dexie {
       scriptDocuments:'id, projectId, task, createdAt', projectAssets:'id, projectId, category, name, sourceScriptId, sourceKey, createdAt',
       personas:'id, projectId, role, enabled, updatedAt', crews:'id, projectId, enabled, updatedAt',
       splitComparisons:'id, projectId, createdAt', agentRuns:'id, projectId, status, createdAt'
+    })
+    this.version(16).stores({
+      projects:'id, updatedAt', scenes:'id, projectId, status, createdAt, scriptDocumentId', characters:'id, projectId, name',
+      conversations:'id, projectId, updatedAt, createdAt', messages:'id, projectId, conversationId, role, createdAt',
+      videos:'id, projectId, sceneId, status, createdAt', productionSettings:'projectId, mode, updatedAt',
+      comfyRuns:'id, projectId, promptId, status, createdAt', comfySettings:'id',
+      contextMemories:'id, projectId, category, priority, updatedAt', generatedAssets:'id, projectId, runId, videoId, createdAt',
+      projectEvents:'id, projectId, type, createdAt, entityId', productionSequences:'id, projectId, updatedAt',
+      narrativeSuggestions:'id, projectId, conversationId, characterId, status, createdAt',
+      characterVersions:'id, projectId, characterId, version, changeType, createdAt',
+      scriptDocuments:'id, projectId, task, createdAt', projectAssets:'id, projectId, category, name, sourceScriptId, sourceKey, createdAt',
+      personas:'id, projectId, role, enabled, updatedAt', crews:'id, projectId, enabled, updatedAt',
+      splitComparisons:'id, projectId, createdAt', agentRuns:'id, projectId, status, createdAt', timelineVersions:'id, projectId, sequenceId, version, createdAt'
     });
 
 
