@@ -28,8 +28,11 @@ O runtime nativo agora possui adaptadores individuais que chamam os entrypoints 
 |---|---|---|
 | `wan21`, `wan21-14b` | [Wan2.1](https://github.com/Wan-Video/Wan2.1) | T2V 1.3B e T2V/I2V 14B conforme o checkpoint |
 | `wan22`, `wan22-14b` | [Wan2.2](https://github.com/Wan-Video/Wan2.2) | TI2V 5B e T2V/I2V A14B |
-| `ltx2` | [LTX-2.5](https://github.com/Lightricks/LTX-2) | T2V/I2V audiovisual pelo DistilledPipeline e checkpoints split oficiais |\n| `hunyuan13` | [HunyuanVideo 13B](https://github.com/Tencent-Hunyuan/HunyuanVideo) | T2V com `sample_video.py` oficial e CPU offload |\n| `hunyuan15` | [HunyuanVideo-1.5](https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5) | T2V/I2V com código oficial |
-| `skyv2` | [SkyReels-V2](https://github.com/SkyworkAI/SkyReels-V2) | T2V/I2V pelo `generate_video.py` oficial |\n| `skyv3` | [SkyReels-V3](https://github.com/SkyworkAI/SkyReels-V3) | Reference-to-Video (exige imagem de referência) |
+| `ltx2` | [LTX-2.5](https://github.com/Lightricks/LTX-2) | T2V/I2V audiovisual pelo DistilledPipeline e checkpoints split oficiais |
+| `hunyuan13` | [HunyuanVideo 13B](https://github.com/Tencent-Hunyuan/HunyuanVideo) | T2V com `sample_video.py` oficial e CPU offload |
+| `hunyuan15` | [HunyuanVideo-1.5](https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5) | T2V/I2V com código oficial |
+| `skyv2` | [SkyReels-V2](https://github.com/SkyworkAI/SkyReels-V2) | T2V/I2V pelo `generate_video.py` oficial |
+| `skyv3` | [SkyReels-V3](https://github.com/SkyworkAI/SkyReels-V3) | Reference-to-Video (exige imagem de referência) |
 
 Cada família usa seu próprio ambiente Python (`data/local-ai/venvs/native-<model-id>`) e checkout oficial (`data/local-ai/sources/<model-id>`). O LTX-2.5 instala os pacotes `ltx-core` e `ltx-pipelines` do workspace oficial e exige os cinco componentes split usados pelo adaptador. O instalador registra o commit Git efetivamente instalado e um `pip freeze` completo em `multiai-runtime-lock.json`. Dependências de atenção opcionais que exigem compilação CUDA (por exemplo FlashAttention) não são forçadas durante a instalação automática.
 
