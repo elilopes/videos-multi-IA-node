@@ -456,7 +456,7 @@ Os adaptadores de agregadores funcionam pelo backend Node (Web) e reutilizam o c
 - Cadastre a API Key em **Configurações → Provedores → fal.ai**.
 - No painel de geração, informe o model ID completo, por exemplo `fal-ai/<modelo>/<endpoint>`, conforme o catálogo/documentação do modelo.
 - Informe no JSON os parâmetros definidos pelo schema do modelo. Sem JSON personalizado, o adaptador envia somente `prompt`.
-- Para imagem-para-vídeo, informe no JSON o campo de imagem exigido pelo modelo (normalmente uma URL pública ou URL de arquivo compatível com fal). O upload automático de imagens locais para o armazenamento fal ainda não está implementado.
+- Para imagem-para-vídeo, o adaptador envia a imagem local como data URI em `image_url` quando o JSON não define outro campo de imagem. Confirme o nome do campo no schema do modelo; URLs públicas e URLs de arquivo fal também podem ser informadas diretamente no JSON.
 - O backend envia a requisição à fila `queue.fal.run`, utiliza exatamente as URLs `status_url`, `response_url` e `cancel_url` retornadas pela API, consulta o resultado após `COMPLETED` e usa `PUT` para solicitar cancelamento.
 - URLs de mídia fal podem expirar conforme as políticas de retenção do provedor; preserve os resultados no armazenamento do projeto antes do vencimento.
 
