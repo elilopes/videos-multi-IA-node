@@ -82,7 +82,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const py=pythonFor(runtime,modelId);
   try{await fs.access(py);}catch{await fs.mkdir(path.dirname(py),{recursive:true});await run(PYTHON,['-m','venv',path.join(DATA,'venvs',envName)]);}
   await run(py,['-m','pip','install','--upgrade','pip','setuptools','wheel']);
-  const baseRequirements=runtime==='native'&&modelId?(modelId==='mochi'?[]:(registry[modelId].nativeTorch||requirements.native)):requirements[runtime];
+  const baseRequirements=runtime==='native'&&modelId?(['mochi','ltx2'].includes(modelId)?[]:(registry[modelId].nativeTorch||requirements.native)):requirements[runtime];
   if(baseRequirements.length)await run(py,['-m','pip','install',...baseRequirements]);
   let adapterRequirements=null;let sourceCommit=null;let sourceDir=null;
   if(runtime==='native'){
@@ -94,7 +94,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
     const commit=await run('git',['-C',sourceDir,'rev-parse','HEAD']);sourceCommit=commit.stdout.trim();
     const upstreamRequirements=path.join(sourceDir,'requirements.txt');
     try{
-      if(modelId==='mochi')throw Object.assign(new Error('Use official uv.lock'),{code:'MOCHI_UV_LOCK'});
+      if(['mochi','ltx2'].includes(modelId))throw Object.assign(new Error('Use official uv.lock'),{code:'OFFICIAL_UV_LOCK'});
       const raw=await fs.readFile(upstreamRequirements,'utf8');
       const lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(x=>x&&!x.startsWith('#'));
       const filtered=lines.filter(x=>!/^(-e\s+)?(git\+|torch(?:vision|audio)?(?:[<=>!~].*)?|flash[-_]attn(?:[<=>!~].*)?|gradio(?:[<=>!~].*)?|dashscope(?:[<=>!~].*)?)$/i.test(x)&&!/^--(index-url|extra-index-url)/i.test(x));
@@ -104,8 +104,8 @@ export function createLocalVideoRuntime({onGenerate}={}){
         try{await run(py,['-m','pip','install','-r',reqFile],{timeout:0});adapterRequirements=reqFile;}
         finally{await fs.unlink(reqFile).catch(()=>{});}
       }
-    }catch(error){if(error.code!=='ENOENT'&&error.code!=='MOCHI_UV_LOCK')throw error;}
-    if(modelId==='mochi'){
+    }catch(error){if(error.code!=='ENOENT'&&error.code!=='OFFICIAL_UV_LOCK')throw error;}
+    if(['mochi','ltx2'].includes(modelId)){
       const uvHome=path.join(DATA,'uv-tools');
       const uvPython=path.join(uvHome,process.platform==='win32'?'Scripts/python.exe':'bin/python');
       const uvBinary=path.join(uvHome,process.platform==='win32'?'Scripts/uv.exe':'bin/uv');
@@ -114,10 +114,6 @@ export function createLocalVideoRuntime({onGenerate}={}){
       const env={...process.env,VIRTUAL_ENV:targetEnv,UV_PROJECT_ENVIRONMENT:targetEnv};
       await run(uvBinary,['sync','--locked','--active'],{cwd:sourceDir,env,timeout:0});
       adapterRequirements='official uv sync --locked --active';
-    }
-    if(modelId==='ltx2'){
-      await run(py,['-m','pip','install','-e',path.join(sourceDir,'packages','ltx-core'),'-e',path.join(sourceDir,'packages','ltx-pipelines')],{timeout:0});
-      adapterRequirements='official workspace packages: ltx-core + ltx-pipelines';
     }
     await fs.writeFile(path.join(sourceDir,'multiai-source-lock.json'),JSON.stringify({repository:sourceSpec.repo,branch:sourceSpec.branch,commit:sourceCommit,installedAt:new Date().toISOString()},null,2),{mode:0o600});
   }else{
