@@ -18,7 +18,7 @@ const registry={
  'wan22-14b':{runtime:['native','comfyui'],diffusersClass:null,native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.2',branch:'main'}},
  ltx096:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Lightricks/LTX-Video',branch:'main'}},
  ltx098:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Lightricks/LTX-Video',branch:'main'}},
- ltx2:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeRequiresCuda:true,nativeTorch:['torch==2.7.1','torchvision==0.22.1','torchaudio==2.7.1'],nativeSource:{repo:'https://github.com/Lightricks/LTX-2',branch:'main'}},
+ ltx2:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeTorch:['torch==2.7.1','torchvision==0.22.1','torchaudio==2.7.1'],nativeSource:{repo:'https://github.com/Lightricks/LTX-2',branch:'main'}},
  hunyuan13:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeLinuxOnly:true,nativeTorch:['torch==2.7.1','torchvision==0.22.1','torchaudio==2.7.1'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo',branch:'main'}},
  hunyuan15:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeLinuxOnly:true,nativeTorch:['torch==2.6.0','torchvision==0.21.0','torchaudio==2.6.0'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5',branch:'main'}},
  mochi:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeSource:{repo:'https://github.com/genmoai/mochi',branch:'main'}},
