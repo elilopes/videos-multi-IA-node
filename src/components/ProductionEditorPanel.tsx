@@ -42,8 +42,9 @@ export default function ProductionEditorPanel({project,scenes,characters,videos,
  const exportMovie=async()=>{
  if(!active)return;
  if(active.visualEdits?.length){onNotice('Esta sequência contém sobreposições/mascaramentos visuais. Use a exportação WebM do navegador, que preserva esses ajustes; a exportação MP4 FFmpeg ainda não processa visualEdits.');return;}
- const items=active.clips.map(c=>({clip:c,video:videos.find(v=>v.id===c.videoId)||videos.find(v=>v.sceneId===c.sceneId&&v.status==='ready')})).filter(x=>x.video?.url) as {clip:Clip;video:GeneratedVideo&{url:string}}[];
+ const items=active.clips.map(c=>({clip:c,video:videos.find(v=>v.id===c.videoId)||videos.find(v=>v.sceneId===c.sceneId&&v.status==='ready')})) as {clip:Clip;video?:GeneratedVideo&{url:string}}[];
  if(!items.length){onNotice('Associe pelo menos um vídeo gerado e pronto.');return;}
+ if(items.some(item=>!item.video?.url)){onNotice('Todos os clipes da timeline precisam ter um vídeo pronto e associado. Nenhum clipe será omitido da exportação.');return;}
  setBusy(true);setProgress('Preparando arquivos para renderização FFmpeg…');
  try{
   const uploaded=[];
