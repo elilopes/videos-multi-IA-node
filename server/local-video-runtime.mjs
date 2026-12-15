@@ -1,0 +1,104 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const DATA=path.resolve(process.env.MULTIAI_LOCAL_AI_PATH||path.join(ROOT,'data','local-ai'));
+const MODELS=path.resolve(process.env.MULTIAI_MODELS_PATH||path.join(ROOT,'modelos'));
+const PYTHON=process.env.MULTIAI_PYTHON|| (process.platform==='win32'?'python':'python3');
+const SAFE_ID=/^[a-z0-9][a-z0-9-]{0,63}$/;
+const registry={
+ wan21:{runtime:['diffusers','native','comfyui'],diffusersClass:null,native:false},
+ 'wan21-14b':{runtime:['diffusers','native','comfyui'],diffusersClass:null,native:false},
+ wan22:{runtime:['diffusers','native','comfyui'],diffusersClass:null,native:false},
+ 'wan22-14b':{runtime:['diffusers','native','comfyui'],diffusersClass:null,native:false},
+ ltx096:{runtime:['native','comfyui'],native:false},
+ ltx098:{runtime:['native','comfyui'],native:false},
+ ltx2:{runtime:['native','comfyui'],native:false},
+ hunyuan13:{runtime:['native','comfyui'],native:false},
+ hunyuan15:{runtime:['native','comfyui'],native:false},
+ mochi:{runtime:['native','comfyui'],native:false},
+ cog2:{runtime:['diffusers','native','comfyui'],diffusersClass:'CogVideoXPipeline',native:false},
+ cog5:{runtime:['diffusers','native','comfyui'],diffusersClass:'CogVideoXPipeline',native:false},
+ cog15:{runtime:['diffusers','native','comfyui'],diffusersClass:'CogVideoXPipeline',native:false},
+ skyv1:{runtime:['native','comfyui'],native:false},
+ skyv2:{runtime:['native','comfyui'],native:false},
+ skyv3:{runtime:['native','comfyui'],native:false},
+ skya:{runtime:['native','comfyui'],native:false},
+ pyramid:{runtime:['native','comfyui'],native:false},
+ 'pyramid-mini':{runtime:['native','comfyui'],native:false},
+ svd:{runtime:['diffusers','native','comfyui'],diffusersClass:'StableVideoDiffusionPipeline',native:false},
+ opensora:{runtime:['native'],native:false}
+};
+const requirements={
+ diffusers:['torch==2.5.1','torchvision==0.20.1','diffusers==0.32.2','transformers==4.46.3','accelerate==1.1.1','safetensors==0.4.5','imageio==2.36.0','imageio-ffmpeg==0.5.1'],
+ native:['torch==2.5.1','torchvision==0.20.1','safetensors==0.4.5','imageio==2.36.0','imageio-ffmpeg==0.5.1']
+};
+const run=(command,args,options={})=>new Promise((resolve,reject)=>{
+ const child=spawn(command,args,{cwd:ROOT,windowsHide:true,stdio:['ignore','pipe','pipe'],...options});
+ let stdout='',stderr='';child.stdout.on('data',d=>stdout+=d);child.stderr.on('data',d=>stderr+=d);
+ child.on('error',reject);child.on('close',code=>code===0?resolve({stdout,stderr}):reject(Object.assign(new Error((stderr||stdout||'Processo terminou com código '+code).slice(-5000)),{code,stdout,stderr})));
+});
+const pythonFor=runtime=>path.join(DATA,'venvs',runtime,process.platform==='win32'?'Scripts/python.exe':'bin/python');
+const pipFor=runtime=>[pythonFor(runtime),['-m','pip']];
+async function ensureDirs(){await fs.mkdir(path.join(DATA,'venvs'),{recursive:true,mode:0o700});await fs.mkdir(MODELS,{recursive:true,mode:0o700});}
+async function modelPath(id){return path.join(MODELS,id);}
+async function verifyWeights(id){
+ const dir=await modelPath(id);let entries=[];try{entries=await fs.readdir(dir,{withFileTypes:true});}catch{}
+ const files=[];const walk=async(base,depth=0)=>{if(depth>5||files.length>10000)return;let list=[];try{list=await fs.readdir(base,{withFileTypes:true});}catch{return;}for(const item of list){const full=path.join(base,item.name);if(item.isDirectory())await walk(full,depth+1);else if(item.isFile())files.push(full);}};
+ await walk(dir);const weightFiles=files.filter(f=>/\.(safetensors|bin|pt|pth|ckpt|gguf)$/i.test(f));
+ return {path:dir,directoryExists:entries.length>0,fileCount:files.length,weightCount:weightFiles.length,weightsPresent:weightFiles.length>0,configPresent:files.some(f=>path.basename(f)==='model_index.json'||path.basename(f)==='config.json'),sample:weightFiles.slice(0,10).map(f=>path.relative(dir,f))};
+}
+async function inspect(runtime){
+ const py=pythonFor(runtime);try{await fs.access(py);}catch{return {installed:false,runtime,pythonPath:py};}
+ const script=path.join(ROOT,'server','local_runtime_worker.py');
+ const {stdout}=await run(py,[script,'inspect']);
+ return {installed:true,runtime,pythonPath:py,...JSON.parse(stdout)};
+}
+export function createLocalVideoRuntime({onGenerate}={}){
+ const install=async(runtime)=>{
+  if(!['diffusers','native'].includes(runtime))throw Object.assign(new Error('Somente Diffusers e pipelines nativos possuem ambiente Python gerenciado.'),{status:400});
+  await ensureDirs();const py=pythonFor(runtime);
+  try{await fs.access(py);}catch{await fs.mkdir(path.dirname(py),{recursive:true});await run(PYTHON,['-m','venv',path.join(DATA,'venvs',runtime)]);}
+  const [,pipArgs]=pipFor(runtime);
+  await run(py,['-m','pip','install','--upgrade','pip','setuptools','wheel']);
+  await run(py,['-m','pip','install',...requirements[runtime]]);
+  const result=await inspect(runtime);return {runtime,installed:true,diagnostics:result};
+ };
+ const validate=async({modelId,runtime})=>{
+  if(!SAFE_ID.test(modelId)||!registry[modelId])throw Object.assign(new Error('Modelo offline desconhecido.'),{status:400});
+  if(!registry[modelId].runtime.includes(runtime))throw Object.assign(new Error('Runtime não declarado para este modelo.'),{status:400});
+  const [environment,weights]=await Promise.all([inspect(runtime==='comfyui'?'diffusers':runtime),verifyWeights(modelId)]);
+  const available=runtime==='comfyui'?false:environment.installed&&environment.torch?.available&&environment.cuda?.torchAvailable!==false;
+  const nativeAdapter=runtime==='native'?await fs.access(path.join(ROOT,'server','local-pipelines',modelId+'.py')).then(()=>true).catch(()=>false):undefined;
+  const diffusersSupported=runtime==='diffusers'&&Boolean(registry[modelId].diffusersClass);
+  return {modelId,runtime,environment,weights,nativeAdapter,diffusersSupported,ready:Boolean(available&&weights.weightsPresent&&(runtime!=='native'||nativeAdapter)&&(runtime!=='diffusers'||diffusersSupported)),notes:runtime==='native'&&!nativeAdapter?'Pipeline oficial nativo ainda não foi integrado para este modelo.':runtime==='diffusers'&&!diffusersSupported?'Não existe classe Diffusers validada para este modelo no registro atual.':!weights.weightsPresent?'Pesos não encontrados em '+weights.path:undefined};
+ };
+ const generate=async input=>{
+  const {modelId,runtime}=input;
+  const check=await validate({modelId,runtime});
+  if(!check.ready)throw Object.assign(new Error(check.notes||'Ambiente local não está pronto. Instale o runtime e os pesos, depois valide novamente.'),{status:409});
+  if(runtime==='comfyui')throw Object.assign(new Error('Geração ComfyUI permanece no adaptador de workflows existente.'),{status:501});
+  if(runtime==='native'){
+   if(!onGenerate)throw Object.assign(new Error('Executor nativo não configurado.'),{status:501});
+   return onGenerate(input);
+  }
+  const outputDir=path.join(DATA,'outputs');await fs.mkdir(outputDir,{recursive:true});
+  const output=path.join(outputDir,modelId+'-'+Date.now()+'.mp4');
+  const py=pythonFor('diffusers');
+  const args=[path.join(ROOT,'server','local_runtime_worker.py'),'generate','--model-id',modelId,'--model-path',(await modelPath(modelId)),'--prompt',String(input.prompt||''),'--output',output,'--duration',String(Math.max(1,Math.min(20,Number(input.durationSeconds)||5)))];
+  if(input.sourceImage)args.push('--image-data',String(input.sourceImage));
+  await run(py,args,{timeout:0});
+  return {id:'local-'+Date.now(),status:'succeeded',resultUrl:'/api/local/videos/'+path.basename(output),resultStorageUri:output,providerId:'local',model:modelId};
+ };
+ const handle=async(req,res,url,io)=>{
+  if(url.pathname==='/api/local-ai/status'&&req.method==='GET'){await ensureDirs();const runtimes=await Promise.all(['diffusers','native'].map(inspect));return io.send(res,200,{runtimes,models:registry});}
+  if(url.pathname==='/api/local-ai/install'&&req.method==='POST'){const input=await io.readJson(req,4096);try{return io.send(res,200,{result:await install(input.runtime)});}catch(e){return io.send(res,e.status||500,{error:e.message||'Instalação falhou.'});}}
+  if(url.pathname==='/api/local-ai/validate'&&req.method==='POST'){const input=await io.readJson(req,4096);try{return io.send(res,200,{result:await validate(input)});}catch(e){return io.send(res,e.status||500,{error:e.message||'Validação falhou.'});}}
+  if(url.pathname==='/api/local-ai/models'&&req.method==='GET'){const results=await Promise.all(Object.keys(registry).map(async id=>({id,...await verifyWeights(id)})));return io.send(res,200,{models:results,modelsRoot:MODELS});}
+  return false;
+ };
+ return {handle,install,validate,generate,inspect};
+}
