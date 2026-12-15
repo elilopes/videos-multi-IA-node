@@ -299,6 +299,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   if(modelId==='skyv1'&&runtime==='native'&&modelVariant==='i2v'&&!sourceImage)throw Object.assign(new Error('SkyReels-V1 I2V exige uma imagem de referência para o teste.'),{status:400});
   if(modelId==='skya'&&runtime==='native'&&(!Array.isArray(referenceImages)||referenceImages.length!==3))throw Object.assign(new Error('SkyReels-A2 exige três imagens de referência para o teste: pessoa/elemento, objeto e cenário.'),{status:400});
   if(modelId==='skya1'&&runtime==='native'&&(!sourceImage||!sourceVideo))throw Object.assign(new Error('SkyReels-A1 exige uma imagem de retrato e um vídeo de condução.'),{status:400});
+  if(modelId==='onlyflow'&&runtime==='native'&&!sourceVideo)throw Object.assign(new Error('OnlyFlow exige um vídeo-fonte para calcular o fluxo óptico.'),{status:400});
   if(modelId==='minimax-h3'&&runtime==='native'&&modelVariant==='ref2va'&&(!Array.isArray(referenceImages)||referenceImages.length<1||referenceImages.length>9))throw Object.assign(new Error('MiniMax H3 Ref2VA exige de 1 a 9 imagens de referência.'),{status:400});
   if(runtime==='diffusers'&&modelId==='svd'&&!sourceImage)throw Object.assign(new Error('Stable Video Diffusion exige uma imagem inicial para o teste.'),{status:400});
   if(sourceImage&&runtime==='native'&&!registry[modelId].nativeImageToVideo)throw Object.assign(new Error('Este adaptador nativo não declara suporte a imagem-para-vídeo; execute o teste de texto-para-vídeo sem imagem.'),{status:400});
