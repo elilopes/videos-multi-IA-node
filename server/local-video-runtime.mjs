@@ -32,7 +32,7 @@ const registry={
  opensora:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeLinuxOnly:true,nativeTorch:['torch==2.4.0','torchvision==0.19.0'],nativeSource:{repo:'https://github.com/hpcaitech/Open-Sora',branch:'main'}},
  skyv2:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-V2',branch:'main'}},
  skyv3:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeTorch:['torch==2.8.0','torchvision==0.23.0'],nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-V3',branch:'main'}},
- ltx23:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Lightricks/LTX-2',branch:'main'}},
+ ltx23:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeLinuxOnly:true,nativePythonVersion:'3.12',nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Lightricks/LTX-2',branch:'main'}},
 
  onlyflow:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativePythonVersion:'3.12',nativeTorch:['torch==2.5.1','torchvision==0.20.1','torchaudio==2.5.1'],nativeSource:{repo:'https://github.com/obvious-research/OnlyFlow',branch:'main'}},
  skya1:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeLinuxOnly:true,nativePythonVersion:'3.10',nativeTorch:['torch==2.2.2','torchvision==0.17.2','torchaudio==2.2.2'],nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-A1',branch:'main'}},
@@ -84,7 +84,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const interpreter=await run(selectedPython,['-c','import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")']);
   const pythonVersion=interpreter.stdout.trim();
   const supported=runtime==='native'&&registry[modelId].nativePythonVersion?(pythonVersion===registry[modelId].nativePythonVersion||pythonVersion.startsWith(registry[modelId].nativePythonVersion+'.')):['3.10','3.11','3.12'].includes(pythonVersion.slice(0,4));
-  if(!supported)throw Object.assign(new Error(runtime==='native'&&registry[modelId].nativePythonVersion?'Este modelo exige Python '+registry[modelId].nativePythonVersion+'. Configure MULTIAI_PYTHON_PYRAMID.':'O runtime local exige Python 3.10, 3.11 ou 3.12. Encontrado: '+pythonVersion+'. Configure MULTIAI_PYTHON.'),{status:400});
+  if(!supported)throw Object.assign(new Error(runtime==='native'&&registry[modelId].nativePythonVersion?'Este modelo exige Python '+registry[modelId].nativePythonVersion+'. Configure MULTIAI_PYTHON com o executável compatível (Pyramid-Flow usa MULTIAI_PYTHON_PYRAMID).':'O runtime local exige Python 3.10, 3.11 ou 3.12. Encontrado: '+pythonVersion+'. Configure MULTIAI_PYTHON.'),{status:400});
   if(runtime==='native'&&registry[modelId].nativeLinuxOnly&&process.platform!=='linux')throw Object.assign(new Error('O pipeline oficial deste modelo requer Linux. Em Windows, execute o backend local em WSL2/Linux e conecte a interface a esse backend.'),{status:400});
   if(runtime==='native'&&modelId==='mochi'&&pythonVersion.startsWith('3.10.'))throw Object.assign(new Error('Mochi oficial exige Python 3.11 ou superior.'),{status:400});
   if(runtime==='native'&&modelId==='skyv3'&&!pythonVersion.startsWith('3.12.'))throw Object.assign(new Error('SkyReels-V3 oficial recomenda Python 3.12; configure MULTIAI_PYTHON para Python 3.12.'),{status:400});
