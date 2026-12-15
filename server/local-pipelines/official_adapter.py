@@ -35,6 +35,22 @@ def _image(payload):
     raise RuntimeError("A imagem de referência não é um arquivo local nem um data URL válido.")
 
 
+def _images(payload):
+    values = payload.get("referenceImages") or []
+    if len(values) != 3:
+        raise RuntimeError("SkyReels-A2 exige três imagens de referência: pessoa/elemento, objeto e cenário.")
+    paths = []
+    for value in values:
+        if not isinstance(value, str) or not value.startswith("data:image/"):
+            raise RuntimeError("As três referências do SkyReels-A2 devem ser imagens PNG/JPEG enviadas pelo estúdio.")
+        header, encoded = value.split(",", 1)
+        suffix = ".jpg" if "jpeg" in header else ".png"
+        handle = tempfile.NamedTemporaryFile(prefix="multiai-a2-ref-", suffix=suffix, delete=False)
+        handle.write(base64.b64decode(encoded))
+        handle.close()
+        paths.append(handle.name)
+    return paths
+
 def _dimensions(payload, family):
     resolution = str(payload.get("resolution") or "720p").lower()
     width = int(payload.get("width") or (1920 if resolution == "1080p" else 1280))
@@ -335,6 +351,57 @@ def generate_official(payload):
                         height=height, width=width, temp=temp, guidance_scale=7.0,
                         video_guidance_scale=5.0, output_type="pil", save_memory=True)
             export_to_video(frames, str(output), fps=24)
+        elif model_id == "skya":
+            import torch
+            import numpy as np
+            from PIL import Image
+            from diffusers import AutoencoderKLWan, UniPCMultistepScheduler
+            from diffusers.utils import export_to_video, load_image
+            from diffusers.video_processor import VideoProcessor
+            from diffusers.image_processor import VaeImageProcessor
+            from transformers import CLIPVisionModel
+            from models.transformer_a2 import A2Model
+            from models.pipeline_a2 import A2Pipeline
+            from models.utils import _crop_and_resize_pad, _crop_and_resize
+            if not torch.cuda.is_available():
+                raise RuntimeError("SkyReels-A2 oficial requer GPU CUDA.")
+            refs = _images(payload)
+            try:
+                width, height = (832, 480) if str(payload.get("resolution", "")).lower() in ("240p", "480p") else (960, 544)
+                dtype = torch.bfloat16
+                image_encoder = CLIPVisionModel.from_pretrained(str(weights), subfolder="image_encoder", torch_dtype=torch.float32)
+                vae = AutoencoderKLWan.from_pretrained(str(weights), subfolder="vae", torch_dtype=torch.float32)
+                transformer = A2Model.from_pretrained(str(weights / "transformer"), torch_dtype=dtype, use_safetensors=True)
+                transformer.to("cuda", dtype=dtype)
+                pipe = A2Pipeline.from_pretrained(str(weights), transformer=transformer, vae=vae,
+                                                  image_encoder=image_encoder, torch_dtype=dtype)
+                pipe.scheduler = UniPCMultistepScheduler(prediction_type="flow_prediction", use_flow_sigmas=True,
+                                                          num_train_timesteps=1000, flow_shift=8)
+                pipe.to("cuda")
+                processor = VideoProcessor(vae_scale_factor=8)
+                image_clip, image_vae = [], []
+                for index, ref in enumerate(refs):
+                    image = load_image(ref).convert("RGB")
+                    image_clip.append(_crop_and_resize_pad(image, height=512, width=512))
+                    vae_image = _crop_and_resize_pad(image, height=height, width=width) if index < 2 else _crop_and_resize(image, height=height, width=width)
+                    tensor = processor.preprocess(vae_image, height=height, width=width).to(memory_format=torch.contiguous_format)
+                    image_vae.append(tensor.unsqueeze(2).to("cuda", dtype=torch.float32))
+                frames_count = 81
+                result = pipe(image_clip=image_clip, image_vae=image_vae, prompt=prompt,
+                              negative_prompt="low quality, blurry, distorted anatomy, malformed hands",
+                              height=height, width=width, num_frames=frames_count, guidance_scale=5.0,
+                              generator=torch.Generator("cuda").manual_seed(int(payload.get("seed") or 42)),
+                              output_type="pt", num_inference_steps=4 if payload.get("testMode") else 50,
+                              vae_combine="before", tea_cache_l1_thresh=0.3,
+                              tea_cache_model_id="Wan2.1-I2V-14B-480P").frames
+                video_tensor = result[0]
+                video_tensor = torch.stack([video_tensor[i] for i in range(video_tensor.shape[0])])[12:]
+                frames = VaeImageProcessor.numpy_to_pil(VaeImageProcessor.pt_to_numpy(video_tensor))
+                export_to_video(frames, str(output), fps=15)
+            finally:
+                for ref in refs:
+                    try: os.unlink(ref)
+                    except OSError: pass
         elif model_id == "opensora":
             if os.name == "nt":
                 raise RuntimeError("Open-Sora oficial requer Linux e torchrun. Use WSL2/Linux.")
