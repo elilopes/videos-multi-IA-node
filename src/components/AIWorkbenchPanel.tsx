@@ -83,6 +83,7 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
  const activeRunRecord=runs.find(x=>x.id===activeRun)||runs[0];
 
  const load=async()=>{
+  await hydrateProjectSnapshot(project.id).catch(()=>{});
   const [p,c,x,r]=await Promise.all([db.personas.where('projectId').equals(project.id).toArray(),db.crews.where('projectId').equals(project.id).toArray(),db.splitComparisons.where('projectId').equals(project.id).toArray(),db.agentRuns.where('projectId').equals(project.id).toArray()]);
   if(!p.length){const seeded=starterRoles.map(v=>({id:makeId(),projectId:project.id,...v,systemPrompt:v.prompt,providerId:undefined,model:undefined,enabled:true,updatedAt:now()} as Persona));await db.personas.bulkAdd(seeded);setPersonas(seeded);void syncProjectSnapshot(project.id).catch(()=>{});}else setPersonas(p);
   setCrews(c);setComparisons(x.sort((a,b)=>b.createdAt.localeCompare(a.createdAt)));setRuns(r.sort((a,b)=>b.createdAt.localeCompare(a.createdAt)));
