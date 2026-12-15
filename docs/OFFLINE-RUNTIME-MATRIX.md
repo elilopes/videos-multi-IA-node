@@ -21,6 +21,7 @@ O estúdio não exige ComfyUI para os modelos que possuem adaptador Diffusers ou
 | SkyReels-V3 | Pipeline oficial nativo | Reference-to-Video com imagem de referência |
 | SkyReels-A1 | Pipeline oficial nativo | Animação de retrato condicionada por imagem + vídeo de condução; Python 3.10/Linux/CUDA |
 | SkyReels-A2 | Pipeline oficial nativo | Composição condicionada por três imagens; CUDA |
+| OnlyFlow | Pipeline oficial nativo + Diffusers customizado | Video-to-Video condicionado por fluxo óptico; exige vídeo-fonte, SD 1.5, IP-Adapter, AnimateDiff e RAFT |
 | MiniMax H3 | Diffusers ModularPipeline oficial | FL2VA T2VA/primeiro-último frame; Ref2VA com 1–9 imagens; vídeo+áudio sincronizados |
 | Pyramid-Flow SD3 / miniFLUX | Pipeline oficial nativo | T2V/I2V; ambiente Python 3.8.10 separado |
 | Open-Sora 2.0 | Pipeline oficial nativo via torchrun | T2I2V; Linux; execução distribuída/offload |
@@ -34,7 +35,7 @@ Limitações conhecidas:
 - SkyReels-A1 exige assets adicionais FLAME, MediaPipe e SMIRK; o adaptador atual aceita imagem de retrato + vídeo de condução. A variante audio-driven com DiffPoseTalk ainda não está habilitada.
 - SkyReels-A2 é um pipeline de composição/controle baseado em Wan e seu repositório oficial ainda não declara suporte Diffusers.
 - Open-Sora requer stack de execução e configuração distribuída específica.
-- MiniMax H3 tem tarefas distintas: FL2VA e Ref2VA estão integradas; Ref2VA no formulário atual aceita imagens, ainda sem vídeo/áudio de referência. OnlyFlow não é adaptado incorretamente como T2V genérico.
+- MiniMax H3 tem tarefas distintas: FL2VA e Ref2VA estão integradas; Ref2VA no formulário atual aceita imagens, ainda sem vídeo/áudio de referência. OnlyFlow está integrado como video-to-video, não como T2V genérico.
 
 ## Instalação e validação
 
