@@ -26,7 +26,11 @@ export async function syncProjectSnapshot(projectId:string){
     db.comfyRuns.where('projectId').equals(projectId).toArray(),
     db.contextMemories.where('projectId').equals(projectId).toArray(),
     db.scriptDocuments.where('projectId').equals(projectId).toArray(),
-    db.projectAssets.where('projectId').equals(projectId).toArray(),\n    db.personas.where('projectId').equals(projectId).toArray(),\n    db.crews.where('projectId').equals(projectId).toArray(),\n    db.splitComparisons.where('projectId').equals(projectId).toArray(),\n    db.agentRuns.where('projectId').equals(projectId).toArray()
+    db.projectAssets.where('projectId').equals(projectId).toArray(),
+    db.personas.where('projectId').equals(projectId).toArray(),
+    db.crews.where('projectId').equals(projectId).toArray(),
+    db.splitComparisons.where('projectId').equals(projectId).toArray(),
+    db.agentRuns.where('projectId').equals(projectId).toArray()
   ]);
   const collections:Record<string,Array<any>>={projects,conversations,messages,scenes,characters,videos,assets:assets.map(asset=>{const metadata={...asset};delete metadata.blob;return metadata;}),jobs:[...comfyJobs,...remoteJobResult.jobs],memories,scripts,projectAssets,personas,crews,comparisons:splitComparisons,agentRuns};
   let accepted=0;
