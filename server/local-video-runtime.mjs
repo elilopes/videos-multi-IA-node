@@ -270,7 +270,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   if(!SAFE_ID.test(String(modelId||''))||!registry[modelId])throw Object.assign(new Error('Modelo offline desconhecido.'),{status:400});
   if(!registry[modelId].runtime.includes(runtime))throw Object.assign(new Error('Runtime não declarado para este modelo.'),{status:400});
   if(!['native','diffusers','comfyui'].includes(runtime))throw Object.assign(new Error('Runtime de validação desconhecido.'),{status:400});
-  if(modelId==='skyv3'&&runtime==='native'&&!sourceImage)throw Object.assign(new Error('SkyReels-V3 Reference-to-Video exige uma imagem de referência para o teste.'),{status:400});\n  if(runtime==='diffusers'&&['cog2','cog5','cog15'].includes(modelId)&&sourceImage===undefined){}
+  if(modelId==='skyv3'&&runtime==='native'&&!sourceImage)throw Object.assign(new Error('SkyReels-V3 Reference-to-Video exige uma imagem de referência para o teste.'),{status:400});
   if(runtime==='diffusers'&&modelId==='svd'&&!sourceImage)throw Object.assign(new Error('Stable Video Diffusion exige uma imagem inicial para o teste.'),{status:400});
   if(sourceImage&&runtime==='native'&&!registry[modelId].nativeImageToVideo)throw Object.assign(new Error('Este adaptador nativo não declara suporte a imagem-para-vídeo; execute o teste de texto-para-vídeo sem imagem.'),{status:400});
   const input={modelId,runtime,mode:sourceImage?'image-to-video':'text-to-video',sourceImage:sourceImage||undefined,comfySettings,prompt:'A cinematic validation shot: a red vintage car drives slowly along a quiet tree-lined road at golden hour, stable camera, natural motion, consistent lighting.',durationSeconds:1,resolution:'480p',seed:42,testMode:true,validationTest:true};
