@@ -1,4 +1,4 @@
-import argparse, importlib, json, os, sys, traceback, subprocess
+import argparse, importlib, json, os, sys, traceback, subprocess, importlib.util
 def inspect():
     result={"python":sys.version.split()[0],"pythonSupported":(sys.version_info.major==3 and 10<=sys.version_info.minor<=12),"torch":{"available":False},"diffusers":{"available":False},"transformers":{"available":False},"cuda":{"torchAvailable":False,"available":False},"kernels":{}}
     try:
@@ -40,23 +40,27 @@ def generate(args):
     pipe=cls.from_pretrained(args.model_path,torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32)
     if torch.cuda.is_available(): pipe.to("cuda")
     if args.model_id=="svd":
-        if not args.image_data: raise RuntimeError("Stable Video Diffusion exige imagem inicial.")
-        import base64, re
+        if not args.image_path: raise RuntimeError("Stable Video Diffusion exige imagem inicial.")
         from PIL import Image
-        raw=re.sub(r"^data:image/[^;]+;base64,","",args.image_data)
-        import io
-        image=Image.open(io.BytesIO(base64.b64decode(raw))).convert("RGB")
+        image=Image.open(args.image_path).convert("RGB")
         frames=pipe(image,num_frames=25,num_inference_steps=25).frames[0]
     else:
         frames=pipe(prompt=args.prompt,num_frames=min(49,args.duration*8),num_inference_steps=30).frames[0]
     export_to_video(frames,args.output,fps=8)
     print(json.dumps({"output":args.output}))
 if __name__=="__main__":
-    parser=argparse.ArgumentParser();parser.add_argument("command");parser.add_argument("--model-id");parser.add_argument("--model-path");parser.add_argument("--prompt",default="");parser.add_argument("--output");parser.add_argument("--duration",type=int,default=5);parser.add_argument("--image-data")
+    parser=argparse.ArgumentParser();parser.add_argument("command");parser.add_argument("--model-id");parser.add_argument("--model-path");parser.add_argument("--prompt",default="");parser.add_argument("--output");parser.add_argument("--duration",type=int,default=5);parser.add_argument("--image-path");parser.add_argument("--adapter");parser.add_argument("--payload-file")
     args=parser.parse_args()
     try:
         if args.command=="inspect": inspect()
         elif args.command=="generate": generate(args)
+        elif args.command=="native":
+            with open(args.payload_file,encoding="utf-8") as handle: payload=json.load(handle)
+            spec=importlib.util.spec_from_file_location("multiai_native_pipeline",args.adapter)
+            module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+            if not callable(getattr(module,"generate",None)): raise RuntimeError("O adaptador nativo deve expor generate(payload).")
+            result=module.generate(payload)
+            if isinstance(result,dict): print(json.dumps(result))
         else: raise RuntimeError("Comando desconhecido")
     except Exception as exc:
         print(str(exc),file=sys.stderr);sys.exit(2)
