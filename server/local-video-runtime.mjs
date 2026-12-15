@@ -59,7 +59,7 @@ async function verifyWeights(id){
   const target=path.resolve(dir,item.path);if(!target.startsWith(dir+path.sep))continue;
   try{const hash=await hashFile(target);checksumResults.push({path:item.path,valid:hash.toLowerCase()===item.sha256.toLowerCase()});}catch{checksumResults.push({path:item.path,valid:false,missing:true});}
  }
- return {path:dir,directoryExists:entries.length>0,fileCount:files.length,weightCount:weightFiles.length,weightsPresent:weightFiles.length>0,configPresent:files.some(f=>path.basename(f)==='model_index.json'||path.basename(f)==='config.json'),manifestPresent:Boolean(manifest),revision:manifest?.revision||null,checksumResults,checksumsValid:checksumResults.every(x=>x.valid),sample:weightFiles.slice(0,10).map(f=>path.relative(dir,f))};
+ return {path:dir,directoryExists:entries.length>0,fileCount:files.length,weightCount:weightFiles.length,weightsPresent:weightFiles.length>0,configPresent:files.some(f=>path.basename(f)==='model_index.json'||path.basename(f)==='config.json'),manifestPresent:Boolean(manifest),manifestValid:Boolean(manifest&&typeof manifest.revision==='string'&&manifest.revision.trim()&&Array.isArray(manifest.files)&&manifest.files.length>0),revision:manifest?.revision||null,checksumResults,checksumsValid:checksumResults.length>0&&checksumResults.every(x=>x.valid),sample:weightFiles.slice(0,10).map(f=>path.relative(dir,f))};
 }
 async function inspect(runtime){
  const py=pythonFor(runtime);try{await fs.access(py);}catch{return {installed:false,runtime,pythonPath:py};}
@@ -98,7 +98,18 @@ export function createLocalVideoRuntime({onGenerate}={}){
   try{const smi=execFileSync('nvidia-smi',[],{encoding:'utf8',timeout:3000,windowsHide:true,stdio:['ignore','pipe','ignore']});driver={available:true,version:smi.match(/Driver Version:\s*([0-9.]+)/i)?.[1],cudaVersion:smi.match(/CUDA Version:\s*([0-9.]+)/i)?.[1]};}catch{}
   const torchCuda=environment.cuda?.available===true;const allocationTest=environment.cuda?.allocationTest===true;const cudaValidation={torchCuda,allocationTest,torchCudaVersion:environment.cuda?.version||null,driver,compatible:driver.available?(torchCuda&&allocationTest):true,detail:driver.available&&!torchCuda?'Driver NVIDIA encontrado, mas PyTorch não reconhece CUDA. Reinstale PyTorch com build CUDA compatível.':driver.available&&torchCuda&&!allocationTest?'CUDA detectada, mas a alocação/teste de kernel falhou.':torchCuda?'PyTorch executou operação CUDA de teste.':'Sem CUDA utilizável no ambiente; inferência dependerá de CPU/offload.'};
   const diffusersSupported=runtime==='diffusers'&&Boolean(registry[modelId].diffusersClass)&&environment.diffusers?.available===true;
-  return {modelId,runtime,environment,weights,nativeAdapter,diffusersSupported,cudaValidation,ready:Boolean(available&&weights.weightsPresent&&weights.configPresent&&(runtime!=='native'||nativeAdapter)&&(runtime!=='diffusers'||diffusersSupported)&&weights.checksumsValid),notes:runtime==='native'&&!nativeAdapter?'Pipeline oficial nativo ainda não foi integrado para este modelo.':runtime==='diffusers'&&!diffusersSupported?'Não existe classe Diffusers validada para este modelo no registro atual.':!weights.weightsPresent?'Pesos não encontrados em '+weights.path:undefined};
+  return {modelId,runtime,environment,weights,nativeAdapter,diffusersSupported,cudaValidation,ready:Boolean(available&&weights.weightsPresent&&weights.configPresent&&(runtime!=='native'||nativeAdapter)&&(runtime!=='diffusers'||diffusersSupported)&&weights.manifestValid&&weights.checksumsValid),notes:runtime==='native'&&!nativeAdapter?'Pipeline oficial nativo ainda não foi integrado para este modelo.':runtime==='diffusers'&&!diffusersSupported?'Não existe classe Diffusers validada para este modelo no registro atual.':!weights.weightsPresent?'Pesos não encontrados em '+weights.path:undefined};
+ };
+ const pinModel=async({modelId,revision})=>{
+  if(!SAFE_ID.test(modelId)||!registry[modelId])throw Object.assign(new Error('Modelo offline desconhecido.'),{status:400});
+  if(typeof revision!=='string'||!revision.trim()||revision.length>256)throw Object.assign(new Error('Informe uma tag, versão ou commit imutável do modelo.'),{status:400});
+  const dir=await modelPath(modelId);const files=[];const walk=async(base,depth=0)=>{if(depth>5||files.length>10000)return;for(const item of await fs.readdir(base,{withFileTypes:true})){const full=path.join(base,item.name);if(item.isDirectory())await walk(full,depth+1);else if(item.isFile()&&/\\.(safetensors|bin|pt|pth|ckpt|gguf)$/i.test(item.name))files.push(full);}};
+  try{await walk(dir);}catch{throw Object.assign(new Error('Diretório de pesos não encontrado: '+dir),{status:404});}
+  if(!files.length)throw Object.assign(new Error('Nenhum arquivo de pesos encontrado em '+dir),{status:409});
+  const manifest={modelId,revision:revision.trim(),createdAt:new Date().toISOString(),files:[]};
+  for(const file of files){const rel=path.relative(dir,file).split(path.sep).join('/');manifest.files.push({path:rel,sha256:await hashFile(file)});}
+  await fs.writeFile(path.join(dir,'multiai-model.json'),JSON.stringify(manifest,null,2),{mode:0o600});
+  return {modelId,revision:manifest.revision,files:manifest.files.length,manifestPath:path.join(dir,'multiai-model.json')};
  };
  const generate=async input=>{
   const {modelId,runtime}=input;
@@ -133,8 +144,9 @@ export function createLocalVideoRuntime({onGenerate}={}){
   if(url.pathname==='/api/local-ai/status'&&req.method==='GET'){await ensureDirs();const runtimes=await Promise.all(['diffusers','native'].map(inspect));return io.send(res,200,{runtimes,models:registry});}
   if(url.pathname==='/api/local-ai/install'&&req.method==='POST'){const input=await io.readJson(req,4096);try{return io.send(res,200,{result:await install(input.runtime,input.modelId)});}catch(e){return io.send(res,e.status||500,{error:e.message||'Instalação falhou.'});}}
   if(url.pathname==='/api/local-ai/validate'&&req.method==='POST'){const input=await io.readJson(req,4096);try{return io.send(res,200,{result:await validate(input)});}catch(e){return io.send(res,e.status||500,{error:e.message||'Validação falhou.'});}}
+  if(url.pathname==='/api/local-ai/pin-model'&&req.method==='POST'){const input=await io.readJson(req,4096);try{return io.send(res,200,{result:await pinModel(input)});}catch(e){return io.send(res,e.status||500,{error:e.message||'Falha ao registrar versão dos pesos.'});}}
   if(url.pathname==='/api/local-ai/models'&&req.method==='GET'){const results=await Promise.all(Object.keys(registry).map(async id=>({id,...await verifyWeights(id)})));return io.send(res,200,{models:results,modelsRoot:MODELS});}
   return false;
  };
- return {handle,install,validate,generate,inspect};
+ return {handle,install,validate,generate,inspect,pinModel};
 }
