@@ -42,6 +42,14 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     return cleanJob(jobs[index]);
   };
   const remoteStatus = async job => {
+    if (job.providerId === 'runway') {
+      const result = await callProvider('runway', '/v1/tasks/' + encodeURIComponent(job.providerTaskId), 'GET');
+      if (!result.ok) throw fail('Runway retornou HTTP ' + result.status + '.', 502);
+      const task = result.body || {};
+      const status = ({ PENDING: 'queued', THROTTLED: 'queued', RUNNING: 'running', SUCCEEDED: 'succeeded', FAILED: 'failed', CANCELED: 'cancelled' })[String(task.status || '').toUpperCase()] || 'running';
+      const output = Array.isArray(task.output) ? task.output.find(value => typeof value === 'string' && /^https:\/\//.test(value)) : null;
+      return { status, progress: status === 'succeeded' ? 100 : job.progress || 0, resultUrl: output || null, error: status === 'failed' ? (task.failure || task.error || 'Runway informou falha na geração.') : null, providerResponse: task, nextPollAt: new Date(Date.now() + 5000).toISOString() };
+    }
     if (job.providerId === 'kling') {
       const result = await callProvider('kling', '/tasks?task_ids=' + encodeURIComponent(job.providerTaskId), 'GET');
       if (!result.ok) throw fail('Kling retornou HTTP ' + result.status + '.', 502);
@@ -86,11 +94,12 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
   };
   const submit = async input => {
     const providerId = input.providerId;
-    if (!['kling', 'veo'].includes(providerId)) throw fail('Nesta etapa, geração direta está habilitada somente para Kling e Veo.');
+    if (!['kling', 'veo', 'runway'].includes(providerId)) throw fail('Este provedor ainda não possui adaptador de geração direta.');
     if (!validId(input.projectId) || !validId(input.videoId)) throw fail('projectId e videoId são obrigatórios e devem ser identificadores válidos.');
     const prompt = String(input.prompt || '').trim();
     if (!prompt || prompt.length > 2500) throw fail('Informe um prompt de 1 a 2500 caracteres.');
     const mode = input.mode === 'image-to-video' ? 'image-to-video' : 'text-to-video';
+    if (providerId === 'runway' && mode === 'image-to-video' && !Array.isArray(input.referenceImages) && !input.sourceImage) throw fail('Runway image-to-video exige uma imagem de referência.');
     const supplied=Array.isArray(input.referenceImages)?input.referenceImages:[];
     const images=mode==='image-to-video'?(supplied.length?supplied.map((item,i)=>({...imageData(item.dataUrl||item),role:item.role|| (i===0?'first_frame':'refer_image'),id:item.id||'image_'+(i+1)})):(input.sourceImage?[{...imageData(input.sourceImage),role:'first_frame',id:'image_1'}]:[])):[];
     if(mode==='image-to-video'&&!images.length)throw fail('Imagem-para-vídeo exige ao menos uma imagem de referência.');
@@ -101,11 +110,23 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     const image=images.find(x=>x.role==='first_frame')||images[0]||null;
     if (providerId === 'kling' && images.some(x=>!['image/png','image/jpeg'].includes(x.mimeType))) throw fail('A Kling aceita somente PNG ou JPEG como quadro/referência.');
     const id = randomUUID();
-    const job = { id, projectId: input.projectId, videoId: input.videoId, referenceImageCount:images.length, referenceRoles:images.map(x=>x.role), transitionMode, sceneId: validId(input.sceneId) ? input.sceneId : null, providerId, mode, prompt, model: String(input.model || (providerId === 'veo' ? 'veo-3.1-generate-001' : 'kling-3.0')), status: 'submitting', progress: 0, createdAt: now(), updatedAt: now(), pollAttempts: 0, cancelSupported: providerId === 'veo' };
+    const job = { id, projectId: input.projectId, videoId: input.videoId, referenceImageCount:images.length, referenceRoles:images.map(x=>x.role), transitionMode, sceneId: validId(input.sceneId) ? input.sceneId : null, providerId, mode, prompt, model: String(input.model || (providerId === 'veo' ? 'veo-3.1-generate-001' : providerId === 'runway' ? 'Gen-4 Turbo' : 'kling-3.0')), status: 'submitting', progress: 0, createdAt: now(), updatedAt: now(), pollAttempts: 0, cancelSupported: providerId === 'veo' || providerId === 'runway' };
     jobs.unshift(job); await persist();
     try {
       let endpoint, payload;
-      if (providerId === 'kling') {
+      if (providerId === 'runway') {
+        const modelMap = { 'Gen-4 Turbo': 'gen4_turbo', 'Gen-4.5': 'gen4.5', gen4_turbo: 'gen4_turbo', 'gen4.5': 'gen4.5' };
+        const model = modelMap[job.model];
+        if (!model) throw fail('Modelo Runway não reconhecido. Selecione Gen-4 Turbo ou Gen-4.5.');
+        const duration = Number(input.durationSeconds || 10);
+        if (![5, 10, 15].includes(duration)) throw fail('Runway aceita duração de 5, 10 ou 15 segundos neste adaptador.');
+        const ratioMap = { '16:9': String(input.resolution || '').toLowerCase() === '1080p' ? '1920:1080' : '1280:720', '9:16': String(input.resolution || '').toLowerCase() === '1080p' ? '1080:1920' : '720:1280', '1:1': String(input.resolution || '').toLowerCase() === '1080p' ? '1440:1440' : '960:960' };
+        const promptImage = image ? 'data:' + image.mimeType + ';base64,' + image.base64 : null;
+        if (promptImage && Buffer.byteLength(promptImage, 'utf8') > 5 * 1024 * 1024) throw fail('Runway aceita imagens de referência de até 5 MiB neste adaptador.');
+        endpoint = mode === 'image-to-video' ? '/v1/image_to_video' : '/v1/text_to_video';
+        payload = { model, promptText: prompt, ratio: ratioMap[input.aspectRatio] || ratioMap['16:9'], duration, audio: input.audioMode !== 'no-audio' };
+        if (promptImage) payload.promptImage = promptImage;
+      } else if (providerId === 'kling') {
         const model = job.model;
         if (!/^kling-(?:4\.0|4\.0-flash|3\.0|2\.6|2\.5-turbo)$/.test(model)) throw fail('Modelo Kling não permitido nesta integração.');
         const duration = Number(input.durationSeconds || 5);
@@ -138,9 +159,9 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
       }
       const result = await callProvider(providerId, endpoint, 'POST', payload);
       if (!result.ok) throw fail('O provedor rejeitou a criação do job (HTTP ' + result.status + '). ' + (result.body?.message || result.body?.error?.message || ''), 502);
-      const taskId = providerId === 'kling' ? result.body?.data?.id : result.body?.name;
+      const taskId = providerId === 'kling' ? result.body?.data?.id : providerId === 'runway' ? result.body?.id : result.body?.name;
       if (typeof taskId !== 'string' || !taskId) throw fail('O provedor respondeu sem identificador de tarefa/operação.', 502);
-      const updated = await update(id, { status: 'queued', providerTaskId: providerId === 'kling' ? taskId : null, operationName: providerId === 'veo' ? taskId : null, modelEndpoint: providerId === 'veo' ? endpoint.replace(':predictLongRunning', ':fetchPredictOperation') : null, providerStatus: result.body?.data?.status || 'submitted' });
+      const updated = await update(id, { status: 'queued', providerTaskId: providerId === 'kling' || providerId === 'runway' ? taskId : null, operationName: providerId === 'veo' ? taskId : null, modelEndpoint: providerId === 'veo' ? endpoint.replace(':predictLongRunning', ':fetchPredictOperation') : null, providerStatus: providerId === 'runway' ? result.body?.status || 'PENDING' : result.body?.data?.status || 'submitted' });
       return updated;
     } catch (error) {
       await update(id, { status: 'failed', error: error.message || 'Falha ao enviar geração.' });
@@ -152,6 +173,11 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     if (!job) throw fail('Job não encontrado.', 404);
     if (terminal.has(job.status) || job.status === 'cancel_requested') return cleanJob(job);
     if (job.providerId === 'kling' || (!job.providerTaskId && !job.operationName)) return update(id, { status: 'cancelled_local', cancelRequested: true, cancelSupported: false, cancellationNote: job.providerId === 'kling' ? 'A API Kling não oferece cancelamento remoto para este tipo de tarefa. O acompanhamento local foi encerrado; a geração e eventual cobrança podem continuar no provedor.' : 'O backend não recuperou o identificador remoto da operação. O job foi encerrado localmente; verifique a conta do provedor antes de reenviar para evitar duplicidade.' });
+    if (job.providerId === 'runway') {
+      const result = await callProvider('runway', '/v1/tasks/' + encodeURIComponent(job.providerTaskId), 'DELETE');
+      if (!result.ok) throw fail('Runway não confirmou o cancelamento (HTTP ' + result.status + ').', 502);
+      return update(id, { status: 'cancel_requested', cancelRequested: true, cancelSupported: true, cancellationNote: 'Pedido de cancelamento remoto enviado ao Runway.' });
+    }
     const endpoint = '/' + job.operationName.split('/').map(encodeURIComponent).join('/') + ':cancel';
     const result = await callProvider('veo', endpoint, 'POST', {});
     if (!result.ok) throw fail('O Veo não confirmou o pedido de cancelamento (HTTP ' + result.status + ').', 502);
