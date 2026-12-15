@@ -17,7 +17,7 @@ O endpoint autenticado POST /api/video-post-production/render recebe somente IDs
 4. Brilho, contraste e saturação são aplicados por clipe com filtros eq.
 5. As transições entre clipes usam xfade (fade, dissolve ou wipe); cortes usam concatenação sem sobreposição.
 6. O áudio original dos clipes respeita o ganho individual. Trilhas de música, efeitos e narração são posicionadas no relógio global da sequência, com volume, fade-in, fade-out e mixagem limitada.
-7. O arquivo é codificado como MP4 H.264, com AAC quando houver áudio, yuv420p e faststart.
+7. O arquivo é codificado como MP4 H.264, com AAC quando houver áudio, yuv420p e faststart. Após a validação, o backend persiste o arquivo no object storage do mesmo projeto e o editor registra o ativo final na biblioteca de mídia do projeto.
 8. O backend reabre o MP4 com ffprobe e só retorna sucesso se houver stream de vídeo, resolução esperada e duração válida.
 
 ## Limites explícitos
