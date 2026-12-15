@@ -139,16 +139,19 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
   for(const providerId of candidates){
    const model=persona.providerId===providerId&&persona.model?persona.model:modelFor(providerId);
    try{
+    const permissions=persona.toolPermissions||['project.inspect','project.search'];
+    const canInspect=permissions.includes('project.inspect');
+    const canSearch=permissions.includes('project.search');
     const [memories,retrieval]=await Promise.all([
-     db.contextMemories.where('projectId').equals(project.id).toArray(),
-     searchProjectHistory(project.id,userPrompt,10).catch(()=>({results:[] as any[]}))
+     canInspect?db.contextMemories.where('projectId').equals(project.id).toArray():Promise.resolve([] as any[]),
+     canSearch?searchProjectHistory(project.id,userPrompt,10).catch(()=>({results:[] as any[]})):Promise.resolve({results:[] as any[]})
     ]);
     const memoryContext=memories.sort((a:any,b:any)=>(a.priority==='high'?-1:0)-(b.priority==='high'?-1:0)).slice(0,30).map((m:any)=>'['+m.category+'] '+m.title+': '+m.content).join('\n');
     const retrievedContext=retrieval.results.map((hit:any)=>{const r=hit.record||{};return '['+hit.collection+' · '+Number(hit.relevance||0).toFixed(2)+'] '+[r.title||r.name,r.content||r.description||r.synopsis||r.sourceText||r.request].filter(Boolean).join(' — ');}).join('\n');
     const context=[
-     'CONTEXTO DO PROJETO\n'+project.description+'\nGênero: '+project.genre,
-     'CENAS\n'+scenes.slice(0,40).map(s=>s.title+': '+s.synopsis).join('\n'),
-     'PERSONAGENS\n'+characters.slice(0,40).map(c=>c.name+': '+(c.appearance||c.visualIdentity||c.description)+'; figurino: '+(c.wardrobe||'não definido')).join('\n'),
+     canInspect?'CONTEXTO DO PROJETO\n'+project.description+'\nGênero: '+project.genre:'',
+     canInspect?'CENAS\n'+scenes.slice(0,40).map(s=>s.title+': '+s.synopsis).join('\n'):'',
+     canInspect?'PERSONAGENS\n'+characters.slice(0,40).map(c=>c.name+': '+(c.appearance||c.visualIdentity||c.description)+'; figurino: '+(c.wardrobe||'não definido')).join('\n'):'',
      memoryContext?'MEMÓRIAS E DECISÕES\n'+memoryContext:'',
      retrievedContext?'HISTÓRICO RECUPERADO\n'+retrievedContext:'',
      prior?'CONTRIBUIÇÕES ANTERIORES DA EQUIPE\n'+prior.slice(-9000):'',
