@@ -25,7 +25,8 @@ const SOURCES = Object.freeze({
   hunyuan13: { repo: 'tencent/HunyuanVideo', version: 'HunyuanVideo' },
   hunyuan15: { repo: 'tencent/HunyuanVideo-1.5', version: 'HunyuanVideo 1.5' },
   mochi: { repo: 'genmo/mochi-1-preview', version: 'Mochi 1 Preview' },
-  pyramid: { repo: 'rain1011/pyramid-flow-sd3', version: 'Pyramid-Flow SD3' },
+  pyramid: { repo: 'rain1011/pyramid-flow-sd3', version: 'Pyramid-Flow SD3', variants: { sd3: { repo: 'rain1011/pyramid-flow-sd3', version: 'Pyramid-Flow SD3' }, miniflux: { repo: 'rain1011/pyramid-flow-miniflux', version: 'Pyramid-Flow miniFLUX' } } },
+  'pyramid-mini': { repo: 'rain1011/pyramid-flow-miniflux', version: 'Pyramid-Flow miniFLUX' },
   'pyramid-mini': { repo: 'rain1011/pyramid-flow-miniflux', version: 'Pyramid-Flow miniFLUX' },
   opensora: { repo: 'hpcai-tech/Open-Sora-v2', version: 'Open-Sora 2.0', variants: { v1: { repo: 'hpcai-tech/Open-Sora', version: 'Open-Sora 1.0 / 1.2 weights' }, v2: { repo: 'hpcai-tech/Open-Sora-v2', version: 'Open-Sora 2.0' } } },
   cog2: { repo: 'THUDM/CogVideoX-2b', version: 'CogVideoX 2B' },
@@ -113,7 +114,7 @@ export function createLocalModelManager() {
     const resolvedRevision = metadata.sha;
     if (!/^[a-f0-9]{40}$/i.test(String(resolvedRevision || ''))) throw new Error('A Hugging Face não retornou um commit imutável válido.');
     const siblings = Array.isArray(metadata.siblings) ? metadata.siblings : [];
-    const files = siblings.map(item => ({ path: item.rfilename, size: Number(item.size || item.lfs?.size || 0), lfsSha256: item.lfs?.oid && /^[a-f0-9]{64}$/i.test(item.lfs.oid) ? item.lfs.oid.toLowerCase() : null })).filter(item => { const extension = item.path.toLowerCase().split('.').pop(); const checkpoint = ['safetensors', 'bin', 'pt', 'pth', 'ckpt'].includes(extension); return safeRelative(item.path) && shouldDownload(item.path) && (modelId !== 'ltx096' || !checkpoint || item.path.includes('0.9.6')) && (modelId !== 'ltx098' || !checkpoint || item.path.includes('0.9.8')); });
+    const files = siblings.map(item => ({ path: item.rfilename, size: Number(item.size || item.lfs?.size || 0), lfsSha256: item.lfs?.oid && /^[a-f0-9]{64}$/i.test(item.lfs.oid) ? item.lfs.oid.toLowerCase() : null })).filter(item => { const extension = item.path.toLowerCase().split('.').pop(); const checkpoint = ['safetensors', 'bin', 'pt', 'pth', 'ckpt'].includes(extension); return safeRelative(item.path) && shouldDownload(item.path) && (modelId !== 'ltx096' || !checkpoint || item.path.includes('0.9.6')) && (modelId !== 'ltx098' || !checkpoint || item.path.includes('0.9.8')) && (modelId !== 'ltx23' || !checkpoint || ['ltx-2.3-22b-distilled-1.1.safetensors','ltx-2.3-spatial-upscaler-x2-1.1.safetensors'].includes(item.path)) && (modelId !== 'minimax-h3' || (variant === 'ref2va' ? !item.path.startsWith('transformer/') : !item.path.startsWith('transformer_ref/'))); });
     if (!files.length) throw Object.assign(new Error('O repositório não retornou arquivos para download.'), { status: 404 });
     const modelDir = path.resolve(MODELS, modelId);
     if (!modelDir.startsWith(MODELS + path.sep)) throw new Error('Destino de instalação inválido.');
