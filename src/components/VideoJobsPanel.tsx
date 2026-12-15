@@ -87,6 +87,7 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
   if(providerId==='local'&&(!isProviderEnabled('offline:'+offlineModelId)||(localRuntime==='comfyui'&&!isProviderEnabled('offline:comfyui')))){onNotice('Ative o modelo offline selecionado nas Configurações de IA.');return;}
   if(providerId!=='automatic'&&providerId!=='local'&&!isProviderEnabled(providerId)){onNotice('Este provedor está desativado nas Configurações de IA. Ative-o para gerar vídeos.');return;}
   if(providerId==='automatic'&&!['kling','veo','runway','replicate','fal'].some(id=>isProviderEnabled(id))){onNotice('Ative pelo menos um provedor de vídeo online para usar a seleção automática.');return;}
+  if(providerId==='local'&&transitionMode){onNotice('A transição entre quadro inicial e final ainda não está implementada nos runtimes offline.');return;}
   if(providerId==='local'&&desktop){onNotice('A execução offline pelo runtime Python está disponível pelo backend Node Web; o runtime local Tauri ainda não foi integrado.');return;}
   if(!videoId||!prompt.trim()){onNotice('Selecione um vídeo do projeto e informe o prompt.');return;}
   const selected=videos.find(v=>v.id===videoId);
