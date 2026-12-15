@@ -325,7 +325,7 @@ const server = http.createServer(async (req, res) => {
       const id = credentialId; provider(id); const vault = await readVault();
       if (req.method === 'GET') {
         let saved = {};
-        if (vault[id]) { try { const raw = JSON.parse(decrypt(vault[id])); if (typeof raw.baseUrl === 'string' && raw.baseUrl) saved.baseUrl = raw.baseUrl; if (typeof raw.model === 'string' && raw.model) saved.model = raw.model; if (typeof raw.location === 'string' && raw.location) saved.location = raw.location; } catch {} }
+        if (vault[id]) { try { const raw = JSON.parse(decrypt(vault[id])); if (typeof raw.baseUrl === 'string' && raw.baseUrl) saved.baseUrl = raw.baseUrl; if (typeof raw.model === 'string' && raw.model) saved.model = raw.model;  } catch {} }
         return send(res, 200, { configured: Boolean(vault[id]), ...saved });
       }
       if (req.method === 'DELETE') { delete vault[id]; configuredVideoProviders.delete(id); if (id === 'veo') googleTokenCache.clear(); await writeVault(vault); return send(res, 200, { configured: false }); }
