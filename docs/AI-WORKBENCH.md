@@ -41,3 +41,23 @@ As respostas dos agentes são propostas e resultados de análise. Não alteram a
 - O roteador de texto usa saúde/latência observadas; ainda não calcula preço por token nem faz benchmark automático de qualidade.
 - A geração de vídeo é encaminhada aos adaptadores existentes do orquestrador; nesta primeira interface, os destinos diretos são Kling e Runway. A compatibilidade e os limites de cada conta/modelo continuam valendo.
 - Não há execução de código arbitrário por agentes nem ferramentas MCP genéricas habilitadas automaticamente.
+
+
+## Permissões e ferramentas reais do estúdio
+
+Cada persona possui permissões individuais, configuradas no editor de Personas. As permissões são persistidas no registro da persona e sincronizadas com o Node central. Personas antigas recebem, por compatibilidade, apenas permissões de consulta (project.inspect e project.search) até que o usuário habilite outras ferramentas.
+
+| Ferramenta | Recurso real | Tipo de operação |
+|---|---|---|
+| project.inspect | Banco do projeto: cenas, personagens, roteiros, ativos, mídia gerada, vídeos, execuções ComfyUI, configurações de produção, sequências e eventos | Consulta |
+| project.search | Busca lexical/vetorial do histórico central do projeto | Consulta |
+| script.analyze | Endpoint existente /api/script-studio; salva análise estruturada em Roteiros | Executa análise e grava documento |
+| script.import_assets | Serviço existente importScriptAssets; cria/reutiliza personagens e ativos e adiciona cenas ao storyboard | Alteração; aprovação individual obrigatória |
+| storyboard.create_scenes | Store real de cenas do projeto e eventos da timeline | Alteração; aprovação individual obrigatória |
+| library.create_assets | Store real projectAssets e eventos do projeto | Alteração; aprovação individual obrigatória |
+
+O coordenador pode incluir uma ferramenta por tarefa no plano JSON. O Agent Studio valida o ID da ferramenta contra o registro interno e verifica a permissão da persona antes de executá-la. Ferramentas de consulta/análise são executadas após a aprovação do plano; ferramentas que criam ou importam dados ficam em estado aguardando aprovação e exigem um segundo clique específico. O resultado real é anexado à tarefa e disponibilizado às etapas seguintes. Não existe execução de ferramentas arbitrárias sugeridas pelo modelo.
+
+A análise de roteiro usa o provedor/modelo efetivo da persona por meio do backend existente. A importação usa a análise salva mais recente quando não é fornecido um documentId. A criação de cenas e ativos valida a estrutura recebida, associa todos os registros ao projectId ativo, registra eventos e sincroniza o snapshot central. Os ativos duplicados são ignorados/reutilizados quando aplicável.
+
+As permissões são restritivas por padrão: personas existentes e novas começam com consulta de projeto e pesquisa do histórico. O usuário deve habilitar explicitamente as ferramentas de análise, importação, storyboard ou biblioteca no editor da persona. A permissão não substitui a confirmação humana exigida por uma ferramenta mutável.
