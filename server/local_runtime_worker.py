@@ -62,7 +62,7 @@ def preflight(args):
         "pyramid-mini": [sys.executable, "-c", "from pyramid_dit import PyramidDiTForVideoGeneration; print('Pyramid-Flow ready')"],
         "opensora": [sys.executable, "-c", "import colossalai, mmengine; print('Open-Sora dependencies ready')"],
         "skya": [sys.executable, "-c", "from models.transformer_a2 import A2Model; from models.pipeline_a2 import A2Pipeline; print('SkyReels A2 ready')"],
-        "skya1": [sys.executable, "inference.py", "--help"],
+        "skya1": [sys.executable, "inference_audio.py", "--help"],
         "onlyflow": [sys.executable, "-c", "from models.flow_adaptor import FlowAdaptor, FlowEncoder; from pipelines.pipeline_animation import FlowCtrlPipeline; from tools.optical_flow import get_optical_flow; from torchvision.models.optical_flow import raft_large, Raft_Large_Weights; raft_large(weights=Raft_Large_Weights.DEFAULT); print('OnlyFlow modules and cached RAFT weights ready')"],
         "skyv3": [sys.executable, "generate_video.py", "--help"],
     }
