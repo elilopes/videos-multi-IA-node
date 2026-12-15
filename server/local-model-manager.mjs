@@ -30,7 +30,10 @@ const SOURCES = Object.freeze({
   cog5: { repo: 'THUDM/CogVideoX-5b', version: 'CogVideoX 5B' },
   cog15: { repo: 'THUDM/CogVideoX1.5-5B', version: 'CogVideoX 1.5 5B' },
   svd: { repo: 'stabilityai/stable-video-diffusion-img2vid-xt', version: 'Stable Video Diffusion XT' },
-  skyv3: { repo: 'Skywork/SkyReels-V3-Reference2Video', version: 'SkyReels-V3 Reference2Video' }
+  skyv1: { repo: 'Skywork/SkyReels-V1', version: 'SkyReels V1' },
+  skyv2: { repo: 'Skywork/SkyReels-V2-I2V-14B-720P', version: 'SkyReels V2 I2V 14B 720P' },
+  skyv3: { repo: 'Skywork/SkyReels-V3-R2V-14B', version: 'SkyReels V3 R2V 14B' },
+  skya: { repo: 'Skywork/SkyReels-A2', version: 'SkyReels A2' }
 });
 
 const token = () => process.env.HF_TOKEN || process.env.HUGGING_FACE_HUB_TOKEN || '';
