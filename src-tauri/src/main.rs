@@ -21,6 +21,24 @@ fn save_api_key(provider_id: String, api_key: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn save_provider_config(provider_id: String, api_key: String, base_url: String, model: String) -> Result<(), String> {
+    if api_key.trim().is_empty() || api_key.len() > 16_384 || base_url.len() > 2048 || model.len() > 256 {
+        return Err("Credencial, endpoint ou modelo possui tamanho inválido.".into());
+    }
+    let value = serde_json::json!({"kind":"provider-config","apiKey":api_key.trim(),"baseUrl":base_url.trim(),"model":model.trim()});
+    secret_entry(&provider_id)?.set_password(&value.to_string()).map_err(|e| format!("Não foi possível salvar a configuração no cofre do sistema: {e}"))
+}
+
+fn unpack_provider_secret(raw: String) -> (String, String) {
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) {
+        if value.get("kind").and_then(|v|v.as_str()) == Some("provider-config") {
+            return (value.get("apiKey").and_then(|v|v.as_str()).unwrap_or("").to_string(), value.get("baseUrl").and_then(|v|v.as_str()).unwrap_or("").to_string());
+        }
+    }
+    (raw, String::new())
+}
+
+#[tauri::command]
 fn get_api_key_status(provider_id: String) -> Result<bool, String> {
     match secret_entry(&provider_id)?.get_password() {
         Ok(_) => Ok(true),
@@ -41,7 +59,7 @@ fn remove_api_key(provider_id: String) -> Result<(), String> {
 #[tauri::command]
 async fn get_provider_credits(provider_id: String) -> Result<serde_json::Value, String> {
     let checked_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs().to_string();
-    let api_key = match secret_entry(&provider_id)?.get_password() {
+    let stored_secret = match secret_entry(&provider_id)?.get_password() {
         Ok(value) => value,
         Err(keyring::Error::NoEntry) => return Ok(serde_json::json!({
             "provider_id": provider_id, "state": "unconfigured", "balance": null, "unit": "",
@@ -50,6 +68,7 @@ async fn get_provider_credits(provider_id: String) -> Result<serde_json::Value, 
         })),
         Err(e) => return Err(format!("Não foi possível ler a chave do cofre: {e}")),
     };
+    let (api_key, _) = unpack_provider_secret(stored_secret);
     let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build()
         .map_err(|e| format!("Não foi possível preparar a consulta: {e}"))?;
     let (balance, unit, label, used, total) = match provider_id.as_str() {
@@ -142,11 +161,13 @@ async fn secure_provider_request(
 ) -> Result<serde_json::Value, String> {
     // The secret is read and used only inside the native process; it is never
     // returned to JavaScript, persisted in the webview, or written to logs.
-    let api_key = match secret_entry(&provider_id)?.get_password() {
+    let stored_secret = match secret_entry(&provider_id)?.get_password() {
         Ok(value) => value,
         Err(keyring::Error::NoEntry) => return Err(format!("Nenhuma API Key cadastrada para {provider_id}.")),
         Err(e) => return Err(format!("Não foi possível ler a credencial do cofre: {e}")),
     };
+    let (api_key, stored_base_url) = unpack_provider_secret(stored_secret);
+    let base_url = if base_url.trim().is_empty() && !stored_base_url.is_empty() { stored_base_url } else { base_url };
     let allowed_hosts: &[&str] = match provider_id.as_str() {
         "openai" | "openai-image" => &["api.openai.com"],
         "openai-compatible" => &[],
@@ -156,6 +177,21 @@ async fn secure_provider_request(
         "runway" => &["api.dev.runwayml.com"],
         "elevenlabs" => &["api.elevenlabs.io"],
         "minimax" => &["api.minimax.io", "www.minimax.io"],
+        "byteplus" => &["ark.ap-southeast.bytepluses.com"],
+        "alibaba" => &["dashscope-intl.aliyuncs.com"],
+        "luma" => &["api.lumalabs.ai"],
+        "xai" => &["api.x.ai"],
+        "bfl" => &["api.bfl.ai"],
+        "hpcai" => &["api.hpc-ai.com"],
+        "fal" => &["fal.run"],
+        "replicate" => &["api.replicate.com"],
+        "siliconflow" => &["api.siliconflow.com"],
+        "apiframe" => &["api.apiframe.ai"],
+        "kie" => &["api.kie.ai"],
+        "runapi" => &["runapi.ai"],
+        "geodd" => &["geodd.com"],
+        "higgsfield" => &["higgsfield.ai"],
+        "omniakey" => &["omniakey.com"],
         "huggingface" => &["router.huggingface.co", "api-inference.huggingface.co"],
         _ => return Err("Provedor sem política de host aprovada para transporte autenticado.".into()),
     };
@@ -437,7 +473,7 @@ fn tauri_video_job_cancel(state: tauri::State<'_, DesktopVideoJobs>, job_id: Str
 fn main() {
     tauri::Builder::default()
         .manage(DesktopVideoJobs::default())
-        .invoke_handler(tauri::generate_handler![save_api_key, get_api_key_status, remove_api_key, get_provider_credits, secure_provider_request, download_hf_model, tauri_video_job_submit, tauri_video_jobs_list, tauri_video_job_poll, tauri_video_job_cancel])
+        .invoke_handler(tauri::generate_handler![save_api_key, save_provider_config, get_api_key_status, remove_api_key, get_provider_credits, secure_provider_request, download_hf_model, tauri_video_job_submit, tauri_video_jobs_list, tauri_video_job_poll, tauri_video_job_cancel])
         .run(tauri::generate_context!())
         .expect("failed to run MultiAI Film Studio");
 }
