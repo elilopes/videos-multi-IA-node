@@ -16,7 +16,7 @@ export const agentStudioTools = [
 {id:'video.submit',name:'Enviar geração de vídeo',description:'Envia um job real ao orquestrador de vídeo existente (Kling/Runway), registra o vídeo no projeto e exige aprovação humana.',approval:true},
 {id:'comfyui.submit',name:'Executar workflow ComfyUI',description:'Executa o workflow API salvo nas configurações do ComfyUI, vinculado a uma cena do projeto. Requer aprovação.',approval:true},
 {id:'timeline.inspect',name:'Consultar timeline e versões',description:'Lê sequências, clipes, efeitos audiovisuais e histórico de versões.',approval:false},
-{id:'timeline.edit',name:'Editar timeline e tratamento audiovisual',description:'Propõe/aplica montagem, duração, ordem, transições, brilho, contraste, saturação e ganho de áudio. Cria versão antes da alteração; requer aprovação.',approval:true},
+{id:'timeline.edit',name:'Editar timeline e tratamento audiovisual',description:'Propõe/aplica montagem, duração, ordem, transições, brilho, contraste, saturação, trilhas de música/efeitos/narração, mixagem e objetos por sobreposição/máscara. Cria versão antes da alteração; requer aprovação.',approval:true},
 {id:'timeline.restore_version',name:'Restaurar versão da timeline',description:'Restaura uma versão anterior sem apagar o histórico; cria uma nova versão de restauração. Requer aprovação.',approval:true}
 ] as const;
 const clean=(v:unknown)=>typeof v==='string'?v.trim():v==null?'':String(v).trim();
