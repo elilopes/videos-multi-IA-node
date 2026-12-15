@@ -440,3 +440,27 @@ Every project includes a **Script Studio** with two AI workflows:
 - O armazenamento central continua usando o arquivo `MULTIAI_PROJECT_DATA_PATH` e a criptografia AES-256-GCM já configurada no serviço Node.
 - Salvar um roteiro e aprovar a importação de ativos acionam sincronização central. Se o backend estiver indisponível, os dados permanecem no IndexedDB local e a interface informa que a sincronização está pendente; abrir novamente o projeto tenta sincronizar os registros locais.
 - As relações são preservadas pelos IDs estáveis: cenas referenciam `scriptDocumentId`, `characterIds` e `assetIds`; os ativos mantêm `sourceScriptId`. A sincronização não serializa blobs locais de mídia.
+
+## Agregadores de vídeo: Replicate e fal.ai
+
+Os adaptadores de agregadores funcionam pelo backend Node (Web) e reutilizam o ciclo comum de jobs: submissão, persistência do identificador remoto, polling, normalização do resultado e cancelamento.
+
+### Replicate
+- Cadastre o token em **Configurações → Provedores → Replicate**.
+- No painel de geração, escolha **Replicate** e informe o identificador do modelo no formato `owner/name` para modelos oficiais, ou `owner/name:version` para fixar uma versão.
+- O campo **Parâmetros JSON específicos do modelo** aceita o objeto `input` esperado pelo schema do modelo. Se ficar vazio, o adaptador envia `{ "prompt": "..." }`.
+- Em imagem-para-vídeo, o adaptador mapeia uma imagem local para o campo genérico `image` quando não há JSON personalizado. Se o modelo usar outro nome de campo, informe-o no JSON.
+- O backend cria uma prediction, consulta `GET /v1/predictions/{id}` e usa `POST /v1/predictions/{id}/cancel` para cancelamento.
+
+### fal.ai
+- Cadastre a API Key em **Configurações → Provedores → fal.ai**.
+- No painel de geração, informe o model ID completo, por exemplo `fal-ai/<modelo>/<endpoint>`, conforme o catálogo/documentação do modelo.
+- Informe no JSON os parâmetros definidos pelo schema do modelo. Sem JSON personalizado, o adaptador envia somente `prompt`.
+- Para imagem-para-vídeo, informe no JSON o campo de imagem exigido pelo modelo (normalmente uma URL pública ou URL de arquivo compatível com fal). O upload automático de imagens locais para o armazenamento fal ainda não está implementado.
+- O backend envia a requisição à fila `queue.fal.run`, utiliza exatamente as URLs `status_url`, `response_url` e `cancel_url` retornadas pela API, consulta o resultado após `COMPLETED` e usa `PUT` para solicitar cancelamento.
+- URLs de mídia fal podem expirar conforme as políticas de retenção do provedor; preserve os resultados no armazenamento do projeto antes do vencimento.
+
+### Contrato reutilizável
+O módulo `server/aggregator-adapters.mjs` define operações comuns de submit, poll, cancel e normalização. Cada integração mantém seu protocolo próprio (predictions no Replicate; queue no fal.ai), autenticação e paths validados. Para adicionar outro agregador, implemente o mesmo contrato e registre seu host/autenticação na allowlist do backend; não reutilize endpoints de outro serviço por suposição.
+
+Os dois adaptadores são habilitados na geração Web/Node. A execução nativa Tauri ainda não possui estes adaptadores. O roteamento manual não exige preços configurados. Para incluí-los na seleção automática, configure taxas reais por modelo em `MULTIAI_VIDEO_PRICING_JSON`; a estimativa atual multiplica a taxa configurada pela duração informada e não deve ser usada quando o provedor cobrar por unidade, crédito ou tempo de computação sem conversão apropriada.
