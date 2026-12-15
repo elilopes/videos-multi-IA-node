@@ -83,11 +83,11 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const selectedPython=pythonBaseFor(runtime,modelId);
   const interpreter=await run(selectedPython,['-c','import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")']);
   const pythonVersion=interpreter.stdout.trim();
-  const supported=runtime==='native'&&registry[modelId].nativePythonVersion?pythonVersion===registry[modelId].nativePythonVersion:['3.10','3.11','3.12'].includes(pythonVersion.slice(0,4));
+  const supported=runtime==='native'&&registry[modelId].nativePythonVersion?(pythonVersion===registry[modelId].nativePythonVersion||pythonVersion.startsWith(registry[modelId].nativePythonVersion+'.')):['3.10','3.11','3.12'].includes(pythonVersion.slice(0,4));
   if(!supported)throw Object.assign(new Error(runtime==='native'&&registry[modelId].nativePythonVersion?'Este modelo exige Python '+registry[modelId].nativePythonVersion+'. Configure MULTIAI_PYTHON_PYRAMID.':'O runtime local exige Python 3.10, 3.11 ou 3.12. Encontrado: '+pythonVersion+'. Configure MULTIAI_PYTHON.'),{status:400});
   if(runtime==='native'&&registry[modelId].nativeLinuxOnly&&process.platform!=='linux')throw Object.assign(new Error('O pipeline oficial deste modelo requer Linux. Em Windows, execute o backend local em WSL2/Linux e conecte a interface a esse backend.'),{status:400});
-  if(runtime==='native'&&modelId==='mochi'&&pythonVersion==='3.10')throw Object.assign(new Error('Mochi oficial exige Python 3.11 ou superior.'),{status:400});
-  if(runtime==='native'&&modelId==='skyv3'&&pythonVersion!=='3.12')throw Object.assign(new Error('SkyReels-V3 oficial recomenda Python 3.12; configure MULTIAI_PYTHON para Python 3.12.'),{status:400});
+  if(runtime==='native'&&modelId==='mochi'&&pythonVersion.startsWith('3.10.'))throw Object.assign(new Error('Mochi oficial exige Python 3.11 ou superior.'),{status:400});
+  if(runtime==='native'&&modelId==='skyv3'&&!pythonVersion.startsWith('3.12.'))throw Object.assign(new Error('SkyReels-V3 oficial recomenda Python 3.12; configure MULTIAI_PYTHON para Python 3.12.'),{status:400});
   const envName=runtime==='native'?'native-'+modelId:runtime;
   const py=pythonFor(runtime,modelId);
   try{await fs.access(py);}catch{await fs.mkdir(path.dirname(py),{recursive:true});await run(selectedPython,['-m','venv',path.join(DATA,'venvs',envName)]);}
