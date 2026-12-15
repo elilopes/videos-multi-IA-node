@@ -68,7 +68,8 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
  const [task,setTask]=useState('');
  const [runBusy,setRunBusy]=useState(false);
  const [activeRun,setActiveRun]=useState('');
- const [routingMode,setRoutingMode]=useState<'automatic'|'manual'>('automatic');\n const [routingLoaded,setRoutingLoaded]=useState(false);
+ const [routingMode,setRoutingMode]=useState<'automatic'|'manual'>('automatic');
+ const [routingLoaded,setRoutingLoaded]=useState(false);
  const [preferredProvider,setPreferredProvider]=useState<ProviderId>('openai');
  const [fallbackEnabled,setFallbackEnabled]=useState(true);
  const [videoProvider,setVideoProvider]=useState<'kling'|'runway'>('kling');
@@ -129,7 +130,7 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
  };
  const executePersona=async(persona:Persona,userPrompt:string,prior:string,exclude:ProviderId[]=[] )=>{
   const preferred=persona.providerId&&available.includes(persona.providerId)?persona.providerId:undefined;
-  const ordered=routingMode==='manual'?[preferred||preferredProvider,...(fallbackEnabled?available:[])]:[preferred,...available];
+  const ordered=routingMode==='manual'?[preferred||preferredProvider,...(fallbackEnabled?rankedProviders(available):[])]:[preferred,...rankedProviders(available)];
   const candidates=[...new Set(ordered.filter((x):x is ProviderId=>Boolean(x)&&available.includes(x as ProviderId)))].filter(x=>!exclude.includes(x));
   let last:unknown;
   for(const providerId of candidates){
