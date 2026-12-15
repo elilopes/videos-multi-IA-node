@@ -66,6 +66,25 @@ test('Node web vault authenticates sessions and encrypts provider credentials', 
     const stored = await readFile(vaultPath, 'utf8');
     assert.equal(stored.includes(apiKey), false, 'vault file must not contain plaintext API key');
 
+    const runwayKey = 'runway-test-key-encrypted';
+    const runwayBaseUrl = 'https://api.dev.runwayml.com/v1';
+    const runwaySave = await fetch(origin + '/api/provider-credentials/runway', {
+      method: 'PUT',
+      headers: { ...headers, cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ apiKey: runwayKey, baseUrl: runwayBaseUrl, model: 'Gen-4.5' }),
+    });
+    assert.equal(runwaySave.status, 200);
+    const runwayStatus = await fetch(origin + '/api/provider-credentials/runway', { headers: { ...headers, cookie } });
+    assert.deepEqual(await runwayStatus.json(), { configured: true, baseUrl: runwayBaseUrl, model: 'Gen-4.5' });
+    const unsafeEndpoint = await fetch(origin + '/api/provider-credentials/runway', {
+      method: 'PUT',
+      headers: { ...headers, cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ apiKey: runwayKey, baseUrl: 'https://attacker.invalid', model: 'Gen-4.5' }),
+    });
+    assert.equal(unsafeEndpoint.status, 400, 'provider endpoint must not allow arbitrary external hosts');
+    const storedWithRunway = await readFile(vaultPath, 'utf8');
+    assert.equal(storedWithRunway.includes(runwayKey), false, 'Runway API key must remain encrypted');
+
     const status = await fetch(origin + '/api/provider-credentials/openai', { headers: { ...headers, cookie } });
     assert.deepEqual(await status.json(), { configured: true });
 
