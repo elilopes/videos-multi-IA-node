@@ -48,9 +48,9 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
   for(let i=0;i<clipData.length;i++){
    const {clip,duration,media}=clipData[i],brightness=number(clip.brightness,0,-50,50)/100,contrast=number(clip.contrast,100,50,200)/100,saturation=number(clip.saturation,100,0,200)/100;
    const label='v'+i;clipLabels.push(label);
-   filters.push('['+i+':v:0]trim=duration='+duration.toFixed(3)+',setpts=PTS-STARTPTS,scale='+width+':'+height+':force_original_aspect_ratio=decrease,pad='+width+':'+height+':(ow-iw)/2:(oh-ih)/2:color=black,fps='+fps+',setsar=1,eq=brightness='+brightness.toFixed(3)+':contrast='+contrast.toFixed(3)+':saturation='+saturation.toFixed(3)+',format=yuv420p['+label+']');
+   filters.push('['+i+':v:0]trim=duration='+duration.toFixed(3)+',setpts=PTS-STARTPTS,scale='+width+':'+height+':force_original_aspect_ratio=decrease,pad='+width+':'+height+':(ow-iw)/2:(oh-ih)/2:color=black,fps='+fps+',setsar=1,eq=brightness='+brightness.toFixed(3)+':contrast='+contrast.toFixed(3)+':saturation='+saturation.toFixed(3)+',format=yuv420p,settb=AVTB['+label+']');
    if(media.audioPresent&&number(clip.audioGain,100,0,200)>0){
-    const offset=clipData.slice(0,i).reduce((sum,x,j)=>sum+x.duration-(j>0?number(x.clip.transitionSeconds,0,0,5):0),0);
+    const offset=clipData.slice(0,i).reduce((sum,x,j)=>sum+x.duration-(j>0&&x.transition!=='cut'?Math.min(number(x.clip.transitionSeconds,.5,0,5),x.duration/2,clipData[j-1].duration/2):0),0);
     const a='aclip'+i;audioLabels.push(a);
     filters.push('['+i+':a:0]atrim=duration='+duration.toFixed(3)+',asetpts=PTS-STARTPTS,volume='+(number(clip.audioGain,100,0,200)/100).toFixed(3)+',adelay='+Math.round(offset*1000)+'|'+Math.round(offset*1000)+'['+a+']');
    }
@@ -85,7 +85,7 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
   const id=randomUUID(),output=path.join(root,'export-'+id+'.mp4');
   const args=['-hide_banner','-y','-v','error'];for(const file of inputs)args.push('-i',file);
   args.push('-filter_complex',filters.join(';'),'-map','[vout]');if(audioLabels.length)args.push('-map','[aout]');
-  args.push('-t',timelineEnd.toFixed(3),'-r',String(fps),'-c:v','libx264','-preset',String(input.preset||'medium'),' -crf'.trim(),String(number(input.crf,18,14,28)),'-pix_fmt','yuv420p');
+  const preset=['ultrafast','veryfast','faster','fast','medium','slow','slower','veryslow'].includes(input.preset)?input.preset:'medium';\n  args.push('-t',timelineEnd.toFixed(3),'-r',String(fps),'-c:v','libx264','-preset',preset,'-crf',String(number(input.crf,18,14,28)),'-pix_fmt','yuv420p');
   if(audioLabels.length)args.push('-c:a','aac','-b:a','192k');
   args.push('-movflags','+faststart',output);
   await run(process.env.FFMPEG_PATH||'ffmpeg',args);
