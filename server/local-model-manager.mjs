@@ -83,6 +83,7 @@ export function createLocalModelManager() {
     if (!source) throw Object.assign(new Error('Este modelo ainda não possui um repositório oficial único validado para download automático. Use os links oficiais ou importe os pesos manualmente.'), { status: 409 });
     if (typeof revision !== 'string' || !/^[A-Za-z0-9._/-]{1,128}$/.test(revision) || revision.includes('..')) throw Object.assign(new Error('Revisão inválida.'), { status: 400 });
     const api = new URL('https://huggingface.co/api/models/' + source.repo + '/revision/' + encodeURIComponent(revision));
+    api.searchParams.set('blobs', 'true');
     const metadataResponse = await fetch(api, { headers: authHeaders(), signal: AbortSignal.timeout(30000) });
     if (!metadataResponse.ok) throw Object.assign(new Error('Não foi possível consultar o repositório oficial ' + source.repo + ' (HTTP ' + metadataResponse.status + '). Modelos gated/privados exigem HF_TOKEN e aceite da licença na Hugging Face.'), { status: metadataResponse.status === 401 || metadataResponse.status === 403 ? 403 : 502 });
     const metadata = await metadataResponse.json();
