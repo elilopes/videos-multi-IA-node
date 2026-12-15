@@ -626,6 +626,7 @@ def generate_official(payload):
                 if not target.exists():
                     target.symlink_to(item, target_is_directory=item.is_dir())
             required = [ckpts / "Open_Sora_v2.safetensors", ckpts / "hunyuan_vae.safetensors",
+                        ckpts / "flux1-dev.safetensors", ckpts / "flux1-dev-ae.safetensors",
                         ckpts / "google" / "t5-v1_1-xxl", ckpts / "openai" / "clip-vit-large-patch14"]
             missing = [str(item) for item in required if not item.exists()]
             if missing:
