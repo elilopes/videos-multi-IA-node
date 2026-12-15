@@ -617,15 +617,27 @@ def generate_official(payload):
         elif model_id == "opensora":
             if os.name == "nt":
                 raise RuntimeError("Open-Sora oficial requer Linux e torchrun. Use WSL2/Linux.")
+            ckpts = source / "ckpts"
+            ckpts.mkdir(parents=True, exist_ok=True)
+            for item in weights.iterdir():
+                target = ckpts / item.name
+                if not target.exists():
+                    target.symlink_to(item, target_is_directory=item.is_dir())
+            required = [ckpts / "Open_Sora_v2.safetensors", ckpts / "hunyuan_vae.safetensors",
+                        ckpts / "google" / "t5-v1_1-xxl", ckpts / "openai" / "clip-vit-large-patch14"]
+            missing = [str(item) for item in required if not item.exists()]
+            if missing:
+                raise RuntimeError("Open-Sora 2.0 checkpoint incompleto: " + ", ".join(missing))
             run_dir = output.parent / (output.stem + "-official-output")
             run_dir.mkdir(parents=True, exist_ok=True)
             config = "configs/diffusion/inference/t2i2v_256px.py"
+            num_frames = max(5, min(129, ((max(1, duration * 24) - 1) // 4) * 4 + 1))
             command = [shutil.which("torchrun") or str(Path(sys.executable).with_name("torchrun")),
                        "--nproc_per_node", "1", "--standalone",
                        str(source / "scripts" / "diffusion" / "inference.py"),
                        str(source / config), "--save-dir", str(run_dir),
-                       "--prompt", prompt, "--seed", str(int(payload.get("seed") or 42)),
-                       "--offload", "True", "--model.from_pretrained", str(weights)]
+                       "--prompt", prompt, "--num_frames", str(num_frames),
+                       "--aspect_ratio", "16:9", "--offload", "True"]
             _run(command, source)
             generated = [Path(p) for p in glob.glob(str(run_dir / "**" / "*.mp4"), recursive=True)]
             if not generated:
