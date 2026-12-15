@@ -22,7 +22,7 @@ function pricingFromEnv(raw=process.env.MULTIAI_VIDEO_PRICING_JSON||'{}'){
   return result;
 }
 
-export function createVideoOrchestrator({statePath,submitVideo,getVideoJobs=()=>[],isConfigured,pricing=pricingFromEnv(),maxConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_CONCURRENT||3),maxProjectConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_PROJECT_CONCURRENT||2)}){
+export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,getVideoJobs=()=>[],isConfigured,pricing=pricingFromEnv(),maxConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_CONCURRENT||3),maxProjectConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_PROJECT_CONCURRENT||2)}){
   const globalLimit=Number.isFinite(maxConcurrent)?Math.max(1,Math.min(32,Math.floor(maxConcurrent))):3;
   const projectLimit=Number.isFinite(maxProjectConcurrent)?Math.max(1,Math.min(globalLimit,Math.floor(maxProjectConcurrent))):Math.min(2,globalLimit);
   let jobs=[];let budgets={};let queue=[];let active=0;let timer;let refreshing=false;const activeByProject=new Map();let chain=Promise.resolve();
@@ -50,6 +50,10 @@ export function createVideoOrchestrator({statePath,submitVideo,getVideoJobs=()=>
     });
   };
   const plan=input=>{
+    if(input.providerId==='local'){
+      if(!validId(input.offlineModelId)||!['comfyui','diffusers','native'].includes(input.localRuntime))throw fail('Selecione um modelo offline e um runtime válido.');
+      return {selected:{providerId:'local',model:input.offlineModelId,runtime:input.localRuntime,estimatedCost:0},fallback:null,options:[{providerId:'local',model:input.offlineModelId,runtime:input.localRuntime,estimatedCost:0}],pricingAvailable:true,estimatedCost:0};
+    }
     const options=candidates(input);
     if(!options.length)throw fail('Nenhum provedor de vídeo compatível está configurado no cofre.');
     const priced=options.filter(x=>x.estimatedCost!==null).sort((a,b)=>a.estimatedCost-b.estimatedCost);
@@ -70,14 +74,18 @@ export function createVideoOrchestrator({statePath,submitVideo,getVideoJobs=()=>
         job.status='submitting';job.startedAt=now();await persist();
         let current=job.plan.selected;let result;let keepSlot=false;
         try{
-          try{result=await submitVideo({...item.payload,videoId:job.videoId,providerId:current.providerId,model:current.model,orchestratorJobId:job.id});}
+          if(current.providerId==='local'){
+            if(typeof runLocalVideo!=='function')throw fail('Runtime local não está configurado.',503);
+            result=await runLocalVideo({...item.payload,videoId:job.videoId,modelId:current.model,runtime:current.runtime,orchestratorJobId:job.id});
+            job.status='succeeded';job.providerId='local';job.model=current.model;job.localRuntime=current.runtime;job.resultUrl=result.resultUrl||null;job.resultStorageUri=result.resultStorageUri||null;job.finishedAt=now();
+          }else try{result=await submitVideo({...item.payload,videoId:job.videoId,providerId:current.providerId,model:current.model,orchestratorJobId:job.id});}
           catch(first){
             if(!job.plan.fallback)throw first;
             job.fallbackFrom=current.providerId;job.fallbackReason=String(first.message||first).slice(0,500);
             current=job.plan.fallback;
             result=await submitVideo({...item.payload,providerId:current.providerId,model:current.model,orchestratorJobId:job.id});
           }
-          job.status='submitted';job.videoJobId=result.id;job.providerId=current.providerId;job.model=current.model;job.actualEstimatedCost=current.estimatedCost;job.finishedAt=now();keepSlot=true;
+          if(current.providerId!=='local'){job.status='submitted';job.videoJobId=result.id;job.providerId=current.providerId;job.model=current.model;job.actualEstimatedCost=current.estimatedCost;job.finishedAt=now();keepSlot=true;}
         }catch(error){job.status='failed';job.error=String(error.message||error).slice(0,1000);job.finishedAt=now();}
         finally{job.updatedAt=now();if(!keepSlot){active--;activeByProject.set(item.projectId,Math.max(0,(activeByProject.get(item.projectId)||1)-1));}await persist();pump();}
       })();
@@ -118,6 +126,7 @@ export function createVideoOrchestrator({statePath,submitVideo,getVideoJobs=()=>
     if(Array.isArray(input.variantVideoIds)&&(input.variantVideoIds.length!==count||input.variantVideoIds.some(id=>!validId(id))))throw fail('Cada variante precisa de um videoId válido e exclusivo.');
     if(queue.length+count>Number(process.env.MULTIAI_VIDEO_MAX_QUEUE||100))throw fail('A fila global atingiu o limite de itens. Aguarde a conclusão de jobs antes de adicionar mais cenas.',429);
     const selectedPlan=plan(input);const unit=selectedPlan.estimatedCost;
+    if(input.providerId==='local'&&input.budgetLimit!==undefined&&input.budgetLimit!==null)throw fail('Limite de gastos online não se aplica à geração local.');
     if(unit===null&&input.budgetLimit!==undefined&&input.budgetLimit!==null)throw fail('Configure preços em MULTIAI_VIDEO_PRICING_JSON antes de aplicar limite de gastos.');
     if(input.budgetLimit!==undefined&&input.budgetLimit!==null){const requested=Number(input.budgetLimit);if(!Number.isFinite(requested)||requested<0)throw fail('Limite de gastos inválido.');budgets[input.projectId]=requested;}
     const limit=Number.isFinite(budgets[input.projectId])?budgets[input.projectId]:null;
