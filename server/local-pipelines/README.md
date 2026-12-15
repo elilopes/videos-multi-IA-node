@@ -45,3 +45,10 @@ Os adaptadores executam o código oficial como subprocesso e não substituem nem
 SkyReels V1/A1/A2, Pyramid-Flow e Open-Sora continuam sem adaptador nativo próprio neste runtime. Pyramid-Flow ainda exige o stack legado Python 3.8.10/PyTorch 2.1.2, fora da matriz de ambientes gerenciados; Open-Sora requer um fluxo distribuído/configuração de inferência que ainda não foi validado como adaptador local individual. SkyReels V1/A1/A2 têm contratos de tarefa distintos dos adaptadores V2/V3. Esses modelos só poderão ser usados via ComfyUI se o usuário tiver nodes e workflow compatíveis instalados; não são anunciados como nativos. CogVideoX e Stable Video Diffusion usam o adaptador Diffusers já existente.
 
 A instalação de dependências oficiais pode exigir bastante espaço e tempo. O checkout usa a branch oficial indicada pelo repositório e registra o SHA resolvido no momento da instalação; não há garantia de que todas as combinações de GPU/driver/plataforma funcionem. O CI valida sintaxe, contratos e build, mas não baixa checkpoints nem executa inferência real em GPU.
+
+
+## Validação executável
+
+No painel de cada modelo, a ação **Validar instalação, CLI oficial, pesos e CUDA** executa o CLI oficial com `--help` dentro do ambiente isolado, verifica imports/dependências com `pip check`, confirma os hashes dos pesos e exige uma operação CUDA funcional para os pipelines nativos que dependem de NVIDIA. Esse preflight não carrega todos os pesos na VRAM.
+
+A ação **Executar geração real de teste** inicia uma inferência curta com perfil de validação quando o CLI expõe parâmetros de passos reduzidos. O resultado é verificado com `ffprobe`, que deve encontrar stream de vídeo, codec, dimensões e duração válida. Instale FFmpeg completo (incluindo `ffprobe`) no PATH do backend. SkyReels-V3 e Stable Video Diffusion precisam de imagem de referência; os demais adaptadores só aceitam imagem no teste quando o registro declara suporte I2V. O teste é manual e pode consumir bastante memória e tempo. O CI verifica sintaxe e validação de MP4 com um clipe pequeno, mas não executa os modelos nem baixa pesos de vários GB.
