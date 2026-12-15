@@ -17,9 +17,9 @@ test('model version pinning records immutable revision and SHA-256 for local wei
   const {createLocalVideoRuntime}=await import('./local-video-runtime.mjs?test='+randomUUID());
   const runtime=createLocalVideoRuntime();
   const pinned=await runtime.pinModel({modelId:'cog5',revision:'test-commit-123'});
-  assert.equal(pinned.revision,'test-commit-123');assert.equal(pinned.files,1);
+  assert.equal(pinned.revision,'test-commit-123');assert.equal(pinned.files,2);
   const manifest=JSON.parse(await readFile(path.join(modelDir,'multiai-model.json'),'utf8'));
-  assert.match(manifest.files[0].sha256,/^[a-f0-9]{64}$/);
+  assert.match(manifest.files.find(file=>file.path==='weights.safetensors').sha256,/^[a-f0-9]{64}$/);
   const report=await runtime.validate({modelId:'cog5',runtime:'diffusers'});
   assert.equal(report.weights.manifestValid,true);assert.equal(report.weights.checksumsValid,true);
   assert.equal(report.ready,false);
