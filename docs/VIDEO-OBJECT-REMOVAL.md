@@ -1,0 +1,29 @@
+# Remoção generativa de objetos em vídeo
+
+O painel Remoção generativa envia o vídeo e uma máscara-semente para o workflow API configurado no ComfyUI. O workflow propaga a máscara temporalmente (tracking), trata oclusões e reconstrói os frames (video inpainting).
+
+## Contrato do workflow
+
+Importe um workflow em formato API no painel ComfyUI e configure os mapeamentos dos nós no Editor de Produção:
+- Vídeo de entrada: nó que carrega o vídeo original (por exemplo, VHS Load Video / Load Video (Upload)).
+- Máscara-semente: nó de imagem/máscara que recebe o PNG desenhado no frame de referência.
+- Prompt (opcional): nó e campo que recebem instruções de reconstrução.
+- Saída: o workflow deve produzir um arquivo de vídeo (VHS Video Combine ou equivalente) no histórico do ComfyUI.
+
+O grafo precisa conter efetivamente:
+1. Rastreamento temporal da máscara (SAM2, Track-Anything ou outro tracker compatível).
+2. Propagação temporal e tratamento de oclusões.
+3. Video inpainting temporal (por exemplo, ProPainter ou E2FGVI, conforme os nós/modelos instalados).
+4. Codificação do vídeo final.
+
+O editor não instala modelos nem inventa nós: envia entradas aos nós mapeados e verifica se o ComfyUI retorna um artefato de vídeo. Um workflow que contenha apenas Load Image + blur não satisfaz o pipeline.
+
+## Execução e preservação
+- O original não é sobrescrito.
+- O vídeo reconstruído é importado como um novo item da biblioteca do projeto e armazenado no Node Object Storage.
+- O processamento usa a fila e o histórico reais do ComfyUI; falhas e timeouts são reportados.
+- O vídeo pode então substituir manualmente o clipe correspondente na timeline.
+- A máscara PNG é uma máscara-semente. A propagação ao longo dos frames deve ser feita pelos nós de tracking presentes no workflow.
+
+## Rede e limites
+O navegador precisa alcançar a URL do ComfyUI e a instância precisa permitir CORS para a origem do estúdio. O vídeo de entrada é limitado a 250 MiB pelo armazenamento do projeto e pelo limite de upload do ComfyUI. A saída também é limitada a 250 MiB no armazenamento central. Configure os modelos, custom nodes e VRAM adequados no host ComfyUI.
