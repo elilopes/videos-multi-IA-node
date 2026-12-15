@@ -92,15 +92,19 @@ def preflight_diffusers(args):
     import diffusers
     if args.model_id == "svd":
         from diffusers import StableVideoDiffusionPipeline as Pipeline
+        image_pipeline = None
     else:
         from diffusers import CogVideoXPipeline as Pipeline
+        from diffusers import CogVideoXImageToVideoPipeline
+        image_pipeline = CogVideoXImageToVideoPipeline
     from diffusers.utils import export_to_video
     check = subprocess.run([sys.executable, "-m", "pip", "check"], capture_output=True, text=True, timeout=30)
     result = {"modelId": args.model_id, "pipelineClass": Pipeline.__name__,
               "diffusersVersion": diffusers.__version__, "torchVersion": torch.__version__,
               "cudaAvailable": bool(torch.cuda.is_available()),
               "dependencyCheck": {"ok": check.returncode == 0, "output": (check.stdout + check.stderr)[:3000]},
-              "videoExporter": callable(export_to_video),\n              "imageToVideoPipelineClass": image_pipeline.__name__ if image_pipeline else None}
+              "videoExporter": callable(export_to_video),
+              "imageToVideoPipelineClass": image_pipeline.__name__ if image_pipeline else None}
     result["ok"] = bool(result["dependencyCheck"]["ok"] and result["videoExporter"])
     print(json.dumps(result))
 
@@ -135,17 +139,23 @@ def generate(args):
     from diffusers import CogVideoXPipeline, StableVideoDiffusionPipeline
     from diffusers.utils import export_to_video
     cls={"cog2":CogVideoXPipeline,"cog5":CogVideoXPipeline,"cog15":CogVideoXPipeline,"svd":StableVideoDiffusionPipeline}.get(args.model_id)
-    if cls is None: raise RuntimeError("Nenhuma classe Diffusers explicitamente validada para este modelo.")
+    if args.model_id in ("cog2","cog5","cog15") and args.mode == "image-to-video":
+        from diffusers import CogVideoXImageToVideoPipeline
+        cls=CogVideoXImageToVideoPipeline
+    if cls is None:
+        raise RuntimeError("Nenhuma classe Diffusers explicitamente validada para este modelo.")
     pipe=cls.from_pretrained(args.model_path,torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32)
-    if torch.cuda.is_available(): pipe.to("cuda")
+    if torch.cuda.is_available():
+        pipe.to("cuda")
     if args.model_id=="svd":
-        if not args.image_path: raise RuntimeError("Stable Video Diffusion exige imagem inicial.")
+        if not args.image_path:
+            raise RuntimeError("Stable Video Diffusion exige imagem inicial.")
         from PIL import Image
-        image=Image.open(args.image_path).convert("RGB")
-        image=image.resize((args.width,args.height))
+        image=Image.open(args.image_path).convert("RGB").resize((args.width,args.height))
         frames=pipe(image,num_frames=9 if args.test_mode else 25,num_inference_steps=2 if args.test_mode else 25).frames[0]
     elif args.mode == "image-to-video":
-        if not args.image_path: raise RuntimeError("CogVideoX Image-to-Video exige imagem inicial.")
+        if not args.image_path:
+            raise RuntimeError("CogVideoX Image-to-Video exige imagem inicial.")
         from PIL import Image
         image=Image.open(args.image_path).convert("RGB").resize((args.width,args.height))
         device="cuda" if torch.cuda.is_available() else "cpu"
@@ -161,6 +171,7 @@ def generate(args):
                     num_inference_steps=2 if args.test_mode else 30,generator=generator).frames[0]
     export_to_video(frames,args.output,fps=8)
     print(json.dumps({"output":args.output}))
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser();parser.add_argument("command");parser.add_argument("--model-id");parser.add_argument("--model-path");parser.add_argument("--prompt",default="");parser.add_argument("--output");parser.add_argument("--duration",type=int,default=5);parser.add_argument("--width",type=int,default=1280);parser.add_argument("--height",type=int,default=720);parser.add_argument("--image-path");parser.add_argument("--adapter");parser.add_argument("--payload-file");parser.add_argument("--source-path");parser.add_argument("--video");parser.add_argument("--mode",choices=["text-to-video","image-to-video"],default="text-to-video");parser.add_argument("--seed",type=int,default=42);parser.add_argument("--test-mode",action="store_true")
     args=parser.parse_args()
