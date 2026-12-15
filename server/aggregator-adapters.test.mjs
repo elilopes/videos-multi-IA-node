@@ -31,6 +31,12 @@ test('fal.ai uses queue URLs returned by the submit response and normalizes resu
   assert.equal(result.resultUrl,'https://v3.fal.media/files/output.mp4');
 });
 
+test('fal.ai maps a local image to image_url when the model input does not define another image field', async () => {
+  let sent;
+  await submitAggregatorJob({providerId:'fal',model:'fal-ai/video-model/image-to-video',prompt:'Animate this image',mode:'image-to-video',images:[{dataUrl:'data:image/png;base64,ZmFrZQ=='}],callProvider:async(...args)=>{sent=args[3];return {ok:true,status:200,body:{request_id:'image-fal',status:'IN_QUEUE',status_url:'https://queue.fal.run/fal-ai/video-model/requests/image-fal/status',response_url:'https://queue.fal.run/fal-ai/video-model/requests/image-fal'}};}});
+  assert.equal(sent.image_url,'data:image/png;base64,ZmFrZQ==');
+});
+
 test('fal.ai cancellation uses PUT and rejects provider URLs outside queue.fal.run', async () => {
   let call;
   const result=await cancelAggregatorJob({providerId:'fal',providerCancelEndpoint:'/fal-ai/model/requests/fal-1/cancel'},async(...args)=>{call=args;return {ok:true,status:202,body:{status:'CANCELLATION_REQUESTED'}};});
