@@ -421,7 +421,7 @@ def generate_official(payload):
             model.vae.to("cuda"); model.dit.to("cuda"); model.text_encoder.to("cuda")
             model.vae.enable_tiling()
             width, height = (640, 384) if model_variant.endswith("384p") else (1280, 768)
-            temp = max(1, min(16, round(duration * 16 / 5)))
+            temp = max(1, min(31 if model_variant.endswith('768p') else 16, round(duration * 31 / 10)))
             with torch.no_grad(), torch.cuda.amp.autocast(enabled=True, dtype=torch.bfloat16):
                 if image_path:
                     image = Image.open(image_path).convert("RGB").resize((width, height))
