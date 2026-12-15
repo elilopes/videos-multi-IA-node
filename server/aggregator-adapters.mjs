@@ -74,7 +74,6 @@ export async function submitAggregatorJob({ providerId, model, prompt, mode, mod
       status: replicateStatus(result.body.status),
       progress: result.body.status === 'succeeded' ? 100 : 0,
       resultUrl: firstVideoUrl(result.body.output),
-      providerResponse: result.body,
     };
   }
 
@@ -112,7 +111,6 @@ export async function pollAggregatorJob(job, callProvider) {
       resultUrl: status === 'succeeded' ? firstVideoUrl(prediction.output) : null,
       error: status === 'failed' ? String(prediction.error || 'Replicate informou falha na prediction.') : null,
       providerStatus: prediction.status || null,
-      providerResponse: prediction,
       nextPollAt: new Date(Date.now() + 5000).toISOString(),
     };
   }
@@ -125,7 +123,6 @@ export async function pollAggregatorJob(job, callProvider) {
       status: falStatus(status),
       queuePosition: Number.isFinite(state.queue_position) ? state.queue_position : job.queuePosition ?? null,
       providerStatus: status || null,
-      providerResponse: state,
       nextPollAt: new Date(Date.now() + 5000).toISOString(),
     };
     const result = await callProvider('fal', job.providerResultEndpoint, 'GET');
@@ -138,7 +135,6 @@ export async function pollAggregatorJob(job, callProvider) {
       resultUrl: failed ? null : firstVideoUrl(body),
       error: failed ? String(body.error || body.error_type || 'fal.ai informou falha na execução.') : null,
       providerStatus: 'COMPLETED',
-      providerResponse: body,
       nextPollAt: new Date(Date.now() + 5000).toISOString(),
     };
   }
