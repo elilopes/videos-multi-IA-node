@@ -43,6 +43,8 @@ def _dimensions(payload, family):
         if family == "wan21-1.3b":
             return "832*480" if width >= height else "480*832"
         if family == "wan22-5b":
+            if resolution in ("480p", "240p"):
+                return "832*480" if width >= height else "480*832"
             return "1280*704" if width >= height else "704*1280"
         if width >= height:
             return "1280*720" if resolution not in ("480p", "240p") else "832*480"
