@@ -104,6 +104,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     const images=mode==='image-to-video'?(supplied.length?supplied.map((item,i)=>({...imageData(item.dataUrl||item),role:item.role|| (i===0?'first_frame':'refer_image'),id:item.id||'image_'+(i+1)})):(input.sourceImage?[{...imageData(input.sourceImage),role:'first_frame',id:'image_1'}]:[])):[];
     if(mode==='image-to-video'&&!images.length)throw fail('Imagem-para-vídeo exige ao menos uma imagem de referência.');
     if(images.length>10)throw fail('O limite deste adaptador é de 10 imagens.');
+    if(providerId==='runway'&&images.length>1)throw fail('Runway aceita somente uma imagem de referência neste adaptador.');
     if(images.reduce((n,x)=>n+Buffer.byteLength(x.base64,'base64'),0)>8*1024*1024)throw fail('O conjunto de imagens excede 8 MiB; reduza o tamanho ou a quantidade.');
     const transitionMode=input.transitionMode===true;
     if(transitionMode){const starts=images.filter(x=>x.role==='first_frame'),ends=images.filter(x=>x.role==='last_frame');if(providerId!=='kling')throw fail('A transição Start Frame → End Frame está disponível neste fluxo somente para Kling.');if(starts.length!==1||ends.length!==1||images.length!==2)throw fail('A transição exige exatamente um quadro inicial (first_frame) e um quadro final (last_frame).');if(!['kling-4.0','kling-4.0-flash'].includes(String(input.model||'kling-4.0')))throw fail('A transição entre dois quadros exige Kling 4.0 ou Kling 4.0 Flash.');}
