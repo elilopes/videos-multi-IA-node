@@ -369,7 +369,7 @@ async fn tauri_video_job_submit(
             ("text-to-video","16:9") => "1280:720",
             _ => return Err("Runway text-to-video aceita somente proporções 16:9 e 9:16.".into())
         };
-        let mut payload = serde_json::json!({ "model":model, "promptText":prompt, "ratio":ratio, "duration":duration, "audio":input.get("audioMode").and_then(|v|v.as_str())==Some("with-audio") });
+        let mut payload = serde_json::json!({ "model":model, "promptText":prompt, "ratio":ratio, "duration":duration });
         if mode == "image-to-video" {
             let image = input.get("sourceImage").and_then(|v|v.as_str()).unwrap_or("");
             if !(image.starts_with("data:image/png;base64,") || image.starts_with("data:image/jpeg;base64,")) || image.len() > 5 * 1024 * 1024 {
