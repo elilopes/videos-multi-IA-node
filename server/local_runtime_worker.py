@@ -1,16 +1,32 @@
-import argparse, importlib, json, os, sys, traceback
+import argparse, importlib, json, os, sys, traceback, subprocess
 def inspect():
-    result={"python":sys.version.split()[0],"torch":{"available":False},"cuda":{"torchAvailable":False,"available":False},"kernels":{}}
+    result={"python":sys.version.split()[0],"pythonSupported":(sys.version_info.major==3 and 10<=sys.version_info.minor<=12),"torch":{"available":False},"diffusers":{"available":False},"transformers":{"available":False},"cuda":{"torchAvailable":False,"available":False},"kernels":{}}
     try:
         import torch
         result["torch"]={"available":True,"version":torch.__version__}
-        result["cuda"]={"torchAvailable":True,"available":bool(torch.cuda.is_available()),"version":torch.version.cuda,"deviceCount":torch.cuda.device_count(),"devices":[{"name":torch.cuda.get_device_name(i),"memoryTotal":round(torch.cuda.get_device_properties(i).total_memory/1024**3,2),"capability":torch.cuda.get_device_capability(i)} for i in range(torch.cuda.device_count())] if torch.cuda.is_available() else []}
+        try:
+            import diffusers
+            result["diffusers"]={"available":True,"version":diffusers.__version__}
+        except Exception as exc: result["diffusers"]={"available":False,"error":str(exc)[:500]}
+        try:
+            import transformers
+            result["transformers"]={"available":True,"version":transformers.__version__}
+        except Exception as exc: result["transformers"]={"available":False,"error":str(exc)[:500]}
+        cuda={"torchAvailable":True,"available":bool(torch.cuda.is_available()),"version":torch.version.cuda,"deviceCount":torch.cuda.device_count(),"devices":[],"allocationTest":False}
+        if torch.cuda.is_available():
+            for i in range(torch.cuda.device_count()):
+                props=torch.cuda.get_device_properties(i)
+                cuda["devices"].append({"name":torch.cuda.get_device_name(i),"memoryTotal":round(props.total_memory/1024**3,2),"capability":torch.cuda.get_device_capability(i)})
+            try:
+                probe=torch.ones((128,128),device="cuda"); _=probe@probe; torch.cuda.synchronize(); cuda["allocationTest"]=True
+            except Exception as exc: cuda["allocationError"]=str(exc)[:500]
+        result["cuda"]=cuda
         for name in ("xformers","flash_attn","triton"):
             try:
                 module=importlib.import_module(name);result["kernels"][name]={"available":True,"version":getattr(module,"__version__","unknown")}
             except Exception as exc: result["kernels"][name]={"available":False,"error":str(exc)[:300]}
     except Exception as exc: result["torch"]={"available":False,"error":str(exc)[:1000]}
-    print(json.dumps(result))
+    try:\n        check=subprocess.run([sys.executable,"-m","pip","check"],capture_output=True,text=True,timeout=30)\n        result["dependencyCheck"]={"ok":check.returncode==0,"output":(check.stdout+check.stderr)[:2000]}\n    except Exception as exc: result["dependencyCheck"]={"ok":False,"error":str(exc)[:500]}\n    print(json.dumps(result))
 def generate(args):
     import torch
     from diffusers import CogVideoXPipeline, StableVideoDiffusionPipeline
