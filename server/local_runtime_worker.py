@@ -1,4 +1,4 @@
-import argparse, importlib, json, os, sys, traceback, subprocess, importlib.util
+import argparse, importlib, json, os, sys, traceback, subprocess, importlib.util, shutil
 def inspect():
     result={"python":sys.version.split()[0],"pythonSupported":(sys.version_info.major==3 and 10<=sys.version_info.minor<=12),"torch":{"available":False},"diffusers":{"available":False},"transformers":{"available":False},"cuda":{"torchAvailable":False,"available":False},"kernels":{}}
     try:
@@ -66,7 +66,7 @@ def preflight(args):
     if entrypoint and not os.path.isfile(os.path.join(source, entrypoint)):
         raise RuntimeError("CLI oficial ausente: " + os.path.join(source, entrypoint))
     completed = subprocess.run(command, cwd=source, capture_output=True, text=True, timeout=180)
-    output = (completed.stdout + "\\n" + completed.stderr)[-6000:]
+    output = (completed.stdout + "\n" + completed.stderr)[-6000:]
     result = {"modelId": model_id, "command": command[1:], "cliCheck": completed.returncode == 0,
               "exitCode": completed.returncode, "output": output}
     try:
