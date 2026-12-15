@@ -1,0 +1,115 @@
+"""Launches vendor-maintained inference entrypoints without copying their model code."""
+import base64
+import glob
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+def _run(command, cwd):
+    env = os.environ.copy()
+    env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    completed = subprocess.run(command, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT)
+    if completed.returncode:
+        raise RuntimeError("Pipeline oficial terminou com erro:\n" + completed.stdout[-12000:])
+
+
+def _image(payload):
+    value = payload.get("sourceImage")
+    if not value:
+        return None, None
+    if isinstance(value, str) and value.startswith("data:image/"):
+        header, encoded = value.split(",", 1)
+        suffix = ".jpg" if "jpeg" in header else ".png"
+        handle = tempfile.NamedTemporaryFile(prefix="multiai-ref-", suffix=suffix, delete=False)
+        handle.write(base64.b64decode(encoded))
+        handle.close()
+        return handle.name, handle.name
+    candidate = Path(str(value))
+    if candidate.is_file():
+        return str(candidate.resolve()), None
+    raise RuntimeError("A imagem de referência não é um arquivo local nem um data URL válido.")
+
+
+def _dimensions(payload, family):
+    resolution = str(payload.get("resolution") or "720p").lower()
+    width = int(payload.get("width") or (1920 if resolution == "1080p" else 1280))
+    height = int(payload.get("height") or (1080 if resolution == "1080p" else 720))
+    if family.startswith("wan"):
+        if width >= height:
+            return "1280*720" if resolution not in ("480p", "240p") else "832*480"
+        return "720*1280" if resolution not in ("480p", "240p") else "480*832"
+    return width, height
+
+
+def generate_official(payload):
+    model_id = payload["modelId"]
+    source = Path(payload["sourceCodePath"]).resolve()
+    weights = Path(payload["modelPath"]).resolve()
+    output = Path(payload["outputPath"]).resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if not source.is_dir():
+        raise RuntimeError("Código oficial não instalado. Reinstale o runtime nativo deste modelo.")
+    if not weights.is_dir():
+        raise RuntimeError("Diretório de pesos não encontrado: " + str(weights))
+    image_path, cleanup = _image(payload)
+    prompt = str(payload.get("prompt") or "")
+    duration = max(1, min(30, int(payload.get("durationSeconds") or 5)))
+    try:
+        if model_id in ("wan21", "wan21-14b", "wan22", "wan22-14b"):
+            is_v2 = model_id.startswith("wan22")
+            if is_v2:
+                task = "ti2v-5B" if model_id == "wan22" else ("i2v-A14B" if image_path else "t2v-A14B")
+            else:
+                task = "t2v-1.3B" if model_id == "wan21" else ("i2v-14B" if image_path else "t2v-14B")
+            size = _dimensions(payload, "wan")
+            frames = max(17, min(241, duration * 24 + 1))
+            command = [os.environ.get("PYTHON", "python"), str(source / "generate.py"),
+                       "--task", task, "--size", size, "--ckpt_dir", str(weights),
+                       "--prompt", prompt, "--frame_num", str(frames), "--save_file", str(output),
+                       "--offload_model", "True", "--t5_cpu"]
+            if is_v2:
+                command.extend(["--convert_model_dtype"])
+            if image_path:
+                command.extend(["--image", image_path])
+            _run(command, source)
+        elif model_id == "hunyuan15":
+            resolution = "480p" if str(payload.get("resolution", "720p")).lower() in ("240p", "480p") else "720p"
+            frames = max(49, min(241, duration * 24 + 1))
+            command = [os.environ.get("PYTHON", "python"), str(source / "generate.py"),
+                       "--prompt", prompt, "--resolution", resolution, "--model_path", str(weights),
+                       "--video_length", str(frames), "--output_path", str(output),
+                       "--offloading", "true", "--rewrite", "false"]
+            if image_path:
+                command.extend(["--image_path", image_path])
+            _run(command, source)
+        elif model_id == "skyv3":
+            if not image_path:
+                raise RuntimeError("SkyReels-V3 Reference-to-Video exige ao menos uma imagem de referência.")
+            command = [os.environ.get("PYTHON", "python"), str(source / "generate_video.py"),
+                       "--task_type", "reference_to_video", "--model_id", str(weights),
+                       "--ref_imgs", image_path, "--prompt", prompt, "--duration", str(min(duration, 5)),
+                       "--resolution", "480P" if str(payload.get("resolution", "")).lower() in ("240p", "480p") else "720P",
+                       "--offload"]
+            before = set(glob.glob(str(source / "result" / "reference_to_video" / "*.mp4")))
+            _run(command, source)
+            generated = [Path(p) for p in glob.glob(str(source / "result" / "reference_to_video" / "*.mp4"))
+                         if p not in before]
+            if not generated:
+                raise RuntimeError("SkyReels-V3 terminou sem produzir MP4 no diretório oficial result/reference_to_video.")
+            newest = max(generated, key=lambda p: p.stat().st_mtime)
+            shutil.copy2(newest, output)
+        else:
+            raise RuntimeError("Não há adaptador oficial registrado para " + model_id)
+        if not output.is_file() or output.stat().st_size < 1024:
+            raise RuntimeError("O pipeline oficial não criou um MP4 válido no caminho de saída.")
+        return {"output": str(output), "modelId": model_id, "source": str(source)}
+    finally:
+        if cleanup:
+            try:
+                os.unlink(cleanup)
+            except OSError:
+                pass
