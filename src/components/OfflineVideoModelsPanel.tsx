@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { Cpu, Download, ExternalLink, LoaderCircle } from 'lucide-react';
+import { isProviderEnabled, setProviderEnabled, subscribeProviderPreferences } from '../lib/provider-preferences';
 
 type OfflineVideoModel = {
   id: string;
@@ -37,6 +38,9 @@ const models: OfflineVideoModel[] = [
 export default function OfflineVideoModelsPanel({onNotice}:{onNotice:(message:string)=>void}) {
   const [busy,setBusy]=useState('');
   const [status,setStatus]=useState('');
+  const [,setPreferenceVersion]=useState(0);
+  useEffect(()=>subscribeProviderPreferences(()=>setPreferenceVersion(v=>v+1)),[]);
+  const toggle=(id:string)=>setProviderEnabled(id,!isProviderEnabled(id));
   const download=async(repo:string,key:string)=>{
     if(!isTauri()){onNotice('O download direto para a pasta local exige o aplicativo desktop. Use o link oficial para baixar no navegador.');return;}
     setBusy(key);setStatus('');
@@ -47,8 +51,8 @@ export default function OfflineVideoModelsPanel({onNotice}:{onNotice:(message:st
   return <section className="section-block local-model-section">
     <div className="section-heading"><div><h2><Cpu size={17}/> Geradores de vídeo offline</h2><p>Catálogo de modelos abertos para execução local. Os links apontam para os repositórios oficiais de código ou pesos.</p></div><span className="planned-pill">Execução via ComfyUI / runtime compatível</span></div>
     <div className="chat-disclaimer">O download dos pesos não instala automaticamente dependências nem garante execução. Confira licença, versão do workflow, VRAM/RAM, espaço em disco e requisitos do modelo. Na Web, use o link oficial; o download direto pelo aplicativo está disponível no desktop Tauri para repositórios Hugging Face.</div>
-    <div className="local-model-grid">{models.map(m=><article className="local-model-card" key={m.id}><div className="local-model-top"><div className="provider-icon"><Download size={18}/></div><span className="planned-pill">{m.variant}</span></div><strong>{m.family}</strong><p>{m.description}</p><div className="offline-download-links">{m.downloads.map(link=><div key={link.url+link.label}><a href={link.url} target="_blank" rel="noreferrer">{link.label} <ExternalLink size={12}/></a>{link.repo&&<button className="secondary-button" disabled={!!busy} onClick={()=>void download(link.repo!,m.id)}>{busy===m.id?<><LoaderCircle size={14} className="spin"/> Baixando…</>:<><Download size={14}/> Baixar para desktop</>}</button>}</div>)}</div></article>)}</div>
+    <div className="local-model-grid">{models.map(m=><article className="local-model-card" key={m.id}><div className="local-model-top"><div className="provider-icon"><Download size={18}/></div><span className="planned-pill">{m.variant}</span><button className="secondary-button provider-toggle" aria-pressed={isProviderEnabled('offline:'+m.id)} onClick={()=>toggle('offline:'+m.id)}>{isProviderEnabled('offline:'+m.id)?'Ativado':'Desativado'}</button></div><strong>{m.family}</strong><p>{m.description}</p><div className="offline-download-links">{m.downloads.map(link=><div key={link.url+link.label}><a href={link.url} target="_blank" rel="noreferrer">{link.label} <ExternalLink size={12}/></a>{link.repo&&<button className="secondary-button" disabled={!!busy} onClick={()=>void download(link.repo!,m.id)}>{busy===m.id?<><LoaderCircle size={14} className="spin"/> Baixando…</>:<><Download size={14}/> Baixar para desktop</>}</button>}</div>)}</div></article>)}</div>
     {status&&<div className="model-result">{status}</div>}
-    <div className="settings-card"><h3>ComfyUI · runtime local</h3><p>Interface para carregar workflows e executar os modelos compatíveis deste catálogo. Instale o ComfyUI e os nós/dependências exigidos por cada workflow.</p><a href="https://github.com/comfyanonymous/ComfyUI" target="_blank" rel="noreferrer">Baixar / instalar ComfyUI <ExternalLink size={13}/></a><p><small>O ComfyUI já possui uma área própria no estúdio para conexão, importação de workflow, execução e histórico. A instalação do runtime e dos modelos é feita no computador do usuário.</small></p></div>
+    <div className="settings-card"><div className="section-heading"><h3>ComfyUI · runtime local</h3><button className="secondary-button provider-toggle" aria-pressed={isProviderEnabled('offline:comfyui')} onClick={()=>toggle('offline:comfyui')}>{isProviderEnabled('offline:comfyui')?'Ativado':'Desativado'}</button></div><p>Interface para carregar workflows e executar os modelos compatíveis deste catálogo. Instale o ComfyUI e os nós/dependências exigidos por cada workflow.</p><a href="https://github.com/comfyanonymous/ComfyUI" target="_blank" rel="noreferrer">Baixar / instalar ComfyUI <ExternalLink size={13}/></a><p><small>O ComfyUI já possui uma área própria no estúdio para conexão, importação de workflow, execução e histórico. A instalação do runtime e dos modelos é feita no computador do usuário.</small></p></div>
   </section>;
 }
