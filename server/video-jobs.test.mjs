@@ -47,6 +47,19 @@ test('Runway Gen-4 adapter submits text-to-video, polls task output and supports
   } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
+test('Runway Gen-4 Turbo is rejected for text-to-video before provider submission', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-runway-model-'));
+  let called = false;
+  const service = createVideoJobService({ jobsPath: path.join(dir, 'jobs.json'), callProvider: async () => { called = true; return { ok: true, status: 200, body: { id: 'should-not-run' } }; } });
+  try {
+    await service.recover();
+    const result = await request(service, 'POST', '/api/video-jobs', { providerId: 'runway', projectId: 'project-1', videoId: 'runway-invalid-model', model: 'Gen-4 Turbo', prompt: 'A text-only scene', mode: 'text-to-video', durationSeconds: 5 });
+    assert.equal(result.status, 400);
+    assert.match(result.data.error, /exige imagem inicial/);
+    assert.equal(called, false);
+  } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
 test('Runway image-to-video maps the reference image to promptImage and rejects unsupported durations', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-runway-image-'));
   let sent;
