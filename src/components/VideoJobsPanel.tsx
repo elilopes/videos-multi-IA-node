@@ -7,12 +7,12 @@ import { isProviderEnabled, subscribeProviderPreferences } from '../lib/provider
 type Job = { id:string; projectId:string; videoId:string; providerId:'kling'|'veo'|'runway'|'replicate'|'fal'; status:string; prompt:string; resultUrl?:string|null; resultStorageUri?:string|null; error?:string; cancellationNote?:string; pollError?:string; cancelSupported?:boolean; createdAt?:string; updatedAt?:string };
 const labels:Record<string,string>={submitting:'Enviando',queued:'Na fila',running:'Gerando',succeeded:'Concluído',failed:'Falhou',cancelled:'Cancelado',cancel_requested:'Cancelamento solicitado',cancelled_local:'Acompanhamento encerrado',submission_unknown:'Verificação necessária'};
 const orchestrationLabels:Record<string,string>={queued:'Na fila',submitting:'Submetendo ao provedor',submitted:'Aceito pelo provedor',running:'Gerando',succeeded:'Concluído',failed:'Falhou',cancelled:'Cancelado',interrupted:'Interrompido'};
-const readOfflineRuntime=(id:string):'comfyui'|'diffusers'|'native'=>{try{const saved=JSON.parse(localStorage.getItem('multiai-offline-runtime-v1')||'{}');return saved[id]|| (id==='opensora'?'native':'comfyui');}catch{return id==='opensora'?'native':'comfyui';}};
+const readOfflineRuntime=(id:string):'comfyui'|'diffusers'|'native'=>{try{const saved=JSON.parse(localStorage.getItem('multiai-offline-runtime-v1')||'{}');const value=saved[id]||(id==='opensora'?'native':'comfyui');return value==='comfyui'&&!isProviderEnabled('offline:comfyui')?'native':value;}catch{return id==='opensora'?'native':'comfyui';}};
 
 export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{projectId:string;videos:GeneratedVideo[];onNotice:(message:string)=>void;onRefresh:()=>Promise<void>}){
  const [jobs,setJobs]=useState<Job[]>([]);
  const [,setPreferenceVersion]=useState(0);
- useEffect(()=>subscribeProviderPreferences(()=>setPreferenceVersion(v=>v+1)),[]);
+ useEffect(()=>subscribeProviderPreferences(()=>{setPreferenceVersion(v=>v+1);setLocalRuntime(readOfflineRuntime(offlineModelId));}),[offlineModelId]);
  useEffect(()=>{const handler=(event:Event)=>{const detail=(event as CustomEvent<Record<string,'comfyui'|'diffusers'|'native'>>).detail;setLocalRuntime(detail?.[offlineModelId]||readOfflineRuntime(offlineModelId));};window.addEventListener('multiai-offline-runtime-changed',handler);return()=>window.removeEventListener('multiai-offline-runtime-changed',handler);},[offlineModelId]);
  const [orchestrationJobs,setOrchestrationJobs]=useState<Array<{id:string;status:string;videoId:string;sceneId?:string;variant:number;variantsCount:number;providerId?:string;fallbackFrom?:string;error?:string;providerProgress?:number;reservedCost?:number|null;resultUrl?:string|null;resultStorageUri?:string|null;localRuntime?:string}>>([]);
  const [videoId,setVideoId]=useState(videos[0]?.id||'');
