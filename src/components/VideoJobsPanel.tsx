@@ -85,7 +85,7 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
   const refs=referenceImages.length?referenceImages:(sourceImage?[{dataUrl:sourceImage,role:'first_frame',id:'image_1'}]:[]);
   if(transitionMode&&(!startFrame||!endFrame)){onNotice('A transição exige as duas imagens: quadro inicial e quadro final.');return;}
   if(transitionMode&&(providerId==='veo'||providerId==='runway')){onNotice('A transição entre quadro inicial e final está habilitada neste fluxo para Kling 4.0/4.0 Flash. O Veo está configurado aqui apenas com imagens de referência.');return;}
-  if(mode==='image-to-video'&&!transitionMode&&!refs.length){onNotice('Imagem-para-vídeo exige uma imagem de origem.');return;}
+  if(mode==='image-to-video'&&!transitionMode&&!refs.length&&!['replicate','fal'].includes(providerId)){onNotice('Imagem-para-vídeo exige uma imagem de origem.');return;}
   if(providerId==='runway'&&mode==='image-to-video'&&refs.length>1){onNotice('Runway aceita somente uma imagem inicial neste fluxo.');return;}
   if(!transitionMode&&(providerId==='veo'||providerId==='automatic')&&!outputGcsUri.trim()){onNotice('Informe o destino gs://bucket/prefixo configurado para a saída Veo.');return;}
   setBusy(true);let extraVariantIds:string[]=[];let acceptedByBackend=false;
