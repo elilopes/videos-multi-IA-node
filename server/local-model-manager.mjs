@@ -1,0 +1,129 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const MODELS = path.resolve(process.env.MULTIAI_MODELS_PATH || path.join(ROOT, 'modelos'));
+const SAFE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+// Explicit allowlist: only model repositories reviewed as official sources are downloadable.
+const SOURCES = Object.freeze({
+  wan21: { repo: 'Wan-AI/Wan2.1-T2V-1.3B', version: 'Wan 2.1 T2V 1.3B' },
+  'wan21-14b': { repo: 'Wan-AI/Wan2.1-T2V-14B', version: 'Wan 2.1 T2V 14B' },
+  wan22: { repo: 'Wan-AI/Wan2.2-TI2V-5B', version: 'Wan 2.2 TI2V 5B' },
+  'wan22-14b': { repo: 'Wan-AI/Wan2.2-T2V-A14B', version: 'Wan 2.2 T2V A14B' },
+  ltx096: { repo: 'Lightricks/LTX-Video', version: 'LTX-Video 0.9.6 (repository snapshot)' },
+  ltx098: { repo: 'Lightricks/LTX-Video', version: 'LTX-Video 0.9.8 (repository snapshot)' },
+  ltx2: { repo: 'Lightricks/LTX-2.5', version: 'LTX-2.5' },
+  hunyuan13: { repo: 'tencent/HunyuanVideo', version: 'HunyuanVideo' },
+  hunyuan15: { repo: 'tencent/HunyuanVideo-1.5', version: 'HunyuanVideo 1.5' },
+  mochi: { repo: 'genmo/mochi-1-preview', version: 'Mochi 1 Preview' },
+  cog2: { repo: 'THUDM/CogVideoX-2b', version: 'CogVideoX 2B' },
+  cog5: { repo: 'THUDM/CogVideoX-5b', version: 'CogVideoX 5B' },
+  cog15: { repo: 'THUDM/CogVideoX1.5-5B', version: 'CogVideoX 1.5 5B' },
+  svd: { repo: 'stabilityai/stable-video-diffusion-img2vid-xt', version: 'Stable Video Diffusion XT' },
+  skyv3: { repo: 'Skywork/SkyReels-V3-Reference2Video', version: 'SkyReels-V3 Reference2Video' }
+});
+
+const token = () => process.env.HF_TOKEN || process.env.HUGGING_FACE_HUB_TOKEN || '';
+const authHeaders = () => token() ? { Authorization: 'Bearer ' + token() } : {};
+const safeRelative = value => {
+  if (typeof value !== 'string' || !value || value.includes('\\') || value.startsWith('/') || value.split('/').some(part => !part || part === '.' || part === '..')) return false;
+  return true;
+};
+const hashFile = async file => {
+  const hash = createHash('sha256');
+  const stream = await fs.open(file, 'r');
+  try {
+    const buffer = Buffer.allocUnsafe(1024 * 1024);
+    let position = 0;
+    while (true) {
+      const { bytesRead } = await stream.read(buffer, 0, buffer.length, position);
+      if (!bytesRead) break;
+      hash.update(buffer.subarray(0, bytesRead));
+      position += bytesRead;
+    }
+    return hash.digest('hex');
+  } finally { await stream.close(); }
+};
+const shouldDownload = name => !/(^|\/)(README\\.md|LICENSE|NOTICE|\\.gitattributes|\\.gitignore)$/i.test(name)
+  && !/\\.(md|markdown|png|jpe?g|webp|gif|svg)$/i.test(name);
+
+async function downloadFile(url, destination, expectedSize) {
+  await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
+  const partial = destination + '.partial';
+  let offset = 0;
+  try { offset = (await fs.stat(partial)).size; } catch {}
+  if (expectedSize && offset > expectedSize) { await fs.unlink(partial); offset = 0; }
+  const headers = { ...authHeaders() };
+  if (offset) headers.Range = 'bytes=' + offset + '-';
+  let response = await fetch(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(30 * 60 * 1000) });
+  if (offset && response.status === 200) {
+    await response.body?.cancel();
+    await fs.unlink(partial).catch(() => {});
+    offset = 0;
+    response = await fetch(url, { headers: authHeaders(), redirect: 'follow', signal: AbortSignal.timeout(30 * 60 * 1000) });
+  }
+  if (!(response.ok || response.status === 206)) throw Object.assign(new Error('Download HF falhou (HTTP ' + response.status + ') em ' + path.basename(destination) + '. Verifique acesso/licença e HF_TOKEN.'), { status: response.status === 401 || response.status === 403 ? 403 : 502 });
+  const flags = offset ? 'a' : 'w';
+  await pipeline(Readable.fromWeb(response.body), (await import('node:fs')).createWriteStream(partial, { flags, mode: 0o600 }));
+  const stat = await fs.stat(partial);
+  if (expectedSize && stat.size !== expectedSize) throw new Error('Download incompleto: ' + path.basename(destination) + ' (' + stat.size + '/' + expectedSize + ' bytes). Execute novamente para retomar.');
+  await fs.rename(partial, destination);
+  return stat.size;
+}
+
+export function createLocalModelManager() {
+  const download = async ({ modelId, revision = 'main' }) => {
+    if (!SAFE_ID.test(String(modelId || ''))) throw Object.assign(new Error('ID de modelo inválido.'), { status: 400 });
+    const source = SOURCES[modelId];
+    if (!source) throw Object.assign(new Error('Este modelo ainda não possui um repositório oficial único validado para download automático. Use os links oficiais ou importe os pesos manualmente.'), { status: 409 });
+    if (typeof revision !== 'string' || !/^[A-Za-z0-9._/-]{1,128}$/.test(revision) || revision.includes('..')) throw Object.assign(new Error('Revisão inválida.'), { status: 400 });
+    const api = new URL('https://huggingface.co/api/models/' + source.repo + '/revision/' + encodeURIComponent(revision));
+    const metadataResponse = await fetch(api, { headers: authHeaders(), signal: AbortSignal.timeout(30000) });
+    if (!metadataResponse.ok) throw Object.assign(new Error('Não foi possível consultar o repositório oficial ' + source.repo + ' (HTTP ' + metadataResponse.status + '). Modelos gated/privados exigem HF_TOKEN e aceite da licença na Hugging Face.'), { status: metadataResponse.status === 401 || metadataResponse.status === 403 ? 403 : 502 });
+    const metadata = await metadataResponse.json();
+    const resolvedRevision = metadata.sha;
+    if (!/^[a-f0-9]{40}$/i.test(String(resolvedRevision || ''))) throw new Error('A Hugging Face não retornou um commit imutável válido.');
+    const siblings = Array.isArray(metadata.siblings) ? metadata.siblings : [];
+    const files = siblings.map(item => ({ path: item.rfilename, size: Number(item.size || item.lfs?.size || 0), lfsSha256: item.lfs?.oid && /^[a-f0-9]{64}$/i.test(item.lfs.oid) ? item.lfs.oid.toLowerCase() : null })).filter(item => safeRelative(item.path) && shouldDownload(item.path));
+    if (!files.length) throw Object.assign(new Error('O repositório não retornou arquivos para download.'), { status: 404 });
+    const modelDir = path.resolve(MODELS, modelId);
+    if (!modelDir.startsWith(MODELS + path.sep)) throw new Error('Destino de instalação inválido.');
+    await fs.mkdir(modelDir, { recursive: true, mode: 0o700 });
+    let totalBytes = files.reduce((sum, file) => sum + (Number.isFinite(file.size) ? file.size : 0), 0);
+    if (totalBytes > 0 && fs.statfs) {
+      const disk = await fs.statfs(MODELS);
+      const free = Number(disk.bavail) * Number(disk.bsize);
+      if (free < totalBytes * 1.05) throw Object.assign(new Error('Espaço em disco insuficiente. Necessário aproximadamente ' + Math.ceil(totalBytes / 1024 ** 3) + ' GiB; disponível ' + Math.floor(free / 1024 ** 3) + ' GiB.'), { status: 507 });
+    }
+    const manifest = { schemaVersion: 1, modelId, modelVersion: source.version, source: 'huggingface', repository: source.repo, requestedRevision: revision, revision: resolvedRevision, downloadedAt: new Date().toISOString(), totalBytes: 0, files: [] };
+    for (const file of files) {
+      const destination = path.resolve(modelDir, ...file.path.split('/'));
+      if (!destination.startsWith(modelDir + path.sep)) throw new Error('Caminho de arquivo fora do diretório do modelo.');
+      const url = 'https://huggingface.co/' + source.repo + '/resolve/' + resolvedRevision + '/' + file.path.split('/').map(encodeURIComponent).join('/') + '?download=true';
+      let size;
+      let sha256;
+      try {
+        const existing = await fs.stat(destination);
+        const currentHash = await hashFile(destination);
+        if (existing.size === file.size && (!file.lfsSha256 || currentHash === file.lfsSha256)) { size = existing.size; sha256 = currentHash; }
+      } catch {}
+      if (sha256 === undefined) {
+        size = await downloadFile(url, destination, file.size || undefined);
+        sha256 = await hashFile(destination);
+      }
+      if (file.lfsSha256 && sha256 !== file.lfsSha256) throw new Error('SHA-256 divergente da origem oficial: ' + file.path);
+      manifest.totalBytes += size;
+      manifest.files.push({ path: file.path, size, sha256, sourceSha256: file.lfsSha256 });
+    }
+    const manifestPath = path.join(modelDir, 'multiai-model.json');
+    const tempManifest = manifestPath + '.tmp';
+    await fs.writeFile(tempManifest, JSON.stringify(manifest, null, 2), { mode: 0o600 });
+    await fs.rename(tempManifest, manifestPath);
+    return { modelId, repository: source.repo, revision: resolvedRevision, version: source.version, files: manifest.files.length, totalBytes: manifest.totalBytes, manifestPath, integrity: 'verified', manifest };
+  };
+  return { download };
+}
