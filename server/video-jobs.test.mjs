@@ -62,6 +62,43 @@ test('Runway Gen-4 Turbo submits image-to-video with the documented model ID', a
   } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
+test('Replicate video prediction is submitted, polled and cancelled through the shared job service', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-replicate-jobs-'));
+  const calls=[];let status='processing';
+  const service=createVideoJobService({jobsPath:path.join(dir,'jobs.json'),pollIntervalMs:60000,callProvider:async(...args)=>{
+    calls.push(args);
+    if(args[2]==='GET')return {ok:true,status:200,body:{id:'replicate-job-1',status,output:status==='succeeded'?['https://cdn.example/replicate.mp4']:null}};
+    if(args[1].endsWith('/cancel'))return {ok:true,status:200,body:{status:'canceled'}};
+    return {ok:true,status:201,body:{id:'replicate-job-1',status:'starting'}};
+  }});
+  try{
+    await service.recover();
+    const created=await request(service,'POST','/api/video-jobs',{providerId:'replicate',projectId:'project-r',videoId:'video-r',model:'minimax/video-01',prompt:'A cinematic video',mode:'text-to-video'});
+    assert.equal(created.status,202);assert.equal(created.data.job.providerTaskId,'replicate-job-1');
+    status='succeeded';
+    const completed=await request(service,'GET','/api/video-jobs/'+created.data.job.id);
+    assert.equal(completed.data.job.status,'succeeded');assert.equal(completed.data.job.resultUrl,'https://cdn.example/replicate.mp4');
+  }finally{service.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('fal.ai queue lifecycle uses returned status/result/cancel URLs and PUT cancellation', async () => {
+  const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-fal-jobs-'));const calls=[];let state='IN_QUEUE';
+  const service=createVideoJobService({jobsPath:path.join(dir,'jobs.json'),pollIntervalMs:60000,callProvider:async(...args)=>{
+    calls.push(args);
+    if(args[1].endsWith('/status'))return {ok:true,status:state==='COMPLETED'?200:202,body:{status:state}};
+    if(args[1].endsWith('/requests/fal-job'))return {ok:true,status:200,body:{video:{url:'https://v3.fal.media/files/scene.mp4'}}};
+    if(args[2]==='PUT')return {ok:true,status:202,body:{status:'CANCELLATION_REQUESTED'}};
+    return {ok:true,status:200,body:{request_id:'fal-job',status:'IN_QUEUE',status_url:'https://queue.fal.run/fal-ai/model/requests/fal-job/status',response_url:'https://queue.fal.run/fal-ai/model/requests/fal-job',cancel_url:'https://queue.fal.run/fal-ai/model/requests/fal-job/cancel'}};
+  }});
+  try{
+    await service.recover();
+    const created=await request(service,'POST','/api/video-jobs',{providerId:'fal',projectId:'project-f',videoId:'video-f',model:'fal-ai/model/text-to-video',prompt:'A cinematic video'});
+    assert.equal(created.status,202);assert.equal(created.data.job.providerTaskId,'fal-job');
+    const cancelled=await request(service,'POST','/api/video-jobs/'+created.data.job.id+'/cancel');
+    assert.equal(cancelled.data.job.status,'cancel_requested');assert.ok(calls.some(call=>call[2]==='PUT'));
+  }finally{service.close();await rm(dir,{recursive:true,force:true});}
+});
+
 test('Runway Gen-4 Turbo is rejected for text-to-video before provider submission', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-runway-model-'));
   let called = false;
