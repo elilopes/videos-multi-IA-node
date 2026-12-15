@@ -19,7 +19,9 @@ O grafo precisa conter efetivamente:
 O editor não instala modelos nem inventa nós: envia entradas aos nós mapeados e procura recursivamente, no histórico do ComfyUI, um artefato final com extensão MP4, WebM, MOV ou MKV. Sequências de imagens PNG/JPEG não são aceitas como vídeo final. A extensão e o MIME do artefato são preservados ao armazenar o resultado. Um workflow que contenha apenas Load Image + blur não satisfaz o pipeline.
 
 ## Execução e preservação
-- O original não é sobrescrito.
+- Antes de enviar o job, o editor verifica se a máscara é decodificável, tem as mesmas dimensões do vídeo e contém ao menos uma região branca visível (branco = remover; preto = preservar). Cliques repetidos durante a validação ou execução não criam jobs concorrentes para a mesma ação.
+
+O original não é sobrescrito.
 - O vídeo reconstruído é importado como um novo item da biblioteca do projeto e armazenado no Node Object Storage.
 - O processamento usa a fila e o histórico reais do ComfyUI; o registro local acompanha os estados queued/running/completed/failed, e falhas e timeouts são reportados.
 - O vídeo pode então substituir manualmente o clipe correspondente na timeline.
