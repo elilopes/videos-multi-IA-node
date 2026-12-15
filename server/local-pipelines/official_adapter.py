@@ -124,6 +124,8 @@ def generate_official(payload):
     output.parent.mkdir(parents=True, exist_ok=True)
     if not source.is_dir():
         raise RuntimeError("Código oficial não instalado. Reinstale o runtime nativo deste modelo.")
+    if str(source) not in sys.path:
+        sys.path.insert(0, str(source))
     if not weights.is_dir():
         raise RuntimeError("Diretório de pesos não encontrado: " + str(weights))
     image_path, cleanup = _image(payload)
