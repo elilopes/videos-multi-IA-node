@@ -63,7 +63,8 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
  const [crewSelection,setCrewSelection]=useState<string[]>([]);
  const [coordinator,setCoordinator]=useState('');
  const [splitPrompt,setSplitPrompt]=useState('');
- const [splitSelection,setSplitSelection]=useState<ProviderId[]>([]);\n const [splitModels,setSplitModels]=useState<Record<ProviderId,string>>({openai:defaults.openai,gemini:defaults.gemini,claude:defaults.claude,'openai-compatible':defaults['openai-compatible']});
+ const [splitSelection,setSplitSelection]=useState<ProviderId[]>([]);
+ const [splitModels,setSplitModels]=useState<Record<ProviderId,string>>({openai:defaults.openai,gemini:defaults.gemini,claude:defaults.claude,'openai-compatible':defaults['openai-compatible']});
  const [splitBusy,setSplitBusy]=useState(false);
  const [task,setTask]=useState('');
  const [runBusy,setRunBusy]=useState(false);
