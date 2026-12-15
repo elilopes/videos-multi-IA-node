@@ -259,8 +259,8 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const generated=await generate(input);
   const py=pythonFor(runtime,runtime==='native'?modelId:undefined);
   const {stdout}=await run(py,[path.join(ROOT,'server','local_runtime_worker.py'),'verify-video','--video',generated.resultStorageUri],{timeout:0});
-  const verification=JSON.parse(stdout);
-  const report={status:'passed',modelId,runtime,generatedAt:new Date().toISOString(),installationCheck:runtime==='native'?(await validate({modelId,runtime})).installationCheck:undefined,verification,resultUrl:generated.resultUrl,resultStorageUri:generated.resultStorageUri};
+  const verification=JSON.parse(stdout);const {path:verifiedPath,...verificationSummary}=verification;
+  const report={status:'passed',modelId,runtime,generatedAt:new Date().toISOString(),installationCheck:runtime==='native'?(await validate({modelId,runtime})).installationCheck:undefined,verification:verificationSummary,resultUrl:generated.resultUrl};
   const reportDir=path.join(DATA,'outputs','validation-reports');await fs.mkdir(reportDir,{recursive:true});
   await fs.writeFile(path.join(reportDir,modelId+'-latest-validation.json'),JSON.stringify(report,null,2),{mode:0o600});
   const tests=(await fs.readdir(path.join(DATA,'outputs'))).filter(name=>name.startsWith('validation-'+modelId+'-')&&name.endsWith('.mp4')).sort();
