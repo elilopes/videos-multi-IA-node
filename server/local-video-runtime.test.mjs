@@ -44,14 +44,14 @@ test('official native adapter modules compile and only declared models expose na
  for(const candidate of candidates){const probe=spawnSync(candidate, candidate==='py'?['-3','--version']:['--version'],{encoding:'utf8'});if(!probe.error){command=candidate;break;}}
  if(!command){return;}
  const args=command==='py'?['-3','-m','py_compile']:['-m','py_compile'];
- const files=['server/local-pipelines/official_adapter.py',...['wan21','wan21-14b','wan22','wan22-14b','ltx096','ltx098','hunyuan13','hunyuan15','mochi','skyv1','skyv2','skyv3','ltx2','ltx23','minimax-h3','pyramid','pyramid-mini','opensora'].map(id=>'server/local-pipelines/'+id+'/pipeline.py')];
+ const files=['server/local-pipelines/official_adapter.py',...['wan21','wan21-14b','wan22','wan22-14b','ltx096','ltx098','hunyuan13','hunyuan15','mochi','skyv1','skyv2','skyv3','ltx2','ltx23','minimax-h3','pyramid','pyramid-mini','opensora','skya'].map(id=>'server/local-pipelines/'+id+'/pipeline.py')];
  const compiled=spawnSync(command,[...args,...files],{encoding:'utf8'});
  assert.equal(compiled.status,0,compiled.stderr||compiled.stdout);
  const {createLocalVideoRuntime}=await import('./local-video-runtime.mjs?native-registry='+randomUUID());
  const runtime=createLocalVideoRuntime();
  const supported=await runtime.validate({modelId:'wan21',runtime:'native'});
  assert.equal(supported.nativeAdapter,true);
- const additional=await Promise.all(['skyv1','ltx23','minimax-h3','pyramid','pyramid-mini','opensora'].map(modelId=>runtime.validate({modelId,runtime:'native'})));
+ const additional=await Promise.all(['skyv1','ltx23','minimax-h3','pyramid','pyramid-mini','opensora','skya'].map(modelId=>runtime.validate({modelId,runtime:'native'})));
  assert.ok(additional.every(report=>report.nativeAdapter===true),'new native adapter entrypoints must exist for every newly registered model');
 });
 
