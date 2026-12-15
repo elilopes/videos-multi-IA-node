@@ -129,7 +129,7 @@ def generate_official(payload):
         elif model_id == "hunyuan13":
             frames = max(49, min(257, duration * 24 + 9))
             resolution = str(payload.get("resolution", "720p")).lower()
-            height, width = (480, 832) if resolution in ("240p", "480p") else (720, 1280)
+            height, width = (544, 960) if resolution in ("240p", "480p") else (720, 1280)
             if width < height:
                 height, width = width, height
             run_dir = output.parent / (output.stem + "-official-output")
