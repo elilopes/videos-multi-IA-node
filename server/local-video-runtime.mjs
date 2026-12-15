@@ -18,7 +18,7 @@ const registry={
  'wan22-14b':{runtime:['native','comfyui'],diffusersClass:null,native:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.2',branch:'main'}},
  ltx096:{runtime:['comfyui'],native:false},
  ltx098:{runtime:['comfyui'],native:false},
- ltx2:{runtime:['comfyui'],native:false},
+ ltx2:{runtime:['native','comfyui'],native:true,nativeTorch:['torch==2.7.1','torchvision==0.22.1','torchaudio==2.7.1'],nativeSource:{repo:'https://github.com/Lightricks/LTX-2',branch:'main'}},
  hunyuan13:{runtime:['comfyui'],native:false},
  hunyuan15:{runtime:['native','comfyui'],native:true,nativeTorch:['torch==2.6.0','torchvision==0.21.0','torchaudio==2.6.0'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5',branch:'main'}},
  mochi:{runtime:['comfyui'],native:false},
@@ -59,7 +59,7 @@ async function verifyWeights(id){
   const target=path.resolve(dir,item.path);if(!target.startsWith(dir+path.sep))continue;
   try{const hash=await hashFile(target);checksumResults.push({path:item.path,valid:hash.toLowerCase()===item.sha256.toLowerCase()});}catch{checksumResults.push({path:item.path,valid:false,missing:true});}
  }
- return {path:dir,directoryExists:entries.length>0,fileCount:files.length,weightCount:weightFiles.length,weightsPresent:weightFiles.length>0,configPresent:files.some(f=>path.basename(f)==='model_index.json'||path.basename(f)==='config.json'),manifestPresent:Boolean(manifest),manifestValid:Boolean(manifest&&typeof manifest.revision==='string'&&manifest.revision.trim()&&Array.isArray(manifest.files)&&manifest.files.length>0),revision:manifest?.revision||null,checksumResults,checksumsValid:checksumResults.length>0&&checksumResults.every(x=>x.valid),sample:weightFiles.slice(0,10).map(f=>path.relative(dir,f))};
+ return {path:dir,directoryExists:entries.length>0,fileCount:files.length,weightCount:weightFiles.length,weightsPresent:weightFiles.length>0,configPresent:files.some(f=>path.basename(f)==='model_index.json'||path.basename(f)==='config.json')||(id==='ltx2'&&files.some(f=>f.includes(path.join('diffusion_models','ltx-2.5-22b-distilled-transformer-bf16.safetensors'))&&f.includes(path.join('text_encoders','gemma4-12b-with-proj-ltx-2.5-bf16.safetensors'))),manifestPresent:Boolean(manifest),manifestValid:Boolean(manifest&&typeof manifest.revision==='string'&&manifest.revision.trim()&&Array.isArray(manifest.files)&&manifest.files.length>0),revision:manifest?.revision||null,checksumResults,checksumsValid:checksumResults.length>0&&checksumResults.every(x=>x.valid),sample:weightFiles.slice(0,10).map(f=>path.relative(dir,f))};
 }
 async function inspect(runtime,modelId){
  const py=pythonFor(runtime,modelId);try{await fs.access(py);}catch{return {installed:false,runtime,pythonPath:py};}
@@ -102,6 +102,10 @@ export function createLocalVideoRuntime({onGenerate}={}){
         finally{await fs.unlink(reqFile).catch(()=>{});}
       }
     }catch(error){if(error.code!=='ENOENT')throw error;}
+    if(modelId==='ltx2'){
+      await run(py,['-m','pip','install','-e',path.join(sourceDir,'packages','ltx-core'),'-e',path.join(sourceDir,'packages','ltx-pipelines')],{timeout:0});
+      adapterRequirements='official workspace packages: ltx-core + ltx-pipelines';
+    }
     await fs.writeFile(path.join(sourceDir,'multiai-source-lock.json'),JSON.stringify({repository:sourceSpec.repo,branch:sourceSpec.branch,commit:sourceCommit,installedAt:new Date().toISOString()},null,2),{mode:0o600});
   }else{
     const adapterDir=path.join(ROOT,'server','local-pipelines',modelId);
