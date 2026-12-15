@@ -1,10 +1,11 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MODELS = path.resolve(process.env.MULTIAI_MODELS_PATH || path.join(ROOT, 'modelos'));
 const SAFE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
@@ -109,7 +110,7 @@ export function createLocalModelManager() {
       try {
         const existing = await fs.stat(destination);
         const currentHash = await hashFile(destination);
-        if (existing.size === file.size && (!file.lfsSha256 || currentHash === file.lfsSha256)) { size = existing.size; sha256 = currentHash; }
+        if ((!file.size || existing.size === file.size) && (!file.lfsSha256 || currentHash === file.lfsSha256)) { size = existing.size; sha256 = currentHash; }
       } catch {}
       if (sha256 === undefined) {
         size = await downloadFile(url, destination, file.size || undefined);
