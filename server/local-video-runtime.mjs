@@ -120,7 +120,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
       adapterRequirements='official SkyReels-V1 Diffusers commit';
     }
     if(modelId==='onlyflow'){
-      await run(py,['-m','pip','install','git+https://github.com/obvious-research/diffusers.git'],{timeout:0});
+      await run(py,['-m','pip','install','git+https://github.com/obvious-research/diffusers.git@d1b988b08f51110670a0a187f998470d913fb85a'],{timeout:0});
       await run(py,['-m','pip','install','transformers','einops','safetensors','webdataset','peft','hydra-core','termcolor','imageio[ffmpeg]','av','accelerate','pytorch-ignite','torchmetrics'],{timeout:0});
       await run(py,['-c','from torchvision.models.optical_flow import raft_large, Raft_Large_Weights; raft_large(weights=Raft_Large_Weights.DEFAULT)'],{timeout:0});
       adapterRequirements='official OnlyFlow custom Diffusers, inference dependencies and cached RAFT weights';
