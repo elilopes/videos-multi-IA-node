@@ -186,13 +186,14 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const output=path.join(outputDir,modelId+'-'+Date.now()+'.mp4');
   const py=pythonFor('diffusers');
   const args=[path.join(ROOT,'server','local_runtime_worker.py'),'generate','--model-id',modelId,'--model-path',(await modelPath(modelId)),'--prompt',String(input.prompt||''),'--output',output,'--duration',String(Math.max(1,Math.min(20,Number(input.durationSeconds)||5))),'--width',String(input.resolution==='1080p'?1920:1280),'--height',String(input.resolution==='1080p'?1080:720)];
+  let tempImage=null;
   if(input.sourceImage){
    const match=String(input.sourceImage).match(/^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/);
    if(!match)throw Object.assign(new Error('Imagem de origem inválida.'),{status:400});
-   const tempImage=path.join(DATA,'outputs','input-'+Date.now()+'.'+(match[1]==='jpeg'?'jpg':'png'));
+   tempImage=path.join(DATA,'outputs','input-'+Date.now()+'.'+(match[1]==='jpeg'?'jpg':'png'));
    await fs.writeFile(tempImage,Buffer.from(match[2],'base64'),{mode:0o600});args.push('--image-path',tempImage);
   }
-  await run(py,args,{timeout:0});
+  try{await run(py,args,{timeout:0});}finally{if(tempImage)await fs.unlink(tempImage).catch(()=>{});}
   return {id:'local-'+Date.now(),status:'succeeded',resultUrl:'/api/local/videos/'+path.basename(output),resultStorageUri:output,providerId:'local',model:modelId};
  };
  const handle=async(req,res,url,io)=>{
