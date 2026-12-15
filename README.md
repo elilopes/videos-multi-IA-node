@@ -464,3 +464,14 @@ Os adaptadores de agregadores funcionam pelo backend Node (Web) e reutilizam o c
 O módulo `server/aggregator-adapters.mjs` define operações comuns de submit, poll, cancel e normalização. Cada integração mantém seu protocolo próprio (predictions no Replicate; queue no fal.ai), autenticação e paths validados. Para adicionar outro agregador, implemente o mesmo contrato e registre seu host/autenticação na allowlist do backend; não reutilize endpoints de outro serviço por suposição.
 
 Os dois adaptadores são habilitados na geração Web/Node. A execução nativa Tauri ainda não possui estes adaptadores. O roteamento manual não exige preços configurados. Para incluí-los na seleção automática, configure taxas reais por modelo em `MULTIAI_VIDEO_PRICING_JSON`; a estimativa atual multiplica a taxa configurada pela duração informada e não deve ser usada quando o provedor cobrar por unidade, crédito ou tempo de computação sem conversão apropriada.
+
+
+## Optional AI providers and offline video models
+
+All cloud providers and local video-model entries are optional. In **Provedores de IA**, each online provider and each offline video model has an independent **Ativado / Desativado** control. Preferences are stored in the current browser profile and are shared by tabs in that profile; they are not server-side account settings and do not synchronize automatically across devices.
+
+The online provider allowlist is passed to the Node video orchestrator, so automatic routing and fallback only consider providers enabled in the current client. Manual video generation, project chat, and ComfyUI execution also check their corresponding enablement preference.
+
+The offline video catalog includes Wan 2.1/2.2, LTX-Video/LTX-2, HunyuanVideo, Mochi, CogVideoX, SkyReels, Pyramid-Flow, Stable Video Diffusion and Open-Sora, with official model/code links. ComfyUI has its own enable/disable switch. Enabling an entry does not download weights or install dependencies; downloading weights does not mean that the selected workflow is ready to execute. Hardware, VRAM/RAM, storage, model license and compatible ComfyUI nodes/workflows must be checked separately.
+
+Use **Baixar para desktop** only for Hugging Face repositories exposed with a direct repository ID. Other entries provide the official repository link for manual download. GitHub code repositories are not automatically downloaded by the Hugging Face downloader.
