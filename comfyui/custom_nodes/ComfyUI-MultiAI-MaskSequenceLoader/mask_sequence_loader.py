@@ -27,6 +27,9 @@ class MultiAIMaskSequenceLoader:
                     },
                 ),
                 "invert": ("BOOLEAN", {"default": False}),
+                "expected_frames": ("INT", {"default": 0, "min": 0, "max": 1000, "tooltip": "Expected frame count from the source video; 0 disables this check."}),
+                "expected_width": ("INT", {"default": 0, "min": 0, "max": 16384, "tooltip": "Expected source video width; 0 disables this check."}),
+                "expected_height": ("INT", {"default": 0, "min": 0, "max": 16384, "tooltip": "Expected source video height; 0 disables this check."}),
             }
         }
 
@@ -36,10 +39,10 @@ class MultiAIMaskSequenceLoader:
     CATEGORY = "MultiAI/Video"
 
     @classmethod
-    def IS_CHANGED(cls, filenames_json, invert=False):
-        return (filenames_json, bool(invert))
+    def IS_CHANGED(cls, filenames_json, invert=False, expected_frames=0, expected_width=0, expected_height=0):
+        return (filenames_json, bool(invert), int(expected_frames), int(expected_width), int(expected_height))
 
-    def load_masks(self, filenames_json, invert=False):
+    def load_masks(self, filenames_json, invert=False, expected_frames=0, expected_width=0, expected_height=0):
         try:
             filenames = json.loads(filenames_json)
         except (TypeError, json.JSONDecodeError) as exc:
@@ -49,6 +52,14 @@ class MultiAIMaskSequenceLoader:
             raise ValueError("At least one mask filename is required.")
         if len(filenames) > self.MAX_FRAMES:
             raise ValueError(f"Mask sequence exceeds {self.MAX_FRAMES} frames.")
+        if expected_frames and len(filenames) != int(expected_frames):
+            raise ValueError(
+                f"Mask sequence has {len(filenames)} frames; expected {int(expected_frames)}."
+            )
+        if expected_width < 0 or expected_height < 0:
+            raise ValueError("Expected dimensions cannot be negative.")
+        if bool(expected_width) != bool(expected_height):
+            raise ValueError("Expected width and height must both be set, or both be zero.")
 
         input_root = os.path.realpath(folder_paths.get_input_directory())
         masks = []
@@ -78,6 +89,11 @@ class MultiAIMaskSequenceLoader:
                     raise ValueError(
                         f"Mask {index + 1} has size {mask_image.size}; "
                         f"expected {expected_size}."
+                    )
+                if expected_width and mask_image.size != (int(expected_width), int(expected_height)):
+                    raise ValueError(
+                        f"Mask {index + 1} has size {mask_image.size}; expected source video "
+                        f"size {(int(expected_width), int(expected_height))}."
                     )
                 mask = np.asarray(mask_image, dtype=np.float32).copy() / 255.0
 
