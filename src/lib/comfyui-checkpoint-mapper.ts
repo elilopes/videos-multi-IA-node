@@ -8,7 +8,7 @@ const MODEL_ALIASES: Record<string, string[]> = {
   pyramid: ['pyramid-flow', 'pyramid_flow'], 'pyramid-mini': ['pyramid-flow-miniflux', 'miniflux'], svd: ['stable-video-diffusion', 'svd'], opensora: ['opensora', 'open-sora'], onlyflow: ['onlyflow']
 };
 export function configureComfyCheckpoints(workflow: Record<string, any>, modelId: string, inventory: ComfyModelInventory) {
-  const terms = MODEL_ALIASES[modelId] || [modelId.toLowerCase()];
+  const terms = [modelId.toLowerCase(), ...(MODEL_ALIASES[modelId] || [])];
   const contains = (name: string) => terms.some(term => name.toLowerCase().includes(term));
   const next = JSON.parse(JSON.stringify(workflow)); let configured = 0; const unmatched: string[] = [];
   for (const [id, node] of Object.entries(next) as [string, any][]) {
