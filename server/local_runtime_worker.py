@@ -95,8 +95,10 @@ def preflight_diffusers(args):
         image_pipeline = None
     else:
         from diffusers import CogVideoXPipeline as Pipeline
-        from diffusers import CogVideoXImageToVideoPipeline
-        image_pipeline = CogVideoXImageToVideoPipeline
+        image_pipeline = None
+        if args.model_id in ("cog5", "cog15"):
+            from diffusers import CogVideoXImageToVideoPipeline
+            image_pipeline = CogVideoXImageToVideoPipeline
     from diffusers.utils import export_to_video
     check = subprocess.run([sys.executable, "-m", "pip", "check"], capture_output=True, text=True, timeout=30)
     result = {"modelId": args.model_id, "pipelineClass": Pipeline.__name__,
