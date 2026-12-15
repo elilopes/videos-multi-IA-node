@@ -213,6 +213,16 @@ async function providerCall(id, endpointValue, method, body) {
     origin = base.origin;
     finalPath = basePath.endsWith('/v1') ? basePath + (endpoint.pathname.startsWith('/v1/') ? endpoint.pathname.slice(3) : endpoint.pathname) : basePath + endpoint.pathname;
   }
+  if (id !== 'openai-compatible' && id !== 'veo' && typeof credential.baseUrl === 'string' && credential.baseUrl.trim()) {
+    let configuredBase;
+    try { configuredBase = new URL(credential.baseUrl); } catch { throw Object.assign(new Error('Endpoint / Base URL salvo é inválido.'), { status: 400 }); }
+    const expected = new URL(config.origin);
+    if (configuredBase.protocol !== 'https:' || configuredBase.origin !== expected.origin || configuredBase.username || configuredBase.password || configuredBase.search || configuredBase.hash || configuredBase.pathname.split('/').some(part => part === '.' || part === '..')) {
+      throw Object.assign(new Error('Para este provedor, a Base URL deve usar HTTPS e o domínio oficial configurado; somente o caminho-base pode ser personalizado.'), { status: 400 });
+    }
+    const prefix = configuredBase.pathname.replace(/\\/+$/, '');
+    if (prefix && !endpoint.pathname.startsWith(prefix + '/') && endpoint.pathname !== prefix) finalPath = prefix + endpoint.pathname;
+  }
   if (id === 'kling') {
     if (credential.kind === 'kling-ak-sk') headers.set('authorization', 'Bearer ' + klingJwt(credential.accessKey, credential.secretKey));
     else if (credential.kind === 'api-key' && typeof credential.apiKey === 'string') headers.set('authorization', 'Bearer ' + credential.apiKey);
@@ -312,7 +322,11 @@ const server = http.createServer(async (req, res) => {
     const credentialId = url.pathname.startsWith(credentialPrefix) ? url.pathname.slice(credentialPrefix.length) : '';
     if (credentialId && /^[a-z0-9-]+$/.test(credentialId) && ['GET', 'PUT', 'DELETE'].includes(req.method)) {
       const id = credentialId; provider(id); const vault = await readVault();
-      if (req.method === 'GET') return send(res, 200, { configured: Boolean(vault[id]) });
+      if (req.method === 'GET') {
+        let saved = {};
+        if (vault[id]) { try { const raw = JSON.parse(decrypt(vault[id])); saved = { baseUrl: raw.baseUrl || '', model: raw.model || '', location: raw.location || '' }; } catch {} }
+        return send(res, 200, { configured: Boolean(vault[id]), ...saved });
+      }
       if (req.method === 'DELETE') { delete vault[id]; configuredVideoProviders.delete(id); if (id === 'veo') googleTokenCache.clear(); await writeVault(vault); return send(res, 200, { configured: false }); }
       const input = await bodyJson(req, 1024 * 1024);
       let credential;
@@ -339,7 +353,15 @@ const server = http.createServer(async (req, res) => {
         credential = { serviceAccount, location };
       } else {
         if (typeof input.apiKey !== 'string' || !input.apiKey.trim() || input.apiKey.length > 16384) return send(res, 400, { error: 'API Key vazia ou com tamanho inválido.' });
-        credential = { kind: 'api-key', apiKey: input.apiKey.trim() };
+        const baseUrl = typeof input.baseUrl === 'string' ? input.baseUrl.trim() : '';
+        if (baseUrl) {
+          let base; try { base = new URL(baseUrl); } catch { return send(res, 400, { error: 'Endpoint / Base URL inválido.' }); }
+          const expected = new URL(provider(id).origin);
+          if (base.protocol !== 'https:' || base.origin !== expected.origin || base.username || base.password || base.search || base.hash || base.pathname.split('/').some(part => part === '.' || part === '..')) return send(res, 400, { error: 'Use HTTPS e o domínio oficial deste provedor. É permitido personalizar somente o caminho-base.' });
+        }
+        const model = typeof input.model === 'string' ? input.model.trim() : '';
+        if (model.length > 256) return send(res, 400, { error: 'Modelo / Deployment excede 256 caracteres.' });
+        credential = { kind: 'api-key', apiKey: input.apiKey.trim(), baseUrl, model };
       }
       vault[id] = encrypt(JSON.stringify(credential)); await writeVault(vault); if(['kling','veo'].includes(id))configuredVideoProviders.add(id);
       return send(res, 200, { configured: true });
