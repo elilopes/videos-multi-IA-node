@@ -119,7 +119,7 @@ export function createLocalModelManager() {
       : modelId === 'onlyflow'
         ? [
             { repo: 'stable-diffusion-v1-5/stable-diffusion-v1-5', prefix: 'stable-diffusion-v1-5' },
-            { repo: 'h94/IP-Adapter', prefix: 'ip-adapter', filter: name => name === 'models/ip-adapter_sd15.bin' || name.startsWith('image_encoder/') || name.startsWith('feature_extractor/') },
+            { repo: 'h94/IP-Adapter', prefix: 'ip-adapter', filter: name => name === 'models/ip-adapter_sd15.bin' || name === 'models/image_encoder/config.json' || name === 'models/image_encoder/model.safetensors' },
             { repo: 'guoyww/animatediff-motion-adapter-v1-5-3', prefix: 'animatediff-motion-adapter-v1-5-3' }
           ]
         : [];
