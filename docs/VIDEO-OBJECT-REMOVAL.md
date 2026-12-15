@@ -1,6 +1,6 @@
 # Remoção generativa de objetos em vídeo
 
-O painel Remoção generativa permite selecionar um vídeo do projeto ou enviar um arquivo e desenhar a máscara-semente diretamente sobre o frame de referência no player. Também aceita uma máscara PNG externa. A máscara é exportada como PNG em escala de cinza lógica (branco = remover, preto = preservar) e enviada ao workflow API configurado no ComfyUI. O workflow propaga a máscara temporalmente (tracking), trata oclusões e reconstrói os frames (video inpainting).
+O painel Remoção generativa permite selecionar um vídeo do projeto ou enviar um arquivo e desenhar a máscara-semente diretamente sobre o frame de referência no player. Também aceita uma máscara PNG externa. O player oferece reprodução e busca temporal para escolher o frame de referência; ao começar a pintar, a reprodução é pausada para manter o frame estável. A máscara é exportada como PNG (branco = remover, preto = preservar) e enviada ao workflow API configurado no ComfyUI. O workflow propaga a máscara temporalmente (tracking), trata oclusões e reconstrói os frames (video inpainting).
 
 ## Contrato do workflow
 
