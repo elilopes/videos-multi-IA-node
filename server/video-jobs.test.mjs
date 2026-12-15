@@ -15,6 +15,59 @@ const request = async (service, method, route, payload) => {
   return res;
 };
 
+test('Runway Gen-4 adapter submits text-to-video, polls task output and supports remote cancellation', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-runway-jobs-'));
+  const jobsPath = path.join(dir, 'jobs.json');
+  const calls = [];
+  let remoteStatus = 'RUNNING';
+  const service = createVideoJobService({ jobsPath, pollIntervalMs: 60000, callProvider: async (...args) => {
+    calls.push(args);
+    if (args[2] === 'GET') return { ok: true, status: 200, body: { id: 'runway-task-1', status: remoteStatus, output: remoteStatus === 'SUCCEEDED' ? ['https://cdn.example/runway.mp4'] : [] } };
+    if (args[2] === 'DELETE') return { ok: true, status: 200, body: {} };
+    return { ok: true, status: 200, body: { id: 'runway-task-1', status: 'PENDING' } };
+  } });
+  try {
+    await service.recover();
+    const created = await request(service, 'POST', '/api/video-jobs', { providerId: 'runway', projectId: 'project-1', videoId: 'runway-video-1', model: 'Gen-4 Turbo', prompt: 'A cinematic landscape', durationSeconds: 10, aspectRatio: '16:9', resolution: '1080p', audioMode: 'with-audio' });
+    assert.equal(created.status, 202);
+    assert.equal(calls[0][0], 'runway');
+    assert.equal(calls[0][1], '/v1/text_to_video');
+    assert.equal(calls[0][3].model, 'gen4_turbo');
+    assert.equal(calls[0][3].ratio, '1920:1080');
+    assert.equal(calls[0][3].duration, 10);
+    assert.equal(calls[0][3].audio, true);
+    remoteStatus = 'SUCCEEDED';
+    const refreshed = await request(service, 'GET', '/api/video-jobs/' + created.data.job.id);
+    assert.equal(refreshed.data.job.status, 'succeeded');
+    assert.equal(refreshed.data.job.resultUrl, 'https://cdn.example/runway.mp4');
+    const second = await request(service, 'POST', '/api/video-jobs', { providerId: 'runway', projectId: 'project-1', videoId: 'runway-video-2', model: 'Gen-4.5', prompt: 'A moving portrait', durationSeconds: 5 });
+    const cancelled = await request(service, 'POST', '/api/video-jobs/' + second.data.job.id + '/cancel');
+    assert.equal(calls.find(call => call[2] === 'DELETE')[1], '/v1/tasks/runway-task-1');
+    assert.equal(cancelled.data.job.status, 'cancel_requested');
+  } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('Runway image-to-video maps the reference image to promptImage and rejects unsupported durations', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-runway-image-'));
+  let sent;
+  let called = 0;
+  const service = createVideoJobService({ jobsPath: path.join(dir, 'jobs.json'), callProvider: async (...args) => {
+    called++; sent = args[3];
+    return { ok: true, status: 200, body: { id: 'runway-image-task', status: 'PENDING' } };
+  } });
+  try {
+    await service.recover();
+    const image = 'data:image/png;base64,' + Buffer.from('fake-image').toString('base64');
+    const response = await request(service, 'POST', '/api/video-jobs', { providerId: 'runway', projectId: 'project-1', videoId: 'runway-image-1', model: 'Gen-4.5', prompt: 'Animate this still', mode: 'image-to-video', sourceImage: image, durationSeconds: 5 });
+    assert.equal(response.status, 202);
+    assert.equal(sent.model, 'gen4.5');
+    assert.equal(sent.promptImage, image);
+    const invalid = await request(service, 'POST', '/api/video-jobs', { providerId: 'runway', projectId: 'project-1', videoId: 'runway-invalid', model: 'Gen-4 Turbo', prompt: 'Invalid duration', durationSeconds: 30 });
+    assert.equal(invalid.status, 400);
+    assert.equal(called, 1);
+  } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
 test('Kling adapter submits provider payload, polls results and records local-only cancellation', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-jobs-'));
   const jobsPath = path.join(dir, 'jobs.json');
