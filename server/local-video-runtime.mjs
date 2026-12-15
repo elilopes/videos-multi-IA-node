@@ -113,6 +113,9 @@ export function createLocalVideoRuntime({onGenerate}={}){
  };
  const generate=async input=>{
   const {modelId,runtime}=input;
+  if(input.transitionMode)throw Object.assign(new Error('Transição com quadro inicial e final ainda não está implementada nos adaptadores offline.'),{status:400});
+  if(input.mode==='image-to-video'&&modelId!=='svd')throw Object.assign(new Error('O adaptador Diffusers atual oferece imagem-para-vídeo apenas para Stable Video Diffusion.'),{status:400});
+  if(input.mode==='text-to-video'&&modelId==='svd')throw Object.assign(new Error('Stable Video Diffusion exige uma imagem inicial.'),{status:400});
   const check=await validate({modelId,runtime});
   if(!check.ready)throw Object.assign(new Error(check.notes||'Ambiente local não está pronto. Instale o runtime e os pesos, depois valide novamente.'),{status:409});
   if(runtime==='comfyui')throw Object.assign(new Error('Para usar ComfyUI, execute o workflow pela página ComfyUI. O envio de jobs do storyboard para workflows ComfyUI ainda está em integração.'),{status:501});
@@ -130,7 +133,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const outputDir=path.join(DATA,'outputs');await fs.mkdir(outputDir,{recursive:true});
   const output=path.join(outputDir,modelId+'-'+Date.now()+'.mp4');
   const py=pythonFor('diffusers');
-  const args=[path.join(ROOT,'server','local_runtime_worker.py'),'generate','--model-id',modelId,'--model-path',(await modelPath(modelId)),'--prompt',String(input.prompt||''),'--output',output,'--duration',String(Math.max(1,Math.min(20,Number(input.durationSeconds)||5)))];
+  const args=[path.join(ROOT,'server','local_runtime_worker.py'),'generate','--model-id',modelId,'--model-path',(await modelPath(modelId)),'--prompt',String(input.prompt||''),'--output',output,'--duration',String(Math.max(1,Math.min(20,Number(input.durationSeconds)||5))),'--width',String(input.resolution==='1080p'?1920:1280),'--height',String(input.resolution==='1080p'?1080:720)];
   if(input.sourceImage){
    const match=String(input.sourceImage).match(/^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/);
    if(!match)throw Object.assign(new Error('Imagem de origem inválida.'),{status:400});
