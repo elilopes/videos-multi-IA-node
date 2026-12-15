@@ -64,7 +64,8 @@ test('manual Replicate and fal.ai jobs are routable without fabricated pricing a
    const modelInput={prompt:'A cinematic shot',duration:5,aspect_ratio:'16:9'};
    const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_'+providerId,videoId:'video_'+providerId,providerId,strategy:'manual',allowedProviders:[providerId],models:{[providerId]:model},model,modelInput,prompt:'A cinematic shot',durationSeconds:5}),send:(res,status,data)=>({status,data})});
    assert.equal(result.status,202);assert.equal(result.data.plan.selected.providerId,providerId);assert.equal(result.data.plan.fallback,null);
-   await new Promise(resolve=>setTimeout(resolve,30));
+   for(let attempt=0;attempt<100&&!submitted;attempt++)await new Promise(resolve=>setTimeout(resolve,10));
+   assert.ok(submitted, `Video submission did not start for ${providerId}. Job state: ${JSON.stringify(orchestrator.list()[0])}`);
    assert.equal(submitted.providerId,providerId);assert.equal(submitted.model,model);assert.deepEqual(submitted.modelInput,modelInput);
    orchestrator.close();
   }
