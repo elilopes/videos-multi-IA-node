@@ -60,27 +60,27 @@ export default function VideoObjectRemovalPanel({project,videos,onNotice}:Props)
  const run=async()=>{
   if(runLockRef.current)return;runLockRef.current=true;
   const reject=(message:string)=>{runLockRef.current=false;onNotice(message);};
-  const selected=videos.find(v=>v.id===videoId);
-  if(!settings?.baseUrl||!settings?.workflowJson){reject('Configure o ComfyUI e importe um workflow API antes de executar.');return;}
+  const selected=videos.find(v=>v.id===videoId);const latestSettings=await db.comfySettings.get('default');const activeSettings=latestSettings||settings;if(latestSettings)setSettings(latestSettings);
+  if(!activeSettings?.baseUrl||!activeSettings?.workflowJson){reject('Configure o ComfyUI e importe um workflow API antes de executar.');return;}
   if(!selected&&!videoFile){reject('Selecione um vídeo do projeto ou envie um arquivo de vídeo.');return;}
   const sourceKey=videoFile?'file:'+project.id+':'+videoFile.name+':'+videoFile.size+':'+videoFile.lastModified:selected?'video:'+project.id+':'+selected.id:'';
-  const maskSequence=settings.inpaintMaskSequence;const useMaskSequence=!!maskSequence&&maskSequence.projectId===project.id&&maskSequence.sourceKey===sourceKey;
+  const preview=videoPreviewRef.current;if(!preview?.videoWidth||!preview.videoHeight){reject('Aguarde o carregamento dos metadados do vídeo antes de enviar a máscara.');return;}
+  const maskSequence=activeSettings.inpaintMaskSequence;const useMaskSequence=!!maskSequence&&maskSequence.projectId===project.id&&maskSequence.sourceKey===sourceKey;
   if(useMaskSequence&&(!mapping.maskSequenceNodeId||!mapping.maskSequenceInput)){reject('Existe uma sequência de máscaras revisada para este vídeo. Configure o nó e o input de sequência antes de executar, ou remova a sequência para usar somente a máscara-semente.');return;}
-  if(useMaskSequence&&preview?.videoWidth&&(maskSequence.width!==preview.videoWidth||maskSequence.height!==preview.videoHeight)){reject('A sequência revisada não corresponde à resolução do vídeo atual. Gere novamente o tracking.');return;}
+  if(useMaskSequence&&(maskSequence.width!==preview.videoWidth||maskSequence.height!==preview.videoHeight)){reject('A sequência revisada não corresponde à resolução do vídeo atual. Gere novamente o tracking.');return;}
   if(!maskFile){reject('Envie a máscara-semente PNG do objeto a remover.');return;}
   if(maskSourceKey!==maskSourceIdentity){reject('A máscara não corresponde ao vídeo atualmente selecionado. Desenhe ou carregue a máscara novamente.');return;}
-  const preview=videoPreviewRef.current;if(!preview?.videoWidth||!preview.videoHeight){reject('Aguarde o carregamento dos metadados do vídeo antes de enviar a máscara.');return;}
   try{const dimensions=await readImageSize(maskFile);if(dimensions.width!==preview.videoWidth||dimensions.height!==preview.videoHeight){reject('A máscara PNG precisa ter exatamente '+preview.videoWidth+' × '+preview.videoHeight+' pixels para corresponder ao vídeo ('+dimensions.width+' × '+dimensions.height+' recebido).');return;}if(!await hasRemovalPixels(maskFile)){reject('A máscara não contém áreas brancas de remoção. Pinte o objeto de branco ou selecione um PNG com pixels brancos; preto significa preservar.');return;}}catch(error){reject(error instanceof Error?'Não foi possível validar a máscara PNG: '+error.message:'Não foi possível decodificar a máscara PNG. Selecione um arquivo PNG válido.');return;}
   if(!mapping.videoNodeId||!mapping.maskNodeId||!mapping.videoInput||!mapping.maskInput){reject('Configure os nós de entrada de vídeo e máscara.');return;}
   if((videoFile?.size||0)>250*1024*1024||maskFile.size>30*1024*1024){reject('Vídeo: máximo 250 MiB. Máscara: máximo 30 MiB.');return;}
   setBusy(true);setElapsed(0);setProgress('Preparando workflow e enviando os arquivos…');
-  const base=String(settings.baseUrl).trim().replace(/\/+$/,'');let timer:ReturnType<typeof setInterval>|undefined;let activeRunId:string|undefined;
+  const base=String(activeSettings.baseUrl).trim().replace(/\/+$/,'');let timer:ReturnType<typeof setInterval>|undefined;let activeRunId:string|undefined;
   try{
    let source:Blob,sourceName:string;
    if(videoFile){source=videoFile;sourceName=videoFile.name;}
    else{if(!selected?.url)throw Error('O vídeo selecionado não possui URL de origem.');const response=await fetch(selected.url,{credentials:'same-origin'});if(!response.ok)throw Error('Não foi possível recuperar o vídeo original do armazenamento do projeto.');source=await response.blob();sourceName=selected.title.replace(/[^a-z0-9._-]/gi,'_')+'.mp4';}
    if(source.size>250*1024*1024)throw Error('O vídeo excede 250 MiB.');
-   const workflow=JSON.parse(settings.workflowJson);
+   const workflow=JSON.parse(activeSettings.workflowJson);
    const patch=(nodeId:string,inputName:string,value:unknown)=>{const node=workflow[nodeId];if(!node?.inputs||!(inputName in node.inputs))throw Error('Mapeamento inválido: nó '+nodeId+' não possui a entrada '+inputName+'.');node.inputs[inputName]=value;};
    if(!workflow[mapping.videoNodeId]||!workflow[mapping.maskNodeId])throw Error('Os IDs dos nós não existem no workflow API importado.');
    const sourceFile=new File([source],sourceName,{type:source.type||'video/mp4'});
