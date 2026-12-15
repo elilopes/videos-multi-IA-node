@@ -116,3 +116,19 @@ test('automatic routing keeps start/end transitions on Kling and disables Veo fa
   orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+
+test('offline jobs use the selected local runtime without requiring online provider credentials or pricing',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-local-'));
+ try{
+  let executed;
+  const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>false,pricing:{},submitVideo:async()=>{throw new Error('online provider must not be called');},runLocalVideo:async input=>{executed=input;return {id:'local-result',resultUrl:'/api/local/videos/test.mp4',resultStorageUri:'/tmp/test.mp4'};}});
+  await orchestrator.recover();
+  const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_local',videoId:'video_local',providerId:'local',strategy:'manual',offlineModelId:'cog5',localRuntime:'diffusers',prompt:'A test shot',durationSeconds:5}),send:(res,status,data)=>({status,data})});
+  assert.equal(result.status,202);assert.equal(result.data.plan.selected.providerId,'local');assert.equal(result.data.plan.selected.runtime,'diffusers');
+  await new Promise(resolve=>setTimeout(resolve,35));
+  const job=orchestrator.list()[0];
+  assert.equal(executed.modelId,'cog5');assert.equal(executed.runtime,'diffusers');assert.equal(job.status,'succeeded');assert.equal(job.providerId,'local');assert.equal(job.resultUrl,'/api/local/videos/test.mp4');
+  orchestrator.close();
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
