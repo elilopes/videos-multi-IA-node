@@ -105,10 +105,13 @@ export function createLocalVideoRuntime({onGenerate}={}){
       }
     }catch(error){if(error.code!=='ENOENT'&&error.code!=='MOCHI_UV_LOCK')throw error;}
     if(modelId==='mochi'){
-      await run(py,['-m','pip','install','uv']);
-      const uv=path.join(DATA,'venvs',envName,process.platform==='win32'?'Scripts/uv.exe':'bin/uv');
-      const env={...process.env,VIRTUAL_ENV:path.join(DATA,'venvs',envName)};
-      await run(uv,['sync','--locked','--active'],{cwd:sourceDir,env,timeout:0});
+      const uvHome=path.join(DATA,'uv-tools');
+      const uvPython=path.join(uvHome,process.platform==='win32'?'Scripts/python.exe':'bin/python');
+      const uvBinary=path.join(uvHome,process.platform==='win32'?'Scripts/uv.exe':'bin/uv');
+      try{await fs.access(uvBinary);}catch{try{await fs.access(uvPython);}catch{await run(PYTHON,['-m','venv',uvHome]);}await run(uvPython,['-m','pip','install','uv']);}
+      const targetEnv=path.join(DATA,'venvs',envName);
+      const env={...process.env,VIRTUAL_ENV:targetEnv,UV_PROJECT_ENVIRONMENT:targetEnv};
+      await run(uvBinary,['sync','--locked','--active'],{cwd:sourceDir,env,timeout:0});
       adapterRequirements='official uv sync --locked --active';
     }
     if(modelId==='ltx2'){
