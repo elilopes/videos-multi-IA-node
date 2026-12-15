@@ -117,6 +117,7 @@ export async function pollAggregatorJob(job, callProvider) {
   }
   if (job.providerId === 'fal') {
     const statusResult = await callProvider('fal', job.providerPollEndpoint, 'GET');
+    if (!statusResult.ok && statusResult.status >= 400 && statusResult.status < 500) return { status: 'failed', error: 'fal.ai não encontrou a requisição (HTTP ' + statusResult.status + ').', providerStatus: 'not_found' };
     if (!statusResult.ok) throw fail('fal.ai falhou ao consultar a fila (HTTP ' + statusResult.status + ').', 502);
     const state = statusResult.body || {};
     const status = String(state.status || '').toUpperCase();
