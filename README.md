@@ -62,7 +62,7 @@ Cada vídeo pode ter uma configuração própria salva no projeto, com resoluç�
 
 
 ## Cofre de APIs e modelos locais
-- O modal de provedores permite configurar Base URL, ID de modelo e API Key. Chaves são guardadas pelo cofre nativo do sistema operacional via Rust/keyring no desktop; não são persistidas em IndexedDB ou localStorage.
+- O modal de provedores permite configurar Base URL, ID de modelo e API Key. No desktop, a API Key, Base URL e ID do modelo são gravados em conjunto no cofre nativo do sistema operacional via Rust/keyring; nenhum segredo é persistido em IndexedDB ou localStorage. Na Web, credenciais, Base URL e modelo ficam no cofre criptografado do Node. Para provedores com domínio oficial fixo, o backend aceita somente HTTPS no domínio cadastrado e permite personalizar o caminho-base; OpenAI-compatible mantém a exceção para HTTP em localhost.
 - Na versão web, o backend Node.js aceita credenciais e as guarda no cofre criptografado server-side; no desktop, as credenciais compatíveis usam o cofre nativo Tauri.
 - O gerenciador local oferece download de repositórios oficiais Hugging Face por meio de `hf download`. Instale antes o CLI com `python -m pip install -U huggingface_hub`; o token Hugging Face pode ser salvo no provedor Hugging Face.
 - Modelos incluídos: Lightricks/LTX-2 e LTX-2.3, Wan-AI/Wan2.1-T2V-1.3B e Wan2.1-I2V-14B-480P, Wan-AI/Wan2.2-TI2V-5B, MiniMaxAI/MiniMax-H3 e obvious-research/onlyflow. O gerenciador também aceita um ID de repositório Hugging Face fornecido pelo usuário, por exemplo para checkpoints GGUF. Downloads podem ser muito grandes e exigem espaço, memória e GPU compatíveis.
@@ -183,9 +183,9 @@ VITE_GOOGLE_DRIVE_CLIENT_ID=seu-client-id.apps.googleusercontent.com
 
 O token OAuth é mantido somente em memória durante a ação. O upload é iniciado exclusivamente pelo clique do usuário. URLs remotas precisam permitir CORS para o domínio do app; se o provedor bloquear a leitura cross-origin, a operação informa o erro e não simula sucesso.
 
-## Jobs reais de vídeo — Kling e Veo (backend Web)
+## Jobs reais de vídeo — Kling, Veo e Runway (backend Web)
 
-O backend Node oferece um ciclo de vida persistente para os adaptadores Kling e Veo. As rotas exigem a sessão autenticada do workspace e usam exclusivamente as credenciais do cofre server-side.
+O backend Node oferece um ciclo de vida persistente para os adaptadores Kling, Veo e Runway. O adaptador Runway implementa text-to-video e image-to-video, consulta de tarefas e cancelamento remoto para Gen-4 Turbo e Gen-4.5. As rotas exigem a sessão autenticada do workspace e usam exclusivamente as credenciais do cofre server-side.
 
 ### Criar geração
 
@@ -209,6 +209,8 @@ O backend Node oferece um ciclo de vida persistente para os adaptadores Kling e 
 ```
 
 Para Veo, use `providerId: "veo"`, um modelo `veo-3.1-generate-001` ou `veo-3.1-fast-generate-001`, duração 4/6/8 segundos e informe `outputGcsUri: "gs://bucket/prefixo"`. A Service Account precisa ter acesso de escrita ao bucket. O projeto e a região são derivados da credencial Veo cadastrada no cofre; não são aceitos do browser.
+
+Para Runway, use `providerId: "runway"`, modelo `Gen-4 Turbo` ou `Gen-4.5`, duração de 5/10/15 segundos e prompt. No modo image-to-video, envie `sourceImage` ou uma referência em `referenceImages`. A imagem é enviada como data URI (PNG/JPEG, até 5 MiB). O resultado do Runway é uma URL temporária que expira em 24–48 horas; baixe e preserve o arquivo no armazenamento do projeto antes do vencimento.
 
 ### Transição entre dois quadros (Start Frame → End Frame)
 
