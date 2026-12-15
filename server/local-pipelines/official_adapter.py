@@ -106,6 +106,8 @@ def generate_official(payload):
                 command.extend(["--image", image_path, "0", "1.0"])
             _run(command, source)
         elif model_id == "mochi":
+            if shutil.which("ffmpeg") is None:
+                raise RuntimeError("Mochi exige FFmpeg instalado e disponível no PATH.")
             if not (weights / "dit.safetensors").is_file() or not (weights / "decoder.safetensors").is_file():
                 raise RuntimeError("Mochi exige dit.safetensors e decoder.safetensors em modelos/mochi/.")
             resolution = str(payload.get("resolution", "720p")).lower()
