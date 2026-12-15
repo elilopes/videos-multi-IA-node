@@ -35,7 +35,7 @@ const registry={
  ltx23:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Lightricks/LTX-2',branch:'main'}},
 
  onlyflow:{runtime:['comfyui'],native:false},
- skya1:{runtime:['comfyui'],native:false},
+ skya1:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeLinuxOnly:true,nativePythonVersion:'3.10',nativeTorch:['torch==2.2.2','torchvision==0.17.2','torchaudio==2.2.2'],nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-A1',branch:'main'}},
  skya:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeTorch:['torch==2.4.0','torchvision==0.19.0'],nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-A2',branch:'main'}},
 
  svd:{runtime:['diffusers','comfyui'],diffusersClass:'StableVideoDiffusionPipeline',native:false},
