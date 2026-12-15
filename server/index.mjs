@@ -464,7 +464,7 @@ const server = http.createServer(async (req, res) => {
       try{return send(res,200,{result:await videoPostProduction.render(input)});}
       catch(error){return send(res,error.status||500,{error:error.message||'Falha na renderização audiovisual.'});}
     }
-    const exportMatch=url.pathname.match(/^\\/api\\/video-post-production\\/exports\\/([a-f0-9-]{36})$/);
+    const exportMatch=url.pathname.match(/^\/api\/video-post-production\/exports\/([a-f0-9-]{36})$/);
     if(exportMatch&&req.method==='GET'){
       try{const item=await videoPostProduction.get(exportMatch[1]);res.writeHead(200,{'content-type':'video/mp4','content-length':item.size,'content-disposition':'attachment; filename="multiai-export.mp4"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
       catch(error){return send(res,error.status||404,{error:error.message||'Exportação não encontrada.'});}
