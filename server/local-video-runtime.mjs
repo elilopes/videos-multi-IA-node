@@ -111,14 +111,66 @@ export function createLocalVideoRuntime({onGenerate}={}){
   await fs.writeFile(path.join(dir,'multiai-model.json'),JSON.stringify(manifest,null,2),{mode:0o600});
   return {modelId,revision:manifest.revision,files:manifest.files.length,manifestPath:path.join(dir,'multiai-model.json')};
  };
+ const runComfyUI=async input=>{
+  const settings=input.comfySettings;
+  if(!settings||typeof settings.workflowJson!=='string'||!settings.workflowJson.trim())throw Object.assign(new Error('Importe e salve um workflow API na página ComfyUI antes de usar este runtime.'),{status:409});
+  const base=new URL(String(settings.baseUrl||'http://127.0.0.1:8188'));
+  const allowedHosts=new Set(['localhost','127.0.0.1','::1']);
+  const configured=process.env.MULTIAI_COMFYUI_BASE_URL;
+  if(configured){if(base.origin!==new URL(configured).origin)throw Object.assign(new Error('A URL ComfyUI não corresponde a MULTIAI_COMFYUI_BASE_URL.'),{status:403});}
+  else if(!allowedHosts.has(base.hostname))throw Object.assign(new Error('Por segurança, ComfyUI remoto exige configurar MULTIAI_COMFYUI_BASE_URL no backend.'),{status:403});
+  if(!['http:','https:'].includes(base.protocol)||base.username||base.password)throw Object.assign(new Error('URL ComfyUI inválida.'),{status:400});
+  const headers={};if(typeof settings.apiKey==='string'&&settings.apiKey.trim())headers['X-API-Key']=settings.apiKey.trim();
+  let workflow;try{workflow=JSON.parse(settings.workflowJson);}catch{throw Object.assign(new Error('Workflow ComfyUI contém JSON inválido.'),{status:400});}
+  if(workflow?.prompt&&typeof workflow.prompt==='object')workflow=workflow.prompt;
+  const patch=(nodeId,inputName,value)=>{if(!nodeId)return;const node=workflow?.[String(nodeId)];if(!node?.inputs||!(inputName in node.inputs))throw Object.assign(new Error('Mapeamento ComfyUI inválido: nó '+nodeId+', entrada '+inputName+'.'),{status:400});node.inputs[inputName]=value;};
+  patch(settings.promptNodeId,settings.promptInput||'text',input.prompt);
+  patch(settings.widthNodeId,settings.widthInput||'width',Number(input.resolution==='1080p'?1920:1280));
+  patch(settings.heightNodeId,settings.heightInput||'height',Number(input.resolution==='1080p'?1080:720));
+  patch(settings.framesNodeId,settings.framesInput||'length',Math.max(16,Math.min(241,Math.round((Number(input.durationSeconds)||5)*24))));
+  let uploadedImage=null;
+  if(input.sourceImage){
+   const match=String(input.sourceImage).match(/^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/);
+   if(!match)throw Object.assign(new Error('Imagem de referência inválida para ComfyUI.'),{status:400});
+   const blob=new Blob([Buffer.from(match[2],'base64')],{type:match[1]==='jpeg'?'image/jpeg':'image/png'});
+   const form=new FormData();form.append('image',blob,'multiai-reference.'+(match[1]==='jpeg'?'jpg':'png'));form.append('overwrite','true');
+   const uploaded=await fetch(new URL('/upload/image',base),{method:'POST',headers,body:form});
+   if(!uploaded.ok)throw Object.assign(new Error('ComfyUI falhou ao receber a imagem (HTTP '+uploaded.status+').'),{status:502});
+   uploadedImage=await uploaded.json();
+   patch(settings.imageNodeId,settings.imageInput||'image',uploadedImage.name);
+  }
+  const submitted=await fetch(new URL('/prompt',base),{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify({prompt:workflow,client_id:randomUUID()})});
+  const submitBody=await submitted.json().catch(()=>({}));
+  if(!submitted.ok||!submitBody.prompt_id)throw Object.assign(new Error('ComfyUI não aceitou o workflow: '+JSON.stringify(submitBody).slice(0,700)),{status:502});
+  const promptId=submitBody.prompt_id;const deadline=Date.now()+30*60*1000;
+  while(Date.now()<deadline){
+   await new Promise(resolve=>setTimeout(resolve,2500));
+   const historyResponse=await fetch(new URL('/history/'+encodeURIComponent(promptId),base),{headers});
+   if(!historyResponse.ok)continue;
+   const history=await historyResponse.json();const entry=history?.[promptId];if(!entry)continue;
+   const status=entry.status?.status_str;
+   if(status==='error'||entry.status?.messages?.some(message=>message?.[0]==='execution_error'))throw Object.assign(new Error('ComfyUI informou falha: '+JSON.stringify(entry.status?.messages||[]).slice(0,1000)),{status:502});
+   if(status==='success'||entry.status?.completed){
+    for(const node of Object.values(entry.outputs||{})){
+     for(const file of [...(node?.videos||[]),...(node?.gifs||[])]){
+      if(!file?.filename||!/\.(mp4|webm|mov|m4v)$/i.test(file.filename))continue;
+      const query=new URLSearchParams({filename:file.filename,subfolder:file.subfolder||'',type:file.type||'output'});
+      return {id:'comfyui-'+promptId,status:'succeeded',providerId:'local',model:input.modelId,resultUrl:new URL('/view?'+query.toString(),base).toString(),promptId,uploadedImage};
+     }
+    }
+    throw Object.assign(new Error('Workflow terminou, mas não retornou um arquivo de vídeo.'),{status:502});
+   }
+  }
+  throw Object.assign(new Error('Tempo limite aguardando a execução do ComfyUI. Prompt ID: '+promptId),{status:504});
+ };
  const generate=async input=>{
   const {modelId,runtime}=input;
+  if(runtime==='comfyui')return runComfyUI(input);
   if(input.transitionMode)throw Object.assign(new Error('Transição com quadro inicial e final ainda não está implementada nos adaptadores offline.'),{status:400});
   if(input.mode==='image-to-video'&&modelId!=='svd')throw Object.assign(new Error('O adaptador Diffusers atual oferece imagem-para-vídeo apenas para Stable Video Diffusion.'),{status:400});
   if(input.mode==='text-to-video'&&modelId==='svd')throw Object.assign(new Error('Stable Video Diffusion exige uma imagem inicial.'),{status:400});
   const check=await validate({modelId,runtime});
   if(!check.ready)throw Object.assign(new Error(check.notes||'Ambiente local não está pronto. Instale o runtime e os pesos, depois valide novamente.'),{status:409});
-  if(runtime==='comfyui')throw Object.assign(new Error('Para usar ComfyUI, execute o workflow pela página ComfyUI. O envio de jobs do storyboard para workflows ComfyUI ainda está em integração.'),{status:501});
   if(runtime==='native'){
    const adapter=path.join(ROOT,'server','local-pipelines',modelId,'pipeline.py');
    const payloadFile=path.join(DATA,'outputs','native-input-'+Date.now()+'.json');
