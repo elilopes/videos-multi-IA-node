@@ -366,7 +366,7 @@ def generate_official(payload):
             if not gemma_root.is_dir():
                 raise RuntimeError("Baixe o encoder Gemma 3 12B em modelos/ltx23/gemma-3-12b (repositório google/gemma-3-12b-it-qat-q4_0-unquantized).")
             resolution = str(payload.get("resolution", "720p")).lower()
-            width, height = (768, 432) if resolution in ("240p", "480p") else (1280, 720)
+            width, height = (768, 448) if resolution in ("240p", "480p") else (1280, 704)
             frames = max(9, ((duration * 24 - 1) // 8) * 8 + 1)
             command = [sys.executable, "-m", "ltx_pipelines.distilled",
                        "--distilled-checkpoint-path", str(checkpoint),
