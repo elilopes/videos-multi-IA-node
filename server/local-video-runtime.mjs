@@ -12,7 +12,7 @@ const MODELS=path.resolve(process.env.MULTIAI_MODELS_PATH||path.join(ROOT,'model
 const PYTHON=process.env.MULTIAI_PYTHON|| (process.platform==='win32'?'python':'python3');
 const SAFE_ID=/^[a-z0-9][a-z0-9-]{0,63}$/;
 const registry={
- wan21:{runtime:['native','comfyui'],diffusersClass:null,native:true,nativeRequiresCuda:true,nativeRequiresCuda:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.1',branch:'main'}},
+ wan21:{runtime:['native','comfyui'],diffusersClass:null,native:true,nativeRequiresCuda:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.1',branch:'main'}},
  'wan21-14b':{runtime:['native','comfyui'],diffusersClass:null,native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.1',branch:'main'}},
  wan22:{runtime:['native','comfyui'],diffusersClass:null,native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.2',branch:'main'}},
  'wan22-14b':{runtime:['native','comfyui'],diffusersClass:null,native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.2',branch:'main'}},
