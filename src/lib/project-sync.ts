@@ -15,7 +15,7 @@ async function request<T>(path:string, init?:RequestInit):Promise<T>{
 
 export async function syncProjectSnapshot(projectId:string){
   const remoteJobResult=await request<{jobs:Array<Record<string,unknown>>}>('/api/video-jobs?projectId='+encodeURIComponent(projectId)).catch(()=>({jobs:[]}));
-  const [projects,conversations,messages,scenes,characters,videos,assets,comfyJobs,memories,scripts,projectAssets]=await Promise.all([
+  const [projects,conversations,messages,scenes,characters,videos,assets,comfyJobs,memories,scripts,projectAssets,personas,crews,splitComparisons,agentRuns]=await Promise.all([
     db.projects.where('id').equals(projectId).toArray(),
     db.conversations.where('projectId').equals(projectId).toArray(),
     db.messages.where('projectId').equals(projectId).toArray(),
