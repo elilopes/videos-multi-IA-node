@@ -19,7 +19,7 @@ const registry={
  ltx096:{runtime:['comfyui'],native:false},
  ltx098:{runtime:['comfyui'],native:false},
  ltx2:{runtime:['native','comfyui'],native:true,nativeTorch:['torch==2.7.1','torchvision==0.22.1','torchaudio==2.7.1'],nativeSource:{repo:'https://github.com/Lightricks/LTX-2',branch:'main'}},
- hunyuan13:{runtime:['native','comfyui'],native:true,nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo',branch:'main'}},
+ hunyuan13:{runtime:['native','comfyui'],native:true,nativeTorch:['torch==2.7.1','torchvision==0.22.1','torchaudio==2.7.1'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo',branch:'main'}},
  hunyuan15:{runtime:['native','comfyui'],native:true,nativeTorch:['torch==2.6.0','torchvision==0.21.0','torchaudio==2.6.0'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5',branch:'main'}},
  mochi:{runtime:['comfyui'],native:false},
  cog2:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',native:false},
