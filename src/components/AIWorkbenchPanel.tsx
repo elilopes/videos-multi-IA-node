@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Bot, Users, GitCompareArrows, ListChecks, Trash2, Play, CheckCircle2, LoaderCircle, Route, Video, Save } from 'lucide-react';
 import { db, makeId, now } from '../lib/db';
-import { recordProjectEvent, searchProjectHistory, syncProjectSnapshot } from '../lib/project-sync';
+import { hydrateProjectSnapshot, recordProjectEvent, searchProjectHistory, syncProjectSnapshot } from '../lib/project-sync';
 import { isProviderEnabled } from '../lib/provider-preferences';
 import type { Character, Project, Scene } from '../lib/types';
 
