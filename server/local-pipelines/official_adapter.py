@@ -35,6 +35,23 @@ def _image(payload):
     raise RuntimeError("A imagem de referência não é um arquivo local nem um data URL válido.")
 
 
+def _video(payload):
+    value = payload.get("sourceVideo")
+    if not value:
+        return None, None
+    if isinstance(value, str) and value.startswith("data:video/"):
+        header, encoded = value.split(",", 1)
+        suffix = ".webm" if "webm" in header else ".mov" if "quicktime" in header else ".mp4"
+        handle = tempfile.NamedTemporaryFile(prefix="multiai-driving-", suffix=suffix, delete=False)
+        handle.write(base64.b64decode(encoded))
+        handle.close()
+        return handle.name, handle.name
+    candidate = Path(str(value))
+    if candidate.is_file():
+        return str(candidate.resolve()), None
+    raise RuntimeError("O vídeo de condução não é um arquivo local nem um data URL válido.")
+
+
 def _images(payload):
     values = payload.get("referenceImages") or []
     if len(values) != 3:
@@ -79,6 +96,7 @@ def generate_official(payload):
     if not weights.is_dir():
         raise RuntimeError("Diretório de pesos não encontrado: " + str(weights))
     image_path, cleanup = _image(payload)
+    video_path, cleanup_video = _video(payload)
     prompt = str(payload.get("prompt") or "")
     duration = max(1, min(30, int(payload.get("durationSeconds") or 5)))
     try:
@@ -351,6 +369,38 @@ def generate_official(payload):
                         height=height, width=width, temp=temp, guidance_scale=7.0,
                         video_guidance_scale=5.0, output_type="pil", save_memory=True)
             export_to_video(frames, str(output), fps=24)
+        elif model_id == "skya1":
+            if not image_path or not video_path:
+                raise RuntimeError("SkyReels-A1 exige uma imagem de retrato e um vídeo de condução.")
+            pretrained = source / "pretrained_models"
+            pretrained.mkdir(parents=True, exist_ok=True)
+            model_link = pretrained / "SkyReels-A1-5B"
+            if not model_link.exists():
+                model_link.symlink_to(weights, target_is_directory=True)
+            for name in ("FLAME", "mediapipe", "smirk"):
+                target = pretrained / name
+                origin = weights / "extra_models" / name
+                if origin.is_dir() and not target.exists():
+                    target.symlink_to(origin, target_is_directory=True)
+            required = [pretrained / "SkyReels-A1-5B" / "transformer",
+                        pretrained / "smirk" / "SMIRK_em1.pt",
+                        pretrained / "FLAME", pretrained / "mediapipe"]
+            missing = [str(item) for item in required if not item.exists()]
+            if missing:
+                raise RuntimeError("SkyReels-A1 pesos auxiliares incompletos: " + ", ".join(missing))
+            run_dir = output.parent / (output.stem + "-official-output")
+            run_dir.mkdir(parents=True, exist_ok=True)
+            command = [sys.executable, str(source / "inference.py"),
+                       "--image_path", image_path, "--driving_video_path", video_path,
+                       "--output_path", str(run_dir)]
+            _run(command, source)
+            generated = [Path(p) for p in glob.glob(str(run_dir / "*.mp4"))]
+            preferred = [p for p in generated if p.name.endswith("_audio.mp4") and "_merge" not in p.name]
+            if not preferred:
+                preferred = [p for p in generated if p.name.endswith("_output.mp4")]
+            if not preferred:
+                raise RuntimeError("SkyReels-A1 terminou sem produzir vídeo MP4.")
+            shutil.copy2(max(preferred, key=lambda p: p.stat().st_mtime), output)
         elif model_id == "skya":
             import torch
             import numpy as np
@@ -428,5 +478,10 @@ def generate_official(payload):
         if cleanup:
             try:
                 os.unlink(cleanup)
+            except OSError:
+                pass
+        if cleanup_video:
+            try:
+                os.unlink(cleanup_video)
             except OSError:
                 pass
