@@ -1,0 +1,64 @@
+import { db, makeId, now } from './db';
+import { searchProjectHistory, syncProjectSnapshot, recordProjectEvent } from './project-sync';
+import { importScriptAssets } from './script-asset-import';
+import type { Project, Scene, Character } from './types';
+
+export type AgentToolId = 'project.inspect'|'project.search'|'script.analyze'|'script.import_assets'|'storyboard.create_scenes'|'library.create_assets';
+export type AgentToolInput = {query?:string;script?:string;documentId?:string;genre?:string;format?:string;targetDuration?:string;scenes?:Array<{title:string;synopsis:string;characterNames?:string[];location?:string;productionNotes?:string;dialogue?:Array<{character:string;line:string}>}>;assets?:Array<{name:string;category:string;description?:string}>};
+export const agentStudioTools = [
+{id:'project.inspect',name:'Consultar projeto',description:'Lê cenas, personagens, roteiros, ativos, mídia, vídeos, jobs ComfyUI, configurações de produção e timeline.',approval:false},
+{id:'project.search',name:'Pesquisar histórico',description:'Pesquisa lexical/vetorial no histórico central do projeto.',approval:false},
+{id:'script.analyze',name:'Analisar roteiro',description:'Executa o serviço real Script Studio e salva a análise no projeto.',approval:false},
+{id:'script.import_assets',name:'Importar ativos do roteiro',description:'Cria registros reais de personagens, cenários, objetos e cenas. Requer aprovação.',approval:true},
+{id:'storyboard.create_scenes',name:'Criar cenas',description:'Cria cenas reais no storyboard do projeto. Requer aprovação.',approval:true},
+{id:'library.create_assets',name:'Adicionar ativos',description:'Cria ativos reais na biblioteca do projeto. Requer aprovação.',approval:true}
+] as const;
+const clean=(v:unknown)=>typeof v==='string'?v.trim():v==null?'':String(v).trim();
+async function projectExists(id:string):Promise<Project>{const p=await db.projects.get(id);if(!p)throw new Error('Projeto não encontrado.');return p;}
+
+export async function executeAgentTool(args:{toolId:AgentToolId;input:AgentToolInput;projectId:string;providerId:string;model:string}):Promise<{summary:string;data?:unknown;createdIds?:string[]}>{
+ const {toolId,input,projectId,providerId,model}=args;const project=await projectExists(projectId);
+ if(toolId==='project.inspect'){
+  const [scenes,characters,scripts,assets,media,videos,jobs,production,sequences,events]=await Promise.all([
+   db.scenes.where('projectId').equals(projectId).toArray(),db.characters.where('projectId').equals(projectId).toArray(),db.scriptDocuments.where('projectId').equals(projectId).toArray(),db.projectAssets.where('projectId').equals(projectId).toArray(),db.generatedAssets.where('projectId').equals(projectId).toArray(),db.videos.where('projectId').equals(projectId).toArray(),db.comfyRuns.where('projectId').equals(projectId).toArray(),db.productionSettings.get(projectId),db.productionSequences.where('projectId').equals(projectId).toArray(),db.projectEvents.where('projectId').equals(projectId).reverse().limit(30).toArray()
+  ]);
+  const data={project:{id:project.id,title:project.title,description:project.description,genre:project.genre},counts:{scenes:scenes.length,characters:characters.length,scripts:scripts.length,assets:assets.length,media:media.length,videos:videos.length,comfyJobs:jobs.length,sequences:sequences.length},scenes:scenes.map((s:Scene)=>({id:s.id,title:s.title,status:s.status,synopsis:s.synopsis,characterIds:s.characterIds})),characters:characters.map((c:Character)=>({id:c.id,name:c.name,appearance:c.appearance,wardrobe:c.wardrobe,personality:c.personality})),scripts:scripts.map((s:any)=>({id:s.id,title:s.title,task:s.task,createdAt:s.createdAt})),assets:assets.map((a:any)=>({id:a.id,name:a.name,category:a.category,description:a.description})),media:media.map((a:any)=>({id:a.id,filename:a.filename,mimeType:a.mimeType,status:a.status})),videos:videos.map((v:any)=>({id:v.id,title:v.title,status:v.status,provider:v.provider,sceneId:v.sceneId})),comfyJobs:jobs.map((j:any)=>({id:j.id,workflowName:j.workflowName,status:j.status,promptText:j.promptText})),production:production?{mode:production.mode,visualBible:production.visualBible,visualContinuity:production.visualContinuity}:null,sequences:sequences.map((s:any)=>({id:s.id,name:s.name,updatedAt:s.updatedAt})),recentEvents:events.map((e:any)=>({type:e.type,title:e.title,createdAt:e.createdAt}))};
+  return {summary:'Snapshot consultado diretamente do banco do projeto.',data};
+ }
+ if(toolId==='project.search'){
+  const query=clean(input.query);if(!query)throw new Error('Informe uma consulta.');
+  const result=await searchProjectHistory(projectId,query,15);return {summary:result.total+' registros encontrados ('+result.strategy+').',data:result.results};
+ }
+ if(toolId==='script.analyze'){
+  const script=clean(input.script);if(!script)throw new Error('Informe o roteiro integral em input.script.');if(script.length>60000)throw new Error('Roteiro excede 60.000 caracteres.');
+  if(!['openai','gemini','claude','openai-compatible'].includes(providerId))throw new Error('Provedor incompatível com Script Studio.');
+  const response=await fetch('/api/script-studio',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({task:'analyze',projectId,providerId,model,script,genre:clean(input.genre)||project.genre||'Drama',format:clean(input.format)||'Longa-metragem',targetDuration:clean(input.targetDuration)||'Não definido',audience:'Público geral',tone:'Cinematográfico',language:'Português brasileiro'})});
+  const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(payload.error||'Falha no serviço Script Studio.');
+  const result=payload.result;if(!result||typeof result!=='object')throw new Error('Resposta estruturada da análise ausente.');
+  const timestamp=now();const doc={id:makeId(),projectId,task:'analyze',title:clean(result.title)||'Análise de roteiro — '+project.title,sourceText:script,result,providerId,model,createdAt:timestamp,updatedAt:timestamp};
+  await db.scriptDocuments.add(doc);await recordProjectEvent({id:makeId(),projectId,type:'agent.script.analyzed',title:'Roteiro analisado por agente',description:doc.title,entityId:doc.id,entityType:'scriptDocument',createdAt:timestamp});await syncProjectSnapshot(projectId);
+  return {summary:'Análise real executada e salva no Estúdio de Roteiros: '+doc.title+'.',data:{documentId:doc.id,title:doc.title,result},createdIds:[doc.id]};
+ }
+ if(toolId==='script.import_assets'){
+  const docs=await db.scriptDocuments.where('projectId').equals(projectId).toArray();const doc=(input.documentId?docs.find((d:any)=>d.id===input.documentId):docs.filter((d:any)=>d.task==='analyze').sort((a:any,b)=>b.createdAt.localeCompare(a.createdAt))[0]) as any;
+  if(!doc||doc.task!=='analyze')throw new Error('Nenhuma análise salva foi encontrada. Execute script.analyze primeiro.');
+  const counts=await importScriptAssets({projectId,documentId:doc.id,result:doc.result,includeCharacters:true,includeLocations:true,includeProps:true,includeOtherAssets:true,includeScenes:true});await syncProjectSnapshot(projectId);
+  await recordProjectEvent({id:makeId(),projectId,type:'agent.script.assets.imported',title:'Ativos e cenas importados por agente',description:JSON.stringify(counts),entityId:doc.id,entityType:'scriptDocument',createdAt:now()});
+  return {summary:counts.characters+' personagens, '+counts.assets+' ativos e '+counts.scenes+' cenas criados; registros existentes reutilizados quando aplicável.',data:counts};
+ }
+ if(toolId==='storyboard.create_scenes'){
+  const proposed=Array.isArray(input.scenes)?input.scenes:[];if(!proposed.length||proposed.length>30)throw new Error('Informe de 1 a 30 cenas em input.scenes.');
+  const characters=await db.characters.where('projectId').equals(projectId).toArray();const byName=new Map(characters.map((c:Character)=>[c.name.toLowerCase(),c.id]));
+  const created:Scene[]=proposed.map((item,index)=>({id:makeId(),projectId,title:clean(item.title)||'Cena '+(index+1),synopsis:clean(item.synopsis),status:'draft',characterIds:(item.characterNames||[]).map(n=>byName.get(clean(n).toLowerCase())).filter((id):id is string=>Boolean(id)),createdAt:now(),sceneNumber:index+1,locationDescription:clean(item.location),productionNotes:clean(item.productionNotes),dialogue:(item.dialogue||[]).map(d=>({character:clean(d.character),line:clean(d.line)}))}));
+  await db.scenes.bulkAdd(created);for(const scene of created)await recordProjectEvent({id:makeId(),projectId,type:'agent.storyboard.scene.created',title:'Cena criada por agente: '+scene.title,description:scene.synopsis.slice(0,240),entityId:scene.id,entityType:'scene',createdAt:scene.createdAt});await syncProjectSnapshot(projectId);
+  return {summary:created.length+' cenas criadas no storyboard.',data:created.map(s=>({id:s.id,title:s.title,sceneNumber:s.sceneNumber})),createdIds:created.map(s=>s.id)};
+ }
+ if(toolId==='library.create_assets'){
+  const proposed=Array.isArray(input.assets)?input.assets:[];if(!proposed.length||proposed.length>100)throw new Error('Informe de 1 a 100 ativos em input.assets.');
+  const allowed=new Set(['location','prop','wardrobe','vehicle','creature','visualEffect','soundEffect','music','specialRequirement']);const existing=await db.projectAssets.where('projectId').equals(projectId).toArray();const seen=new Set(existing.map((a:any)=>a.category+'|'+a.name.toLowerCase()));const created:any[]=[];
+  for(const item of proposed){const name=clean(item.name),category=item.category;if(!name||!allowed.has(category)||seen.has(category+'|'+name.toLowerCase()))continue;const record={id:makeId(),projectId,category,name,description:clean(item.description),sourceKey:'agent:'+category+':'+name.toLowerCase(),metadata:{source:'agent-studio'},createdAt:now(),updatedAt:now()};await db.projectAssets.add(record);created.push(record);seen.add(category+'|'+name.toLowerCase());}
+  for(const asset of created)await recordProjectEvent({id:makeId(),projectId,type:'agent.library.asset.created',title:'Ativo criado por agente: '+asset.name,description:asset.description.slice(0,240),entityId:asset.id,entityType:'projectAsset',createdAt:asset.createdAt});await syncProjectSnapshot(projectId);
+  return {summary:created.length+' ativos adicionados à biblioteca.',data:created.map(a=>({id:a.id,name:a.name,category:a.category})),createdIds:created.map(a=>a.id)};
+ }
+ throw new Error('Ferramenta não registrada: '+toolId);
+}
