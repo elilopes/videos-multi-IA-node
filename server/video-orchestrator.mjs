@@ -12,7 +12,7 @@ function pricingFromEnv(raw=process.env.MULTIAI_VIDEO_PRICING_JSON||'{}'){
   let parsed;try{parsed=JSON.parse(raw);}catch{throw new Error('MULTIAI_VIDEO_PRICING_JSON precisa ser JSON válido.');}
   const result={};
   for(const [provider,models] of Object.entries(parsed||{})){
-    if(!['kling','veo','runway'].includes(provider)||!models||typeof models!=='object')continue;
+    if(!['kling','veo','runway','replicate','fal'].includes(provider)||!models||typeof models!=='object')continue;
     result[provider]={};
     for(const [model,rate] of Object.entries(models)){
       const value=Number(rate);
@@ -28,7 +28,27 @@ export function createVideoOrchestrator({statePath,submitVideo,getVideoJobs=()=>
   let jobs=[];let budgets={};let queue=[];let active=0;let timer;let refreshing=false;const activeByProject=new Map();let chain=Promise.resolve();
   const persist=()=>{chain=chain.then(async()=>{await fs.mkdir(path.dirname(statePath),{recursive:true,mode:0o700});const tmp=statePath+'.'+process.pid+'.tmp';await fs.writeFile(tmp,JSON.stringify({version:1,jobs:jobs.map(safeJob),budgets}),{mode:0o600});await fs.rename(tmp,statePath);await fs.chmod(statePath,0o600).catch(()=>{});});return chain;};
   const cost=(provider,model,duration)=>{const rate=pricing?.[provider]?.[model];return Number.isFinite(rate)?Math.round(rate*duration*10000)/10000:null;};
-  const candidates=input=>['kling','veo','runway'].filter(providerId=>{if(!isConfigured(providerId)|| (input.allowedProviders&&!input.allowedProviders.includes(providerId)))return false;const model=input.models?.[providerId]||(providerId==='veo'?'veo-3.1-fast-generate-001':providerId==='runway'?'Gen-4.5':'kling-4.0');const duration=Number(input.durationSeconds||(providerId==='veo'?8:5));const refs=Array.isArray(input.referenceImages)?input.referenceImages:[];const images=input.mode==='image-to-video'?(refs.length||(input.sourceImage?1:0)):0;const transition=input.transitionMode===true||refs.some(x=>x?.role==='last_frame');if(transition&&(providerId!=='kling'||!['kling-4.0','kling-4.0-flash'].includes(model)||refs.filter(x=>x?.role==='first_frame').length!==1||refs.filter(x=>x?.role==='last_frame').length!==1||refs.length!==2))return false;if(providerId==='veo'&&(![4,6,8].includes(duration)||images>3||!String(input.outputGcsUri||'').startsWith('gs://')))return false;if(providerId==='runway'&&(!Number.isInteger(duration)||duration<2||duration>10||images>1||(model==='Gen-4 Turbo'&&input.mode!=='image-to-video')||(input.mode==='text-to-video'&&input.aspectRatio==='1:1')))return false;if(providerId==='kling'&&(duration<3||duration>(model==='kling-4.0'?30:model==='kling-4.0-flash'?20:15)|| (images>1&&!['kling-4.0','kling-4.0-flash'].includes(model))))return false;return true;}).map(providerId=>({providerId,model:input.models?.[providerId]||(providerId==='veo'?'veo-3.1-fast-generate-001':providerId==='runway'?'Gen-4.5':'kling-4.0'),estimatedCost:cost(providerId,input.models?.[providerId]||(providerId==='veo'?'veo-3.1-fast-generate-001':providerId==='runway'?'Gen-4.5':'kling-4.0'),Number(input.durationSeconds||(providerId==='veo'?8:providerId==='runway'?5:5)))}));
+  const candidates=input=>{
+    const ids=['kling','veo','runway','replicate','fal'];
+    return ids.filter(providerId=>{
+      if(!isConfigured(providerId)||(input.allowedProviders&&!input.allowedProviders.includes(providerId)))return false;
+      const model=input.models?.[providerId]||(providerId==='veo'?'veo-3.1-fast-generate-001':providerId==='runway'?'Gen-4.5':providerId==='kling'?'kling-4.0':'');
+      if((providerId==='replicate'||providerId==='fal')&&(!model||typeof model!=='string'||model.length>256))return false;
+      const duration=Number(input.durationSeconds||(providerId==='veo'?8:5));
+      const refs=Array.isArray(input.referenceImages)?input.referenceImages:[];
+      const images=input.mode==='image-to-video'?(refs.length||(input.sourceImage?1:0)):0;
+      const transition=input.transitionMode===true||refs.some(x=>x?.role==='last_frame');
+      if(transition&&(providerId!=='kling'||!['kling-4.0','kling-4.0-flash'].includes(model)||refs.filter(x=>x?.role==='first_frame').length!==1||refs.filter(x=>x?.role==='last_frame').length!==1||refs.length!==2))return false;
+      if(providerId==='veo'&&(![4,6,8].includes(duration)||images>3||!String(input.outputGcsUri||'').startsWith('gs://')))return false;
+      if(providerId==='runway'&&(!Number.isInteger(duration)||duration<2||duration>10||images>1||(model==='Gen-4 Turbo'&&input.mode!=='image-to-video')||(input.mode==='text-to-video'&&input.aspectRatio==='1:1')))return false;
+      if(providerId==='kling'&&(duration<3||duration>(model==='kling-4.0'?30:model==='kling-4.0-flash'?20:15)||(images>1&&!['kling-4.0','kling-4.0-flash'].includes(model))))return false;
+      if((providerId==='fal'||providerId==='replicate')&&transition)return false;
+      return true;
+    }).map(providerId=>{
+      const model=input.models?.[providerId]||(providerId==='veo'?'veo-3.1-fast-generate-001':providerId==='runway'?'Gen-4.5':providerId==='kling'?'kling-4.0':'');
+      return {providerId,model,estimatedCost:cost(providerId,model,Number(input.durationSeconds||(providerId==='veo'?8:5)))};
+    });
+  };
   const plan=input=>{
     const options=candidates(input);
     if(!options.length)throw fail('Nenhum provedor de vídeo compatível está configurado no cofre.');
@@ -36,7 +56,7 @@ export function createVideoOrchestrator({statePath,submitVideo,getVideoJobs=()=>
     const preferred=input.providerId&&options.find(x=>x.providerId===input.providerId);
     if(input.strategy!=='manual'&&!priced.length)throw fail('Seleção automática exige preços por modelo em MULTIAI_VIDEO_PRICING_JSON. Configure os preços antes de usar o roteamento automático.');
     const selected=input.strategy==='manual'&&preferred?preferred:(priced[0]||preferred||options[0]);
-    const fallback=options.filter(x=>x.providerId!==selected.providerId).sort((a,b)=>(a.estimatedCost??Infinity)-(b.estimatedCost??Infinity))[0]||null;
+    const fallback=['fal','replicate'].includes(selected.providerId)?null:(options.filter(x=>x.providerId!==selected.providerId&&!['fal','replicate'].includes(x.providerId)).sort((a,b)=>(a.estimatedCost??Infinity)-(b.estimatedCost??Infinity))[0]||null);
     return {selected,fallback,options,pricingAvailable:options.every(x=>x.estimatedCost!==null),estimatedCost:selected.estimatedCost};
   };
   const projectSpend=projectId=>jobs.filter(j=>j.projectId===projectId&&j.status!=='cancelled').reduce((sum,j)=>sum+(j.reservedCost||0),0);
