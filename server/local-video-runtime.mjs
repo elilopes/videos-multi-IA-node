@@ -19,8 +19,8 @@ const registry={
  ltx096:{runtime:['comfyui'],native:false},
  ltx098:{runtime:['comfyui'],native:false},
  ltx2:{runtime:['native','comfyui'],native:true,nativeTorch:['torch==2.7.1','torchvision==0.22.1','torchaudio==2.7.1'],nativeSource:{repo:'https://github.com/Lightricks/LTX-2',branch:'main'}},
- hunyuan13:{runtime:['native','comfyui'],native:true,nativeTorch:['torch==2.7.1','torchvision==0.22.1','torchaudio==2.7.1'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo',branch:'main'}},
- hunyuan15:{runtime:['native','comfyui'],native:true,nativeTorch:['torch==2.6.0','torchvision==0.21.0','torchaudio==2.6.0'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5',branch:'main'}},
+ hunyuan13:{runtime:['native','comfyui'],native:true,nativeLinuxOnly:true,nativeTorch:['torch==2.7.1','torchvision==0.22.1','torchaudio==2.7.1'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo',branch:'main'}},
+ hunyuan15:{runtime:['native','comfyui'],native:true,nativeLinuxOnly:true,nativeTorch:['torch==2.6.0','torchvision==0.21.0','torchaudio==2.6.0'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5',branch:'main'}},
  mochi:{runtime:['native','comfyui'],native:true,nativeSource:{repo:'https://github.com/genmoai/mochi',branch:'main'}},
  cog2:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',native:false},
  cog5:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',native:false},
@@ -75,6 +75,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const interpreter=await run(PYTHON,['-c','import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")']);
   const pythonVersion=interpreter.stdout.trim();
   if(!['3.10','3.11','3.12'].includes(pythonVersion))throw Object.assign(new Error('O runtime local exige Python 3.10, 3.11 ou 3.12. Encontrado: '+pythonVersion+'. Configure MULTIAI_PYTHON.'),{status:400});
+  if(runtime==='native'&&registry[modelId].nativeLinuxOnly&&process.platform!=='linux')throw Object.assign(new Error('O pipeline oficial deste modelo requer Linux. Em Windows, execute o backend local em WSL2/Linux e conecte a interface a esse backend.'),{status:400});
   if(runtime==='native'&&modelId==='mochi'&&pythonVersion==='3.10')throw Object.assign(new Error('Mochi oficial exige Python 3.11 ou superior.'),{status:400});
   if(runtime==='native'&&modelId==='skyv3'&&pythonVersion!=='3.12')throw Object.assign(new Error('SkyReels-V3 oficial recomenda Python 3.12; configure MULTIAI_PYTHON para Python 3.12.'),{status:400});
   const envName=runtime==='native'?'native-'+modelId:runtime;
