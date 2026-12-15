@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { createVideoPostProductionService } from './video-post-production.mjs';
+
+test('post-production rejects invalid project IDs before touching media storage',async()=>{
+ const service=createVideoPostProductionService({objectStorage:{get:async()=>{throw new Error('must not be called');}},outputDir:path.join(os.tmpdir(),'multiai-exports-invalid')});
+ await assert.rejects(()=>service.render({projectId:'../escape',clips:[{objectId:'clip_1'}]}),/projectId inválido/);
+});
+
+test('FFmpeg renderer creates validated H.264 MP4 with transitions, color grading and mixed audio',async t=>{
+ const ffmpeg=spawnSync('ffmpeg',['-version'],{encoding:'utf8'}),ffprobe=spawnSync('ffprobe',['-version'],{encoding:'utf8'});
+ if(ffmpeg.error||ffprobe.error){t.skip('FFmpeg/ffprobe não instalados no runner.');return;}
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-post-production-'));
+ try{
+  const videoA=path.join(dir,'a.mp4'),videoB=path.join(dir,'b.mp4'),audio=path.join(dir,'music.wav');
+  const createA=spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','color=c=red:s=160x90:r=24:d=1','-f','lavfi','-i','sine=frequency=440:sample_rate=48000:duration=1','-shortest','-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac',videoA],{encoding:'utf8'});
+  const createB=spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','color=c=blue:s=160x90:r=24:d=1','-f','lavfi','-i','sine=frequency=660:sample_rate=48000:duration=1','-shortest','-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac',videoB],{encoding:'utf8'});
+  const createAudio=spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','sine=frequency=220:sample_rate=48000:duration=2','-c:a','pcm_s16le',audio],{encoding:'utf8'});
+  assert.equal(createA.status,0,createA.stderr);assert.equal(createB.status,0,createB.stderr);assert.equal(createAudio.status,0,createAudio.stderr);
+  const media=new Map([['clip_a',videoA],['clip_b',videoB],['music_1',audio]]);
+  const objectStorage={get:async(projectId,id)=>{if(projectId!=='project_1'||!media.has(id))throw new Error('missing object');return {path:media.get(id),metadata:{projectId,id}};}};
+  const service=createVideoPostProductionService({objectStorage,outputDir:path.join(dir,'exports')});
+  const result=await service.render({projectId:'project_1',format:'480p',fps:24,clips:[
+   {objectId:'clip_a',duration:1,transition:'cut',brightness:0,contrast:100,saturation:100,audioGain:50},
+   {objectId:'clip_b',duration:1,transition:'dissolve',transitionSeconds:.25,brightness:5,contrast:110,saturation:90,audioGain:50}
+  ],audioTracks:[{assetId:'music_1',name:'music',startAt:0,duration:1.8,gain:80,fadeIn:.1,fadeOut:.2}]});
+  assert.equal(result.format,'mp4');assert.equal(result.codec,'h264');assert.equal(result.width,854);assert.equal(result.height,480);assert.equal(result.audioPresent,true);assert.ok(result.durationSeconds>1.5&&result.durationSeconds<2.1);assert.ok(result.sizeBytes>1024);
+  const exported=await service.get(result.id);assert.ok(exported.size>1024);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
