@@ -97,7 +97,7 @@ export function createLocalModelManager() {
     const resolvedRevision = metadata.sha;
     if (!/^[a-f0-9]{40}$/i.test(String(resolvedRevision || ''))) throw new Error('A Hugging Face não retornou um commit imutável válido.');
     const siblings = Array.isArray(metadata.siblings) ? metadata.siblings : [];
-    const files = siblings.map(item => ({ path: item.rfilename, size: Number(item.size || item.lfs?.size || 0), lfsSha256: item.lfs?.oid && /^[a-f0-9]{64}$/i.test(item.lfs.oid) ? item.lfs.oid.toLowerCase() : null })).filter(item => safeRelative(item.path) && shouldDownload(item.path) && (modelId !== 'ltx096' || !/\\.(safetensors|bin|pt|pth|ckpt)$/i.test(item.path) || /0\\.9\\.6/.test(item.path)) && (modelId !== 'ltx098' || !/\\.(safetensors|bin|pt|pth|ckpt)$/i.test(item.path) || /0\\.9\\.8/.test(item.path)));
+    const files = siblings.map(item => ({ path: item.rfilename, size: Number(item.size || item.lfs?.size || 0), lfsSha256: item.lfs?.oid && /^[a-f0-9]{64}$/i.test(item.lfs.oid) ? item.lfs.oid.toLowerCase() : null })).filter(item => { const extension = item.path.toLowerCase().split('.').pop(); const checkpoint = ['safetensors', 'bin', 'pt', 'pth', 'ckpt'].includes(extension); return safeRelative(item.path) && shouldDownload(item.path) && (modelId !== 'ltx096' || !checkpoint || item.path.includes('0.9.6')) && (modelId !== 'ltx098' || !checkpoint || item.path.includes('0.9.8')); });
     if (!files.length) throw Object.assign(new Error('O repositório não retornou arquivos para download.'), { status: 404 });
     const modelDir = path.resolve(MODELS, modelId);
     if (!modelDir.startsWith(MODELS + path.sep)) throw new Error('Destino de instalação inválido.');
