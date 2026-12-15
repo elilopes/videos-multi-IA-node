@@ -20,14 +20,14 @@ const registry={
  ltx098:{runtime:['comfyui'],native:false},
  ltx2:{runtime:['comfyui'],native:false},
  hunyuan13:{runtime:['comfyui'],native:false},
- hunyuan15:{runtime:['native','comfyui'],native:true,nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5',branch:'main'}},
+ hunyuan15:{runtime:['native','comfyui'],native:true,nativeTorch:['torch==2.6.0','torchvision==0.21.0','torchaudio==2.6.0'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5',branch:'main'}},
  mochi:{runtime:['comfyui'],native:false},
  cog2:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',native:false},
  cog5:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',native:false},
  cog15:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',native:false},
  skyv1:{runtime:['comfyui'],native:false},
  skyv2:{runtime:['comfyui'],native:false},
- skyv3:{runtime:['native','comfyui'],native:true,nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-V3',branch:'main'}},
+ skyv3:{runtime:['native','comfyui'],native:true,nativeTorch:['torch==2.8.0','torchvision==0.23.0'],nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-V3',branch:'main'}},
  skya:{runtime:['comfyui'],native:false},
  pyramid:{runtime:['comfyui'],native:false},
  'pyramid-mini':{runtime:['comfyui'],native:false},
@@ -79,7 +79,8 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const py=pythonFor(runtime,modelId);
   try{await fs.access(py);}catch{await fs.mkdir(path.dirname(py),{recursive:true});await run(PYTHON,['-m','venv',path.join(DATA,'venvs',envName)]);}
   await run(py,['-m','pip','install','--upgrade','pip','setuptools','wheel']);
-  await run(py,['-m','pip','install',...requirements[runtime]]);
+  const baseRequirements=runtime==='native'&&modelId?(registry[modelId].nativeTorch||requirements.native):requirements[runtime];
+  await run(py,['-m','pip','install',...baseRequirements]);
   let adapterRequirements=null;let sourceCommit=null;let sourceDir=null;
   if(runtime==='native'){
     const sourceSpec=registry[modelId].nativeSource;
@@ -108,7 +109,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   }
   const result=await inspect(runtime,modelId);
   const frozen=await run(py,['-m','pip','freeze']);
-  const lock={runtime,modelId:modelId||null,python:result.python||null,requirements:requirements[runtime],adapterRequirements,sourceRepository:runtime==='native'?registry[modelId].nativeSource.repo:null,sourceCommit,installedPackages:frozen.stdout.split(/\r?\n/).filter(Boolean),installedAt:new Date().toISOString()};
+  const lock={runtime,modelId:modelId||null,python:result.python||null,requirements:baseRequirements,adapterRequirements,sourceRepository:runtime==='native'?registry[modelId].nativeSource.repo:null,sourceCommit,installedPackages:frozen.stdout.split(/\r?\n/).filter(Boolean),installedAt:new Date().toISOString()};
   await fs.writeFile(path.join(DATA,'venvs',envName,'multiai-runtime-lock.json'),JSON.stringify(lock,null,2),{mode:0o600});
   return {runtime,installed:true,modelId,sourceCommit,sourceDir,lock,diagnostics:result};
  };
