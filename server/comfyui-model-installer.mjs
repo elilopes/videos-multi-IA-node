@@ -1,4 +1,4 @@
-import { promises as fs } from 'node:fs';
+import { promises as fs, constants } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
@@ -121,7 +121,8 @@ export function createComfyUIModelInstaller(options = {}) {
         const free = Number(disk.bavail) * Number(disk.bsize);
         if (free < stat.size * 1.05) throw Object.assign(new Error('Espaço insuficiente para copiar ' + basename + ' para o ComfyUI.'), { status: 507 });
         const temporary = target + '.partial';
-        await fs.copyFile(realSource, temporary, fs.constants?.COPYFILE_EXCL).catch(async copyError => { if (copyError.code === 'EEXIST') await fs.unlink(temporary).then(() => fs.copyFile(realSource, temporary)); else throw copyError; });
+        await fs.unlink(temporary).catch(() => {});
+        await fs.copyFile(realSource, temporary, constants.COPYFILE_EXCL);
         if (await hashFile(temporary) !== sourceHash) { await fs.unlink(temporary).catch(() => {}); throw new Error('Verificação SHA-256 falhou após copiar ' + basename); }
         await fs.rename(temporary, target);
         installed.push({ source: entry.path, target: path.relative(detected.root, target).split(path.sep).join('/'), category, size: stat.size, sha256: sourceHash, method: 'copy' });
