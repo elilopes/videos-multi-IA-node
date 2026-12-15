@@ -77,10 +77,11 @@ export function createLocalVideoRuntime({onGenerate}={}){
   if(runtime==='native'&&modelId&&SAFE_ID.test(modelId)){
     const adapterDir=path.join(ROOT,'server','local-pipelines',modelId);
     const reqFile=path.join(adapterDir,'requirements.txt');
-    try{await fs.access(reqFile);await run(py,['-m','pip','install','-r',reqFile]);adapterRequirements=reqFile;}catch(error){if(error.code!=='ENOENT')throw error;}
+    try{const raw=await fs.readFile(reqFile,'utf8');const lines=raw.split(/\\r?\\n/).map(x=>x.trim()).filter(x=>x&&!x.startsWith('#'));if(lines.some(x=>!/^([A-Za-z0-9_.-]+)==[^=]+$/.test(x)))throw new Error('requirements.txt do adaptador nativo deve fixar cada pacote com ==.');await run(py,['-m','pip','install','-r',reqFile]);adapterRequirements=reqFile;}catch(error){if(error.code!=='ENOENT')throw error;}
   }
   const result=await inspect(runtime);
-  const lock={runtime,modelId:modelId||null,python:result.python||null,requirements:requirements[runtime],adapterRequirements,installedAt:new Date().toISOString()};
+  const frozen=await run(py,['-m','pip','freeze']);
+  const lock={runtime,modelId:modelId||null,python:result.python||null,requirements:requirements[runtime],adapterRequirements,installedPackages:frozen.stdout.split(/\\r?\\n/).filter(Boolean),installedAt:new Date().toISOString()};
   await fs.writeFile(path.join(DATA,'venvs',runtime,'multiai-runtime-lock.json'),JSON.stringify(lock,null,2),{mode:0o600});
   return {runtime,installed:true,modelId,lock,diagnostics:result};
  };
@@ -93,9 +94,9 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const nativeAdapter=runtime==='native'?await fs.access(path.join(nativeDir,'pipeline.py')).then(()=>true).catch(()=>false):undefined;
   let driver={available:false,detail:'nvidia-smi indisponível'};
   try{const smi=execFileSync('nvidia-smi',[],{encoding:'utf8',timeout:3000,windowsHide:true,stdio:['ignore','pipe','ignore']});driver={available:true,version:smi.match(/Driver Version:\s*([0-9.]+)/i)?.[1],cudaVersion:smi.match(/CUDA Version:\s*([0-9.]+)/i)?.[1]};}catch{}
-  const cudaValidation={torchCuda:environment.cuda?.available===true,allocationTest:environment.cuda?.allocationTest===true,torchCudaVersion:environment.cuda?.version||null,driver};
+  const torchCuda=environment.cuda?.available===true;const allocationTest=environment.cuda?.allocationTest===true;const cudaValidation={torchCuda,allocationTest,torchCudaVersion:environment.cuda?.version||null,driver,compatible:driver.available?(torchCuda&&allocationTest):true,detail:driver.available&&!torchCuda?'Driver NVIDIA encontrado, mas PyTorch não reconhece CUDA. Reinstale PyTorch com build CUDA compatível.':driver.available&&torchCuda&&!allocationTest?'CUDA detectada, mas a alocação/teste de kernel falhou.':torchCuda?'PyTorch executou operação CUDA de teste.':'Sem CUDA utilizável no ambiente; inferência dependerá de CPU/offload.'};
   const diffusersSupported=runtime==='diffusers'&&Boolean(registry[modelId].diffusersClass)&&environment.diffusers?.available===true;
-  return {modelId,runtime,environment,weights,nativeAdapter,diffusersSupported,cudaValidation,ready:Boolean(available&&weights.weightsPresent&&(runtime!=='native'||nativeAdapter)&&(runtime!=='diffusers'||diffusersSupported)&&weights.checksumsValid),notes:runtime==='native'&&!nativeAdapter?'Pipeline oficial nativo ainda não foi integrado para este modelo.':runtime==='diffusers'&&!diffusersSupported?'Não existe classe Diffusers validada para este modelo no registro atual.':!weights.weightsPresent?'Pesos não encontrados em '+weights.path:undefined};
+  return {modelId,runtime,environment,weights,nativeAdapter,diffusersSupported,cudaValidation,ready:Boolean(available&&weights.weightsPresent&&weights.configPresent&&(runtime!=='native'||nativeAdapter)&&(runtime!=='diffusers'||diffusersSupported)&&weights.checksumsValid),notes:runtime==='native'&&!nativeAdapter?'Pipeline oficial nativo ainda não foi integrado para este modelo.':runtime==='diffusers'&&!diffusersSupported?'Não existe classe Diffusers validada para este modelo no registro atual.':!weights.weightsPresent?'Pesos não encontrados em '+weights.path:undefined};
  };
  const generate=async input=>{
   const {modelId,runtime}=input;
