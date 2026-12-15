@@ -52,6 +52,24 @@ test('fallback is attempted after primary provider submission fails',async()=>{
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
+test('manual Replicate and fal.ai jobs are routable without fabricated pricing and preserve model-specific input',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-aggregators-'));
+ try{
+  for(const providerId of ['replicate','fal']){
+   let submitted;
+   const orchestrator=createVideoOrchestrator({statePath:path.join(dir,providerId+'.json'),isConfigured:id=>id===providerId,maxConcurrent:1,pricing:{},submitVideo:async input=>{submitted=input;return {id:'remote-'+providerId};}});
+   await orchestrator.recover();
+   const model=providerId==='replicate'?'minimax/video-01':'fal-ai/kling-video/v2.1/standard/text-to-video';
+   const modelInput={prompt:'A cinematic shot',duration:5,aspect_ratio:'16:9'};
+   const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_'+providerId,videoId:'video_'+providerId,providerId,strategy:'manual',allowedProviders:[providerId],models:{[providerId]:model},model,modelInput,prompt:'A cinematic shot',durationSeconds:5}),send:(res,status,data)=>({status,data})});
+   assert.equal(result.status,202);assert.equal(result.data.plan.selected.providerId,providerId);assert.equal(result.data.plan.fallback,null);
+   await new Promise(resolve=>setTimeout(resolve,30));
+   assert.equal(submitted.providerId,providerId);assert.equal(submitted.model,model);assert.deepEqual(submitted.modelInput,modelInput);
+   orchestrator.close();
+  }
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
 test('project budget blocks a batch of variants before enqueue',async()=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-budget-'));
  try{
