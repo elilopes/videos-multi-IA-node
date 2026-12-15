@@ -194,7 +194,7 @@ async function providerCall(id, endpointValue, method, body) {
   const config = provider(id);
   const endpoint = endpointPath(endpointValue);
   method = String(method || 'POST').toUpperCase();
-  if (!['GET', 'POST', 'DELETE', 'PUT'].includes(method)) throw Object.assign(new Error('Método HTTP não permitido.'), { status: 400 });
+  if (!['GET', 'POST', 'DELETE'].includes(method) && !(id === 'fal' && method === 'PUT')) throw Object.assign(new Error('Método HTTP não permitido para este provedor.'), { status: 400 });
   const vault = await readVault();
   if (!vault[id]) throw Object.assign(new Error('Nenhuma credencial cadastrada para ' + id + '.'), { status: 404 });
   const storedSecret = decrypt(vault[id]);
