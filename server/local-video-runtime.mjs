@@ -162,13 +162,17 @@ export function createLocalVideoRuntime({onGenerate}={}){
  const pinModel=async({modelId,revision})=>{
   if(!SAFE_ID.test(modelId)||!registry[modelId])throw Object.assign(new Error('Modelo offline desconhecido.'),{status:400});
   if(typeof revision!=='string'||!revision.trim()||revision.length>256)throw Object.assign(new Error('Informe uma tag, versão ou commit imutável do modelo.'),{status:400});
-  const dir=await modelPath(modelId);const files=[];const walk=async(base,depth=0)=>{if(depth>5||files.length>10000)return;for(const item of await fs.readdir(base,{withFileTypes:true})){const full=path.join(base,item.name);if(item.isDirectory())await walk(full,depth+1);else if(item.isFile()&&/\.(safetensors|bin|pt|pth|ckpt|gguf)$/i.test(item.name))files.push(full);}};
+  const dir=await modelPath(modelId);const files=[];
+  const walk=async(base,depth=0)=>{if(depth>8||files.length>20000)return;for(const item of await fs.readdir(base,{withFileTypes:true})){if(item.name==='multiai-model.json'||item.name.endsWith('.partial'))continue;const full=path.join(base,item.name);if(item.isDirectory())await walk(full,depth+1);else if(item.isFile())files.push(full);}};
   try{await walk(dir);}catch{throw Object.assign(new Error('Diretório de pesos não encontrado: '+dir),{status:404});}
-  if(!files.length)throw Object.assign(new Error('Nenhum arquivo de pesos encontrado em '+dir),{status:409});
-  const manifest={modelId,revision:revision.trim(),createdAt:new Date().toISOString(),files:[]};
-  for(const file of files){const rel=path.relative(dir,file).split(path.sep).join('/');manifest.files.push({path:rel,sha256:await hashFile(file)});}
-  await fs.writeFile(path.join(dir,'multiai-model.json'),JSON.stringify(manifest,null,2),{mode:0o600});
-  return {modelId,revision:manifest.revision,files:manifest.files.length,manifestPath:path.join(dir,'multiai-model.json')};
+  if(!files.length)throw Object.assign(new Error('Nenhum arquivo encontrado no diretório do modelo '+dir),{status:409});
+  let previous={};try{previous=JSON.parse(await fs.readFile(path.join(dir,'multiai-model.json'),'utf8'));}catch{}
+  const previousFiles=new Map(Array.isArray(previous.files)?previous.files.map(item=>[item.path,item]):[]);
+  const manifest={...previous,modelId,revision:revision.trim(),createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),files:[]};
+  for(const file of files){const rel=path.relative(dir,file).split(path.sep).join('/');const old=previousFiles.get(rel)||{};manifest.files.push({path:rel,size:(await fs.stat(file)).size,sha256:await hashFile(file),...(old.sourceSha256?{sourceSha256:old.sourceSha256}:{})});}
+  const manifestPath=path.join(dir,'multiai-model.json');const temporary=manifestPath+'.tmp';
+  await fs.writeFile(temporary,JSON.stringify(manifest,null,2),{mode:0o600});await fs.rename(temporary,manifestPath);
+  return {modelId,revision:manifest.revision,files:manifest.files.length,manifestPath};
  };
  const runComfyUI=async input=>{
   const settings=input.comfySettings;
