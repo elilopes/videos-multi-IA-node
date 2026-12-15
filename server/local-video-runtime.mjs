@@ -311,6 +311,8 @@ export function createLocalVideoRuntime({onGenerate}={}){
   if(modelId==='wan22-14b'&&runtime==='native'&&modelVariant==='t2v'&&sourceImage)throw Object.assign(new Error('Wan 2.2 A14B T2V não aceita imagem inicial; selecione I2V.'),{status:400});
   if(modelId==='skyv2'&&runtime==='native'&&modelVariant==='i2v'&&!sourceImage)throw Object.assign(new Error('SkyReels V2 I2V exige imagem inicial.'),{status:400});
   if(modelId==='skyv2'&&runtime==='native'&&modelVariant==='t2v'&&sourceImage)throw Object.assign(new Error('SkyReels V2 T2V não aceita imagem inicial; selecione I2V.'),{status:400});
+  if(modelId==='skyv1'&&runtime==='native'&&modelVariant==='i2v'&&!sourceImage)throw Object.assign(new Error('SkyReels V1 I2V exige imagem inicial.'),{status:400});
+  if(modelId==='skyv1'&&runtime==='native'&&modelVariant==='t2v'&&sourceImage)throw Object.assign(new Error('SkyReels V1 T2V não aceita imagem inicial; selecione I2V.'),{status:400});
   if(modelId==='minimax-h3'&&runtime==='native'&&modelVariant==='ref2va'&&(!Array.isArray(referenceImages)||referenceImages.length<1||referenceImages.length>9))throw Object.assign(new Error('MiniMax H3 Ref2VA exige de 1 a 9 imagens de referência.'),{status:400});
   if(runtime==='diffusers'&&modelId==='svd'&&!sourceImage)throw Object.assign(new Error('Stable Video Diffusion exige uma imagem inicial para o teste.'),{status:400});
   if(sourceImage&&runtime==='native'&&!registry[modelId].nativeImageToVideo)throw Object.assign(new Error('Este adaptador nativo não declara suporte a imagem-para-vídeo; execute o teste de texto-para-vídeo sem imagem.'),{status:400});
