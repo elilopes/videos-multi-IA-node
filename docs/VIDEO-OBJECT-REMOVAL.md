@@ -18,6 +18,10 @@ O grafo precisa conter efetivamente:
 
 O editor não instala modelos nem inventa nós: envia entradas aos nós mapeados e procura recursivamente, no histórico do ComfyUI, um artefato final com extensão MP4, WebM, MOV ou MKV. Sequências de imagens PNG/JPEG não são aceitas como vídeo final. A extensão e o MIME do artefato são preservados ao armazenar o resultado. Um workflow que contenha apenas Load Image + blur não satisfaz o pipeline.
 
+## Validação estrutural antes de executar
+
+Os painéis de tracking e de inpainting oferecem botões de pré-validação. Eles consultam `/object_info` na instância ComfyUI configurada, verificam se os IDs dos nós existem no workflow API, se as classes estão instaladas e se os inputs mapeados são declarados por essas classes. A validação do inpainting também exige `MultiAIMaskSequenceLoader` quando uma sequência revisada da origem atual será usada. Isso evita iniciar jobs com mapeamentos incompatíveis, mas não prova que os nós façam tracking semântico, inpainting temporal ou sincronização correta.
+
 ## Prévia de tracking e revisão manual
 
 O Editor de Produção também oferece o painel **Tracking visual · revisão das máscaras**. Ele usa um workflow API separado, configurável pelo usuário, com nós de entrada de vídeo e máscara-semente. O workflow precisa publicar uma imagem por frame/amostra temporal em `outputs` do histórico ComfyUI; o painel baixa essas imagens, permite navegar entre elas e desenhar correções brancas sobre a máscara selecionada. Cada correção pode ser baixada individualmente em PNG.
@@ -34,13 +38,17 @@ A revisão permite guardar correções por frame e publicar a sequência revisad
 4. Instale e adicione o **MultiAI Mask Sequence Loader** ao workflow. No painel de remoção, configure o ID do nó e o input `filenames_json`. Salve o mapeamento. Ao executar com a mesma origem e a mesma instância ComfyUI, o JSON array ordenado é injetado no workflow junto com vídeo e máscara-semente.
 5. O nó customizado do workflow é responsável por associar cada máscara ao frame correspondente e pelo tratamento temporal. O estúdio não consegue verificar a semântica interna do nó nem garantir sincronização se o workflow usar outra taxa de amostragem.
 
+## Prévia final e timeline
+
+Depois que o workflow terminar e um arquivo de vídeo for recuperado, o painel exibe um player de prévia para inspeção. O resultado é armazenado como novo vídeo na biblioteca do projeto, mantendo o original. Se houver uma sequência de produção ativa com um clipe da mesma cena de origem, use **Adicionar resultado à timeline** para inserir a nova versão como clipe adicional ao final da sequência; a gravação cria automaticamente um snapshot da versão anterior. Se não existir clipe de origem na sequência ativa, o vídeo permanece disponível na biblioteca para seleção manual.
+
 ## Execução e preservação
 - Antes de enviar o job, o editor verifica se a máscara é decodificável, tem as mesmas dimensões do vídeo e contém ao menos uma região branca visível (branco = remover; preto = preservar). Cliques repetidos durante a validação ou execução não criam jobs concorrentes para a mesma ação.
 
 O original não é sobrescrito.
 - O vídeo reconstruído é importado como um novo item da biblioteca do projeto e armazenado no Node Object Storage.
 - O processamento usa a fila e o histórico reais do ComfyUI; o registro local acompanha os estados queued/running/completed/failed, e falhas e timeouts são reportados.
-- O vídeo pode então substituir manualmente o clipe correspondente na timeline.
+- O vídeo pode ser adicionado à timeline pela ação de prévia, ou selecionado manualmente na biblioteca.
 - A máscara PNG é uma máscara-semente. A propagação ao longo dos frames deve ser feita pelos nós de tracking presentes no workflow.
 
 ## Rede e limites
