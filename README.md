@@ -183,9 +183,9 @@ VITE_GOOGLE_DRIVE_CLIENT_ID=seu-client-id.apps.googleusercontent.com
 
 O token OAuth é mantido somente em memória durante a ação. O upload é iniciado exclusivamente pelo clique do usuário. URLs remotas precisam permitir CORS para o domínio do app; se o provedor bloquear a leitura cross-origin, a operação informa o erro e não simula sucesso.
 
-## Jobs reais de vídeo — Kling, Veo e Runway (backend Web)
+## Jobs reais de vídeo — Kling, Veo e Runway (Web e desktop)
 
-O backend Node oferece um ciclo de vida persistente para os adaptadores Kling, Veo e Runway. O adaptador Runway implementa text-to-video e image-to-video, consulta de tarefas e cancelamento remoto para Gen-4 Turbo e Gen-4.5. As rotas exigem a sessão autenticada do workspace e usam exclusivamente as credenciais do cofre server-side.
+O backend Node oferece um ciclo de vida persistente para os adaptadores Kling, Veo e Runway na Web. O adaptador Runway implementa text-to-video e image-to-video, consulta de tarefas e cancelamento remoto para Gen-4 Turbo e Gen-4.5. No desktop Tauri, Kling e Runway possuem envio, polling e cancelamento remoto; os jobs nativos continuam em memória durante a sessão e ainda não têm recuperação durável após reiniciar o aplicativo. As rotas exigem a sessão autenticada do workspace e usam exclusivamente as credenciais do cofre server-side.
 
 ### Criar geração
 
