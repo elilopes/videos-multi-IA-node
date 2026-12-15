@@ -15,7 +15,11 @@ No third-party Python package is added. The node uses ComfyUI's existing Python,
 
 - `filenames_json`: JSON array of strings, in chronological frame order. Example: `["tracked-mask-000001.png","tracked-mask-000002.png"]`.
 - `invert`: optional inversion. Leave disabled for the studio convention: white = remove (mask value 1), black = preserve (mask value 0).
-- All images must have identical dimensions.
+- `expected_frames`: expected number of masks from the source video; the studio fills this automatically.
+- `expected_width` / `expected_height`: expected source video dimensions; the studio fills these automatically.
+- All images must have identical dimensions and, when expected dimensions are supplied, match the source video exactly.
+- The number of files must match `expected_frames` when it is non-zero.
+- The JSON list order is the temporal frame order. The node does not sort filenames; the studio validates contiguous zero-based indices before sending the list.
 - Files are resolved only beneath ComfyUI's input directory; path traversal is rejected.
 - Maximum 1,000 masks and 120,000,000 total pixels per batch to limit accidental memory exhaustion.
 
