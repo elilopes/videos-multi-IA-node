@@ -12,9 +12,9 @@ const SAFE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 // Explicit allowlist: only model repositories reviewed as official sources are downloadable.
 const SOURCES = Object.freeze({
   wan21: { repo: 'Wan-AI/Wan2.1-T2V-1.3B', version: 'Wan 2.1 T2V 1.3B' },
-  'wan21-14b': { repo: 'Wan-AI/Wan2.1-T2V-14B', version: 'Wan 2.1 T2V 14B' },
+  'wan21-14b': { repo: 'Wan-AI/Wan2.1-T2V-14B', version: 'Wan 2.1 14B', variants: { t2v: { repo: 'Wan-AI/Wan2.1-T2V-14B', version: 'Wan 2.1 T2V 14B' }, i2v480: { repo: 'Wan-AI/Wan2.1-I2V-14B-480P', version: 'Wan 2.1 I2V 14B 480P' } } },
   wan22: { repo: 'Wan-AI/Wan2.2-TI2V-5B', version: 'Wan 2.2 TI2V 5B' },
-  'wan22-14b': { repo: 'Wan-AI/Wan2.2-T2V-A14B', version: 'Wan 2.2 T2V A14B' },
+  'wan22-14b': { repo: 'Wan-AI/Wan2.2-T2V-A14B', version: 'Wan 2.2 A14B', variants: { t2v: { repo: 'Wan-AI/Wan2.2-T2V-A14B', version: 'Wan 2.2 T2V A14B' }, i2v: { repo: 'Wan-AI/Wan2.2-I2V-A14B', version: 'Wan 2.2 I2V A14B' } } },
   ltx096: { repo: 'Lightricks/LTX-Video', version: 'LTX-Video 0.9.6 (repository snapshot)' },
   ltx098: { repo: 'Lightricks/LTX-Video', version: 'LTX-Video 0.9.8 (repository snapshot)' },
   ltx2: { repo: 'Lightricks/LTX-2.5', version: 'LTX-2.5' },
@@ -27,12 +27,12 @@ const SOURCES = Object.freeze({
   pyramid: { repo: 'rain1011/pyramid-flow-sd3', version: 'Pyramid-Flow SD3' },
   'pyramid-mini': { repo: 'rain1011/pyramid-flow-miniflux', version: 'Pyramid-Flow miniFLUX' },
   cog2: { repo: 'THUDM/CogVideoX-2b', version: 'CogVideoX 2B' },
-  cog5: { repo: 'THUDM/CogVideoX-5b', version: 'CogVideoX 5B' },
-  cog15: { repo: 'THUDM/CogVideoX1.5-5B', version: 'CogVideoX 1.5 5B' },
+  cog5: { repo: 'THUDM/CogVideoX-5b', version: 'CogVideoX 5B', variants: { t2v: { repo: 'THUDM/CogVideoX-5b', version: 'CogVideoX 5B T2V' }, i2v: { repo: 'THUDM/CogVideoX-5b-I2V', version: 'CogVideoX 5B I2V' } } },
+  cog15: { repo: 'THUDM/CogVideoX1.5-5B', version: 'CogVideoX 1.5 5B', variants: { t2v: { repo: 'THUDM/CogVideoX1.5-5B', version: 'CogVideoX 1.5 5B T2V' }, i2v: { repo: 'THUDM/CogVideoX1.5-5B-I2V', version: 'CogVideoX 1.5 5B I2V' } } },
   svd: { repo: 'stabilityai/stable-video-diffusion-img2vid-xt', version: 'Stable Video Diffusion XT' },
   skyv1: { repo: 'Skywork/SkyReels-V1', version: 'SkyReels V1' },
-  skyv2: { repo: 'Skywork/SkyReels-V2-I2V-14B-720P', version: 'SkyReels V2 I2V 14B 720P' },
-  skyv3: { repo: 'Skywork/SkyReels-V3-R2V-14B', version: 'SkyReels V3 R2V 14B' },
+  skyv2: { repo: 'Skywork/SkyReels-V2-I2V-14B-720P', version: 'SkyReels V2 14B', variants: { i2v: { repo: 'Skywork/SkyReels-V2-I2V-14B-720P', version: 'SkyReels V2 I2V 14B 720P' }, df: { repo: 'Skywork/SkyReels-V2-DF-14B-720P', version: 'SkyReels V2 Diffusion Forcing 14B 720P' }, t2v: { repo: 'Skywork/SkyReels-V2-T2V-14B-540P', version: 'SkyReels V2 T2V 14B 540P' } } },
+  skyv3: { repo: 'Skywork/SkyReels-V3-R2V-14B', version: 'SkyReels V3', variants: { r2v: { repo: 'Skywork/SkyReels-V3-R2V-14B', version: 'SkyReels V3 R2V 14B' }, v2v: { repo: 'Skywork/SkyReels-V3-V2V-14B', version: 'SkyReels V3 V2V 14B' }, a2v: { repo: 'Skywork/SkyReels-V3-A2V-19B', version: 'SkyReels V3 A2V 19B' } } },
   skya: { repo: 'Skywork/SkyReels-A2', version: 'SkyReels A2' }
 });
 
@@ -92,15 +92,19 @@ async function downloadFile(url, destination, expectedSize) {
 }
 
 export function createLocalModelManager() {
-  const download = async ({ modelId, revision = 'main' }) => {
+  const download = async ({ modelId, revision = 'main', variant = 'default' }) => {
     if (!SAFE_ID.test(String(modelId || ''))) throw Object.assign(new Error('ID de modelo inválido.'), { status: 400 });
     const source = SOURCES[modelId];
     if (!source) throw Object.assign(new Error('Este modelo ainda não possui um repositório oficial único validado para download automático. Use os links oficiais ou importe os pesos manualmente.'), { status: 409 });
+    const selectedSource = source.variants?.[variant] || (variant === 'default' ? source : null);
+    if (!selectedSource) throw Object.assign(new Error('Variante não mapeada para este modelo: ' + variant), { status: 400 });
+    const repository = selectedSource.repo;
+    const modelVersion = selectedSource.version || source.version;
     if (typeof revision !== 'string' || !/^[A-Za-z0-9._/-]{1,128}$/.test(revision) || revision.includes('..')) throw Object.assign(new Error('Revisão inválida.'), { status: 400 });
-    const api = new URL('https://huggingface.co/api/models/' + source.repo + '/revision/' + encodeURIComponent(revision));
+    const api = new URL('https://huggingface.co/api/models/' + repository + '/revision/' + encodeURIComponent(revision));
     api.searchParams.set('blobs', 'true');
     const metadataResponse = await fetch(api, { headers: authHeaders(), signal: AbortSignal.timeout(30000) });
-    if (!metadataResponse.ok) throw Object.assign(new Error('Não foi possível consultar o repositório oficial ' + source.repo + ' (HTTP ' + metadataResponse.status + '). Modelos gated/privados exigem HF_TOKEN e aceite da licença na Hugging Face.'), { status: metadataResponse.status === 401 || metadataResponse.status === 403 ? 403 : 502 });
+    if (!metadataResponse.ok) throw Object.assign(new Error('Não foi possível consultar o repositório oficial ' + repository + ' (HTTP ' + metadataResponse.status + '). Modelos gated/privados exigem HF_TOKEN e aceite da licença na Hugging Face.'), { status: metadataResponse.status === 401 || metadataResponse.status === 403 ? 403 : 502 });
     const metadata = await metadataResponse.json();
     const resolvedRevision = metadata.sha;
     if (!/^[a-f0-9]{40}$/i.test(String(resolvedRevision || ''))) throw new Error('A Hugging Face não retornou um commit imutável válido.');
@@ -116,11 +120,11 @@ export function createLocalModelManager() {
       const free = Number(disk.bavail) * Number(disk.bsize);
       if (free < totalBytes * 1.05) throw Object.assign(new Error('Espaço em disco insuficiente. Necessário aproximadamente ' + Math.ceil(totalBytes / 1024 ** 3) + ' GiB; disponível ' + Math.floor(free / 1024 ** 3) + ' GiB.'), { status: 507 });
     }
-    const manifest = { schemaVersion: 1, modelId, modelVersion: source.version, source: 'huggingface', repository: source.repo, requestedRevision: revision, revision: resolvedRevision, downloadedAt: new Date().toISOString(), totalBytes: 0, files: [] };
+    const manifest = { schemaVersion: 1, modelId, modelVersion, variant, source: 'huggingface', repository, requestedRevision: revision, revision: resolvedRevision, downloadedAt: new Date().toISOString(), totalBytes: 0, files: [] };
     for (const file of files) {
       const destination = path.resolve(modelDir, ...file.path.split('/'));
       if (!destination.startsWith(modelDir + path.sep)) throw new Error('Caminho de arquivo fora do diretório do modelo.');
-      const url = 'https://huggingface.co/' + source.repo + '/resolve/' + resolvedRevision + '/' + file.path.split('/').map(encodeURIComponent).join('/') + '?download=true';
+      const url = 'https://huggingface.co/' + repository + '/resolve/' + resolvedRevision + '/' + file.path.split('/').map(encodeURIComponent).join('/') + '?download=true';
       let size;
       let sha256;
       try {
@@ -140,7 +144,7 @@ export function createLocalModelManager() {
     const tempManifest = manifestPath + '.tmp';
     await fs.writeFile(tempManifest, JSON.stringify(manifest, null, 2), { mode: 0o600 });
     await fs.rename(tempManifest, manifestPath);
-    return { modelId, repository: source.repo, revision: resolvedRevision, version: source.version, files: manifest.files.length, totalBytes: manifest.totalBytes, manifestPath, integrity: 'verified', manifest };
+    return { modelId, repository, revision: resolvedRevision, version: modelVersion, variant, files: manifest.files.length, totalBytes: manifest.totalBytes, manifestPath, integrity: 'verified', manifest };
   };
   return { download };
 }
