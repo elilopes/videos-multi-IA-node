@@ -18,7 +18,7 @@ server/local-pipelines/<model-id>/
 - Não baixe ou execute código arbitrário fornecido pelo usuário. Os adaptadores devem ser código versionado e revisado no repositório.
 - Pesos devem ficar em `modelos/<model-id>/`. Opcionalmente, inclua `multiai-model.json` com `{"revision":"<commit-ou-tag>","files":[{"path":"weights.safetensors","sha256":"<sha256>"}]}`. O backend valida os hashes declarados.
 
-O instalador cria ambientes separados em `data/local-ai/venvs/diffusers` e `data/local-ai/venvs/native`, grava `multiai-runtime-lock.json` com versões fixadas e executa `pip check`.
+O instalador cria um ambiente Diffusers compartilhado e um ambiente nativo isolado por modelo em `data/local-ai/venvs/native-<model-id>`, grava `multiai-runtime-lock.json` com versões resolvidas e SHA do código oficial e executa `pip check`.
 
 ## Adaptadores oficiais integrados
 
@@ -39,7 +39,7 @@ Cada família usa seu próprio ambiente Python (`data/local-ai/venvs/native-<mod
 
 ## Limites atuais
 
-Os adaptadores executam o código oficial como subprocesso e não substituem nem reimplementam os modelos. Os pesos devem estar em `modelos/<model-id>/`, corresponder à variante selecionada e ter revisão/checksums registrados. O adaptador SkyReels-V3 atual cobre somente Reference-to-Video; Talking Avatar requer áudio e ainda não está integrado.
+Os adaptadores executam o código oficial como subprocesso e não substituem nem reimplementam os modelos. Os pesos devem estar em `modelos/<model-id>/`, corresponder à variante selecionada e ter revisão/checksums registrados. O adaptador SkyReels-V3 atual cobre somente Reference-to-Video; Talking Avatar requer áudio e ainda não está integrado. HunyuanVideo 13B e 1.5 exigem Linux oficial; no Windows, use o backend em WSL2/Linux.
 
 LTX-Video 0.9.x, SkyReels V1/A1/A2, Pyramid-Flow e Open-Sora continuam sem adaptador nativo próprio neste runtime. Eles permanecem disponíveis por ComfyUI quando o usuário configurar um workflow compatível; não são anunciados como nativos. CogVideoX e Stable Video Diffusion usam o adaptador Diffusers já existente.
 
