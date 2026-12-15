@@ -1,6 +1,6 @@
 import argparse, importlib, json, os, sys, traceback, subprocess, importlib.util, shutil
 def inspect():
-    result={"python":sys.version.split()[0],"pythonSupported":(sys.version_info.major==3 and 10<=sys.version_info.minor<=12),"torch":{"available":False},"diffusers":{"available":False},"transformers":{"available":False},"cuda":{"torchAvailable":False,"available":False},"kernels":{}}
+    result={"python":sys.version.split()[0],"pythonSupported":(sys.version_info.major==3 and (sys.version_info.minor==8 or 10<=sys.version_info.minor<=12)),"torch":{"available":False},"diffusers":{"available":False},"transformers":{"available":False},"cuda":{"torchAvailable":False,"available":False},"kernels":{}}
     try:
         import torch
         result["torch"]={"available":True,"version":torch.__version__}
@@ -55,6 +55,12 @@ def preflight(args):
         "hunyuan13": [sys.executable, "sample_video.py", "--help"],
         "hunyuan15": [sys.executable, "generate.py", "--help"],
         "skyv2": [sys.executable, "generate_video.py", "--help"],
+        "skyv1": [sys.executable, "video_generate.py", "--help"],
+        "ltx23": [sys.executable, "-m", "ltx_pipelines.distilled", "--help"],
+        "minimax-h3": [sys.executable, "-c", "from diffusers import ModularPipeline; from diffusers.modular_pipelines.minimax_h3 import MiniMaxH3ImageReference; print('MiniMax H3 modular pipeline ready')"],
+        "pyramid": [sys.executable, "-c", "from pyramid_dit import PyramidDiTForVideoGeneration; print('Pyramid-Flow ready')"],
+        "pyramid-mini": [sys.executable, "-c", "from pyramid_dit import PyramidDiTForVideoGeneration; print('Pyramid-Flow ready')"],
+        "opensora": [sys.executable, "-c", "import colossalai, mmengine; print('Open-Sora dependencies ready')"],
         "skyv3": [sys.executable, "generate_video.py", "--help"],
     }
     command = commands.get(model_id)
@@ -62,7 +68,7 @@ def preflight(args):
         raise RuntimeError("Modelo sem comando oficial de preflight: " + str(model_id))
     if not os.path.isdir(source):
         raise RuntimeError("Código oficial não encontrado: " + source)
-    entrypoint = command[1] if command[1] != "-m" else None
+    entrypoint = command[1] if command[1] not in ("-m", "-c") else None
     if entrypoint and not os.path.isfile(os.path.join(source, entrypoint)):
         raise RuntimeError("CLI oficial ausente: " + os.path.join(source, entrypoint))
     completed = subprocess.run(command, cwd=source, capture_output=True, text=True, timeout=180)
