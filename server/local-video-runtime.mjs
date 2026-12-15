@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn, execFileSync } from 'node:child_process';
+import { createReadStream } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 
@@ -46,6 +47,7 @@ const pythonFor=runtime=>path.join(DATA,'venvs',runtime,process.platform==='win3
 const pipFor=runtime=>[pythonFor(runtime),['-m','pip']];
 async function ensureDirs(){await fs.mkdir(path.join(DATA,'venvs'),{recursive:true,mode:0o700});await fs.mkdir(MODELS,{recursive:true,mode:0o700});}
 async function modelPath(id){return path.join(MODELS,id);}
+const hashFile=file=>new Promise((resolve,reject)=>{const hash=createHash('sha256');const stream=createReadStream(file);stream.on('data',chunk=>hash.update(chunk));stream.on('error',reject);stream.on('end',()=>resolve(hash.digest('hex')));});
 async function verifyWeights(id){
  const dir=await modelPath(id);let entries=[];try{entries=await fs.readdir(dir,{withFileTypes:true});}catch{}
  const files=[];const walk=async(base,depth=0)=>{if(depth>5||files.length>10000)return;let list=[];try{list=await fs.readdir(base,{withFileTypes:true});}catch{return;}for(const item of list){const full=path.join(base,item.name);if(item.isDirectory())await walk(full,depth+1);else if(item.isFile())files.push(full);}};
@@ -55,7 +57,7 @@ async function verifyWeights(id){
  if(Array.isArray(manifest?.files))for(const item of manifest.files.slice(0,5000)){
   if(typeof item.path!=='string'||typeof item.sha256!=='string')continue;
   const target=path.resolve(dir,item.path);if(!target.startsWith(dir+path.sep))continue;
-  try{const hash=createHash('sha256').update(await fs.readFile(target)).digest('hex');checksumResults.push({path:item.path,valid:hash.toLowerCase()===item.sha256.toLowerCase()});}catch{checksumResults.push({path:item.path,valid:false,missing:true});}
+  try{const hash=await hashFile(target);checksumResults.push({path:item.path,valid:hash.toLowerCase()===item.sha256.toLowerCase()});}catch{checksumResults.push({path:item.path,valid:false,missing:true});}
  }
  return {path:dir,directoryExists:entries.length>0,fileCount:files.length,weightCount:weightFiles.length,weightsPresent:weightFiles.length>0,configPresent:files.some(f=>path.basename(f)==='model_index.json'||path.basename(f)==='config.json'),manifestPresent:Boolean(manifest),revision:manifest?.revision||null,checksumResults,checksumsValid:checksumResults.every(x=>x.valid),sample:weightFiles.slice(0,10).map(f=>path.relative(dir,f))};
 }
