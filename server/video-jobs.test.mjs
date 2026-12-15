@@ -35,6 +35,7 @@ test('Runway Gen-4 adapter submits text-to-video, polls task output and supports
     assert.equal(calls[0][3].model, 'gen4.5');
     assert.equal(calls[0][3].ratio, '1280:720');
     assert.equal(calls[0][3].duration, 10);
+    assert.equal(Object.hasOwn(calls[0][3], 'audio'), false);
     assert.equal(calls[0][3].audio, true);
     remoteStatus = 'SUCCEEDED';
     const refreshed = await request(service, 'GET', '/api/video-jobs/' + created.data.job.id);
