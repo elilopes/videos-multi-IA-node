@@ -296,7 +296,7 @@ async fn download_hf_model(app: AppHandle, model_id: String) -> Result<String, S
     let destination_text = destination.to_string_lossy().to_string();
     let repo_for_command = repo_owned.clone();
     let token = match secret_entry("huggingface")?.get_password() {
-        Ok(value) => Some(value),
+        Ok(value) => Some(unpack_provider_secret(value).0),
         Err(keyring::Error::NoEntry) => None,
         Err(e) => return Err(format!("Não foi possível acessar o token Hugging Face: {e}")),
     };
@@ -393,8 +393,9 @@ async fn tauri_video_job_submit(
         settings["aspect_ratio"] = serde_json::json!(aspect);
         payload["settings"] = settings;
     }
-    let api_key = secret_entry("kling")?.get_password()
+    let stored_secret = secret_entry("kling")?.get_password()
         .map_err(|_|"Nenhuma API Key Kling cadastrada no cofre do sistema.".to_string())?;
+    let (api_key, _) = unpack_provider_secret(stored_secret);
     let endpoint = format!("https://api-singapore.klingai.com/{}/{}", mode, model);
     let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(180))
         .redirect(reqwest::redirect::Policy::none()).build().map_err(|e|e.to_string())?;
@@ -432,7 +433,8 @@ async fn tauri_video_job_poll(state: tauri::State<'_, DesktopVideoJobs>, job_id:
         (job.get("providerTaskId").and_then(|v|v.as_str()).unwrap_or("").to_string(), job.get("providerId").and_then(|v|v.as_str()).unwrap_or("").to_string())
     };
     if provider != "kling" { return Err("Provedor desktop não suportado para polling.".into()); }
-    let api_key = secret_entry("kling")?.get_password().map_err(|_|"Credencial Kling não encontrada no cofre.".to_string())?;
+    let stored_secret = secret_entry("kling")?.get_password().map_err(|_|"Credencial Kling não encontrada no cofre.".to_string())?;
+    let (api_key, _) = unpack_provider_secret(stored_secret);
     let url = reqwest::Url::parse_with_params("https://api-singapore.klingai.com/tasks", &[("task_ids",task_id.as_str())]).map_err(|e|e.to_string())?;
     let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(45))
         .redirect(reqwest::redirect::Policy::none()).build().map_err(|e|e.to_string())?;
