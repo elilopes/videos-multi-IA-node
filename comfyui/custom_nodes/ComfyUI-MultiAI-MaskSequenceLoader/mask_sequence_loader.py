@@ -61,7 +61,11 @@ class MultiAIMaskSequenceLoader:
 
             relative_name = raw_name.replace("\\", "/").lstrip("/")
             full_path = os.path.realpath(os.path.join(input_root, relative_name))
-            if os.path.commonpath((input_root, full_path)) != input_root:
+            try:
+                inside_input = os.path.commonpath((input_root, full_path)) == input_root
+            except ValueError:
+                inside_input = False
+            if not inside_input:
                 raise ValueError(f"Mask path escapes the ComfyUI input directory: {raw_name}")
             if not os.path.isfile(full_path):
                 raise FileNotFoundError(f"Mask file not found in ComfyUI input: {raw_name}")
