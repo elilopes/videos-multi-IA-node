@@ -366,7 +366,7 @@ const server = http.createServer(async (req, res) => {
         if (model.length > 256) return send(res, 400, { error: 'Modelo / Deployment excede 256 caracteres.' });
         credential = { kind: 'api-key', apiKey: input.apiKey.trim(), baseUrl, model };
       }
-      vault[id] = encrypt(JSON.stringify(credential)); await writeVault(vault); if(['kling','veo','runway'].includes(id))configuredVideoProviders.add(id);
+      vault[id] = encrypt(JSON.stringify(credential)); await writeVault(vault); if(['kling','veo','runway','replicate','fal'].includes(id))configuredVideoProviders.add(id);
       return send(res, 200, { configured: true });
     }
     if (url.pathname === '/api/context/count' && req.method === 'POST') {
