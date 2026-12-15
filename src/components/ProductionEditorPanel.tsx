@@ -49,7 +49,7 @@ export default function ProductionEditorPanel({project,scenes,characters,videos,
  try{
   const uploaded=[];
   for(let i=0;i<items.length;i++){
-   const {clip,video}=items[i];setProgress('Enviando vídeo '+(i+1)+'/'+items.length+' · '+video.title);
+   const clip=items[i].clip,video=items[i].video!;setProgress('Enviando vídeo '+(i+1)+'/'+items.length+' · '+video.title);
    const response=await fetch(video.url!,{credentials:'same-origin'});if(!response.ok)throw Error('Não foi possível recuperar '+video.title+' (HTTP '+response.status+').');
    const blob=await response.blob();if(!blob.size)throw Error('O vídeo '+video.title+' está vazio.');
    const objectId=makeId(),filename=(video.title||'clip-'+(i+1)).replace(/[^a-z0-9._-]+/gi,'-')+'.mp4';
