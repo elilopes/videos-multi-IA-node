@@ -111,7 +111,7 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
    await db.agentRuns.add(run);setActiveRun(run.id);
    for(let i=0;i<members.length;i++){
     plan[i]={...plan[i],status:'running'};await db.agentRuns.update(run.id,{plan:[...plan],outputs:[...outputs],updatedAt:now()});
-    const prior=outputs.map(o=>o.personaName+' ('+o.providerId+'/'+o.model+'):\\n'+o.content).join('\\n\\n');
+    const prior=outputs.map(o=>o.personaName+' ('+o.providerId+'/'+o.model+'):\n'+o.content).join('\n\n');
     const result=await executePersona(members[i],crewPrompt,prior);
     outputs.push({personaId:members[i].id,personaName:members[i].name,providerId:result.providerId,model:result.model,content:result.content});
     plan[i]={...plan[i],status:'completed',providerId:result.providerId,model:result.model,output:result.content};
@@ -124,7 +124,8 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
   finally{setCrewBusy(false);}
  };
  const executePersona=async(persona:Persona,userPrompt:string,prior:string,exclude:ProviderId[]=[] )=>{
-  const preferred=persona.providerId&&available.includes(persona.providerId)?persona.providerId:undefined;\n  const ordered=routingMode==='manual'?[preferred||preferredProvider,...(fallbackEnabled?available:[])]:[preferred,...available];\n  const candidates=[...new Set(ordered.filter((x):x is ProviderId=>Boolean(x)&&available.includes(x as ProviderId)))].filter(x=>!exclude.includes(x));
+  const preferred=persona.providerId&&available.includes(persona.providerId)?persona.providerId:undefined;
+  const ordered=routingMode==='manual'?[preferred||preferredProvider,...(fallbackEnabled?available:[])]:[preferred,...available];\n  const candidates=[...new Set(ordered.filter((x):x is ProviderId=>Boolean(x)&&available.includes(x as ProviderId)))].filter(x=>!exclude.includes(x));
   let last:unknown;
   for(const providerId of candidates){
    const model=persona.providerId===providerId&&persona.model?persona.model:modelFor(providerId);
@@ -191,10 +192,13 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
   }finally{setRunBusy(false);}
  };
  const submitVideo=async()=>{
-  const finalVideoPrompt=videoPrompt.trim()||activeRunRecord?.videoPrompt?.trim()||'';\n  if(!activeRunRecord||!finalVideoPrompt){onNotice('Crie um plano com prompt de vídeo antes de enviar.');return;}
+  const finalVideoPrompt=videoPrompt.trim()||activeRunRecord?.videoPrompt?.trim()||'';
+  if(!activeRunRecord||!finalVideoPrompt){onNotice('Crie um plano com prompt de vídeo antes de enviar.');return;}
+  if(!isProviderEnabled(videoProvider)){onNotice('Ative o provedor de vídeo em Provedores de IA antes de enviar.');return;}
   setVideoBusy(true);
+  let pendingVideoId='';
   try{
-   const videoId=makeId();const providerId=videoProvider;const model=providerId==='kling'?'kling-4.0':'Gen-4.5';
+   const videoId=makeId();pendingVideoId=videoId;const providerId=videoProvider;const model=providerId==='kling'?'kling-4.0':'Gen-4.5';
    const video={id:videoId,projectId:project.id,sceneId:scenes[0]?.id,title:'Vídeo gerado pela equipe · '+activeRunRecord.title,provider:providerId,status:'queued' as const,createdAt:now()};
    await db.videos.add(video);
    const input={projectId:project.id,videoId,sceneId:scenes[0]?.id,providerId,strategy:'manual',allowedProviders:[providerId],models:{[providerId]:model},model,prompt:finalVideoPrompt.slice(0,2500),mode:'text-to-video',durationSeconds:5,variantsCount:1,resolution:'720p',quality:'standard'};
