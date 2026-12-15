@@ -244,10 +244,10 @@ export default function App() {
       else answer=(responseBody.content||[]).map((p:any)=>p.text||'').join('\n');
       if(!answer.trim())throw new Error('O provedor concluiu a chamada, mas não retornou texto de resposta.');
       const assistantMessage={id:makeId(),projectId:activeProject,conversationId:currentConversation.id,role:'assistant' as const,content:answer,tokenCount:estimateTokenCount(answer),createdAt:now()};await db.messages.add(assistantMessage);await recordProjectEvent({id:makeId(),projectId:activeProject,type:'message.created',title:'Resposta do assistente',description:answer.slice(0,240),entityId:assistantMessage.id,entityType:'message',createdAt:assistantMessage.createdAt,metadata:{conversationId:currentConversation.id,role:'assistant'}});void syncProjectSnapshot(activeProject).catch(()=>{});
-      if(characters.length){try{
+      if(characters.length&&isProviderEnabled(detectionProvider)){try{
         localStorage.setItem('multiai-narrative-provider',detectionProvider);localStorage.setItem('multiai-narrative-model',detectionModel);localStorage.setItem('multiai-narrative-fallback-provider',detectionFallbackProvider);localStorage.setItem('multiai-narrative-fallback-model',detectionFallbackModel);
         const sourceMessages=[...allMessages.slice(-11),assistantMessage].filter(m=>m.role==='user'||m.role==='assistant').map(m=>({...m,role:m.role as 'user'|'assistant'}));
-        const fallbacks=detectionFallbackProvider!=='none'&&detectionFallbackModel.trim()?[{providerId:detectionFallbackProvider,model:detectionFallbackModel.trim()}]:[];
+        const fallbacks=detectionFallbackProvider!=='none'&&detectionFallbackModel.trim()&&isProviderEnabled(detectionFallbackProvider)?[{providerId:detectionFallbackProvider,model:detectionFallbackModel.trim()}]:[];
         const compatibleConfig=JSON.parse(localStorage.getItem('multiai-provider-openai-compatible')||'{}');
         const detection=isTauri()
           ?await detectNarrativeChangesNative({providerId:detectionProvider,model:detectionModel,baseUrl:detectionProvider==='openai-compatible'?compatibleConfig.baseUrl||'':'' ,fallbacks,characters,messages:sourceMessages})
