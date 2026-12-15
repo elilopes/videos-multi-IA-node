@@ -104,7 +104,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     if (providerId === 'runway' && mode === 'image-to-video' && !Array.isArray(input.referenceImages) && !input.sourceImage) throw fail('Runway image-to-video exige uma imagem de referência.');
     const supplied=Array.isArray(input.referenceImages)?input.referenceImages:[];
     const images=mode==='image-to-video'?(supplied.length?supplied.map((item,i)=>({...imageData(item.dataUrl||item),role:item.role|| (i===0?'first_frame':'refer_image'),id:item.id||'image_'+(i+1)})):(input.sourceImage?[{...imageData(input.sourceImage),role:'first_frame',id:'image_1'}]:[])):[];
-    if(mode==='image-to-video'&&!images.length)throw fail('Imagem-para-vídeo exige ao menos uma imagem de referência.');
+    if(mode==='image-to-video'&&!images.length&&!(['replicate','fal'].includes(providerId)&&input.modelInput&&typeof input.modelInput==='object'&&!Array.isArray(input.modelInput)&&Object.keys(input.modelInput).some(key=>/image|frame|video/i.test(key))))throw fail('Imagem-para-vídeo exige ao menos uma imagem de referência ou um campo de imagem em modelInput.');
     if(images.length>10)throw fail('O limite deste adaptador é de 10 imagens.');
     if(providerId==='runway'&&images.length>1)throw fail('Runway aceita somente uma imagem de referência neste adaptador.');
     if(images.reduce((n,x)=>n+Buffer.byteLength(x.base64,'base64'),0)>8*1024*1024)throw fail('O conjunto de imagens excede 8 MiB; reduza o tamanho ou a quantidade.');
