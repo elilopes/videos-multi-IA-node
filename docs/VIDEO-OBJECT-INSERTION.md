@@ -6,7 +6,7 @@ O painel **Adicionar objeto ao vídeo · ComfyUI** fica no Editor de Produção 
 
 1. Selecione um vídeo pronto do projeto ou envie um arquivo.
 2. Envie uma imagem de referência (PNG/WebP transparente recomendado; JPEG também é aceito), escolha uma imagem da biblioteca do projeto ou deixe o workflow gerar o objeto a partir do prompt. Para a opção por texto, mapeie o input do prompt e configure o nó gerador dentro do workflow.
-3. Descreva a integração visual e informe o intervalo de aparição em segundos.
+3. Descreva a integração visual e informe o intervalo de aparição em segundos e escolha se os inputs do workflow recebem segundos ou frames (com FPS configurável para conversão).
 4. Informe posição X/Y e escala em percentuais, caso o workflow tenha inputs para esses parâmetros.
 5. Importe o workflow API do ComfyUI e mapeie os IDs dos nós e os nomes exatos dos inputs.
 6. Use **Testar conexão e validar workflow**. O estúdio consulta `/object_info` e confirma se os tipos de nós e os inputs mapeados existem na instalação conectada. Corrija os mapeamentos antes de executar.
@@ -33,7 +33,7 @@ Uma instalação com **ComfyUI-VideoHelperSuite (VHS)** pode usar o nó API `VHS
 
 ## Mapeamento dos inputs
 
-O nó/input de vídeo é obrigatório. O nó/input da imagem é obrigatório somente quando uma referência visual for enviada ou selecionada. Sem imagem de referência, o painel exige um prompt e um nó/input de prompt mapeado para que o workflow gere o objeto. Os campos de início, fim, X, Y e escala são opcionais. Quando mapeados, os valores são injetados diretamente no input indicado. Os nomes e tipos precisam corresponder exatamente ao workflow API exportado pelo ComfyUI. Antes do envio, o painel consulta /object_info, valida a existência de cada class_type e confere se os inputs configurados aparecem tanto no workflow quanto na definição do nó instalado. A validação de metadados não garante que o workflow produza uma composição visual correta; a execução e a inspeção do vídeo continuam necessárias.
+O nó/input de vídeo é obrigatório. O nó/input da imagem é obrigatório somente quando uma referência visual for enviada ou selecionada. Sem imagem de referência, o painel exige um prompt e um nó/input de prompt mapeado para que o workflow gere o objeto. Os campos de início, fim, X, Y e escala são opcionais. O intervalo é informado em segundos no painel; se o workflow receber frames, o estúdio converte usando o FPS definido. Quando mapeados, os valores são injetados diretamente no input indicado. Os nomes e tipos precisam corresponder exatamente ao workflow API exportado pelo ComfyUI. Antes do envio, o painel consulta /object_info, valida a existência de cada class_type e confere se os inputs configurados aparecem tanto no workflow quanto na definição do nó instalado. A validação de metadados não garante que o workflow produza uma composição visual correta; a execução e a inspeção do vídeo continuam necessárias.
 
 O JSON do workflow e o mapeamento ficam salvos nas configurações locais do navegador, no registro `comfySettings`. O job guarda um snapshot do workflow enviado.
 
