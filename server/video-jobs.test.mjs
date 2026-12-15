@@ -47,6 +47,21 @@ test('Runway Gen-4 adapter submits text-to-video, polls task output and supports
   } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
+test('Runway Gen-4 Turbo submits image-to-video with the documented model ID', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-runway-turbo-'));
+  let call;
+  const service = createVideoJobService({ jobsPath: path.join(dir, 'jobs.json'), callProvider: async (...args) => { call = args; return { ok: true, status: 200, body: { id: 'runway-turbo-task', status: 'PENDING' } }; } });
+  try {
+    await service.recover();
+    const image = 'data:image/png;base64,' + Buffer.from('turbo-image').toString('base64');
+    const result = await request(service, 'POST', '/api/video-jobs', { providerId: 'runway', projectId: 'project-1', videoId: 'runway-turbo-video', model: 'Gen-4 Turbo', prompt: 'Animate the starting frame', mode: 'image-to-video', sourceImage: image, durationSeconds: 5 });
+    assert.equal(result.status, 202);
+    assert.equal(call[1], '/v1/image_to_video');
+    assert.equal(call[3].model, 'gen4_turbo');
+    assert.equal(call[3].promptImage, image);
+  } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
 test('Runway Gen-4 Turbo is rejected for text-to-video before provider submission', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-runway-model-'));
   let called = false;
