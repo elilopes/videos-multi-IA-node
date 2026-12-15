@@ -102,14 +102,15 @@ export async function submitAggregatorJob({ providerId, model, prompt, mode, mod
 export async function pollAggregatorJob(job, callProvider) {
   if (job.providerId === 'replicate') {
     const result = await callProvider('replicate', job.providerPollEndpoint, 'GET');
+    if (!result.ok && result.status >= 400 && result.status < 500) return { status: 'failed', error: 'Replicate não encontrou a prediction (HTTP ' + result.status + ').', providerStatus: 'not_found' };
     if (!result.ok) throw fail('Replicate falhou ao consultar prediction (HTTP ' + result.status + ').', 502);
     const prediction = result.body || {};
     const status = replicateStatus(prediction.status);
     return {
-      status,
-      progress: status === 'succeeded' ? 100 : job.progress || 0,
+      status: status === 'succeeded' && !firstVideoUrl(prediction.output) ? 'failed' : status,
+      progress: status === 'succeeded' && firstVideoUrl(prediction.output) ? 100 : job.progress || 0,
       resultUrl: status === 'succeeded' ? firstVideoUrl(prediction.output) : null,
-      error: status === 'failed' ? String(prediction.error || 'Replicate informou falha na prediction.') : null,
+      error: status === 'failed' ? String(prediction.error || 'Replicate informou falha na prediction.') : status === 'succeeded' && !firstVideoUrl(prediction.output) ? 'Replicate concluiu sem retornar uma URL de vídeo reconhecível.' : null,
       providerStatus: prediction.status || null,
       nextPollAt: new Date(Date.now() + 5000).toISOString(),
     };
@@ -126,14 +127,15 @@ export async function pollAggregatorJob(job, callProvider) {
       nextPollAt: new Date(Date.now() + 5000).toISOString(),
     };
     const result = await callProvider('fal', job.providerResultEndpoint, 'GET');
+    if (!result.ok && result.status >= 400 && result.status < 500) return { status: 'failed', error: String(result.body?.error || result.body?.detail || 'fal.ai concluiu com erro HTTP ' + result.status + '.'), providerStatus: 'COMPLETED' };
     if (!result.ok) throw fail('fal.ai concluiu a fila, mas não foi possível obter o resultado (HTTP ' + result.status + ').', 502);
     const body = result.body || {};
     const failed = Boolean(body.error || body.error_type || body.status === 'FAILED');
     return {
-      status: failed ? 'failed' : 'succeeded',
-      progress: failed ? job.progress || 0 : 100,
+      status: failed || !firstVideoUrl(body) ? 'failed' : 'succeeded',
+      progress: failed || !firstVideoUrl(body) ? job.progress || 0 : 100,
       resultUrl: failed ? null : firstVideoUrl(body),
-      error: failed ? String(body.error || body.error_type || 'fal.ai informou falha na execução.') : null,
+      error: failed ? String(body.error || body.error_type || 'fal.ai informou falha na execução.') : !firstVideoUrl(body) ? 'fal.ai concluiu sem retornar uma URL de vídeo reconhecível.' : null,
       providerStatus: 'COMPLETED',
       nextPollAt: new Date(Date.now() + 5000).toISOString(),
     };
