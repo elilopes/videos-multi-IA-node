@@ -12,12 +12,26 @@ async function uploadComfy(base:string,file:File){
  if(!response.ok||!result.name)throw Error(result.error?.message||result.error||'ComfyUI não aceitou '+file.name+'. Confirme se o nó de vídeo aceita upload via /upload/image.');
  return {name:result.name,subfolder:result.subfolder||'',type:result.type||'input'};
 }
-function findOutputVideo(history:any):{filename:string;subfolder:string;type:string}|null{
- const outputs=history?.outputs||{};
- for(const node of Object.values(outputs) as any[])for(const key of ['videos','gifs']){
-  const values=node?.[key];if(Array.isArray(values)){const item=values.find((x:any)=>typeof x?.filename==='string'&&/\.(mp4|webm|mov|mkv)$/i.test(x.filename));if(item)return {filename:item.filename,subfolder:item.subfolder||'',type:item.type||'output'};}
- }
- return null;
+function findOutputVideo(history:any):{filename:string;subfolder:string;type:string;extension:string}|null{
+ const accepted=/\.(mp4|webm|mov|mkv)$/i;
+ const seen=new Set<any>();
+ const visit=(value:any):any|null=>{
+  if(!value||typeof value!=='object'||seen.has(value))return null;
+  seen.add(value);
+  if(typeof value.filename==='string'&&accepted.test(value.filename)){
+   const extension=value.filename.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase()||'mp4';
+   return {filename:value.filename,subfolder:typeof value.subfolder==='string'?value.subfolder:'',type:typeof value.type==='string'?value.type:'output',extension};
+  }
+  if(Array.isArray(value)){for(const item of value){const found=visit(item);if(found)return found;}return null;}
+  for(const [key,child] of Object.entries(value)){
+   // Frame sequences (images) are not valid final video artifacts.
+   if(key==='images'||key==='gifs'||key==='videos'||key==='output'||key==='outputs'){
+    const found=visit(child);if(found)return found;
+   } else if(child&&typeof child==='object'){const found=visit(child);if(found)return found;}
+  }
+  return null;
+ };
+ return visit(history?.outputs);
 }
 export default function VideoObjectRemovalPanel({project,videos,onNotice}:Props){
  const [settings,setSettings]=useState<any>(null),[mapping,setMapping]=useState<Mapping>({videoNodeId:'',videoInput:'video',maskNodeId:'',maskInput:'image',promptNodeId:'',promptInput:'text'});
@@ -57,7 +71,8 @@ export default function VideoObjectRemovalPanel({project,videos,onNotice}:Props)
     setProgress('ComfyUI processando · job '+promptId+' · '+Math.floor((Date.now()-started)/1000)+' s');await new Promise(resolve=>setTimeout(resolve,2000));
     const response=await fetch(base+'/history/'+encodeURIComponent(promptId));if(!response.ok)throw Error('Falha ao consultar histórico do ComfyUI (HTTP '+response.status+').');
     const history=await response.json();result=history[promptId]||history;
-    const status=String(result?.status?.status_str||'');
+    const status=String(result?.status?.status_str||'').toLowerCase();
+    if(activeRunId&&status!=='error')await db.comfyRuns.update(activeRunId,{status:'running',updatedAt:now()});
     if(status==='error'||result?.status?.messages?.some((m:any)=>JSON.stringify(m).includes('execution_error')))throw Error('Workflow ComfyUI falhou: '+JSON.stringify(result.status.messages||result.status).slice(0,1200));
     if(result?.outputs&&Object.keys(result.outputs).length)break;
    }
@@ -67,10 +82,10 @@ export default function VideoObjectRemovalPanel({project,videos,onNotice}:Props)
    const view=new URL(base+'/view');view.searchParams.set('filename',output.filename);view.searchParams.set('subfolder',output.subfolder);view.searchParams.set('type',output.type);
    const rendered=await fetch(view.toString());if(!rendered.ok)throw Error('Não foi possível baixar o vídeo reconstruído do ComfyUI.');
    const blob=await rendered.blob();if(!blob.size||blob.size>250*1024*1024)throw Error('Vídeo de saída vazio ou maior que 250 MiB.');
-   const assetId=makeId(),filename='inpainting-'+(selected?.title||sourceName).replace(/[^a-z0-9._-]/gi,'_')+'.mp4',sourceUrl='/api/storage/objects/'+assetId+'?projectId='+encodeURIComponent(project.id)+'&filename='+encodeURIComponent(filename);
-   const stored=await fetch(sourceUrl,{method:'PUT',credentials:'same-origin',headers:{'content-type':blob.type||'video/mp4'},body:blob});if(!stored.ok)throw Error('Vídeo reconstruído não pôde ser salvo no armazenamento Node (HTTP '+stored.status+').');
+   const assetId=makeId(),filename='inpainting-'+(selected?.title||sourceName).replace(/\.[^.]+$/,'').replace(/[^a-z0-9._-]/gi,'_')+'.'+output.extension,sourceUrl='/api/storage/objects/'+assetId+'?projectId='+encodeURIComponent(project.id)+'&filename='+encodeURIComponent(filename);
+   const stored=await fetch(sourceUrl,{method:'PUT',credentials:'same-origin',headers:{'content-type':blob.type||({'webm':'video/webm','mov':'video/quicktime','mkv':'video/x-matroska'} as Record<string,string>)[output.extension]||'video/mp4'},body:blob});if(!stored.ok)throw Error('Vídeo reconstruído não pôde ser salvo no armazenamento Node (HTTP '+stored.status+').');
    const record:GeneratedVideo={id:assetId,projectId:project.id,sceneId:selected?.sceneId,title:'Remoção generativa — '+(selected?.title||sourceName),provider:'ComfyUI · Video Inpainting',status:'ready',durationSeconds:selected?.durationSeconds,url:sourceUrl,createdAt:now()};
-   await db.videos.add(record);await db.generatedAssets.add({id:assetId,projectId:project.id,runId:promptId,sourceUrl,filename,mimeType:blob.type||'video/mp4',size:blob.size,providerId:'local',status:'available',createdAt:now()});
+   await db.videos.add(record);await db.generatedAssets.add({id:assetId,projectId:project.id,runId:promptId,sourceUrl,filename,mimeType:blob.type||({'webm':'video/webm','mov':'video/quicktime','mkv':'video/x-matroska'} as Record<string,string>)[output.extension]||'video/mp4',size:blob.size,providerId:'local',status:'available',createdAt:now()});
    await db.comfyRuns.update(runId,{status:'completed',outputs:[sourceUrl],updatedAt:now()});
    await recordProjectEvent({id:makeId(),projectId:project.id,type:'video.inpainting.completed',title:'Vídeo reconstruído importado',description:record.title+' · '+blob.size+' bytes',entityId:record.id,entityType:'video',createdAt:now()});
    await syncProjectSnapshot(project.id);onNotice('Remoção generativa concluída. O vídeo reconstruído foi salvo como um novo item; o original foi preservado.');
