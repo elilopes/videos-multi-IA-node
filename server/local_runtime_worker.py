@@ -87,6 +87,23 @@ def preflight(args):
     result["ok"] = bool(result["cliCheck"] and result.get("dependencyCheck", {}).get("ok"))
     print(json.dumps(result))
 
+def preflight_diffusers(args):
+    import torch
+    import diffusers
+    if args.model_id == "svd":
+        from diffusers import StableVideoDiffusionPipeline as Pipeline
+    else:
+        from diffusers import CogVideoXPipeline as Pipeline
+    from diffusers.utils import export_to_video
+    check = subprocess.run([sys.executable, "-m", "pip", "check"], capture_output=True, text=True, timeout=30)
+    result = {"modelId": args.model_id, "pipelineClass": Pipeline.__name__,
+              "diffusersVersion": diffusers.__version__, "torchVersion": torch.__version__,
+              "cudaAvailable": bool(torch.cuda.is_available()),
+              "dependencyCheck": {"ok": check.returncode == 0, "output": (check.stdout + check.stderr)[:3000]},
+              "videoExporter": callable(export_to_video)}
+    result["ok"] = bool(result["dependencyCheck"]["ok"] and result["videoExporter"])
+    print(json.dumps(result))
+
 def verify_video(args):
     target = os.path.abspath(args.video)
     if not os.path.isfile(target):
@@ -137,6 +154,7 @@ if __name__=="__main__":
     try:
         if args.command=="inspect": inspect()
         elif args.command=="preflight": preflight(args)
+        elif args.command=="preflight-diffusers": preflight_diffusers(args)
         elif args.command=="verify-video": verify_video(args)
         elif args.command=="generate": generate(args)
         elif args.command=="native":
