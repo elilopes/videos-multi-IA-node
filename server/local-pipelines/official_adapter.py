@@ -105,6 +105,23 @@ def generate_official(payload):
             if image_path:
                 command.extend(["--image", image_path, "0", "1.0"])
             _run(command, source)
+        elif model_id == "mochi":
+            if not (weights / "dit.safetensors").is_file() or not (weights / "decoder.safetensors").is_file():
+                raise RuntimeError("Mochi exige dit.safetensors e decoder.safetensors em modelos/mochi/.")
+            resolution = str(payload.get("resolution", "720p")).lower()
+            width, height = (848, 480) if resolution in ("240p", "480p") else (1280, 720)
+            frames = max(7, ((duration * 24 - 1 + 3) // 6) * 6 + 1)
+            run_dir = output.parent / (output.stem + "-official-output")
+            run_dir.mkdir(parents=True, exist_ok=True)
+            command = [sys.executable, str(source / "demos" / "cli.py"), "--model_dir", str(weights),
+                       "--cpu_offload", "--prompt", prompt, "--width", str(width), "--height", str(height),
+                       "--num_frames", str(frames), "--seed", str(int(payload.get("seed") or 42)),
+                       "--num_steps", "64", "--out_dir", str(run_dir)]
+            _run(command, source)
+            generated = [Path(p) for p in glob.glob(str(run_dir / "output_*.mp4"))]
+            if not generated:
+                raise RuntimeError("Mochi terminou sem produzir MP4 em " + str(run_dir))
+            shutil.copy2(max(generated, key=lambda p: p.stat().st_mtime), output)
         elif model_id == "hunyuan13":
             frames = max(49, min(257, duration * 24 + 9))
             resolution = str(payload.get("resolution", "720p")).lower()
