@@ -26,7 +26,7 @@ O endpoint autenticado POST /api/video-post-production/render recebe somente IDs
 - Os arquivos de origem precisam estar disponíveis no armazenamento Node do projeto; uploads individuais respeitam o limite de 250 MiB do object store.
 - A exportação MP4 ainda não aplica visualEdits (overlays e mascaramentos de região). O editor preserva a exportação WebM do navegador para sequências com esses efeitos e bloqueia o MP4 para não descartar silenciosamente as alterações.
 - A renderização final requer FFmpeg compilado com libx264 e AAC. Se o binário não oferecer esses encoders, o erro é retornado sem marcar o job como concluído.
-- O CI testa a geração de clipes sintéticos, transições, filtros de cor, mixagem de áudio e validação do MP4 quando FFmpeg/ffprobe estão disponíveis. Ele não substitui a validação de mídia real de cada projeto.
+- O workflow de CI instala FFmpeg/ffprobe no runner Ubuntu e executa a geração de clipes sintéticos, transições, filtros de cor, mixagem de áudio e validação do MP4. Ele não substitui a validação de mídia real de cada projeto.
 
 ## Teste local
 
