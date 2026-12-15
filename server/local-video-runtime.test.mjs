@@ -51,6 +51,5 @@ test('official native adapter modules compile and only declared models expose na
  const runtime=createLocalVideoRuntime();
  const supported=await runtime.validate({modelId:'wan21',runtime:'native'});
  assert.equal(supported.nativeAdapter,true);
- const unsupported=await runtime.validate({modelId:'mochi',runtime:'native'});
- assert.match(unsupported.notes,/Runtime não declarado|Pipeline oficial/);
+ await assert.rejects(()=>runtime.validate({modelId:'mochi',runtime:'native'}),/Runtime não declarado/);
 });
