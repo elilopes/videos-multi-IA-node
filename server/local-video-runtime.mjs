@@ -34,7 +34,7 @@ const registry={
  skyv3:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeTorch:['torch==2.8.0','torchvision==0.23.0'],nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-V3',branch:'main'}},
  ltx23:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Lightricks/LTX-2',branch:'main'}},
 
- onlyflow:{runtime:['comfyui'],native:false},
+ onlyflow:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativePythonVersion:'3.12',nativeTorch:['torch==2.5.1','torchvision==0.20.1','torchaudio==2.5.1'],nativeSource:{repo:'https://github.com/obvious-research/OnlyFlow',branch:'main'}},
  skya1:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeLinuxOnly:true,nativePythonVersion:'3.10',nativeTorch:['torch==2.2.2','torchvision==0.17.2','torchaudio==2.2.2'],nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-A1',branch:'main'}},
  skya:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeTorch:['torch==2.4.0','torchvision==0.19.0'],nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-A2',branch:'main'}},
 
@@ -118,6 +118,12 @@ export function createLocalVideoRuntime({onGenerate}={}){
     if(modelId==='skyv1'){
       await run(py,['-m','pip','install','git+https://github.com/huggingface/diffusers.git@464374fb87610c53b2cf81e08d3df628fada3ce4'],{timeout:0});
       adapterRequirements='official SkyReels-V1 Diffusers commit';
+    }
+    if(modelId==='onlyflow'){
+      await run(py,['-m','pip','install','git+https://github.com/obvious-research/diffusers.git'],{timeout:0});
+      await run(py,['-m','pip','install','transformers','einops','safetensors','webdataset','peft','hydra-core','termcolor','imageio[ffmpeg]','av','accelerate','pytorch-ignite','torchmetrics'],{timeout:0});
+      await run(py,['-c','from torchvision.models.optical_flow import raft_large, Raft_Large_Weights; raft_large(weights=Raft_Large_Weights.DEFAULT)'],{timeout:0});
+      adapterRequirements='official OnlyFlow custom Diffusers, inference dependencies and cached RAFT weights';
     }
     if(modelId==='skya'){
       await run(py,['-m','pip','install','git+https://github.com/huggingface/diffusers.git'],{timeout:0});
