@@ -82,7 +82,8 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
   if(!file)return;try{const value=await readImageFile(file);setter(value);}catch(error){onNotice(error instanceof Error?error.message:'Falha ao carregar quadro.');}
  };
  const submit=async()=>{
-  if(providerId!=='automatic'&&!isProviderEnabled(providerId)){onNotice('Este provedor está desativado nas Configurações de IA. Ative-o para gerar vídeos.');return;}\n  if(providerId==='automatic'&&!['kling','veo','runway','replicate','fal'].some(id=>isProviderEnabled(id))){onNotice('Ative pelo menos um provedor de vídeo online para usar a seleção automática.');return;}
+  if(providerId!=='automatic'&&!isProviderEnabled(providerId)){onNotice('Este provedor está desativado nas Configurações de IA. Ative-o para gerar vídeos.');return;}
+  if(providerId==='automatic'&&!['kling','veo','runway','replicate','fal'].some(id=>isProviderEnabled(id))){onNotice('Ative pelo menos um provedor de vídeo online para usar a seleção automática.');return;}
   if(!videoId||!prompt.trim()){onNotice('Selecione um vídeo do projeto e informe o prompt.');return;}
   const selected=videos.find(v=>v.id===videoId);
   const sourceImage=image||selected?.sourceImage||'';
