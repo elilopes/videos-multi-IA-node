@@ -333,10 +333,10 @@ const server = http.createServer(async (req, res) => {
       if (id === 'kling') {
         if (input.kind === 'kling-ak-sk') {
           if (typeof input.accessKey !== 'string' || !input.accessKey.trim() || typeof input.secretKey !== 'string' || !input.secretKey.trim() || input.accessKey.length > 4096 || input.secretKey.length > 8192) return send(res, 400, { error: 'Informe Access Key e Secret Key válidas da Kling.' });
-          credential = { kind: 'kling-ak-sk', accessKey: input.accessKey.trim(), secretKey: input.secretKey.trim() };
+          credential = { kind: 'kling-ak-sk', accessKey: input.accessKey.trim(), secretKey: input.secretKey.trim(), model: String(input.model || '').trim() };
         } else {
           if (typeof input.apiKey !== 'string' || !input.apiKey.trim() || input.apiKey.length > 16384) return send(res, 400, { error: 'Informe uma API Key válida da Kling.' });
-          credential = { kind: 'api-key', apiKey: input.apiKey.trim() };
+          credential = { kind: 'api-key', apiKey: input.apiKey.trim(), model: String(input.model || '').trim() };
         }
       } else if (id === 'openai-compatible') {
         let base; try { base = new URL(String(input.baseUrl || '')); } catch { return send(res, 400, { error: 'Informe uma Base URL válida.' }); }
@@ -345,12 +345,14 @@ const server = http.createServer(async (req, res) => {
         if ((base.protocol !== 'https:' && !(base.protocol === 'http:' && localHost)) || !base.hostname || base.username || base.password || base.search || base.hash || basePath.includes('\\\\') || basePath.split('/').some(part => part === '..' || part === '.')) return send(res, 400, { error: 'Base URL deve usar HTTPS ou HTTP somente para serviços locais em localhost, sem credenciais ou parâmetros.' });
         const apiKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
         if (apiKey.length > 16384) return send(res, 400, { error: 'API Key excede o limite permitido.' });
-        credential = { kind: 'openai-compatible', baseUrl: base.origin + basePath, apiKey: apiKey || '__NO_AUTH__' };
+        const model = typeof input.model === 'string' ? input.model.trim() : '';
+        if (model.length > 256) return send(res, 400, { error: 'Modelo / Deployment excede 256 caracteres.' });
+        credential = { kind: 'openai-compatible', baseUrl: base.origin + basePath, apiKey: apiKey || '__NO_AUTH__', model };
       } else if (id === 'veo') {
         const serviceAccount = validateServiceAccount(input.serviceAccount);
         const location = String(input.location || 'us-central1');
         if (!/^[a-z0-9-]{2,32}$/.test(location)) return send(res, 400, { error: 'Região Google Cloud inválida.' });
-        credential = { serviceAccount, location };
+        credential = { serviceAccount, location, model: typeof input.model === 'string' ? input.model.trim().slice(0, 256) : '' };
       } else {
         if (typeof input.apiKey !== 'string' || !input.apiKey.trim() || input.apiKey.length > 16384) return send(res, 400, { error: 'API Key vazia ou com tamanho inválido.' });
         const baseUrl = typeof input.baseUrl === 'string' ? input.baseUrl.trim() : '';
