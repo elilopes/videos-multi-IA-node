@@ -332,8 +332,9 @@ const server = http.createServer(async (req, res) => {
         });
         if (result.gpu.length) {
           try {
-            const cuda = execFileSync('nvidia-smi', ['--query-gpu=compute_cap', '--format=csv,noheader'], { encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-            result.cuda = { available: true, version: cuda || undefined, detail: 'GPU NVIDIA detectada; CUDA runtime/Toolkit deve ser validado com PyTorch.' };
+            const smi = execFileSync('nvidia-smi', [], { encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+            const cudaVersion = smi.match(/CUDA Version:\s*([0-9.]+)/i)?.[1];
+            result.cuda = { available: true, version: cudaVersion, detail: 'Versão informada pelo driver NVIDIA; o runtime CUDA/PyTorch ainda precisa ser validado no ambiente Python.' };
           } catch { result.cuda = { available: true, detail: 'GPU NVIDIA detectada; versão CUDA não identificada pelo nvidia-smi.' }; }
         }
       } catch {
