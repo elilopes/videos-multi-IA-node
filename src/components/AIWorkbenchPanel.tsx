@@ -38,10 +38,14 @@ async function callText(providerId:ProviderId,model:string,system:string,user:st
  const raw=typeof data.body==='string'?JSON.parse(data.body):data.body;
  const text=providerId==='gemini'?(raw.candidates?.[0]?.content?.parts||[]).map((x:any)=>x.text||'').join('\n'):providerId==='claude'?(raw.content||[]).map((x:any)=>x.text||'').join('\n'):raw.choices?.[0]?.message?.content||'';
  if(!text.trim())throw new Error('O modelo não retornou conteúdo textual.');
- return {content:text,durationMs:Math.round(performance.now()-started)};
+ const durationMs=Math.round(performance.now()-started);updateRouteHealth(providerId,true,durationMs);
+ return {content:text,durationMs};
 }
 function enabledProviders(){return providers.filter(id=>isProviderEnabled(id));}
 function modelFor(id:ProviderId){if(id!=='openai-compatible')return defaults[id];try{return JSON.parse(localStorage.getItem('multiai-provider-openai-compatible')||'{}').model||defaults[id];}catch{return defaults[id];}}
+function routeHealth(){try{return JSON.parse(localStorage.getItem('multiai-ai-route-health')||'{}') as Record<string,{latency:number;failures:number;lastFailure?:number}>;}catch{return {};}}
+function rankedProviders(list:ProviderId[]){const health=routeHealth();return [...list].sort((a,b)=>{const x=health[a]||{latency:5000,failures:0};const y=health[b]||{latency:5000,failures:0};const penalty=(v:{latency:number;failures:number;lastFailure?:number})=>v.failures*4000+((v.lastFailure&&Date.now()-v.lastFailure<60000)?10000:0)+v.latency;return penalty(x)-penalty(y);});}
+function updateRouteHealth(id:ProviderId,ok:boolean,latency:number){const h=routeHealth();const old=h[id]||{latency:latency||5000,failures:0};h[id]=ok?{latency:Math.round(old.latency*.65+latency*.35),failures:0}:{...old,failures:Math.min(10,old.failures+1),lastFailure:Date.now()};try{localStorage.setItem('multiai-ai-route-health',JSON.stringify(h));}catch{}}
 function extractJson(text:string){const match=text.match(/\{[\s\S]*\}/);if(!match)throw new Error('O modelo não retornou JSON de plano.');return JSON.parse(match[0]);}
 
 export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,onNotice}:Props){
@@ -120,7 +124,7 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
   finally{setCrewBusy(false);}
  };
  const route=async(persona?:Persona,exclude:ProviderId[]=[]):Promise<{providerId:ProviderId;model:string}>=>{
-  const candidates= routingMode==='manual'?[preferredProvider,...(fallbackEnabled?available:[])]:[persona?.providerId,...available];
+  const candidates= routingMode==='manual'?[preferredProvider,...(fallbackEnabled?rankedProviders(available):[])]:[persona?.providerId,...rankedProviders(available)];
   const unique=[...new Set(candidates.filter((x):x is ProviderId=>Boolean(x)&&available.includes(x as ProviderId)))].filter(x=>!exclude.includes(x));
   if(!unique.length)throw new Error('Nenhum provedor de texto habilitado. Ative um em Provedores de IA.');
   const first=unique[0];return {providerId:first,model:persona?.providerId===first&&persona.model?persona.model:modelFor(first)};
@@ -139,7 +143,7 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
      'TAREFA\n'+userPrompt
     ].filter(Boolean).join('\n\n'));
     return {...result,providerId,model};
-   }catch(error){last=error;}
+   }catch(error){updateRouteHealth(providerId,false,0);last=error;}
   }
   throw last instanceof Error?last:new Error('Todos os provedores disponíveis falharam.');
  };
@@ -147,7 +151,7 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
   const targets=splitSelection.filter(id=>available.includes(id));if(!splitPrompt.trim()||!targets.length){onNotice('Escreva um prompt e selecione modelos habilitados.');return;}
   setSplitBusy(true);
   try{
-   const results=await Promise.all(targets.map(async providerId=>{const model=modelFor(providerId);try{return {providerId,model,...await callText(providerId,model,'Você é um consultor de produção audiovisual. Responda em português, com análise objetiva.',splitPrompt)};}catch(e){return {providerId,model,error:String(e),durationMs:0};}}));
+   const results=await Promise.all(targets.map(async providerId=>{const model=modelFor(providerId);try{return {providerId,model,...await callText(providerId,model,'Você é um consultor de produção audiovisual. Responda em português, com análise objetiva.',splitPrompt)};}catch(e){updateRouteHealth(providerId,false,0);return {providerId,model,error:String(e),durationMs:0};}}));
    const record:Comparison={id:makeId(),projectId:project.id,prompt:splitPrompt,results,createdAt:now()};await db.splitComparisons.add(record);await event('model.comparison.completed','Comparação de modelos concluída',splitPrompt.slice(0,220),record.id,'comparison');await load();await saveRecords();
   }catch(e){onNotice(String(e));}finally{setSplitBusy(false);}
  };
@@ -158,7 +162,7 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
   setRunBusy(true);
   try{
    const coordinatorPersona=members.find(p=>p.id===crew?.coordinatorPersonaId)||members[0];const routed=await route(coordinatorPersona);
-   const planText=await callText(routed.providerId,routed.model,coordinatorPersona.systemPrompt,'Crie um plano de produção audiovisual para a solicitação abaixo. Responda SOMENTE JSON válido com formato {"title":"...","tasks":[{"personaRole":"nome exato da persona","objective":"objetivo específico"}],"videoPrompt":"prompt de vídeo se houver geração de vídeo, caso contrário string vazia"}. Use de 2 a 6 tarefas, selecione somente estas personas: '+members.map(p=>p.name+' ('+p.role+')').join('; ')+'. Não declare execução, apenas planeje.\nSolicitação: '+task);
+   const planText=await executePersona(coordinatorPersona,'Crie um plano de produção audiovisual para a solicitação abaixo. Responda SOMENTE JSON válido com formato {"title":"...","tasks":[{"personaRole":"nome exato da persona","objective":"objetivo específico"}],"videoPrompt":"prompt de vídeo se houver geração de vídeo, caso contrário string vazia"}. Use de 2 a 6 tarefas, selecione somente estas personas: '+members.map(p=>p.name+' ('+p.role+')').join('; ')+'. Não declare execução, apenas planeje.\nSolicitação: '+task,'');
    const parsed=extractJson(planText.content);const tasks=(Array.isArray(parsed.tasks)?parsed.tasks:[]).slice(0,6).map((t:any)=>{const persona=members.find(p=>p.name.toLowerCase()===String(t.personaRole||'').toLowerCase()||p.role.toLowerCase()===String(t.personaRole||'').toLowerCase())||members[0];return {id:makeId(),personaId:persona.id,objective:String(t.objective||'Contribuir para a tarefa'),status:'pending' as const};});
    if(!tasks.length)throw new Error('O plano retornado não contém tarefas executáveis.');
    const record:AgentRun={id:makeId(),projectId:project.id,title:String(parsed.title||'Plano de produção'),request:task,status:'draft',plan:tasks,outputs:[],createdAt:now(),updatedAt:now()};
