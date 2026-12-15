@@ -98,7 +98,7 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
   await db.personas.put(record);await event('persona.saved','Persona salva: '+record.name,record.description,record.id,'persona');setEditingPersona('');setPersonaDraft({name:'',role:'especialista',description:'',systemPrompt:'',providerId:'',model:''});await load();await saveRecords();onNotice('Persona salva neste projeto.');
  };
  const editPersona=(p:Persona)=>{setEditingPersona(p.id);setPersonaDraft({name:p.name,role:p.role,description:p.description,systemPrompt:p.systemPrompt,providerId:p.providerId||'',model:p.model||''});setTab('personas');};
- const deletePersona=async(id:string)=>{await db.personas.delete(id);await db.crews.toCollection().modify(c=>{if(c.projectId===project.id)c.personaIds=c.personaIds.filter(x=>x!==id);});await event('persona.deleted','Persona removida',id,id,'persona');await load();await saveRecords();};
+ const deletePersona=async(id:string)=>{await db.personas.delete(id);await db.crews.toCollection().modify(c=>{if(c.projectId===project.id)c.personaIds=c.personaIds.filter((x:string)=>x!==id);});await event('persona.deleted','Persona removida',id,id,'persona');await load();await saveRecords();};
  const saveCrew=async()=>{
   const selected=crewSelection.filter(id=>personas.some(p=>p.id===id));if(!crewName.trim()||!selected.length){onNotice('Defina um nome e selecione ao menos uma persona.');return;}
   const record:Crew={id:makeId(),projectId:project.id,name:crewName.trim(),personaIds:selected,coordinatorPersonaId:coordinator||undefined,enabled:true,updatedAt:now()};
