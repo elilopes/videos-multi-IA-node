@@ -1,4 +1,6 @@
 import http from 'node:http';
+import os from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -319,6 +321,26 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/session' && req.method === 'GET') return send(res, authenticated(req) ? 200 : 401, { authenticated: authenticated(req) });
     if (url.pathname === '/api/session' && req.method === 'DELETE') return send(res, 200, { authenticated: false }, { 'set-cookie': cookie('', 0) });
     if (!authenticated(req)) return send(res, 401, { error: 'Sessão expirada ou não autenticada.' });
+    if (url.pathname === '/api/local/hardware' && req.method === 'GET') {
+      const gib = value => Math.round((value / (1024 ** 3)) * 10) / 10;
+      const result = { platform: os.platform(), arch: os.arch(), cpuCount: os.cpus().length, ramTotalGB: gib(os.totalmem()), ramFreeGB: gib(os.freemem()), gpu: [], cuda: { available: false, detail: 'CUDA não detectado.' }, detection: 'Detecção executada pelo backend Node local.' };
+      try {
+        const raw = execFileSync('nvidia-smi', ['--query-gpu=name,memory.total,memory.free,driver_version', '--format=csv,noheader,nounits'], { encoding: 'utf8', timeout: 4000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+        result.gpu = raw.trim().split(/\r?\n/).filter(Boolean).map(line => {
+          const [name,total,free,driver] = line.split(',').map(value => value.trim());
+          return { name, memoryTotalMB: Number(total) || undefined, memoryFreeMB: Number(free) || undefined, driver };
+        });
+        if (result.gpu.length) {
+          try {
+            const cuda = execFileSync('nvidia-smi', ['--query-gpu=compute_cap', '--format=csv,noheader'], { encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+            result.cuda = { available: true, version: cuda || undefined, detail: 'GPU NVIDIA detectada; CUDA runtime/Toolkit deve ser validado com PyTorch.' };
+          } catch { result.cuda = { available: true, detail: 'GPU NVIDIA detectada; versão CUDA não identificada pelo nvidia-smi.' }; }
+        }
+      } catch {
+        result.cuda = { available: false, detail: 'nvidia-smi indisponível. Verifique driver NVIDIA/CUDA; GPUs AMD/Apple/Intel não são identificadas por esta verificação.' };
+      }
+      return send(res, 200, result);
+    }
     const credentialPrefix = '/api/provider-credentials/';
     const credentialId = url.pathname.startsWith(credentialPrefix) ? url.pathname.slice(credentialPrefix.length) : '';
     if (credentialId && /^[a-z0-9-]+$/.test(credentialId) && ['GET', 'PUT', 'DELETE'].includes(req.method)) {
