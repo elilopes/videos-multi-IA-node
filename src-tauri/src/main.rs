@@ -340,8 +340,8 @@ async fn tauri_video_job_submit(
     input: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     let provider = input.get("providerId").and_then(|v| v.as_str()).unwrap_or("");
-    if provider != "kling" {
-        return Err("No desktop, o adaptador de jobs do Veo ainda depende da autenticação Vertex AI por Service Account. Configure esse fluxo na próxima etapa; nenhuma geração foi enviada.".into());
+    if provider != "kling" && provider != "runway" {
+        return Err("No desktop, esta etapa oferece jobs Kling e Runway. Veo/Vertex AI ainda depende da integração nativa de Service Account.".into());
     }
     let project_id = input.get("projectId").and_then(|v| v.as_str()).unwrap_or("");
     let video_id = input.get("videoId").and_then(|v| v.as_str()).unwrap_or("");
@@ -351,6 +351,46 @@ async fn tauri_video_job_submit(
     let prompt = input.get("prompt").and_then(|v| v.as_str()).unwrap_or("").trim();
     if prompt.is_empty() || prompt.len() > 2500 {
         return Err("Informe um prompt de 1 a 2500 caracteres.".into());
+    }
+    if provider == "runway" {
+        let model_label = input.get("model").and_then(|v|v.as_str()).unwrap_or("Gen-4 Turbo");
+        let model = match model_label { "Gen-4 Turbo" | "gen4_turbo" => "gen4_turbo", "Gen-4.5" | "gen4.5" => "gen4.5", _ => return Err("Modelo Runway não permitido. Selecione Gen-4 Turbo ou Gen-4.5.".into()) };
+        let mode = if input.get("mode").and_then(|v|v.as_str()) == Some("image-to-video") { "image-to-video" } else { "text-to-video" };
+        let duration = input.get("durationSeconds").and_then(|v|v.as_u64()).unwrap_or(10);
+        if ![5,10,15].contains(&duration) { return Err("Runway aceita duração de 5, 10 ou 15 segundos.".into()); }
+        let resolution = input.get("resolution").and_then(|v|v.as_str()).unwrap_or("720p");
+        let aspect = input.get("aspectRatio").and_then(|v|v.as_str()).unwrap_or("16:9");
+        let ratio = match (aspect, resolution) {
+            ("9:16","1080p") => "1080:1920", ("9:16",_) => "720:1280",
+            ("1:1","1080p") => "1440:1440", ("1:1",_) => "960:960",
+            ("16:9","1080p") => "1920:1080", _ => "1280:720"
+        };
+        let mut payload = serde_json::json!({ "model":model, "promptText":prompt, "ratio":ratio, "duration":duration, "audio":input.get("audioMode").and_then(|v|v.as_str())==Some("with-audio") });
+        if mode == "image-to-video" {
+            let image = input.get("sourceImage").and_then(|v|v.as_str()).unwrap_or("");
+            if !(image.starts_with("data:image/png;base64,") || image.starts_with("data:image/jpeg;base64,")) || image.len() > 5 * 1024 * 1024 {
+                return Err("Runway image-to-video exige PNG/JPEG em data URI de até 5 MiB.".into());
+            }
+            payload["promptImage"] = serde_json::json!(image);
+        }
+        let stored_secret = secret_entry("runway")?.get_password().map_err(|_|"Nenhuma API Key Runway cadastrada no cofre do sistema.".to_string())?;
+        let (api_key, _) = unpack_provider_secret(stored_secret);
+        let endpoint = if mode == "image-to-video" { "https://api.dev.runwayml.com/v1/image_to_video" } else { "https://api.dev.runwayml.com/v1/text_to_video" };
+        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(180)).redirect(reqwest::redirect::Policy::none()).build().map_err(|e|e.to_string())?;
+        let response = client.post(endpoint).bearer_auth(api_key).header("X-Runway-Version","2024-11-06").json(&payload).send().await.map_err(|e|format!("Falha ao enviar job Runway: {e}"))?;
+        let status = response.status();
+        let data: serde_json::Value = response.json().await.map_err(|e|format!("Resposta Runway inválida: {e}"))?;
+        if !status.is_success() { return Err(format!("Runway rejeitou o job (HTTP {}): {}",status.as_u16(),data.get("error").and_then(|v|v.as_str()).unwrap_or("erro sem mensagem"))); }
+        let task_id = data.get("id").and_then(|v|v.as_str()).ok_or_else(||"Runway respondeu sem ID de tarefa.".to_string())?;
+        let job = serde_json::json!({
+            "id":format!("desktop-runway-{}-{}",job_now(),task_id),"projectId":project_id,"videoId":video_id,
+            "sceneId":input.get("sceneId").cloned().unwrap_or(serde_json::Value::Null),
+            "providerId":"runway","mode":mode,"prompt":prompt,"model":model_label,
+            "status":"queued","progress":0,"providerTaskId":task_id,"cancelSupported":true,
+            "createdAt":job_now(),"updatedAt":job_now()
+        });
+        state.jobs.lock().map_err(|_|"Estado de jobs desktop indisponível.".to_string())?.insert(0,job.clone());
+        return Ok(job);
     }
     let model = input.get("model").and_then(|v| v.as_str()).unwrap_or("kling-3.0");
     if !["kling-4.0","kling-4.0-flash","kling-3.0","kling-2.6","kling-2.5-turbo"].contains(&model) {
@@ -433,6 +473,26 @@ async fn tauri_video_job_poll(state: tauri::State<'_, DesktopVideoJobs>, job_id:
         let job = jobs.iter().find(|j|j.get("id").and_then(|v|v.as_str())==Some(job_id.as_str())).ok_or_else(||"Job não encontrado nesta sessão desktop.".to_string())?;
         (job.get("providerTaskId").and_then(|v|v.as_str()).unwrap_or("").to_string(), job.get("providerId").and_then(|v|v.as_str()).unwrap_or("").to_string())
     };
+    if provider == "runway" {
+        let stored_secret = secret_entry("runway")?.get_password().map_err(|_|"Credencial Runway não encontrada no cofre.".to_string())?;
+        let (api_key, _) = unpack_provider_secret(stored_secret);
+        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(45)).redirect(reqwest::redirect::Policy::none()).build().map_err(|e|e.to_string())?;
+        let response = client.get(format!("https://api.dev.runwayml.com/v1/tasks/{}",task_id)).bearer_auth(api_key).header("X-Runway-Version","2024-11-06").send().await.map_err(|e|format!("Falha ao consultar Runway: {e}"))?;
+        let status = response.status();
+        let data: serde_json::Value = response.json().await.map_err(|e|format!("Resposta Runway inválida: {e}"))?;
+        if !status.is_success() { return Err(format!("Consulta Runway falhou (HTTP {}).",status.as_u16())); }
+        let remote = data.get("status").and_then(|v|v.as_str()).unwrap_or("PENDING");
+        let state_name = match remote { "PENDING"|"THROTTLED"=>"queued", "RUNNING"=>"running", "SUCCEEDED"=>"succeeded", "FAILED"=>"failed", "CANCELED"=>"cancelled", _=>"running" };
+        let output = data.get("output").and_then(|v|v.as_array()).and_then(|a|a.iter().find_map(|v|v.as_str())).map(|v|serde_json::json!(v)).unwrap_or(serde_json::Value::Null);
+        let mut jobs = state.jobs.lock().map_err(|_|"Estado de jobs desktop indisponível.".to_string())?;
+        let job = jobs.iter_mut().find(|j|j.get("id").and_then(|v|v.as_str())==Some(job_id.as_str())).ok_or_else(||"Job não encontrado nesta sessão desktop.".to_string())?;
+        job["status"] = serde_json::json!(state_name);
+        job["progress"] = serde_json::json!(if state_name=="succeeded" {100} else {0});
+        job["resultUrl"] = output;
+        if state_name=="failed" { job["error"] = data.get("failure").cloned().unwrap_or(serde_json::json!("Runway informou falha na geração.")); }
+        job["updatedAt"] = serde_json::json!(job_now());
+        return Ok(job.clone());
+    }
     if provider != "kling" { return Err("Provedor desktop não suportado para polling.".into()); }
     let stored_secret = secret_entry("kling")?.get_password().map_err(|_|"Credencial Kling não encontrada no cofre.".to_string())?;
     let (api_key, _) = unpack_provider_secret(stored_secret);
@@ -460,16 +520,36 @@ async fn tauri_video_job_poll(state: tauri::State<'_, DesktopVideoJobs>, job_id:
 }
 
 #[tauri::command]
-fn tauri_video_job_cancel(state: tauri::State<'_, DesktopVideoJobs>, job_id: String) -> Result<serde_json::Value, String> {
+async fn tauri_video_job_cancel(state: tauri::State<'_, DesktopVideoJobs>, job_id: String) -> Result<serde_json::Value, String> {
+    let (provider, task_id, current) = {
+        let jobs = state.jobs.lock().map_err(|_|"Estado de jobs desktop indisponível.".to_string())?;
+        let job = jobs.iter().find(|j|j.get("id").and_then(|v|v.as_str())==Some(job_id.as_str())).ok_or_else(||"Job não encontrado nesta sessão desktop.".to_string())?;
+        (job.get("providerId").and_then(|v|v.as_str()).unwrap_or("").to_string(),job.get("providerTaskId").and_then(|v|v.as_str()).unwrap_or("").to_string(),job.get("status").and_then(|v|v.as_str()).unwrap_or("").to_string())
+    };
+    if ["succeeded","failed","cancelled","cancelled_local"].contains(&current.as_str()) {
+        let jobs = state.jobs.lock().map_err(|_|"Estado de jobs desktop indisponível.".to_string())?;
+        return jobs.iter().find(|j|j.get("id").and_then(|v|v.as_str())==Some(job_id.as_str())).cloned().ok_or_else(||"Job não encontrado.".into());
+    }
+    if provider == "runway" {
+        let stored_secret = secret_entry("runway")?.get_password().map_err(|_|"Credencial Runway não encontrada no cofre.".to_string())?;
+        let (api_key, _) = unpack_provider_secret(stored_secret);
+        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(45)).redirect(reqwest::redirect::Policy::none()).build().map_err(|e|e.to_string())?;
+        let response = client.delete(format!("https://api.dev.runwayml.com/v1/tasks/{}",task_id)).bearer_auth(api_key).header("X-Runway-Version","2024-11-06").send().await.map_err(|e|format!("Falha ao cancelar Runway: {e}"))?;
+        if !response.status().is_success() { return Err(format!("Runway não confirmou o cancelamento (HTTP {}).",response.status().as_u16())); }
+        let mut jobs = state.jobs.lock().map_err(|_|"Estado de jobs desktop indisponível.".to_string())?;
+        let job = jobs.iter_mut().find(|j|j.get("id").and_then(|v|v.as_str())==Some(job_id.as_str())).ok_or_else(||"Job não encontrado.".to_string())?;
+        job["status"] = serde_json::json!("cancel_requested");
+        job["cancelSupported"] = serde_json::json!(true);
+        job["cancellationNote"] = serde_json::json!("Pedido de cancelamento remoto enviado ao Runway.");
+        job["updatedAt"] = serde_json::json!(job_now());
+        return Ok(job.clone());
+    }
     let mut jobs = state.jobs.lock().map_err(|_|"Estado de jobs desktop indisponível.".to_string())?;
     let job = jobs.iter_mut().find(|j|j.get("id").and_then(|v|v.as_str())==Some(job_id.as_str())).ok_or_else(||"Job não encontrado nesta sessão desktop.".to_string())?;
-    let current = job.get("status").and_then(|v|v.as_str()).unwrap_or("");
-    if !["succeeded","failed","cancelled","cancelled_local"].contains(&current) {
-        job["status"] = serde_json::json!("cancelled_local");
-        job["cancelSupported"] = serde_json::json!(false);
-        job["cancellationNote"] = serde_json::json!("A API Kling não oferece cancelamento remoto para esta tarefa. O acompanhamento local foi encerrado; a geração e eventual cobrança podem continuar no provedor.");
-        job["updatedAt"] = serde_json::json!(job_now());
-    }
+    job["status"] = serde_json::json!("cancelled_local");
+    job["cancelSupported"] = serde_json::json!(false);
+    job["cancellationNote"] = serde_json::json!("A API Kling não oferece cancelamento remoto para esta tarefa. O acompanhamento local foi encerrado; a geração e eventual cobrança podem continuar no provedor.");
+    job["updatedAt"] = serde_json::json!(job_now());
     Ok(job.clone())
 }
 
