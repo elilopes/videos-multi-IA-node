@@ -353,17 +353,21 @@ async fn tauri_video_job_submit(
         return Err("Informe um prompt de 1 a 2500 caracteres.".into());
     }
     if provider == "runway" {
-        let model_label = input.get("model").and_then(|v|v.as_str()).unwrap_or("Gen-4 Turbo");
+        let model_label = input.get("model").and_then(|v|v.as_str()).unwrap_or("Gen-4.5");
         let model = match model_label { "Gen-4 Turbo" | "gen4_turbo" => "gen4_turbo", "Gen-4.5" | "gen4.5" => "gen4.5", _ => return Err("Modelo Runway não permitido. Selecione Gen-4 Turbo ou Gen-4.5.".into()) };
         let mode = if input.get("mode").and_then(|v|v.as_str()) == Some("image-to-video") { "image-to-video" } else { "text-to-video" };
-        let duration = input.get("durationSeconds").and_then(|v|v.as_u64()).unwrap_or(10);
-        if ![5,10,15].contains(&duration) { return Err("Runway aceita duração de 5, 10 ou 15 segundos.".into()); }
-        let resolution = input.get("resolution").and_then(|v|v.as_str()).unwrap_or("720p");
+        if model == "gen4_turbo" && mode != "image-to-video" { return Err("Runway Gen-4 Turbo exige imagem inicial; para texto-para-vídeo selecione Gen-4.5.".into()); }
+        if prompt.len() > 1000 { return Err("Runway aceita prompts de até 1.000 caracteres.".into()); }
+        let duration = input.get("durationSeconds").and_then(|v|v.as_u64()).unwrap_or(5);
+        if duration < 2 || duration > 10 { return Err("Runway aceita duração de 2 a 10 segundos.".into()); }
         let aspect = input.get("aspectRatio").and_then(|v|v.as_str()).unwrap_or("16:9");
-        let ratio = match (aspect, resolution) {
-            ("9:16","1080p") => "1080:1920", ("9:16",_) => "720:1280",
-            ("1:1","1080p") => "1440:1440", ("1:1",_) => "960:960",
-            ("16:9","1080p") => "1920:1080", _ => "1280:720"
+        let ratio = match (mode, aspect) {
+            ("image-to-video","9:16") => "720:1280",
+            ("image-to-video","1:1") => "960:960",
+            ("image-to-video",_) => "1280:720",
+            ("text-to-video","9:16") => "720:1280",
+            ("text-to-video","16:9") => "1280:720",
+            _ => return Err("Runway text-to-video aceita somente proporções 16:9 e 9:16.".into())
         };
         let mut payload = serde_json::json!({ "model":model, "promptText":prompt, "ratio":ratio, "duration":duration, "audio":input.get("audioMode").and_then(|v|v.as_str())==Some("with-audio") });
         if mode == "image-to-video" {
