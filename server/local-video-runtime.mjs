@@ -77,11 +77,11 @@ export function createLocalVideoRuntime({onGenerate}={}){
   if(runtime==='native'&&modelId&&SAFE_ID.test(modelId)){
     const adapterDir=path.join(ROOT,'server','local-pipelines',modelId);
     const reqFile=path.join(adapterDir,'requirements.txt');
-    try{const raw=await fs.readFile(reqFile,'utf8');const lines=raw.split(/\\r?\\n/).map(x=>x.trim()).filter(x=>x&&!x.startsWith('#'));if(lines.some(x=>!/^([A-Za-z0-9_.-]+)==[^=]+$/.test(x)))throw new Error('requirements.txt do adaptador nativo deve fixar cada pacote com ==.');await run(py,['-m','pip','install','-r',reqFile]);adapterRequirements=reqFile;}catch(error){if(error.code!=='ENOENT')throw error;}
+    try{const raw=await fs.readFile(reqFile,'utf8');const lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(x=>x&&!x.startsWith('#'));if(lines.some(x=>!/^([A-Za-z0-9_.-]+)==[^=]+$/.test(x)))throw new Error('requirements.txt do adaptador nativo deve fixar cada pacote com ==.');await run(py,['-m','pip','install','-r',reqFile]);adapterRequirements=reqFile;}catch(error){if(error.code!=='ENOENT')throw error;}
   }
   const result=await inspect(runtime);
   const frozen=await run(py,['-m','pip','freeze']);
-  const lock={runtime,modelId:modelId||null,python:result.python||null,requirements:requirements[runtime],adapterRequirements,installedPackages:frozen.stdout.split(/\\r?\\n/).filter(Boolean),installedAt:new Date().toISOString()};
+  const lock={runtime,modelId:modelId||null,python:result.python||null,requirements:requirements[runtime],adapterRequirements,installedPackages:frozen.stdout.split(/\r?\n/).filter(Boolean),installedAt:new Date().toISOString()};
   await fs.writeFile(path.join(DATA,'venvs',runtime,'multiai-runtime-lock.json'),JSON.stringify(lock,null,2),{mode:0o600});
   return {runtime,installed:true,modelId,lock,diagnostics:result};
  };
