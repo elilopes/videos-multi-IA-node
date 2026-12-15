@@ -475,3 +475,14 @@ The online provider allowlist is passed to the Node video orchestrator, so autom
 The offline video catalog includes Wan 2.1/2.2, LTX-Video/LTX-2, HunyuanVideo, Mochi, CogVideoX, SkyReels, Pyramid-Flow, Stable Video Diffusion and Open-Sora, with official model/code links. ComfyUI has its own enable/disable switch. Enabling an entry does not download weights or install dependencies; downloading weights does not mean that the selected workflow is ready to execute. Hardware, VRAM/RAM, storage, model license and compatible ComfyUI nodes/workflows must be checked separately.
 
 Use **Baixar para desktop** only for Hugging Face repositories exposed with a direct repository ID. Other entries provide the official repository link for manual download. GitHub code repositories are not automatically downloaded by the Hugging Face downloader.
+
+
+### Runtime local por modelo e diagnóstico de hardware
+
+- Cada cartão do catálogo offline abre um modal individual com seletor de runtime: ComfyUI, Diffusers ou pipeline oficial nativo. Opções não declaradas como compatíveis para aquele modelo ficam desabilitadas.
+- A escolha do runtime é salva no perfil local do navegador. Neste estágio, o seletor registra a preferência e documenta a rota pretendida; ele ainda não instala o runtime nem conecta todos os modelos offline ao ciclo de geração de jobs.
+- O modal descreve porte/parâmetros, recursos de geração, limitações e estimativas indicativas de VRAM/RAM. As estimativas não são requisitos garantidos e devem ser confrontadas com a documentação do checkpoint e com o tamanho de resolução/frames.
+- **Detectar hardware** consulta `GET /api/local/hardware` no backend Node autenticado. O endpoint informa SO, arquitetura, CPU, RAM e, quando disponível, GPUs NVIDIA e memória via `nvidia-smi`, além da versão CUDA anunciada pelo driver.
+- A detecção CUDA não comprova que o toolkit CUDA, PyTorch, bibliotecas ou kernels necessários estejam instalados. O endpoint atual não detecta de forma abrangente GPUs AMD/Intel/Apple nem substitui uma validação de inferência.
+- Em implantação remota, os dados correspondem à máquina que executa o backend Node. Para detectar o PC do usuário, o backend deve estar instalado e executando localmente nesse computador.
+- A seleção de runtime e os dados de hardware são recursos de configuração/diagnóstico; a execução real de cada pipeline independente, instalação automatizada de dependências e teste de compatibilidade por modelo permanecem etapas de integração.
