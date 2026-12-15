@@ -220,7 +220,7 @@ async function providerCall(id, endpointValue, method, body) {
     if (configuredBase.protocol !== 'https:' || configuredBase.origin !== expected.origin || configuredBase.username || configuredBase.password || configuredBase.search || configuredBase.hash || configuredBase.pathname.split('/').some(part => part === '.' || part === '..')) {
       throw Object.assign(new Error('Para este provedor, a Base URL deve usar HTTPS e o domínio oficial configurado; somente o caminho-base pode ser personalizado.'), { status: 400 });
     }
-    const prefix = configuredBase.pathname.replace(/\\/+$/, '');
+    const prefix = configuredBase.pathname.endsWith('/') ? configuredBase.pathname.slice(0, -1) : configuredBase.pathname;
     if (prefix && !endpoint.pathname.startsWith(prefix + '/') && endpoint.pathname !== prefix) finalPath = prefix + endpoint.pathname;
   }
   if (id === 'kling') {
