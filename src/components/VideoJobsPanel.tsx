@@ -12,13 +12,13 @@ const readOfflineRuntime=(id:string):'comfyui'|'diffusers'|'native'=>{try{const 
 export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{projectId:string;videos:GeneratedVideo[];onNotice:(message:string)=>void;onRefresh:()=>Promise<void>}){
  const [jobs,setJobs]=useState<Job[]>([]);
  const [,setPreferenceVersion]=useState(0);
- useEffect(()=>subscribeProviderPreferences(()=>{setPreferenceVersion(v=>v+1);setLocalRuntime(readOfflineRuntime(offlineModelId));}),[offlineModelId]);
- useEffect(()=>{const handler=(event:Event)=>{const detail=(event as CustomEvent<Record<string,'comfyui'|'diffusers'|'native'>>).detail;setLocalRuntime(detail?.[offlineModelId]||readOfflineRuntime(offlineModelId));};window.addEventListener('multiai-offline-runtime-changed',handler);return()=>window.removeEventListener('multiai-offline-runtime-changed',handler);},[offlineModelId]);
  const [orchestrationJobs,setOrchestrationJobs]=useState<Array<{id:string;status:string;videoId:string;sceneId?:string;variant:number;variantsCount:number;providerId?:string;fallbackFrom?:string;error?:string;providerProgress?:number;reservedCost?:number|null;resultUrl?:string|null;resultStorageUri?:string|null;localRuntime?:string}>>([]);
  const [videoId,setVideoId]=useState(videos[0]?.id||'');
  const [providerId,setProviderId]=useState<'automatic'|'kling'|'veo'|'runway'|'replicate'|'fal'|'local'>(isTauri()?'kling':'automatic');
  const [offlineModelId,setOfflineModelId]=useState('wan21');
  const [localRuntime,setLocalRuntime]=useState<'comfyui'|'diffusers'|'native'>(()=>readOfflineRuntime('wan21'));
+ useEffect(()=>subscribeProviderPreferences(()=>{setPreferenceVersion(v=>v+1);setLocalRuntime(readOfflineRuntime(offlineModelId));}),[offlineModelId]);
+ useEffect(()=>{const handler=(event:Event)=>{const detail=(event as CustomEvent<Record<string,'comfyui'|'diffusers'|'native'>>).detail;setLocalRuntime(detail?.[offlineModelId]||readOfflineRuntime(offlineModelId));};window.addEventListener('multiai-offline-runtime-changed',handler);return()=>window.removeEventListener('multiai-offline-runtime-changed',handler);},[offlineModelId]);
  const [variantsCount,setVariantsCount]=useState('1');
  const [budgetLimit,setBudgetLimit]=useState('');
  const [mode,setMode]=useState<'text-to-video'|'image-to-video'>('text-to-video');
