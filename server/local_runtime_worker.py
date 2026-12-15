@@ -135,7 +135,9 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser();parser.add_argument("command");parser.add_argument("--model-id");parser.add_argument("--model-path");parser.add_argument("--prompt",default="");parser.add_argument("--output");parser.add_argument("--duration",type=int,default=5);parser.add_argument("--width",type=int,default=1280);parser.add_argument("--height",type=int,default=720);parser.add_argument("--image-path");parser.add_argument("--adapter");parser.add_argument("--payload-file");parser.add_argument("--source-path");parser.add_argument("--video");parser.add_argument("--test-mode",action="store_true")
     args=parser.parse_args()
     try:
-        if args.command=="inspect": inspect()\n        elif args.command=="preflight": preflight(args)\n        elif args.command=="verify-video": verify_video(args)
+        if args.command=="inspect": inspect()
+        elif args.command=="preflight": preflight(args)
+        elif args.command=="verify-video": verify_video(args)
         elif args.command=="generate": generate(args)
         elif args.command=="native":
             with open(args.payload_file,encoding="utf-8") as handle: payload=json.load(handle)
