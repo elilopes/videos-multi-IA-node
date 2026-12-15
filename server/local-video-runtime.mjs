@@ -81,7 +81,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const nativeDir=path.join(ROOT,'server','local-pipelines',modelId);
   const nativeAdapter=runtime==='native'?await fs.access(path.join(nativeDir,'pipeline.py')).then(()=>true).catch(()=>false):undefined;
   let driver={available:false,detail:'nvidia-smi indisponível'};
-  try{const smi=execFileSync('nvidia-smi',[],{encoding:'utf8',timeout:3000,windowsHide:true,stdio:['ignore','pipe','ignore']});driver={available:true,version:smi.match(/Driver Version:\\s*([0-9.]+)/i)?.[1],cudaVersion:smi.match(/CUDA Version:\\s*([0-9.]+)/i)?.[1]};}catch{}
+  try{const smi=execFileSync('nvidia-smi',[],{encoding:'utf8',timeout:3000,windowsHide:true,stdio:['ignore','pipe','ignore']});driver={available:true,version:smi.match(/Driver Version:\s*([0-9.]+)/i)?.[1],cudaVersion:smi.match(/CUDA Version:\s*([0-9.]+)/i)?.[1]};}catch{}
   const cudaValidation={torchCuda:environment.cuda?.available===true,allocationTest:environment.cuda?.allocationTest===true,torchCudaVersion:environment.cuda?.version||null,driver};
   const diffusersSupported=runtime==='diffusers'&&Boolean(registry[modelId].diffusersClass);
   return {modelId,runtime,environment,weights,nativeAdapter,diffusersSupported,cudaValidation,ready:Boolean(available&&weights.weightsPresent&&(runtime!=='native'||nativeAdapter)&&(runtime!=='diffusers'||diffusersSupported)),notes:runtime==='native'&&!nativeAdapter?'Pipeline oficial nativo ainda não foi integrado para este modelo.':runtime==='diffusers'&&!diffusersSupported?'Não existe classe Diffusers validada para este modelo no registro atual.':!weights.weightsPresent?'Pesos não encontrados em '+weights.path:undefined};
@@ -90,17 +90,24 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const {modelId,runtime}=input;
   const check=await validate({modelId,runtime});
   if(!check.ready)throw Object.assign(new Error(check.notes||'Ambiente local não está pronto. Instale o runtime e os pesos, depois valide novamente.'),{status:409});
-  if(runtime==='comfyui')throw Object.assign(new Error('Geração ComfyUI permanece no adaptador de workflows existente.'),{status:501});
+  if(runtime==='comfyui')throw Object.assign(new Error('Para usar ComfyUI, execute o workflow pela página ComfyUI. O envio de jobs do storyboard para workflows ComfyUI ainda está em integração.'),{status:501});
   if(runtime==='native'){
-   if(!onGenerate)throw Object.assign(new Error('Executor nativo não configurado.'),{status:501});
-   return onGenerate(input);
+   const adapter=path.join(ROOT,'server','local-pipelines',modelId,'pipeline.py');
+   const payloadFile=path.join(DATA,'outputs','native-input-'+Date.now()+'.json');
+   const outputDir=path.join(DATA,'outputs');await fs.mkdir(outputDir,{recursive:true});
+   const output=path.join(outputDir,modelId+'-'+Date.now()+'.mp4');
+   await fs.writeFile(payloadFile,JSON.stringify({...input,outputPath:output}),{mode:0o600});
+   try{await run(pythonFor('native'),[path.join(ROOT,'server','local_runtime_worker.py'),'native','--adapter',adapter,'--payload-file',payloadFile]);}
+   finally{await fs.unlink(payloadFile).catch(()=>{});}
+   await fs.access(output);
+   return {id:'local-'+Date.now(),status:'succeeded',resultUrl:'/api/local/videos/'+path.basename(output),resultStorageUri:output,providerId:'local',model:modelId};
   }
   const outputDir=path.join(DATA,'outputs');await fs.mkdir(outputDir,{recursive:true});
   const output=path.join(outputDir,modelId+'-'+Date.now()+'.mp4');
   const py=pythonFor('diffusers');
   const args=[path.join(ROOT,'server','local_runtime_worker.py'),'generate','--model-id',modelId,'--model-path',(await modelPath(modelId)),'--prompt',String(input.prompt||''),'--output',output,'--duration',String(Math.max(1,Math.min(20,Number(input.durationSeconds)||5)))];
   if(input.sourceImage){
-   const match=String(input.sourceImage).match(/^data:image\\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/);
+   const match=String(input.sourceImage).match(/^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/);
    if(!match)throw Object.assign(new Error('Imagem de origem inválida.'),{status:400});
    const tempImage=path.join(DATA,'outputs','input-'+Date.now()+'.'+(match[1]==='jpeg'?'jpg':'png'));
    await fs.writeFile(tempImage,Buffer.from(match[2],'base64'),{mode:0o600});args.push('--image-path',tempImage);
