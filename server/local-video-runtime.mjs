@@ -182,7 +182,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   }
   const available=runtime==='comfyui'?false:environment.installed&&environment.pythonSupported&&environment.torch?.available&&environment.dependencyCheck?.ok!==false&&(environment.cuda?.available!==true||environment.cuda?.allocationTest===true);
   const platformCompatible=runtime!=='native'||!registry[modelId].nativeLinuxOnly||process.platform==='linux';
-  const runtimePythonVersion=String(environment.python?.version||'');
+  const runtimePythonVersion=String(typeof environment.python==='string'?environment.python:environment.python?.version||'');
   const modelPythonCompatible=runtime!=='native'||!registry[modelId].nativePythonVersion||runtimePythonVersion===registry[modelId].nativePythonVersion||runtimePythonVersion.startsWith(registry[modelId].nativePythonVersion+'.');
   let driver={available:false,detail:'nvidia-smi indisponível'};
   try{const smi=execFileSync('nvidia-smi',[],{encoding:'utf8',timeout:3000,windowsHide:true,stdio:['ignore','pipe','ignore']});driver={available:true,version:smi.match(/Driver Version:\s*([0-9.]+)/i)?.[1],cudaVersion:smi.match(/CUDA Version:\s*([0-9.]+)/i)?.[1]};}catch{}
