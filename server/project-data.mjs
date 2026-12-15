@@ -14,7 +14,7 @@ function tokens(value) {
 function searchable(record) {
   return [record.title,record.name,record.content,record.text,record.description,record.visualIdentity,
     record.synopsis,record.summary,record.promptText,record.filename,record.category,record.status,
-    record.personality,record.appearance,record.wardrobe,record.evolution,record.sourceText,record.category,record.sceneNames,record.description].filter(Boolean).join(' ').slice(0,50000);
+    record.personality,record.appearance,record.wardrobe,record.evolution,record.sourceText,record.category,record.sceneNames,record.description,record.role,record.systemPrompt,record.capabilities,record.request,record.videoPrompt,record.objective].filter(Boolean).join(' ').slice(0,50000);
 }
 function score(query, record) {
   const terms = [...new Set(tokens(query))];
