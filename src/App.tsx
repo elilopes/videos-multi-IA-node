@@ -61,7 +61,7 @@ export default function App() {
   const [detectionFallbackProvider,setDetectionFallbackProvider]=useState<'none'|'openai'|'gemini'|'claude'|'openai-compatible'>(()=>{try{return (localStorage.getItem('multiai-narrative-fallback-provider') as any)||'none';}catch{return 'none';}});
   const [detectionFallbackModel,setDetectionFallbackModel]=useState(()=>{try{return localStorage.getItem('multiai-narrative-fallback-model')||'';}catch{return '';}});
   const [sending,setSending]=useState(false);
-  const [providerPreferencesVersion,setProviderPreferencesVersion]=useState(0);
+  const [,setProviderPreferencesVersion]=useState(0);
   useEffect(()=>subscribeProviderPreferences(()=>setProviderPreferencesVersion(v=>v+1)),[]);
 
   const refresh=async()=>{
