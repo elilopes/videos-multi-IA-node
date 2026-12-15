@@ -26,9 +26,9 @@ export async function syncProjectSnapshot(projectId:string){
     db.comfyRuns.where('projectId').equals(projectId).toArray(),
     db.contextMemories.where('projectId').equals(projectId).toArray(),
     db.scriptDocuments.where('projectId').equals(projectId).toArray(),
-    db.projectAssets.where('projectId').equals(projectId).toArray()
+    db.projectAssets.where('projectId').equals(projectId).toArray(),\n    db.personas.where('projectId').equals(projectId).toArray(),\n    db.crews.where('projectId').equals(projectId).toArray(),\n    db.splitComparisons.where('projectId').equals(projectId).toArray(),\n    db.agentRuns.where('projectId').equals(projectId).toArray()
   ]);
-  const collections:Record<string,Array<any>>={projects,conversations,messages,scenes,characters,videos,assets:assets.map(asset=>{const metadata={...asset};delete metadata.blob;return metadata;}),jobs:[...comfyJobs,...remoteJobResult.jobs],memories,scripts,projectAssets};
+  const collections:Record<string,Array<any>>={projects,conversations,messages,scenes,characters,videos,assets:assets.map(asset=>{const metadata={...asset};delete metadata.blob;return metadata;}),jobs:[...comfyJobs,...remoteJobResult.jobs],memories,scripts,projectAssets,personas,crews,comparisons:splitComparisons,agentRuns};
   let accepted=0;
   for(const [name,allRecords] of Object.entries(collections)){
     const currentIds=new Set(allRecords.map(record=>String(record.id)));
@@ -60,7 +60,7 @@ export async function hydrateProjectSnapshot(projectId:string){
   const snapshot=await request<{collections:Record<string,Array<Record<string,unknown>>>;events?:ProjectTimelineEvent[]}>('/api/project-data/snapshot?'+params.toString());
   const mappings:Array<[string,any]>=[
     ['projects',db.projects],['conversations',db.conversations],['messages',db.messages],['scenes',db.scenes],
-    ['characters',db.characters],['videos',db.videos],['assets',db.generatedAssets],['jobs',db.comfyRuns],['memories',db.contextMemories],['scripts',db.scriptDocuments],['projectAssets',db.projectAssets]
+    ['characters',db.characters],['videos',db.videos],['assets',db.generatedAssets],['jobs',db.comfyRuns],['memories',db.contextMemories],['scripts',db.scriptDocuments],['projectAssets',db.projectAssets],['personas',db.personas],['crews',db.crews],['comparisons',db.splitComparisons],['agentRuns',db.agentRuns]
   ];
   let restored=0;
   for(const [name,table] of mappings){
