@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-const COLLECTIONS = new Set(['projects','conversations','messages','scenes','characters','videos','assets','jobs','memories','scripts','projectAssets','personas','crews','comparisons','agentRuns']);
+const COLLECTIONS = new Set(['projects','conversations','messages','scenes','characters','videos','assets','jobs','memories','scripts','projectAssets','personas','crews','comparisons','agentRuns','timelineVersions']);
 const MAX_RECORDS = 10000;
 const MAX_RECORD_BYTES = 12 * 1024 * 1024;
 const STOP = new Set(['a','o','os','as','um','uma','de','do','da','dos','das','e','em','no','na','nos','nas','para','por','com','que','the','and','of','to','in','is','it']);
