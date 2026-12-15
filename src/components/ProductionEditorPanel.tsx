@@ -62,11 +62,12 @@ export default function ProductionEditorPanel({project,scenes,characters,videos,
   setProgress('Renderizando MP4 H.264/AAC no backend…');
   const rendered=await fetch('/api/video-post-production/render',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
   const result=await rendered.json();if(!rendered.ok)throw Error(result.error||'A renderização FFmpeg falhou.');
+  await db.generatedAssets.add({id:makeId(),projectId:project.id,runId:'timeline-export-'+result.result.id,sourceUrl:result.result.storageUrl,filename:result.result.filename,mimeType:'video/mp4',size:result.result.sizeBytes,providerId:'local',status:'available',createdAt:now(),updatedAt:now()});
   setProgress('Baixando MP4 validado…');
   const file=await fetch(result.result.resultUrl,{credentials:'same-origin'});if(!file.ok)throw Error('O MP4 foi renderizado, mas não pôde ser baixado.');
   const blob=await file.blob();if(!blob.size)throw Error('O MP4 exportado está vazio.');
   const url=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=url;anchor.download=(active.title||'filme').replace(/[^a-z0-9-_]+/gi,'-')+'.mp4';anchor.click();window.setTimeout(()=>URL.revokeObjectURL(url),60000);
-  onNotice('MP4 H.264 exportado e validado pelo FFmpeg: '+result.result.width+'×'+result.result.height+' · '+result.result.durationSeconds.toFixed(1)+' s'+(result.result.audioPresent?' · áudio AAC':' · sem áudio.'));
+  onNotice('MP4 H.264 exportado, validado e salvo na biblioteca do projeto: '+result.result.width+'×'+result.result.height+' · '+result.result.durationSeconds.toFixed(1)+' s'+(result.result.audioPresent?' · áudio AAC':' · sem áudio.'));
  }catch(error){onNotice('Exportação MP4 falhou: '+String(error));}
  finally{for(const id of temporaryObjectIds)await fetch('/api/storage/objects/'+id+'?projectId='+encodeURIComponent(project.id),{method:'DELETE',credentials:'same-origin'}).catch(()=>{});setBusy(false);setProgress('');}
 };
