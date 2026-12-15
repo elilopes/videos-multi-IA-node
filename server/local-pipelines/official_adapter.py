@@ -101,7 +101,36 @@ def generate_official(payload):
             if not config_path.is_file():
                 raise RuntimeError("Config oficial LTX não encontrado: " + str(config_path))
             config_text = config_path.read_text(encoding="utf-8")
-            config_text = re.sub(r'(?m)^checkpoint_path:.*
+            updated_config = []
+            for line in config_text.splitlines():
+                if line.startswith("checkpoint_path:"):
+                    line = 'checkpoint_path: "' + checkpoint.as_posix() + '"'
+                if upsampler and line.startswith("spatial_upscaler_model_path:"):
+                    line = 'spatial_upscaler_model_path: "' + upsampler.as_posix() + '"'
+                updated_config.append(line)
+            config_text = "\n".join(updated_config) + "\n"
+            temp_config = tempfile.NamedTemporaryFile(prefix="multiai-ltx-", suffix=".yaml", delete=False)
+            temp_config.write(config_text.encode("utf-8"))
+            temp_config.close()
+            resolution = str(payload.get("resolution", "720p")).lower()
+            default_width, default_height = (960, 544) if resolution in ("240p", "480p") else (1920, 1088) if resolution == "1080p" else (1280, 704)
+            width = int(payload.get("width") or default_width)
+            height = int(payload.get("height") or default_height)
+            frames = max(9, ((duration * 30 - 1 + 7) // 8) * 8 + 1)
+            command = [sys.executable, str(source / "inference.py"), "--prompt", prompt,
+                       "--height", str(height), "--width", str(width), "--num_frames", str(frames),
+                       "--seed", str(int(payload.get("seed") or 42)), "--pipeline_config", temp_config.name,
+                       "--output_path", str(output)]
+            if image_path:
+                command.extend(["--conditioning_media_paths", image_path, "--conditioning_start_frames", "0"])
+            try:
+                _run(command, source)
+            finally:
+                try:
+                    os.unlink(temp_config.name)
+                except OSError:
+                    pass
+        elif model_id == "ltx2":
             transformer = weights / "diffusion_models" / "ltx-2.5-22b-distilled-transformer-bf16.safetensors"
             text_encoder = weights / "text_encoders" / "gemma4-12b-with-proj-ltx-2.5-bf16.safetensors"
             video_vae = weights / "vae" / "ltx-2.5-video-vae-bf16.safetensors"
