@@ -52,3 +52,18 @@ A instalação de dependências oficiais pode exigir bastante espaço e tempo. O
 No painel de cada modelo, a ação **Validar instalação, CLI oficial, pesos e CUDA** executa o CLI oficial com `--help` dentro do ambiente isolado, verifica imports/dependências com `pip check`, confirma os hashes dos pesos e exige uma operação CUDA funcional para os pipelines nativos que dependem de NVIDIA. Esse preflight não carrega todos os pesos na VRAM.
 
 A ação **Executar geração real de teste** inicia uma inferência curta com perfil de validação quando o CLI expõe parâmetros de passos reduzidos. O resultado é verificado com `ffprobe`, que deve encontrar stream de vídeo, codec, dimensões e duração válida. Instale FFmpeg completo (incluindo `ffprobe`) no PATH do backend. SkyReels-V3 e Stable Video Diffusion precisam de imagem de referência; os demais adaptadores só aceitam imagem no teste quando o registro declara suporte I2V. O teste é manual e pode consumir bastante memória e tempo. O CI verifica sintaxe e validação de MP4 com um clipe pequeno, mas não executa os modelos nem baixa pesos de vários GB.
+
+
+## Adaptadores nativos adicionados
+
+Os seguintes adaptadores chamam diretamente os pipelines oficiais, sem depender de ComfyUI:
+
+- `skyv1`: `video_generate.py`, T2V/I2V; escolha a variante T2V/I2V e forneça imagem quando I2V.
+- `skya1`: `inference.py`, animação de retrato; exige imagem + vídeo de condução. Usa symlinks locais para os assets FLAME/MediaPipe/SMIRK do repositório de pesos.
+- `skya`: composição A2 oficial com três imagens de referência (pessoa/elemento, objeto e cenário).
+- `ltx23`: `ltx_pipelines.distilled` do repositório LTX-2, checkpoint distilled 1.1, spatial upscaler e Gemma 3 12B.
+- `minimax-h3`: Diffusers ModularPipeline oficial, tarefas FL2VA e Ref2VA; gera vídeo e áudio sincronizados. Ref2VA aceita de 1 a 9 imagens neste formulário.
+- `pyramid` / `pyramid-mini`: `PyramidDiTForVideoGeneration`; o ambiente isolado usa Python 3.8.10 e PyTorch 2.1.2.
+- `opensora`: script oficial Open-Sora 2.0 via `torchrun`, Linux e checkpoint oficial.
+
+OnlyFlow permanece listado como ComfyUI-only: o código oficial é um pipeline de video-to-video condicionado por fluxo óptico e exige vídeo-fonte e vários checkpoints auxiliares, não uma geração T2V/I2V autônoma. SkyReels-A1 audio-driven também não está habilitado; a implementação atual cobre imagem + vídeo de condução.
