@@ -516,7 +516,7 @@ No modal de cada modelo offline, use os dois comandos em sequência:
 
 O runtime offline possui adaptadores nativos por modelo para **Wan 2.1 (1.3B/14B), Wan 2.2 (TI2V 5B/A14B), LTX-Video 0.9.6/0.9.8, LTX-2.5, HunyuanVideo 13B/1.5, Mochi 1 e SkyReels-V2/V3**. Cada um instala seu código oficial em `data/local-ai/sources/<model-id>` e usa ambiente Python isolado em `data/local-ai/venvs/native-<model-id>`. O instalador grava o commit do repositório oficial e as versões instaladas de pacotes.
 
-Os pesos continuam em `modelos/<model-id>/`; depois de baixá-los, registre a revisão e os hashes SHA-256 na interface e valide o runtime. O adaptador SkyReels-V3 exige imagem de referência. Os modelos sem adaptador nativo específico continuam limitados a ComfyUI (quando houver workflow compatível) ou ao runtime Diffusers explicitamente declarado. Consulte [server/local-pipelines/README.md](server/local-pipelines/README.md) para a matriz e limitações.
+Os pesos são instalados em `modelos/<model-id>/` pelo gerenciador automático quando há uma fonte oficial única mapeada; o manifesto e os hashes SHA-256 são gerados pelo backend. Para modelos ainda não mapeados, a importação manual continua disponível. Depois do download, valide o runtime. O adaptador SkyReels-V3 exige imagem de referência. Os modelos sem adaptador nativo específico continuam limitados a ComfyUI (quando houver workflow compatível) ou ao runtime Diffusers explicitamente declarado. Consulte [server/local-pipelines/README.md](server/local-pipelines/README.md) para a matriz e limitações.
 
 
 ### Download automático, integridade e manifesto dos pesos
