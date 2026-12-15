@@ -18,7 +18,7 @@ O estúdio não exige ComfyUI para os modelos que possuem adaptador Diffusers ou
 | SkyReels-V1 | Pipeline oficial nativo | T2V/I2V; variante de pesos selecionável |
 | SkyReels-V2 | Pipeline oficial nativo | T2V/I2V |
 | SkyReels-V3 | Pipeline oficial nativo | Reference-to-Video com imagem de referência |
-| SkyReels-A1 | Pipeline oficial nativo | Animação de retrato condicionada por imagem + vídeo ou áudio de condução; Python 3.10/Linux/CUDA |
+| SkyReels-A1 | Pipeline oficial nativo | Animação de retrato condicionada por imagem + vídeo ou áudio de condução; Python 3.10/Linux/CUDA; pesos DiffPoseTalk de áudio instalados manualmente a partir do Drive oficial |
 | SkyReels-A2 | Pipeline oficial nativo | Composição condicionada por três imagens; CUDA |
 | OnlyFlow | Pipeline oficial nativo + Diffusers customizado | Video-to-Video condicionado por fluxo óptico; exige vídeo-fonte, SD 1.5, IP-Adapter, AnimateDiff e RAFT |
 | MiniMax H3 | Diffusers ModularPipeline oficial | FL2VA T2VA/primeiro-último frame; Ref2VA com 1–9 imagens; vídeo+áudio sincronizados |
