@@ -76,7 +76,7 @@ def generate_official(payload):
             command = [sys.executable, str(source / "generate.py"),
                        "--task", task, "--size", size, "--ckpt_dir", str(weights),
                        "--prompt", prompt, "--frame_num", str(frames), "--save_file", str(output),
-                       "--offload_model", "True", "--t5_cpu"]
+                       "--offload_model", "True", "--t5_cpu", "--sample_steps", str(8 if payload.get("testMode") else 50)]
             if is_v2:
                 command.extend(["--convert_model_dtype"])
             if image_path:
@@ -168,7 +168,7 @@ def generate_official(payload):
             command = [sys.executable, str(source / "demos" / "cli.py"), "--model_dir", str(weights),
                        "--cpu_offload", "--prompt", prompt, "--width", str(width), "--height", str(height),
                        "--num_frames", str(frames), "--seed", str(int(payload.get("seed") or 42)),
-                       "--num_steps", "64", "--out_dir", str(run_dir)]
+                       "--num_steps", str(8 if payload.get("testMode") else 64), "--out_dir", str(run_dir)]
             _run(command, source)
             generated = [Path(p) for p in glob.glob(str(run_dir / "output_*.mp4"))]
             if not generated:
@@ -184,7 +184,7 @@ def generate_official(payload):
             run_dir.mkdir(parents=True, exist_ok=True)
             command = [sys.executable, str(source / "sample_video.py"), "--model-base", str(weights),
                        "--prompt", prompt, "--video-size", str(height), str(width),
-                       "--video-length", str(frames), "--infer-steps", "50",
+                       "--video-length", str(frames), "--infer-steps", str(8 if payload.get("testMode") else 50),
                        "--flow-reverse", "--use-cpu-offload", "--save-path", str(run_dir)]
             _run(command, source)
             generated = [Path(p) for p in glob.glob(str(run_dir / "*.mp4"))]
@@ -202,7 +202,7 @@ def generate_official(payload):
             run_dir.mkdir(parents=True, exist_ok=True)
             command = [sys.executable, str(source / "generate_video.py"), "--model_id", str(sky_model_dir),
                        "--prompt", prompt, "--resolution", resolution, "--num_frames", str(frames),
-                       "--inference_steps", "50", "--fps", "24", "--offload", "--outdir", str(run_dir)]
+                       "--inference_steps", str(8 if payload.get("testMode") else 50), "--fps", "24", "--offload", "--outdir", str(run_dir)]
             if image_path:
                 command.extend(["--image", image_path])
             _run(command, source)
@@ -216,7 +216,7 @@ def generate_official(payload):
             command = [sys.executable, str(source / "generate.py"),
                        "--prompt", prompt, "--resolution", resolution, "--model_path", str(weights),
                        "--video_length", str(frames), "--output_path", str(output),
-                       "--offloading", "true", "--rewrite", "false"]
+                       "--offloading", "true", "--rewrite", "false", "--num_inference_steps", str(8 if payload.get("testMode") else 50)]
             if image_path:
                 command.extend(["--image_path", image_path])
             _run(command, source)
