@@ -117,9 +117,11 @@ export function createComfyUIModelInstaller(options = {}) {
         installed.push({ source: entry.path, target: path.relative(detected.root, target).split(path.sep).join('/'), category, size: stat.size, sha256: sourceHash, method: 'hardlink' });
       } catch (error) {
         if (!['EXDEV', 'EPERM', 'EACCES', 'ENOTSUP', 'EMLINK'].includes(error.code)) throw error;
-        const disk = await fs.statfs(realTargetDir);
-        const free = Number(disk.bavail) * Number(disk.bsize);
-        if (free < stat.size * 1.05) throw Object.assign(new Error('Espaço insuficiente para copiar ' + basename + ' para o ComfyUI.'), { status: 507 });
+        if (fs.statfs) {
+          const disk = await fs.statfs(realTargetDir);
+          const free = Number(disk.bavail) * Number(disk.bsize);
+          if (free < stat.size * 1.05) throw Object.assign(new Error('Espaço insuficiente para copiar ' + basename + ' para o ComfyUI.'), { status: 507 });
+        }
         const temporary = target + '.partial';
         await fs.unlink(temporary).catch(() => {});
         await fs.copyFile(realSource, temporary, constants.COPYFILE_EXCL);
