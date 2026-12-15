@@ -14,7 +14,8 @@ test('manual routing can select the configured Runway adapter and keeps its mode
   const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_runway',videoId:'video_runway',providerId:'runway',allowedProviders:['runway'],strategy:'manual',models:{runway:'Gen-4.5'},durationSeconds:10}),send:(res,status,data)=>({status,data})});
   assert.equal(result.status,202);
   assert.equal(result.data.plan.selected.providerId,'runway');
-  await new Promise(resolve=>setTimeout(resolve,25));
+  for(let attempt=0;attempt<100&&!submitted;attempt++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.ok(submitted,'Runway submission did not start within the test timeout.');
   assert.equal(submitted.providerId,'runway');
   assert.equal(submitted.model,'Gen-4.5');
   assert.equal(orchestrator.list()[0].status,'submitted');
