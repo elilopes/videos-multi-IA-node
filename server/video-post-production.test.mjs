@@ -22,13 +22,13 @@ test('FFmpeg renderer creates validated H.264 MP4 with transitions, color gradin
   const createAudio=spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','sine=frequency=220:sample_rate=48000:duration=2','-c:a','pcm_s16le',audio],{encoding:'utf8'});
   assert.equal(createA.status,0,createA.stderr);assert.equal(createB.status,0,createB.stderr);assert.equal(createAudio.status,0,createAudio.stderr);
   const media=new Map([['clip_a',videoA],['clip_b',videoB],['music_1',audio]]);
-  const objectStorage={get:async(projectId,id)=>{if(projectId!=='project_1'||!media.has(id))throw new Error('missing object');return {path:media.get(id),metadata:{projectId,id}};}};
+  const objectStorage={get:async(projectId,id)=>{if(projectId!=='project_1'||!media.has(id))throw new Error('missing object');return {path:media.get(id),metadata:{projectId,id}};},put:async(stream,options)=>{let bytes=0;for await(const chunk of stream)bytes+=chunk.length;return {id:options.objectId,size:bytes,projectId:options.projectId};}};
   const service=createVideoPostProductionService({objectStorage,outputDir:path.join(dir,'exports')});
   const result=await service.render({projectId:'project_1',format:'480p',fps:24,clips:[
    {objectId:'clip_a',duration:1,transition:'cut',brightness:0,contrast:100,saturation:100,audioGain:50},
    {objectId:'clip_b',duration:1,transition:'dissolve',transitionSeconds:.25,brightness:5,contrast:110,saturation:90,audioGain:50}
   ],audioTracks:[{assetId:'music_1',name:'music',startAt:0,duration:1.8,gain:80,fadeIn:.1,fadeOut:.2}]});
-  assert.equal(result.format,'mp4');assert.equal(result.codec,'h264');assert.equal(result.width,854);assert.equal(result.height,480);assert.equal(result.audioPresent,true);assert.ok(result.durationSeconds>1.5&&result.durationSeconds<2.1);assert.ok(result.sizeBytes>1024);
+  assert.equal(result.format,'mp4');assert.equal(result.codec,'h264');assert.equal(result.storageObjectId,result.id);assert.match(result.storageUrl,/project_1/);assert.equal(result.width,854);assert.equal(result.height,480);assert.equal(result.audioPresent,true);assert.ok(result.durationSeconds>1.5&&result.durationSeconds<2.1);assert.ok(result.sizeBytes>1024);
   const exported=await service.get(result.id);assert.ok(exported.size>1024);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
