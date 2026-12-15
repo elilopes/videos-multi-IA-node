@@ -267,6 +267,8 @@ export function createLocalVideoRuntime({onGenerate}={}){
   if(runtime==='diffusers'&&input.mode==='text-to-video'&&modelId==='svd')throw Object.assign(new Error('Stable Video Diffusion exige uma imagem inicial.'),{status:400});
   const check=await validate({modelId,runtime});
   if(!check.ready)throw Object.assign(new Error(check.notes||'Ambiente local não está pronto. Instale o runtime e os pesos, depois valide novamente.'),{status:409});
+  const checkpointVariantModels=['skyv1','skyv2','skyv3','wan21-14b','wan22-14b','ltx23','minimax-h3','pyramid','opensora'];
+  if(runtime==='native'&&checkpointVariantModels.includes(modelId)&&modelVariant&&modelVariant!=='default'&&check.weights?.variant!==modelVariant)throw Object.assign(new Error('A variante de pesos instalada ('+(check.weights?.variant||'default')+') não corresponde à tarefa selecionada ('+modelVariant+'). Baixe e valide novamente a variante correta.'),{status:409});
   if(runtime==='diffusers'&&['cog5','cog15'].includes(modelId)){const variant=check.weights?.variant||'default';if(input.mode==='image-to-video'&&variant!=='i2v')throw Object.assign(new Error('Para CogVideoX I2V, baixe e valide primeiro a variante oficial i2v deste modelo.'),{status:409});if(input.mode!=='image-to-video'&&variant==='i2v')throw Object.assign(new Error('Os pesos instalados são da variante I2V. Selecione imagem-para-vídeo ou baixe a variante T2V.'),{status:409});}
   if(runtime==='native'){
    const adapter=path.join(ROOT,'server','local-pipelines',modelId,'pipeline.py');
