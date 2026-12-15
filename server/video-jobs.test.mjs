@@ -28,12 +28,12 @@ test('Runway Gen-4 adapter submits text-to-video, polls task output and supports
   } });
   try {
     await service.recover();
-    const created = await request(service, 'POST', '/api/video-jobs', { providerId: 'runway', projectId: 'project-1', videoId: 'runway-video-1', model: 'Gen-4 Turbo', prompt: 'A cinematic landscape', durationSeconds: 10, aspectRatio: '16:9', resolution: '1080p', audioMode: 'with-audio' });
+    const created = await request(service, 'POST', '/api/video-jobs', { providerId: 'runway', projectId: 'project-1', videoId: 'runway-video-1', model: 'Gen-4.5', prompt: 'A cinematic landscape', durationSeconds: 10, aspectRatio: '16:9', resolution: '1080p', audioMode: 'with-audio' });
     assert.equal(created.status, 202);
     assert.equal(calls[0][0], 'runway');
     assert.equal(calls[0][1], '/v1/text_to_video');
-    assert.equal(calls[0][3].model, 'gen4_turbo');
-    assert.equal(calls[0][3].ratio, '1920:1080');
+    assert.equal(calls[0][3].model, 'gen4.5');
+    assert.equal(calls[0][3].ratio, '1280:720');
     assert.equal(calls[0][3].duration, 10);
     assert.equal(calls[0][3].audio, true);
     remoteStatus = 'SUCCEEDED';
