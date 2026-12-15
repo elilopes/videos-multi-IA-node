@@ -85,7 +85,8 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
   const id=randomUUID(),output=path.join(root,'export-'+id+'.mp4');
   const args=['-hide_banner','-y','-v','error'];for(const file of inputs)args.push('-i',file);
   args.push('-filter_complex',filters.join(';'),'-map','[vout]');if(audioLabels.length)args.push('-map','[aout]');
-  const preset=['ultrafast','veryfast','faster','fast','medium','slow','slower','veryslow'].includes(input.preset)?input.preset:'medium';\n  args.push('-t',timelineEnd.toFixed(3),'-r',String(fps),'-c:v','libx264','-preset',preset,'-crf',String(number(input.crf,18,14,28)),'-pix_fmt','yuv420p');
+  const preset=['ultrafast','veryfast','faster','fast','medium','slow','slower','veryslow'].includes(input.preset)?input.preset:'medium';
+  args.push('-t',timelineEnd.toFixed(3),'-r',String(fps),'-c:v','libx264','-preset',preset,'-crf',String(number(input.crf,18,14,28)),'-pix_fmt','yuv420p');
   if(audioLabels.length)args.push('-c:a','aac','-b:a','192k');
   args.push('-movflags','+faststart',output);
   await run(process.env.FFMPEG_PATH||'ffmpeg',args);
