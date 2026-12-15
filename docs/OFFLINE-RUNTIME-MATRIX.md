@@ -12,21 +12,29 @@ O estúdio não exige ComfyUI para os modelos que possuem adaptador Diffusers ou
 | Wan 2.2 TI2V 5B / A14B | Pipeline oficial nativo | TI2V 5B e T2V/I2V A14B |
 | LTX-Video 0.9.6 / 0.9.8 | Pipeline oficial nativo | T2V/I2V |
 | LTX-2.5 | Pipeline oficial nativo | T2V/I2V audiovisual |
+| LTX-2.3 | Pipeline oficial nativo LTX-2 | T2V/I2V audiovisual; Gemma 3 12B e checkpoint distilled 1.1 baixados e verificados |
 | HunyuanVideo 13B / 1.5 | Pipeline oficial nativo | T2V; HunyuanVideo 1.5 também I2V |
 | Mochi 1 | Pipeline oficial nativo | T2V |
 | SkyReels-V2 | Pipeline oficial nativo | T2V/I2V |
+| SkyReels-V1 | Pipeline oficial nativo | T2V/I2V; variante de pesos selecionável |
+| SkyReels-V2 | Pipeline oficial nativo | T2V/I2V |
 | SkyReels-V3 | Pipeline oficial nativo | Reference-to-Video com imagem de referência |
+| SkyReels-A1 | Pipeline oficial nativo | Animação de retrato condicionada por imagem + vídeo de condução; Python 3.10/Linux/CUDA |
+| SkyReels-A2 | Pipeline oficial nativo | Composição condicionada por três imagens; CUDA |
+| MiniMax H3 | Diffusers ModularPipeline oficial | FL2VA T2VA/primeiro-último frame; Ref2VA com 1–9 imagens; vídeo+áudio sincronizados |
+| Pyramid-Flow SD3 / miniFLUX | Pipeline oficial nativo | T2V/I2V; ambiente Python 3.8.10 separado |
+| Open-Sora 2.0 | Pipeline oficial nativo via torchrun | T2I2V; Linux; execução distribuída/offload |
 
 ## Modelos que ainda dependem do ComfyUI
 
 Os seguintes IDs permanecem declarados apenas para ComfyUI e não devem aparecer como geração nativa independente: SkyReels-V1, SkyReels-A1, SkyReels-A2, LTX-2.3, MiniMax H3, OnlyFlow, Pyramid-Flow SD3/miniFLUX e Open-Sora. Não foi criado um adaptador genérico que apenas simule suporte: cada família exige contrato de inferência, dependências, variantes e pré-requisitos próprios.
 
 Limitações conhecidas:
-- Pyramid-Flow oficial requer Python 3.8.10 e PyTorch 2.1.2; a matriz de ambientes gerenciados atual é Python 3.10–3.12.
-- SkyReels-A1 exige assets adicionais (FLAME, MediaPipe, SMIRK e, para áudio, DiffPoseTalk/FILM) e seus scripts usam configuração própria.
+- Pyramid-Flow oficial requer Python 3.8.10 e PyTorch 2.1.2; configure MULTIAI_PYTHON_PYRAMID com o executável Python 3.8.10 para criar o venv isolado.
+- SkyReels-A1 exige assets adicionais FLAME, MediaPipe e SMIRK; o adaptador atual aceita imagem de retrato + vídeo de condução. A variante audio-driven com DiffPoseTalk ainda não está habilitada.
 - SkyReels-A2 é um pipeline de composição/controle baseado em Wan e seu repositório oficial ainda não declara suporte Diffusers.
 - Open-Sora requer stack de execução e configuração distribuída específica.
-- MiniMax H3 e OnlyFlow têm requisitos de tarefa próprios; não são adaptados incorretamente como T2V genérico.
+- MiniMax H3 tem tarefas distintas: FL2VA e Ref2VA estão integradas; Ref2VA no formulário atual aceita imagens, ainda sem vídeo/áudio de referência. OnlyFlow não é adaptado incorretamente como T2V genérico.
 
 ## Instalação e validação
 
