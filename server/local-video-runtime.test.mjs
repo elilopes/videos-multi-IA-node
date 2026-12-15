@@ -1,0 +1,39 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+
+test('model version pinning records immutable revision and SHA-256 for local weights',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-local-runtime-'));
+ const previousData=process.env.MULTIAI_LOCAL_AI_PATH;const previousModels=process.env.MULTIAI_MODELS_PATH;
+ process.env.MULTIAI_LOCAL_AI_PATH=path.join(dir,'runtime');process.env.MULTIAI_MODELS_PATH=path.join(dir,'models');
+ try{
+  const modelDir=path.join(dir,'models','cog5');await mkdir(modelDir,{recursive:true});
+  await writeFile(path.join(modelDir,'config.json'),JSON.stringify({model_type:'cogvideox'}));
+  await writeFile(path.join(modelDir,'weights.safetensors'),Buffer.from('test-checkpoint-content'));
+  const {createLocalVideoRuntime}=await import('./local-video-runtime.mjs?test='+randomUUID());
+  const runtime=createLocalVideoRuntime();
+  const pinned=await runtime.pinModel({modelId:'cog5',revision:'test-commit-123'});
+  assert.equal(pinned.revision,'test-commit-123');assert.equal(pinned.files,1);
+  const manifest=JSON.parse(await readFile(path.join(modelDir,'multiai-model.json'),'utf8'));
+  assert.match(manifest.files[0].sha256,/^[a-f0-9]{64}$/);
+  const report=await runtime.validate({modelId:'cog5',runtime:'diffusers'});
+  assert.equal(report.weights.manifestValid,true);assert.equal(report.weights.checksumsValid,true);
+  assert.equal(report.ready,false);
+ }finally{
+  if(previousData===undefined)delete process.env.MULTIAI_LOCAL_AI_PATH;else process.env.MULTIAI_LOCAL_AI_PATH=previousData;
+  if(previousModels===undefined)delete process.env.MULTIAI_MODELS_PATH;else process.env.MULTIAI_MODELS_PATH=previousModels;
+  await rm(dir,{recursive:true,force:true});
+ }
+});
+
+test('Python worker has valid syntax when a Python interpreter is available',t=>{
+ const candidates=process.platform==='win32'?['python','py']:['python3','python'];
+ let result;
+ for(const command of candidates){result=spawnSync(command,process.platform==='win32'&&command==='py'?['-3','-m','py_compile','server/local_runtime_worker.py']:['-m','py_compile','server/local_runtime_worker.py'],{encoding:'utf8'});if(!result.error)break;}
+ if(!result||result.error){t.skip('Python não instalado no runner.');return;}
+ assert.equal(result.status,0,result.stderr||result.stdout);
+});
