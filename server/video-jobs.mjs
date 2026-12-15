@@ -122,7 +122,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
         const duration = Number(input.durationSeconds || 10);
         if (![5, 10, 15].includes(duration)) throw fail('Runway aceita duração de 5, 10 ou 15 segundos neste adaptador.');
         const ratioMap = { '16:9': String(input.resolution || '').toLowerCase() === '1080p' ? '1920:1080' : '1280:720', '9:16': String(input.resolution || '').toLowerCase() === '1080p' ? '1080:1920' : '720:1280', '1:1': String(input.resolution || '').toLowerCase() === '1080p' ? '1440:1440' : '960:960' };
-        const promptImage = image ? 'data:' + image.mimeType + ';base64,' + image.base64 : null;
+        const promptImage = mode === 'image-to-video' && image ? 'data:' + image.mimeType + ';base64,' + image.base64 : null;
         if (promptImage && Buffer.byteLength(promptImage, 'utf8') > 5 * 1024 * 1024) throw fail('Runway aceita imagens de referência de até 5 MiB neste adaptador.');
         endpoint = mode === 'image-to-video' ? '/v1/image_to_video' : '/v1/text_to_video';
         payload = { model, promptText: prompt, ratio: ratioMap[input.aspectRatio] || ratioMap['16:9'], duration, audio: input.audioMode !== 'no-audio' };
