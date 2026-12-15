@@ -533,9 +533,13 @@ def generate_official(payload):
                 if not audio_path:
                     raise RuntimeError("SkyReels-A1 Audio exige imagem de retrato e arquivo de áudio.")
                 diffpose = weights / "diffposetalk"
-                if diffpose.is_dir() and not (pretrained / "diffposetalk").exists():
+                if not diffpose.is_dir():
+                    raise RuntimeError("SkyReels-A1 Audio requer os assets DiffPoseTalk. Baixe o modelo oficial da pasta https://drive.google.com/drive/folders/1pOwtK95u8O1qG_CiRdD8YcvuKSlFEk-b e coloque style/, iter_0110000.pt e stats_train.npz em modelos/skya1/diffposetalk/.")
+                if not (pretrained / "diffposetalk").exists():
                     (pretrained / "diffposetalk").symlink_to(diffpose, target_is_directory=True)
-                required.append(pretrained / "diffposetalk")
+                required.extend([pretrained / "diffposetalk" / "style",
+                                 pretrained / "diffposetalk" / "iter_0110000.pt",
+                                 pretrained / "diffposetalk" / "stats_train.npz"])
             elif not video_path:
                 raise RuntimeError("SkyReels-A1 Video exige imagem de retrato e vídeo de condução.")
             missing = [str(item) for item in required if not item.exists()]
