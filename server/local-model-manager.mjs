@@ -58,9 +58,16 @@ async function downloadFile(url, destination, expectedSize) {
   let offset = 0;
   try { offset = (await fs.stat(partial)).size; } catch {}
   if (expectedSize && offset > expectedSize) { await fs.unlink(partial); offset = 0; }
+  if (expectedSize && offset === expectedSize) { await fs.rename(partial, destination); return offset; }
   const headers = { ...authHeaders() };
   if (offset) headers.Range = 'bytes=' + offset + '-';
   let response = await fetch(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(30 * 60 * 1000) });
+  if (offset && response.status === 416) {
+    await response.body?.cancel();
+    await fs.unlink(partial).catch(() => {});
+    offset = 0;
+    response = await fetch(url, { headers: authHeaders(), redirect: 'follow', signal: AbortSignal.timeout(30 * 60 * 1000) });
+  }
   if (offset && response.status === 200) {
     await response.body?.cancel();
     await fs.unlink(partial).catch(() => {});
@@ -90,7 +97,7 @@ export function createLocalModelManager() {
     const resolvedRevision = metadata.sha;
     if (!/^[a-f0-9]{40}$/i.test(String(resolvedRevision || ''))) throw new Error('A Hugging Face não retornou um commit imutável válido.');
     const siblings = Array.isArray(metadata.siblings) ? metadata.siblings : [];
-    const files = siblings.map(item => ({ path: item.rfilename, size: Number(item.size || item.lfs?.size || 0), lfsSha256: item.lfs?.oid && /^[a-f0-9]{64}$/i.test(item.lfs.oid) ? item.lfs.oid.toLowerCase() : null })).filter(item => safeRelative(item.path) && shouldDownload(item.path));
+    const files = siblings.map(item => ({ path: item.rfilename, size: Number(item.size || item.lfs?.size || 0), lfsSha256: item.lfs?.oid && /^[a-f0-9]{64}$/i.test(item.lfs.oid) ? item.lfs.oid.toLowerCase() : null })).filter(item => safeRelative(item.path) && shouldDownload(item.path) && (modelId !== 'ltx096' || !/\\.(safetensors|bin|pt|pth|ckpt)$/i.test(item.path) || /0\\.9\\.6/.test(item.path)) && (modelId !== 'ltx098' || !/\\.(safetensors|bin|pt|pth|ckpt)$/i.test(item.path) || /0\\.9\\.8/.test(item.path)));
     if (!files.length) throw Object.assign(new Error('O repositório não retornou arquivos para download.'), { status: 404 });
     const modelDir = path.resolve(MODELS, modelId);
     if (!modelDir.startsWith(MODELS + path.sep)) throw new Error('Destino de instalação inválido.');
