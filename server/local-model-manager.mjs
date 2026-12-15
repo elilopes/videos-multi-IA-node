@@ -30,8 +30,8 @@ const SOURCES = Object.freeze({
   cog5: { repo: 'THUDM/CogVideoX-5b', version: 'CogVideoX 5B', variants: { t2v: { repo: 'THUDM/CogVideoX-5b', version: 'CogVideoX 5B T2V' }, i2v: { repo: 'THUDM/CogVideoX-5b-I2V', version: 'CogVideoX 5B I2V' } } },
   cog15: { repo: 'THUDM/CogVideoX1.5-5B', version: 'CogVideoX 1.5 5B', variants: { t2v: { repo: 'THUDM/CogVideoX1.5-5B', version: 'CogVideoX 1.5 5B T2V' }, i2v: { repo: 'THUDM/CogVideoX1.5-5B-I2V', version: 'CogVideoX 1.5 5B I2V' } } },
   svd: { repo: 'stabilityai/stable-video-diffusion-img2vid-xt', version: 'Stable Video Diffusion XT' },
-  skyv1: { repo: 'Skywork/SkyReels-V1', version: 'SkyReels V1' },
-  skyv2: { repo: 'Skywork/SkyReels-V2-I2V-14B-720P', version: 'SkyReels V2 14B', variants: { i2v: { repo: 'Skywork/SkyReels-V2-I2V-14B-720P', version: 'SkyReels V2 I2V 14B 720P' }, df: { repo: 'Skywork/SkyReels-V2-DF-14B-720P', version: 'SkyReels V2 Diffusion Forcing 14B 720P' }, t2v: { repo: 'Skywork/SkyReels-V2-T2V-14B-540P', version: 'SkyReels V2 T2V 14B 540P' } } },
+  skyv1: { repo: 'Skywork/SkyReels-V1-Hunyuan-T2V', version: 'SkyReels V1', variants: { t2v: { repo: 'Skywork/SkyReels-V1-Hunyuan-T2V', version: 'SkyReels V1 Hunyuan T2V' }, i2v: { repo: 'Skywork/SkyReels-V1-Hunyuan-I2V', version: 'SkyReels V1 Hunyuan I2V' } } },
+  skyv2: { repo: 'Skywork/SkyReels-V2-I2V-14B-720P', version: 'SkyReels V2 14B', variants: { i2v: { repo: 'Skywork/SkyReels-V2-I2V-14B-720P', version: 'SkyReels V2 I2V 14B 720P' }, df: { repo: 'Skywork/SkyReels-V2-DF-14B-720P', version: 'SkyReels V2 Diffusion Forcing 14B 720P' }, t2v: { repo: 'Skywork/SkyReels-V2-T2V-14B-540P-Diffusers', version: 'SkyReels V2 T2V 14B 540P' } } },
   skyv3: { repo: 'Skywork/SkyReels-V3-R2V-14B', version: 'SkyReels V3', variants: { r2v: { repo: 'Skywork/SkyReels-V3-R2V-14B', version: 'SkyReels V3 R2V 14B' }, v2v: { repo: 'Skywork/SkyReels-V3-V2V-14B', version: 'SkyReels V3 V2V 14B' }, a2v: { repo: 'Skywork/SkyReels-V3-A2V-19B', version: 'SkyReels V3 A2V 19B' } } },
   skya: { repo: 'Skywork/SkyReels-A2', version: 'SkyReels A2' },
   skya1: { repo: 'Skywork/SkyReels-A1', version: 'SkyReels A1' }
