@@ -82,6 +82,29 @@ def generate_official(payload):
             if image_path:
                 command.extend(["--image", image_path])
             _run(command, source)
+        elif model_id == "ltx2":
+            transformer = weights / "diffusion_models" / "ltx-2.5-22b-distilled-transformer-bf16.safetensors"
+            text_encoder = weights / "text_encoders" / "gemma4-12b-with-proj-ltx-2.5-bf16.safetensors"
+            video_vae = weights / "vae" / "ltx-2.5-video-vae-bf16.safetensors"
+            audio_vae = weights / "vae" / "ltx-2.5-audio-vae-bf16.safetensors"
+            upsampler = weights / "latent_upscale_models" / "ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors"
+            required = [transformer, text_encoder, video_vae, audio_vae, upsampler]
+            missing = [str(path) for path in required if not path.is_file()]
+            if missing:
+                raise RuntimeError("LTX-2.5 split checkpoint incompleto; faltam componentes: " + ", ".join(missing))
+            width = int(payload.get("width") or 1280)
+            height = int(payload.get("height") or 720)
+            frames = max(9, ((duration * 24 - 1) // 8) * 8 + 1)
+            command = [sys.executable, "-m", "ltx_pipelines.distilled",
+                       "--transformer-path", str(transformer), "--text-encoder-path", str(text_encoder),
+                       "--video-vae-path", str(video_vae), "--audio-vae-path", str(audio_vae),
+                       "--spatial-upsampler-path", str(upsampler), "--prompt", prompt,
+                       "--output-path", str(output), "--height", str(height), "--width", str(width),
+                       "--num-frames", str(frames), "--frame-rate", "24", "--seed", str(int(payload.get("seed") or 42)),
+                       "--quantization", "fp8-cast", "--offload", "cpu"]
+            if image_path:
+                command.extend(["--image", image_path, "0", "1.0"])
+            _run(command, source)
         elif model_id == "hunyuan15":
             resolution = "480p" if str(payload.get("resolution", "720p")).lower() in ("240p", "480p") else "720p"
             frames = max(49, min(241, duration * 24 + 1))
