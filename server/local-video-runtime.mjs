@@ -178,8 +178,10 @@ export function createLocalVideoRuntime({onGenerate}={}){
   if(workflow?.prompt&&typeof workflow.prompt==='object')workflow=workflow.prompt;
   const patch=(nodeId,inputName,value)=>{if(!nodeId)return;const node=workflow?.[String(nodeId)];if(!node?.inputs||!(inputName in node.inputs))throw Object.assign(new Error('Mapeamento ComfyUI inválido: nó '+nodeId+', entrada '+inputName+'.'),{status:400});node.inputs[inputName]=value;};
   patch(settings.promptNodeId,settings.promptInput||'text',input.prompt);
-  patch(settings.widthNodeId,settings.widthInput||'width',Number(input.resolution==='1080p'?1920:1280));
-  patch(settings.heightNodeId,settings.heightInput||'height',Number(input.resolution==='1080p'?1080:720));
+  const outputWidth=input.resolution==='1080p'?1920:['240p','480p'].includes(String(input.resolution).toLowerCase())?832:1280;
+  const outputHeight=input.resolution==='1080p'?1080:['240p','480p'].includes(String(input.resolution).toLowerCase())?480:720;
+  patch(settings.widthNodeId,settings.widthInput||'width',outputWidth);
+  patch(settings.heightNodeId,settings.heightInput||'height',outputHeight);
   patch(settings.framesNodeId,settings.framesInput||'length',Math.max(16,Math.min(241,Math.round((Number(input.durationSeconds)||5)*24))));
   let uploadedImage=null;
   if(input.sourceImage){
@@ -238,7 +240,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const outputDir=path.join(DATA,'outputs');await fs.mkdir(outputDir,{recursive:true});
   const output=path.join(outputDir,(input.validationTest?'validation-':'')+modelId+'-'+Date.now()+'.mp4');
   const py=pythonFor('diffusers');
-  const args=[path.join(ROOT,'server','local_runtime_worker.py'),'generate','--model-id',modelId,'--model-path',(await modelPath(modelId)),'--prompt',String(input.prompt||''),'--output',output,'--duration',String(Math.max(1,Math.min(20,Number(input.durationSeconds)||5))),'--width',String(input.resolution==='1080p'?1920:1280),'--height',String(input.resolution==='1080p'?1080:720)];
+  const args=[path.join(ROOT,'server','local_runtime_worker.py'),'generate','--model-id',modelId,'--model-path',(await modelPath(modelId)),'--prompt',String(input.prompt||''),'--output',output,'--duration',String(Math.max(1,Math.min(20,Number(input.durationSeconds)||5))),'--width',String(input.resolution==='1080p'?1920:['240p','480p'].includes(String(input.resolution).toLowerCase())?832:1280),'--height',String(input.resolution==='1080p'?1080:['240p','480p'].includes(String(input.resolution).toLowerCase())?480:720)];
   if(input.validationTest)args.push('--test-mode');
   let tempImage=null;
   if(input.sourceImage){
