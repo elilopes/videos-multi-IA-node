@@ -114,18 +114,27 @@ export function createLocalModelManager() {
     if (!/^[a-f0-9]{40}$/i.test(String(resolvedRevision || ''))) throw new Error('A Hugging Face não retornou um commit imutável válido.');
     const siblings = Array.isArray(metadata.siblings) ? metadata.siblings : [];
     const files = siblings.map(item => ({ path: item.rfilename, size: Number(item.size || item.lfs?.size || 0), lfsSha256: item.lfs?.oid && /^[a-f0-9]{64}$/i.test(item.lfs.oid) ? item.lfs.oid.toLowerCase() : null })).filter(item => { const extension = item.path.toLowerCase().split('.').pop(); const checkpoint = ['safetensors', 'bin', 'pt', 'pth', 'ckpt'].includes(extension); return safeRelative(item.path) && shouldDownload(item.path) && (modelId !== 'ltx096' || !checkpoint || item.path.includes('0.9.6')) && (modelId !== 'ltx098' || !checkpoint || item.path.includes('0.9.8')) && (modelId !== 'ltx23' || !checkpoint || ['ltx-2.3-22b-distilled-1.1.safetensors','ltx-2.3-spatial-upscaler-x2-1.1.safetensors'].includes(item.path)) && (modelId !== 'minimax-h3' || (!item.path.startsWith('FL2VA/') && !item.path.startsWith('Ref2VA/') && (variant === 'ref2va' ? !item.path.startsWith('transformer/') : !item.path.startsWith('transformer_ref/')))); });
-    if (modelId === 'ltx23') {
-      const extraRepo = 'google/gemma-3-12b-it-qat-q4_0-unquantized';
-      const extraApi = new URL('https://huggingface.co/api/models/' + extraRepo + '/revision/main');
+    const extraRepos = modelId === 'ltx23'
+      ? [{ repo: 'google/gemma-3-12b-it-qat-q4_0-unquantized', prefix: 'gemma-3-12b' }]
+      : modelId === 'onlyflow'
+        ? [
+            { repo: 'stable-diffusion-v1-5/stable-diffusion-v1-5', prefix: 'stable-diffusion-v1-5' },
+            { repo: 'h94/IP-Adapter', prefix: 'ip-adapter', filter: name => name === 'models/ip-adapter_sd15.bin' || name.startsWith('image_encoder/') || name.startsWith('feature_extractor/') },
+            { repo: 'guoyww/animatediff-motion-adapter-v1-5-3', prefix: 'animatediff-motion-adapter-v1-5-3' }
+          ]
+        : [];
+    for (const extra of extraRepos) {
+      const extraApi = new URL('https://huggingface.co/api/models/' + extra.repo + '/revision/main');
       extraApi.searchParams.set('blobs', 'true');
       const extraResponse = await fetch(extraApi, { headers: authHeaders(), signal: AbortSignal.timeout(30000) });
-      if (!extraResponse.ok) throw Object.assign(new Error('O encoder Gemma 3 12B exige acesso/aceite de licença na Hugging Face (HTTP ' + extraResponse.status + ').'), { status: extraResponse.status === 401 || extraResponse.status === 403 ? 403 : 502 });
+      if (!extraResponse.ok) throw Object.assign(new Error('O modelo auxiliar ' + extra.repo + ' exige acesso/aceite de licença na Hugging Face (HTTP ' + extraResponse.status + ').'), { status: extraResponse.status === 401 || extraResponse.status === 403 ? 403 : 502 });
       const extraMetadata = await extraResponse.json();
+      if (!/^[a-f0-9]{40}$/i.test(String(extraMetadata.sha || ''))) throw new Error('A Hugging Face não retornou um commit imutável para ' + extra.repo + '.');
       for (const item of (extraMetadata.siblings || [])) {
-        if (!safeRelative(item.rfilename) || !shouldDownload(item.rfilename)) continue;
+        if (!safeRelative(item.rfilename) || !shouldDownload(item.rfilename) || (extra.filter && !extra.filter(item.rfilename))) continue;
         files.push({ path: item.rfilename, size: Number(item.size || item.lfs?.size || 0),
           lfsSha256: item.lfs?.oid && /^[a-f0-9]{64}$/i.test(item.lfs.oid) ? item.lfs.oid.toLowerCase() : null,
-          repository: extraRepo, destinationPrefix: 'gemma-3-12b', sourceRevision: extraMetadata.sha });
+          repository: extra.repo, destinationPrefix: extra.prefix, sourceRevision: extraMetadata.sha });
       }
     }
     if (!files.length) throw Object.assign(new Error('O repositório não retornou arquivos para download.'), { status: 404 });
