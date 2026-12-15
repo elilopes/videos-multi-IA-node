@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const DATA=path.resolve(process.env.MULTIAI_LOCAL_AI_PATH||path.join(ROOT,'data','local-ai'));
@@ -49,7 +50,14 @@ async function verifyWeights(id){
  const dir=await modelPath(id);let entries=[];try{entries=await fs.readdir(dir,{withFileTypes:true});}catch{}
  const files=[];const walk=async(base,depth=0)=>{if(depth>5||files.length>10000)return;let list=[];try{list=await fs.readdir(base,{withFileTypes:true});}catch{return;}for(const item of list){const full=path.join(base,item.name);if(item.isDirectory())await walk(full,depth+1);else if(item.isFile())files.push(full);}};
  await walk(dir);const weightFiles=files.filter(f=>/\.(safetensors|bin|pt|pth|ckpt|gguf)$/i.test(f));
- return {path:dir,directoryExists:entries.length>0,fileCount:files.length,weightCount:weightFiles.length,weightsPresent:weightFiles.length>0,configPresent:files.some(f=>path.basename(f)==='model_index.json'||path.basename(f)==='config.json'),sample:weightFiles.slice(0,10).map(f=>path.relative(dir,f))};
+ let manifest=null;try{manifest=JSON.parse(await fs.readFile(path.join(dir,'multiai-model.json'),'utf8'));}catch{}
+ const checksumResults=[];
+ if(Array.isArray(manifest?.files))for(const item of manifest.files.slice(0,5000)){
+  if(typeof item.path!=='string'||typeof item.sha256!=='string')continue;
+  const target=path.resolve(dir,item.path);if(!target.startsWith(dir+path.sep))continue;
+  try{const hash=createHash('sha256').update(await fs.readFile(target)).digest('hex');checksumResults.push({path:item.path,valid:hash.toLowerCase()===item.sha256.toLowerCase()});}catch{checksumResults.push({path:item.path,valid:false,missing:true});}
+ }
+ return {path:dir,directoryExists:entries.length>0,fileCount:files.length,weightCount:weightFiles.length,weightsPresent:weightFiles.length>0,configPresent:files.some(f=>path.basename(f)==='model_index.json'||path.basename(f)==='config.json'),manifestPresent:Boolean(manifest),revision:manifest?.revision||null,checksumResults,checksumsValid:checksumResults.every(x=>x.valid),sample:weightFiles.slice(0,10).map(f=>path.relative(dir,f))};
 }
 async function inspect(runtime){
  const py=pythonFor(runtime);try{await fs.access(py);}catch{return {installed:false,runtime,pythonPath:py};}
@@ -71,20 +79,23 @@ export function createLocalVideoRuntime({onGenerate}={}){
     const reqFile=path.join(adapterDir,'requirements.txt');
     try{await fs.access(reqFile);await run(py,['-m','pip','install','-r',reqFile]);adapterRequirements=reqFile;}catch(error){if(error.code!=='ENOENT')throw error;}
   }
-  const result=await inspect(runtime);return {runtime,installed:true,modelId,adapterRequirements,diagnostics:result};
+  const result=await inspect(runtime);
+  const lock={runtime,modelId:modelId||null,python:result.python||null,requirements:requirements[runtime],adapterRequirements,installedAt:new Date().toISOString()};
+  await fs.writeFile(path.join(DATA,'venvs',runtime,'multiai-runtime-lock.json'),JSON.stringify(lock,null,2),{mode:0o600});
+  return {runtime,installed:true,modelId,lock,diagnostics:result};
  };
  const validate=async({modelId,runtime})=>{
   if(!SAFE_ID.test(modelId)||!registry[modelId])throw Object.assign(new Error('Modelo offline desconhecido.'),{status:400});
   if(!registry[modelId].runtime.includes(runtime))throw Object.assign(new Error('Runtime não declarado para este modelo.'),{status:400});
   const [environment,weights]=await Promise.all([inspect(runtime==='comfyui'?'diffusers':runtime),verifyWeights(modelId)]);
-  const available=runtime==='comfyui'?false:environment.installed&&environment.torch?.available&&environment.cuda?.torchAvailable!==false;
+  const available=runtime==='comfyui'?false:environment.installed&&environment.pythonSupported&&environment.torch?.available&&environment.dependencyCheck?.ok!==false&&(environment.cuda?.available!==true||environment.cuda?.allocationTest===true);
   const nativeDir=path.join(ROOT,'server','local-pipelines',modelId);
   const nativeAdapter=runtime==='native'?await fs.access(path.join(nativeDir,'pipeline.py')).then(()=>true).catch(()=>false):undefined;
   let driver={available:false,detail:'nvidia-smi indisponível'};
   try{const smi=execFileSync('nvidia-smi',[],{encoding:'utf8',timeout:3000,windowsHide:true,stdio:['ignore','pipe','ignore']});driver={available:true,version:smi.match(/Driver Version:\s*([0-9.]+)/i)?.[1],cudaVersion:smi.match(/CUDA Version:\s*([0-9.]+)/i)?.[1]};}catch{}
   const cudaValidation={torchCuda:environment.cuda?.available===true,allocationTest:environment.cuda?.allocationTest===true,torchCudaVersion:environment.cuda?.version||null,driver};
-  const diffusersSupported=runtime==='diffusers'&&Boolean(registry[modelId].diffusersClass);
-  return {modelId,runtime,environment,weights,nativeAdapter,diffusersSupported,cudaValidation,ready:Boolean(available&&weights.weightsPresent&&(runtime!=='native'||nativeAdapter)&&(runtime!=='diffusers'||diffusersSupported)),notes:runtime==='native'&&!nativeAdapter?'Pipeline oficial nativo ainda não foi integrado para este modelo.':runtime==='diffusers'&&!diffusersSupported?'Não existe classe Diffusers validada para este modelo no registro atual.':!weights.weightsPresent?'Pesos não encontrados em '+weights.path:undefined};
+  const diffusersSupported=runtime==='diffusers'&&Boolean(registry[modelId].diffusersClass)&&environment.diffusers?.available===true;
+  return {modelId,runtime,environment,weights,nativeAdapter,diffusersSupported,cudaValidation,ready:Boolean(available&&weights.weightsPresent&&(runtime!=='native'||nativeAdapter)&&(runtime!=='diffusers'||diffusersSupported)&&weights.checksumsValid),notes:runtime==='native'&&!nativeAdapter?'Pipeline oficial nativo ainda não foi integrado para este modelo.':runtime==='diffusers'&&!diffusersSupported?'Não existe classe Diffusers validada para este modelo no registro atual.':!weights.weightsPresent?'Pesos não encontrados em '+weights.path:undefined};
  };
  const generate=async input=>{
   const {modelId,runtime}=input;
