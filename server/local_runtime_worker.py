@@ -100,7 +100,7 @@ def preflight_diffusers(args):
               "diffusersVersion": diffusers.__version__, "torchVersion": torch.__version__,
               "cudaAvailable": bool(torch.cuda.is_available()),
               "dependencyCheck": {"ok": check.returncode == 0, "output": (check.stdout + check.stderr)[:3000]},
-              "videoExporter": callable(export_to_video)}
+              "videoExporter": callable(export_to_video),\n              "imageToVideoPipelineClass": image_pipeline.__name__ if image_pipeline else None}
     result["ok"] = bool(result["dependencyCheck"]["ok"] and result["videoExporter"])
     print(json.dumps(result))
 
@@ -144,12 +144,25 @@ def generate(args):
         image=Image.open(args.image_path).convert("RGB")
         image=image.resize((args.width,args.height))
         frames=pipe(image,num_frames=9 if args.test_mode else 25,num_inference_steps=2 if args.test_mode else 25).frames[0]
+    elif args.mode == "image-to-video":
+        if not args.image_path: raise RuntimeError("CogVideoX Image-to-Video exige imagem inicial.")
+        from PIL import Image
+        image=Image.open(args.image_path).convert("RGB").resize((args.width,args.height))
+        device="cuda" if torch.cuda.is_available() else "cpu"
+        generator=torch.Generator(device=device).manual_seed(args.seed)
+        frames=pipe(prompt=args.prompt,image=image,width=args.width,height=args.height,
+                     num_frames=9 if args.test_mode else min(49,args.duration*8),
+                     num_inference_steps=2 if args.test_mode else 30,generator=generator).frames[0]
     else:
-        frames=pipe(prompt=args.prompt,width=args.width,height=args.height,num_frames=9 if args.test_mode else min(49,args.duration*8),num_inference_steps=2 if args.test_mode else 30).frames[0]
+        device="cuda" if torch.cuda.is_available() else "cpu"
+        generator=torch.Generator(device=device).manual_seed(args.seed)
+        frames=pipe(prompt=args.prompt,width=args.width,height=args.height,
+                    num_frames=9 if args.test_mode else min(49,args.duration*8),
+                    num_inference_steps=2 if args.test_mode else 30,generator=generator).frames[0]
     export_to_video(frames,args.output,fps=8)
     print(json.dumps({"output":args.output}))
 if __name__=="__main__":
-    parser=argparse.ArgumentParser();parser.add_argument("command");parser.add_argument("--model-id");parser.add_argument("--model-path");parser.add_argument("--prompt",default="");parser.add_argument("--output");parser.add_argument("--duration",type=int,default=5);parser.add_argument("--width",type=int,default=1280);parser.add_argument("--height",type=int,default=720);parser.add_argument("--image-path");parser.add_argument("--adapter");parser.add_argument("--payload-file");parser.add_argument("--source-path");parser.add_argument("--video");parser.add_argument("--test-mode",action="store_true")
+    parser=argparse.ArgumentParser();parser.add_argument("command");parser.add_argument("--model-id");parser.add_argument("--model-path");parser.add_argument("--prompt",default="");parser.add_argument("--output");parser.add_argument("--duration",type=int,default=5);parser.add_argument("--width",type=int,default=1280);parser.add_argument("--height",type=int,default=720);parser.add_argument("--image-path");parser.add_argument("--adapter");parser.add_argument("--payload-file");parser.add_argument("--source-path");parser.add_argument("--video");parser.add_argument("--mode",choices=["text-to-video","image-to-video"],default="text-to-video");parser.add_argument("--seed",type=int,default=42);parser.add_argument("--test-mode",action="store_true")
     args=parser.parse_args()
     try:
         if args.command=="inspect": inspect()
