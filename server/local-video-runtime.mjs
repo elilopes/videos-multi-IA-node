@@ -21,7 +21,7 @@ const registry={
  ltx2:{runtime:['native','comfyui'],native:true,nativeTorch:['torch==2.7.1','torchvision==0.22.1','torchaudio==2.7.1'],nativeSource:{repo:'https://github.com/Lightricks/LTX-2',branch:'main'}},
  hunyuan13:{runtime:['native','comfyui'],native:true,nativeTorch:['torch==2.7.1','torchvision==0.22.1','torchaudio==2.7.1'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo',branch:'main'}},
  hunyuan15:{runtime:['native','comfyui'],native:true,nativeTorch:['torch==2.6.0','torchvision==0.21.0','torchaudio==2.6.0'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5',branch:'main'}},
- mochi:{runtime:['comfyui'],native:false},
+ mochi:{runtime:['native','comfyui'],native:true,nativeSource:{repo:'https://github.com/genmoai/mochi',branch:'main'}},
  cog2:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',native:false},
  cog5:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',native:false},
  cog15:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',native:false},
@@ -59,7 +59,7 @@ async function verifyWeights(id){
   const target=path.resolve(dir,item.path);if(!target.startsWith(dir+path.sep))continue;
   try{const hash=await hashFile(target);checksumResults.push({path:item.path,valid:hash.toLowerCase()===item.sha256.toLowerCase()});}catch{checksumResults.push({path:item.path,valid:false,missing:true});}
  }
- return {path:dir,directoryExists:entries.length>0,fileCount:files.length,weightCount:weightFiles.length,weightsPresent:weightFiles.length>0,configPresent:files.some(f=>path.basename(f)==='model_index.json'||path.basename(f)==='config.json')||(id==='ltx2'&&files.some(f=>f.includes(path.join('diffusion_models','ltx-2.5-22b-distilled-transformer-bf16.safetensors'))&&f.includes(path.join('text_encoders','gemma4-12b-with-proj-ltx-2.5-bf16.safetensors')))),manifestPresent:Boolean(manifest),manifestValid:Boolean(manifest&&typeof manifest.revision==='string'&&manifest.revision.trim()&&Array.isArray(manifest.files)&&manifest.files.length>0),revision:manifest?.revision||null,checksumResults,checksumsValid:checksumResults.length>0&&checksumResults.every(x=>x.valid),sample:weightFiles.slice(0,10).map(f=>path.relative(dir,f))};
+ return {path:dir,directoryExists:entries.length>0,fileCount:files.length,weightCount:weightFiles.length,weightsPresent:weightFiles.length>0,configPresent:files.some(f=>path.basename(f)==='model_index.json'||path.basename(f)==='config.json')||((id==='ltx2'&&files.some(f=>f.includes(path.join('diffusion_models','ltx-2.5-22b-distilled-transformer-bf16.safetensors'))&&f.includes(path.join('text_encoders','gemma4-12b-with-proj-ltx-2.5-bf16.safetensors')))||(id==='mochi'&&files.some(f=>path.basename(f)==='dit.safetensors')&&files.some(f=>path.basename(f)==='decoder.safetensors'))),manifestPresent:Boolean(manifest),manifestValid:Boolean(manifest&&typeof manifest.revision==='string'&&manifest.revision.trim()&&Array.isArray(manifest.files)&&manifest.files.length>0),revision:manifest?.revision||null,checksumResults,checksumsValid:checksumResults.length>0&&checksumResults.every(x=>x.valid),sample:weightFiles.slice(0,10).map(f=>path.relative(dir,f))};
 }
 async function inspect(runtime,modelId){
  const py=pythonFor(runtime,modelId);try{await fs.access(py);}catch{return {installed:false,runtime,pythonPath:py};}
@@ -75,13 +75,14 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const interpreter=await run(PYTHON,['-c','import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")']);
   const pythonVersion=interpreter.stdout.trim();
   if(!['3.10','3.11','3.12'].includes(pythonVersion))throw Object.assign(new Error('O runtime local exige Python 3.10, 3.11 ou 3.12. Encontrado: '+pythonVersion+'. Configure MULTIAI_PYTHON.'),{status:400});
+  if(runtime==='native'&&modelId==='mochi'&&pythonVersion==='3.10')throw Object.assign(new Error('Mochi oficial exige Python 3.11 ou superior.'),{status:400});
   if(runtime==='native'&&modelId==='skyv3'&&pythonVersion!=='3.12')throw Object.assign(new Error('SkyReels-V3 oficial recomenda Python 3.12; configure MULTIAI_PYTHON para Python 3.12.'),{status:400});
   const envName=runtime==='native'?'native-'+modelId:runtime;
   const py=pythonFor(runtime,modelId);
   try{await fs.access(py);}catch{await fs.mkdir(path.dirname(py),{recursive:true});await run(PYTHON,['-m','venv',path.join(DATA,'venvs',envName)]);}
   await run(py,['-m','pip','install','--upgrade','pip','setuptools','wheel']);
-  const baseRequirements=runtime==='native'&&modelId?(registry[modelId].nativeTorch||requirements.native):requirements[runtime];
-  await run(py,['-m','pip','install',...baseRequirements]);
+  const baseRequirements=runtime==='native'&&modelId?(modelId==='mochi'?[]:(registry[modelId].nativeTorch||requirements.native)):requirements[runtime];
+  if(baseRequirements.length)await run(py,['-m','pip','install',...baseRequirements]);
   let adapterRequirements=null;let sourceCommit=null;let sourceDir=null;
   if(runtime==='native'){
     const sourceSpec=registry[modelId].nativeSource;
@@ -92,6 +93,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
     const commit=await run('git',['-C',sourceDir,'rev-parse','HEAD']);sourceCommit=commit.stdout.trim();
     const upstreamRequirements=path.join(sourceDir,'requirements.txt');
     try{
+      if(modelId==='mochi')throw Object.assign(new Error('Use official uv.lock'),{code:'MOCHI_UV_LOCK'});
       const raw=await fs.readFile(upstreamRequirements,'utf8');
       const lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(x=>x&&!x.startsWith('#'));
       const filtered=lines.filter(x=>!/^(-e\s+)?(git\+|torch(?:vision|audio)?(?:[<=>!~].*)?|flash[-_]attn(?:[<=>!~].*)?|gradio(?:[<=>!~].*)?|dashscope(?:[<=>!~].*)?)$/i.test(x)&&!/^--(index-url|extra-index-url)/i.test(x));
@@ -101,7 +103,14 @@ export function createLocalVideoRuntime({onGenerate}={}){
         try{await run(py,['-m','pip','install','-r',reqFile],{timeout:0});adapterRequirements=reqFile;}
         finally{await fs.unlink(reqFile).catch(()=>{});}
       }
-    }catch(error){if(error.code!=='ENOENT')throw error;}
+    }catch(error){if(error.code!=='ENOENT'&&error.code!=='MOCHI_UV_LOCK')throw error;}
+    if(modelId==='mochi'){
+      await run(py,['-m','pip','install','uv']);
+      const uv=path.join(DATA,'venvs',envName,process.platform==='win32'?'Scripts/uv.exe':'bin/uv');
+      const env={...process.env,VIRTUAL_ENV:path.join(DATA,'venvs',envName)};
+      await run(uv,['sync','--locked','--active'],{cwd:sourceDir,env,timeout:0});
+      adapterRequirements='official uv sync --locked --active';
+    }
     if(modelId==='ltx2'){
       await run(py,['-m','pip','install','-e',path.join(sourceDir,'packages','ltx-core'),'-e',path.join(sourceDir,'packages','ltx-pipelines')],{timeout:0});
       adapterRequirements='official workspace packages: ltx-core + ltx-pipelines';
