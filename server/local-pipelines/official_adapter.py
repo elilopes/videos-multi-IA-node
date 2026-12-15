@@ -405,6 +405,85 @@ def generate_official(payload):
                         height=height, width=width, temp=temp, guidance_scale=7.0,
                         video_guidance_scale=5.0, output_type="pil", save_memory=True)
             export_to_video(frames, str(output), fps=24)
+        elif model_id == "onlyflow":
+            import gc
+            import torch
+            import torchvision
+            import torchvision.transforms as T
+            from PIL import Image
+            from diffusers import MotionAdapter, DDIMScheduler, StableDiffusionPipeline
+            from diffusers.utils import export_to_video, load_image
+            from torchvision.models.optical_flow import raft_large, Raft_Large_Weights
+            from models.flow_adaptor import FlowAdaptor, FlowEncoder
+            from models.unet import UNetMotionModel
+            from pipelines.pipeline_animation import FlowCtrlPipeline
+            from tools.optical_flow import get_optical_flow
+            if not torch.cuda.is_available():
+                raise RuntimeError("OnlyFlow exige CUDA para o pipeline oficial de fluxo óptico.")
+            if not video_path:
+                raise RuntimeError("OnlyFlow é video-to-video: envie um vídeo-fonte com pelo menos 40 frames.")
+            sd15 = weights / "stable-diffusion-v1-5"
+            ip_adapter = weights / "ip-adapter"
+            motion_path = weights / "animatediff-motion-adapter-v1-5-3"
+            onlyflow_checkpoint = weights / "weights_fp16.ckpt"
+            if not all(item.exists() for item in (sd15 / "model_index.json", ip_adapter / "models" / "ip-adapter_sd15.bin",
+                                                   motion_path / "config.json", onlyflow_checkpoint)):
+                raise RuntimeError("OnlyFlow requer pesos oficiais OnlyFlow, Stable Diffusion 1.5, IP-Adapter SD15 e AnimateDiff Motion Adapter instalados e verificados.")
+            torch.backends.cuda.enable_cudnn_sdp(False)
+            scheduler = DDIMScheduler.from_pretrained(str(sd15), subfolder="scheduler", clip_sample=False,
+                timestep_spacing="linspace", beta_schedule="linear", steps_offset=1, local_files_only=True)
+            base_pipe = StableDiffusionPipeline.from_pretrained(str(sd15), local_files_only=True)
+            base_pipe.load_ip_adapter(str(ip_adapter), subfolder="models", weight_name="ip-adapter_sd15.bin", local_files_only=True)
+            base_pipe.set_ip_adapter_scale(0.5)
+            motion_adapter = MotionAdapter.from_pretrained(str(motion_path), local_files_only=True)
+            unet = UNetMotionModel.from_unet2d(base_pipe.unet, motion_adapter=motion_adapter)
+            unet.set_all_attn(flow_channels=[320, 640, 1280, 1280], add_spatial=False,
+                add_temporal=True, encoder_only=False, query_condition=True, key_value_condition=True, flow_scale=1.0)
+            flow_encoder = FlowEncoder(downscale_factor=8, channels=[320, 640, 1280, 1280],
+                nums_rb=2, ksize=1, sk=True, use_conv=False, compression_factor=1,
+                temporal_attention_nhead=8, positional_embeddings="sinusoidal",
+                num_positional_embeddings=16, checkpointing=False)
+            flow_adaptor = FlowAdaptor(unet, flow_encoder).eval().requires_grad_(False)
+            pipe = FlowCtrlPipeline(vae=base_pipe.vae, text_encoder=base_pipe.text_encoder,
+                tokenizer=base_pipe.tokenizer, unet=flow_adaptor.unet, motion_adapter=motion_adapter,
+                flow_encoder=flow_adaptor.flow_encoder, image_encoder=base_pipe.image_encoder,
+                feature_extractor=base_pipe.feature_extractor, scheduler=scheduler)
+            checkpoint = torch.load(onlyflow_checkpoint, map_location="cpu", weights_only=True)
+            missing_encoder, unexpected_encoder = flow_adaptor.flow_encoder.load_state_dict(checkpoint["flow_encoder_state_dict"], strict=False)
+            _, unexpected_unet = flow_adaptor.unet.load_state_dict(checkpoint["attention_processor_state_dict"], strict=False)
+            if missing_encoder or unexpected_encoder or unexpected_unet:
+                raise RuntimeError("O checkpoint OnlyFlow não corresponde às arquiteturas oficiais do adaptador/UNet.")
+            del checkpoint, base_pipe
+            gc.collect()
+            torch.cuda.empty_cache()
+            pipe.enable_model_cpu_offload()
+            pipe.enable_vae_slicing()
+            pipe.enable_vae_tiling()
+            pipe.enable_free_noise(context_length=16, context_stride=12)
+            pipe.enable_free_noise_split_inference(temporal_split_size=16, spatial_split_size=256)
+            pipe.unet.enable_forward_chunking(16)
+            raft = raft_large(weights=Raft_Large_Weights.DEFAULT, progress=False).to("cuda").eval().requires_grad_(False)
+            raw_video = torchvision.io.read_video(video_path, output_format="TCHW", pts_unit="sec")[0]
+            video_length = 40
+            if raw_video.shape[0] < video_length:
+                raise RuntimeError("O vídeo-fonte OnlyFlow precisa conter pelo menos 40 frames.")
+            raw_video = raw_video[:video_length]
+            video = T.CenterCrop(min(raw_video.shape[2], raw_video.shape[3]))(raw_video)
+            video = T.Resize((512, 512))(video).unsqueeze(0).contiguous()
+            video = T.ConvertImageDtype(torch.float32)(video).to("cuda")
+            optical_flow = get_optical_flow(raft, pixel_values=(video * 2) - 1,
+                video_length=video_length, encode_chunk_size=16).to("cpu")
+            del raft, video
+            gc.collect()
+            torch.cuda.empty_cache()
+            image = load_image(image_path) if image_path else Image.fromarray(raw_video[0].permute(1, 2, 0).cpu().numpy()).convert("RGB")
+            result = pipe(prompt=prompt, negative_prompt="bad quality, worst quality",
+                optical_flow=optical_flow, width=512, height=512, num_frames=video_length,
+                guidance_scale=7.5, num_inference_steps=4 if payload.get("testMode") else 30,
+                val_scale_factor_temporal=0.75, generator=torch.Generator("cpu").manual_seed(int(payload.get("seed") or 42)),
+                ip_adapter_image=image, output_type="pil",
+                motion_cross_attention_kwargs={"attn_scale": 1.0, "attn_scale_flow": 1.0})
+            export_to_video(result.frames[0], str(output), fps=8)
         elif model_id == "skya1":
             if not image_path or not video_path:
                 raise RuntimeError("SkyReels-A1 exige uma imagem de retrato e um vídeo de condução.")
