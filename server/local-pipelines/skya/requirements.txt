@@ -1,0 +1,1 @@
+# Dependencies are installed from the official SkyReels-A2 requirements.txt.
