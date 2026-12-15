@@ -49,7 +49,7 @@ const PROVIDERS = Object.freeze({
   runapi: { origin: 'https://runapi.ai', auth: 'authorization' },
   geodd: { origin: 'https://geodd.com', auth: 'authorization' },
   higgsfield: { origin: 'https://higgsfield.ai', auth: 'authorization' },
-  omnia key: { origin: 'https://omniakey.com', auth: 'authorization' },
+  omniakey: { origin: 'https://omniakey.com', auth: 'authorization' },
   'openai-image': { origin: 'https://api.openai.com', auth: 'authorization' },
   gemini: { origin: 'https://generativelanguage.googleapis.com', auth: 'x-goog-api-key' },
   claude: { origin: 'https://api.anthropic.com', auth: 'x-api-key' },
