@@ -68,6 +68,31 @@ def _video(payload):
     raise RuntimeError("O vídeo de condução não é um arquivo local nem um data URL válido.")
 
 
+def _audio(payload):
+    value = payload.get("sourceAudio")
+    if not value:
+        return None, None
+    if isinstance(value, str):
+        match = re.fullmatch(r"data:(audio/(?:wav|x-wav|mpeg|mp4));base64,([A-Za-z0-9+/=]+)", value)
+        if not match:
+            raise RuntimeError("Áudio de condução deve ser WAV, MP3 ou M4A em data URL base64.")
+        try:
+            data = base64.b64decode(match.group(2), validate=True)
+        except Exception as exc:
+            raise RuntimeError("O áudio de condução contém base64 inválido.") from exc
+        if not data or len(data) > 8 * 1024 * 1024:
+            raise RuntimeError("O áudio de condução deve ter no máximo 8 MiB.")
+        suffix = ".wav" if match.group(1) in ("audio/wav", "audio/x-wav") else ".mp3" if match.group(1) == "audio/mpeg" else ".m4a"
+        handle = tempfile.NamedTemporaryFile(prefix="multiai-driving-audio-", suffix=suffix, delete=False)
+        handle.write(data)
+        handle.close()
+        return handle.name, handle.name
+    candidate = Path(str(value))
+    if candidate.is_file():
+        return str(candidate.resolve()), None
+    raise RuntimeError("O áudio de condução não é um arquivo local nem um data URL válido.")
+
+
 def _reference_images(payload):
     values = payload.get("referenceImages") or []
     if not 1 <= len(values) <= 9:
@@ -131,6 +156,7 @@ def generate_official(payload):
         raise RuntimeError("Diretório de pesos não encontrado: " + str(weights))
     image_path, cleanup = _image(payload)
     video_path, cleanup_video = _video(payload)
+    audio_path, cleanup_audio = _audio(payload)
     cleanup_refs = []
     prompt = str(payload.get("prompt") or "")
     duration = max(1, min(30, int(payload.get("durationSeconds") or 5)))
@@ -503,14 +529,28 @@ def generate_official(payload):
             required = [pretrained / "SkyReels-A1-5B" / "transformer",
                         pretrained / "smirk" / "SMIRK_em1.pt",
                         pretrained / "FLAME", pretrained / "mediapipe"]
+            if str(payload.get("modelVariant") or "") == "audio":
+                if not audio_path:
+                    raise RuntimeError("SkyReels-A1 Audio exige imagem de retrato e arquivo de áudio.")
+                diffpose = weights / "diffposetalk"
+                if diffpose.is_dir() and not (pretrained / "diffposetalk").exists():
+                    (pretrained / "diffposetalk").symlink_to(diffpose, target_is_directory=True)
+                required.append(pretrained / "diffposetalk")
+            elif not video_path:
+                raise RuntimeError("SkyReels-A1 Video exige imagem de retrato e vídeo de condução.")
             missing = [str(item) for item in required if not item.exists()]
             if missing:
                 raise RuntimeError("SkyReels-A1 pesos auxiliares incompletos: " + ", ".join(missing))
             run_dir = output.parent / (output.stem + "-official-output")
             run_dir.mkdir(parents=True, exist_ok=True)
-            command = [sys.executable, str(source / "inference.py"),
-                       "--image_path", image_path, "--driving_video_path", video_path,
-                       "--output_path", str(run_dir)]
+            if str(payload.get("modelVariant") or "") == "audio":
+                command = [sys.executable, str(source / "inference_audio.py"),
+                           "--image_path", image_path, "--driving_audio_path", audio_path,
+                           "--output_path", str(run_dir)]
+            else:
+                command = [sys.executable, str(source / "inference.py"),
+                           "--image_path", image_path, "--driving_video_path", video_path,
+                           "--output_path", str(run_dir)]
             _run(command, source)
             generated = [Path(p) for p in glob.glob(str(run_dir / "*.mp4"))]
             preferred = [p for p in generated if p.name.endswith("_audio.mp4") and "_merge" not in p.name]
@@ -601,6 +641,11 @@ def generate_official(payload):
         if cleanup_video:
             try:
                 os.unlink(cleanup_video)
+            except OSError:
+                pass
+        if cleanup_audio:
+            try:
+                os.unlink(cleanup_audio)
             except OSError:
                 pass
         for reference in cleanup_refs:
