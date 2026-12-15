@@ -499,3 +499,10 @@ Use **Baixar para desktop** only for Hugging Face repositories exposed with a di
 - **Diagnóstico:** o worker verifica versões Python/PyTorch/Diffusers/Transformers, `pip check`, disponibilidade CUDA, execução de uma operação CUDA, GPU e memória. Também verifica importação de xFormers, FlashAttention e Triton; quando CUDA está ativa, executa smoke tests de xFormers/FlashAttention se instalados. O backend consulta versão do driver via `nvidia-smi`.
 - **Limites:** o teste CUDA confirma uma operação pequena, não valida kernels específicos de cada modelo nem garante VRAM suficiente para inferência. A instalação base não instala automaticamente xFormers/FlashAttention, porque as versões precisam corresponder ao build do PyTorch/CUDA. AMD/Intel/Apple ainda não têm diagnóstico completo. A execução Tauri/Rust não está conectada a estes ambientes Python.
 - **ComfyUI e checkpoints:** o workflow importado define o checkpoint e nodes. O identificador de modelo selecionado no catálogo não substitui a seleção/configuração do checkpoint dentro do workflow.
+
+
+## Adaptadores nativos oficiais de vídeo
+
+O runtime offline possui adaptadores nativos por modelo para **Wan 2.1 (1.3B/14B), Wan 2.2 (TI2V 5B/A14B), HunyuanVideo-1.5 e SkyReels-V3 Reference-to-Video**. Cada um instala seu código oficial em `data/local-ai/sources/<model-id>` e usa ambiente Python isolado em `data/local-ai/venvs/native-<model-id>`. O instalador grava o commit do repositório oficial e as versões instaladas de pacotes.
+
+Os pesos continuam em `modelos/<model-id>/`; depois de baixá-los, registre a revisão e os hashes SHA-256 na interface e valide o runtime. O adaptador SkyReels-V3 exige imagem de referência. Os modelos sem adaptador nativo específico continuam limitados a ComfyUI (quando houver workflow compatível) ou ao runtime Diffusers explicitamente declarado. Consulte [server/local-pipelines/README.md](server/local-pipelines/README.md) para a matriz e limitações.
