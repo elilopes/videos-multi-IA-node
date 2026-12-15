@@ -111,7 +111,7 @@ def generate_official(payload):
             if not (weights / "dit.safetensors").is_file() or not (weights / "decoder.safetensors").is_file():
                 raise RuntimeError("Mochi exige dit.safetensors e decoder.safetensors em modelos/mochi/.")
             resolution = str(payload.get("resolution", "720p")).lower()
-            width, height = (848, 480) if resolution in ("240p", "480p") else (1280, 720)
+            width, height = 848, 480
             frames = max(7, ((duration * 24 - 1 + 3) // 6) * 6 + 1)
             run_dir = output.parent / (output.stem + "-official-output")
             run_dir.mkdir(parents=True, exist_ok=True)
@@ -143,7 +143,8 @@ def generate_official(payload):
             shutil.copy2(max(generated, key=lambda p: p.stat().st_mtime), output)
         elif model_id == "skyv2":
             resolution = "540P" if str(payload.get("resolution", "")).lower() in ("240p", "480p") else "720P"
-            frames = 97 if resolution == "540P" else 121
+            base_frames = 97 if resolution == "540P" else 121
+            frames = max(base_frames, min(1457, ((duration * 24 - 1 + 3) // 4) * 4 + 1))
             run_dir = output.parent / (output.stem + "-official-output")
             run_dir.mkdir(parents=True, exist_ok=True)
             command = [sys.executable, str(source / "generate_video.py"), "--model_id", str(weights),
