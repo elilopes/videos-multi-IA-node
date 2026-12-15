@@ -183,7 +183,7 @@ async fn secure_provider_request(
         "xai" => &["api.x.ai"],
         "bfl" => &["api.bfl.ai"],
         "hpcai" => &["api.hpc-ai.com"],
-        "fal" => &["fal.run"],
+        "fal" => &["fal.run", "queue.fal.run"],
         "replicate" => &["api.replicate.com"],
         "siliconflow" => &["api.siliconflow.com"],
         "apiframe" => &["api.apiframe.ai"],
@@ -231,6 +231,7 @@ async fn secure_provider_request(
         "x-api-key" => { request = request.header("x-api-key", &api_key); }
         "xi-api-key" => { request = request.header("xi-api-key", &api_key); }
         "x-goog-api-key" => { request = request.header("x-goog-api-key", &api_key); }
+        "fal-key" => { request = request.header("Authorization", format!("Key {}", api_key)); }
         _ => return Err("Modo de autenticação não permitido.".into()),
     }}
     if provider_id == "claude" { request = request.header("anthropic-version", "2023-06-01"); }
