@@ -385,7 +385,7 @@ def generate_official(payload):
                 raise RuntimeError("MiniMax H3 exige GPU CUDA. O pipeline oficial usa BF16 e offload; memória RAM/VRAM suficiente continua obrigatória.")
             manager = ComponentsManager()
             manager.enable_auto_cpu_offload(device="cuda", memory_reserve_margin="12GB")
-            workflow = "ref2va" if str(payload.get("modelVariant") or "") == "ref2va" else "fl2va"
+            workflow = "ref2va" if str(payload.get("modelVariant") or "") == "ref2va" else "fl2va" if image_path else "t2va"
             pipe = ModularPipeline.from_pretrained(str(weights), workflow=workflow, components_manager=manager)
             pipe.load_components(dtype=torch.bfloat16)
             frames = max(124, min(362, 17 * max(7, round((duration * 24 - 5) / 17)) + 5))
