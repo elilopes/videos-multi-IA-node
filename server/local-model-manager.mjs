@@ -26,6 +26,7 @@ const SOURCES = Object.freeze({
   mochi: { repo: 'genmo/mochi-1-preview', version: 'Mochi 1 Preview' },
   pyramid: { repo: 'rain1011/pyramid-flow-sd3', version: 'Pyramid-Flow SD3' },
   'pyramid-mini': { repo: 'rain1011/pyramid-flow-miniflux', version: 'Pyramid-Flow miniFLUX' },
+  opensora: { repo: 'hpcai-tech/Open-Sora-v2', version: 'Open-Sora 2.0', variants: { v1: { repo: 'hpcai-tech/Open-Sora', version: 'Open-Sora 1.0 / 1.2 weights' }, v2: { repo: 'hpcai-tech/Open-Sora-v2', version: 'Open-Sora 2.0' } } },
   cog2: { repo: 'THUDM/CogVideoX-2b', version: 'CogVideoX 2B' },
   cog5: { repo: 'THUDM/CogVideoX-5b', version: 'CogVideoX 5B', variants: { t2v: { repo: 'THUDM/CogVideoX-5b', version: 'CogVideoX 5B T2V' }, i2v: { repo: 'THUDM/CogVideoX-5b-I2V', version: 'CogVideoX 5B I2V' } } },
   cog15: { repo: 'THUDM/CogVideoX1.5-5B', version: 'CogVideoX 1.5 5B', variants: { t2v: { repo: 'THUDM/CogVideoX1.5-5B', version: 'CogVideoX 1.5 5B T2V' }, i2v: { repo: 'THUDM/CogVideoX1.5-5B-I2V', version: 'CogVideoX 1.5 5B I2V' } } },
