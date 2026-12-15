@@ -20,6 +20,23 @@ server/local-pipelines/<model-id>/
 
 O instalador cria ambientes separados em `data/local-ai/venvs/diffusers` e `data/local-ai/venvs/native`, grava `multiai-runtime-lock.json` com versões fixadas e executa `pip check`.
 
+## Adaptadores oficiais integrados
+
+O runtime nativo agora possui adaptadores individuais que chamam os entrypoints oficiais publicados pelos mantenedores:
+
+| IDs do catálogo | Código oficial | Execução implementada |
+|---|---|---|
+| `wan21`, `wan21-14b` | [Wan2.1](https://github.com/Wan-Video/Wan2.1) | T2V 1.3B e T2V/I2V 14B conforme o checkpoint |
+| `wan22`, `wan22-14b` | [Wan2.2](https://github.com/Wan-Video/Wan2.2) | TI2V 5B e T2V/I2V A14B |
+| `hunyuan15` | [HunyuanVideo-1.5](https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5) | T2V/I2V com código oficial |
+| `skyv3` | [SkyReels-V3](https://github.com/SkyworkAI/SkyReels-V3) | Reference-to-Video (exige imagem de referência) |
+
+Cada família usa seu próprio ambiente Python (`data/local-ai/venvs/native-<model-id>`) e checkout oficial (`data/local-ai/sources/<model-id>`). O instalador registra o commit Git efetivamente instalado e um `pip freeze` completo em `multiai-runtime-lock.json`. Dependências de atenção opcionais que exigem compilação CUDA (por exemplo FlashAttention) não são forçadas durante a instalação automática.
+
 ## Limites atuais
 
-O contrato e a infraestrutura de execução/validação estão implementados. Adaptadores nativos específicos ainda precisam ser adicionados individualmente para cada modelo; não existe fallback automático para um pipeline diferente. O catálogo marca Diffusers como selecionável somente para CogVideoX e Stable Video Diffusion, cujas classes são chamadas pelo worker genérico atual. A execução desses pipelines ainda depende de pesos compatíveis, GPU/memória e teste real.
+Os adaptadores executam o código oficial como subprocesso e não substituem nem reimplementam os modelos. Os pesos devem estar em `modelos/<model-id>/`, corresponder à variante selecionada e ter revisão/checksums registrados. O adaptador SkyReels-V3 atual cobre somente Reference-to-Video; Talking Avatar requer áudio e ainda não está integrado.
+
+LTX-Video 0.9.x/LTX-2.5, HunyuanVideo 13B original, Mochi, SkyReels V1/V2/A1/A2, Pyramid-Flow e Open-Sora continuam sem adaptador nativo próprio neste runtime. Eles permanecem disponíveis por ComfyUI quando o usuário configurar um workflow compatível; não são anunciados como nativos. CogVideoX e Stable Video Diffusion usam o adaptador Diffusers já existente.
+
+A instalação de dependências oficiais pode exigir bastante espaço e tempo. O checkout usa a branch oficial indicada pelo repositório e registra o SHA resolvido no momento da instalação; não há garantia de que todas as combinações de GPU/driver/plataforma funcionem. O CI valida sintaxe, contratos e build, mas não baixa checkpoints nem executa inferência real em GPU.
