@@ -125,7 +125,8 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
  };
  const executePersona=async(persona:Persona,userPrompt:string,prior:string,exclude:ProviderId[]=[] )=>{
   const preferred=persona.providerId&&available.includes(persona.providerId)?persona.providerId:undefined;
-  const ordered=routingMode==='manual'?[preferred||preferredProvider,...(fallbackEnabled?available:[])]:[preferred,...available];\n  const candidates=[...new Set(ordered.filter((x):x is ProviderId=>Boolean(x)&&available.includes(x as ProviderId)))].filter(x=>!exclude.includes(x));
+  const ordered=routingMode==='manual'?[preferred||preferredProvider,...(fallbackEnabled?available:[])]:[preferred,...available];
+  const candidates=[...new Set(ordered.filter((x):x is ProviderId=>Boolean(x)&&available.includes(x as ProviderId)))].filter(x=>!exclude.includes(x));
   let last:unknown;
   for(const providerId of candidates){
    const model=persona.providerId===providerId&&persona.model?persona.model:modelFor(providerId);
