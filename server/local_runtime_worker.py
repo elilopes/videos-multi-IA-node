@@ -26,7 +26,11 @@ def inspect():
                 module=importlib.import_module(name);result["kernels"][name]={"available":True,"version":getattr(module,"__version__","unknown")}
             except Exception as exc: result["kernels"][name]={"available":False,"error":str(exc)[:300]}
     except Exception as exc: result["torch"]={"available":False,"error":str(exc)[:1000]}
-    try:\n        check=subprocess.run([sys.executable,"-m","pip","check"],capture_output=True,text=True,timeout=30)\n        result["dependencyCheck"]={"ok":check.returncode==0,"output":(check.stdout+check.stderr)[:2000]}\n    except Exception as exc: result["dependencyCheck"]={"ok":False,"error":str(exc)[:500]}\n    print(json.dumps(result))
+    try:
+        check=subprocess.run([sys.executable,"-m","pip","check"],capture_output=True,text=True,timeout=30)
+        result["dependencyCheck"]={"ok":check.returncode==0,"output":(check.stdout+check.stderr)[:2000]}
+    except Exception as exc: result["dependencyCheck"]={"ok":False,"error":str(exc)[:500]}
+    print(json.dumps(result))
 def generate(args):
     import torch
     from diffusers import CogVideoXPipeline, StableVideoDiffusionPipeline
