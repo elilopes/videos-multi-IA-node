@@ -164,9 +164,9 @@ def generate_official(payload):
         if model_id in ("wan21", "wan21-14b", "wan22", "wan22-14b"):
             is_v2 = model_id.startswith("wan22")
             if is_v2:
-                task = "ti2v-5B" if model_id == "wan22" else ("i2v-A14B" if image_path else "t2v-A14B")
+                task = "ti2v-5B" if model_id == "wan22" else ("i2v-A14B" if str(payload.get("modelVariant") or "t2v") == "i2v" else "t2v-A14B")
             else:
-                task = "t2v-1.3B" if model_id == "wan21" else ("i2v-14B" if image_path else "t2v-14B")
+                task = "t2v-1.3B" if model_id == "wan21" else ("i2v-14B" if str(payload.get("modelVariant") or "t2v") == "i2v480" else "t2v-14B")
             size = _dimensions(payload, "wan21-1.3b" if model_id == "wan21" else "wan22-5b" if model_id == "wan22" else "wan")
             fps = 16 if not is_v2 else 24
             frames = max(17, min(241, duration * fps + 1))
@@ -289,15 +289,19 @@ def generate_official(payload):
                 raise RuntimeError("HunyuanVideo terminou sem produzir MP4 em " + str(run_dir))
             shutil.copy2(max(generated, key=lambda p: p.stat().st_mtime), output)
         elif model_id == "skyv2":
-            sky_model_dir = weights / ("I2V" if image_path else "T2V")
-            if not sky_model_dir.is_dir():
-                raise RuntimeError("SkyReels-V2 exige pesos separados em modelos/skyv2/T2V ou modelos/skyv2/I2V, conforme a tarefa.")
+            variant = str(payload.get("modelVariant") or ("i2v" if image_path else "t2v"))
+            if variant not in ("i2v", "t2v"):
+                raise RuntimeError("O adaptador nativo SkyReels-V2 suporta os checkpoints I2V e T2V; Diffusion Forcing requer outro fluxo.")
+            if variant == "i2v" and not image_path:
+                raise RuntimeError("SkyReels-V2 I2V exige imagem inicial.")
+            if variant == "t2v" and image_path:
+                raise RuntimeError("SkyReels-V2 T2V não aceita imagem inicial; selecione I2V.")
             resolution = "540P" if str(payload.get("resolution", "")).lower() in ("240p", "480p") else "720P"
             base_frames = 97 if resolution == "540P" else 121
             frames = max(base_frames, min(1457, ((duration * 24 - 1 + 3) // 4) * 4 + 1))
             run_dir = output.parent / (output.stem + "-official-output")
             run_dir.mkdir(parents=True, exist_ok=True)
-            command = [sys.executable, str(source / "generate_video.py"), "--model_id", str(sky_model_dir),
+            command = [sys.executable, str(source / "generate_video.py"), "--model_id", str(weights),
                        "--prompt", prompt, "--resolution", resolution, "--num_frames", str(frames),
                        "--inference_steps", str(8 if payload.get("testMode") else 50), "--fps", "24", "--offload", "--outdir", str(run_dir)]
             if image_path:
