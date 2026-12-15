@@ -92,8 +92,8 @@ def generate_official(payload):
             missing = [str(path) for path in required if not path.is_file()]
             if missing:
                 raise RuntimeError("LTX-2.5 split checkpoint incompleto; faltam componentes: " + ", ".join(missing))
-            width = int(payload.get("width") or 1280)
-            height = int(payload.get("height") or 720)
+            width = int(payload.get("width") or (1920 if str(payload.get("resolution", "")).lower() == "1080p" else 1280))
+            height = int(payload.get("height") or (1080 if str(payload.get("resolution", "")).lower() == "1080p" else 720))
             frames = max(9, ((duration * 24 - 1) // 8) * 8 + 1)
             command = [sys.executable, "-m", "ltx_pipelines.distilled",
                        "--transformer-path", str(transformer), "--text-encoder-path", str(text_encoder),
