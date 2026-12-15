@@ -63,6 +63,7 @@ def preflight(args):
         "opensora": [sys.executable, "-c", "import colossalai, mmengine; print('Open-Sora dependencies ready')"],
         "skya": [sys.executable, "-c", "from models.transformer_a2 import A2Model; from models.pipeline_a2 import A2Pipeline; print('SkyReels A2 ready')"],
         "skya1": [sys.executable, "inference.py", "--help"],
+        "onlyflow": [sys.executable, "-c", "from models.flow_adaptor import FlowAdaptor, FlowEncoder; from pipelines.pipeline_animation import FlowCtrlPipeline; from tools.optical_flow import get_optical_flow; print('OnlyFlow modules ready')"],
         "skyv3": [sys.executable, "generate_video.py", "--help"],
     }
     command = commands.get(model_id)
