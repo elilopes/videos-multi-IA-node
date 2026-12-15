@@ -81,3 +81,16 @@ A aplicação só marca a execução como concluída quando o histórico do Comf
 - [ComfyUI](https://github.com/comfyanonymous/ComfyUI)
 - [API server routes](https://github.com/comfyanonymous/ComfyUI/blob/master/server.py)
 - [Documentação de custom nodes](https://docs.comfy.org/)
+
+
+## Configuração automática dos checkpoints
+
+1. Conecte e diagnostique a instância ComfyUI.
+2. Importe um workflow em formato API na aba Workflows.
+3. Escolha a família de modelo no seletor **Modelo a configurar automaticamente**.
+4. Clique em **Detectar e configurar checkpoints automaticamente**.
+5. Revise os loaders e os componentes não encontrados antes de executar.
+
+O mapeador consulta os endpoints padrão `/models/{folder}` para checkpoints, diffusion_models, unet, vae, text_encoders, clip e loras. Atualiza entradas de loaders comuns no JSON API e salva o workflow na configuração local. O sistema não sobrescreve conexões, nodes ou parâmetros que não reconhece.
+
+O mapeamento só pode selecionar arquivos já instalados e expostos pela instância ComfyUI. A API padrão não fornece instalação remota genérica de checkpoints. Se um arquivo não estiver listado, instale-o na pasta correspondente do ComfyUI e atualize o diagnóstico. Workflows que usam custom nodes, nomes de loaders não padrão ou modelos divididos em muitos componentes podem exigir revisão manual dos itens reportados. A automação não fabrica workflows nem instala custom nodes.
