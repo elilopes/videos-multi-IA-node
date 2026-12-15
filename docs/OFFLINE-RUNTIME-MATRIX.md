@@ -12,7 +12,7 @@ O estúdio não exige ComfyUI para os modelos que possuem adaptador Diffusers ou
 | Wan 2.2 TI2V 5B / A14B | Pipeline oficial nativo | TI2V 5B e T2V/I2V A14B |
 | LTX-Video 0.9.6 / 0.9.8 | Pipeline oficial nativo | T2V/I2V |
 | LTX-2.5 | Pipeline oficial nativo | T2V/I2V audiovisual |
-| LTX-2.3 | Pipeline oficial nativo LTX-2 | T2V/I2V audiovisual; Gemma 3 12B e checkpoint distilled 1.1 baixados e verificados |
+| LTX-2.3 | Pipeline oficial nativo LTX-2 | T2V/I2V audiovisual; Gemma 3 12B e checkpoint distilled 1.1 baixados e verificados; Linux, Python 3.12, CUDA >12.7 |
 | HunyuanVideo 13B / 1.5 | Pipeline oficial nativo | T2V; HunyuanVideo 1.5 também I2V |
 | Mochi 1 | Pipeline oficial nativo | T2V |
 | SkyReels-V1 | Pipeline oficial nativo | T2V/I2V; variante de pesos selecionável |
