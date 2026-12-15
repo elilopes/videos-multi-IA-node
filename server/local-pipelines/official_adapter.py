@@ -238,6 +238,120 @@ def generate_official(payload):
                 raise RuntimeError("SkyReels-V3 terminou sem produzir MP4 no diretório oficial result/reference_to_video.")
             newest = max(generated, key=lambda p: p.stat().st_mtime)
             shutil.copy2(newest, output)
+        elif model_id == "skyv1":
+            variant = str(payload.get("modelVariant") or "default")
+            task = "i2v" if image_path or variant == "i2v" else "t2v"
+            if task == "i2v" and not image_path:
+                raise RuntimeError("SkyReels-V1 I2V exige imagem inicial.")
+            resolution = str(payload.get("resolution", "720p")).lower()
+            width, height = (960, 544) if resolution in ("240p", "480p") else (1280, 720)
+            if width < height:
+                width, height = height, width
+            frames = 97 if payload.get("testMode") else max(97, min(241, duration * 24 + 1))
+            run_dir = output.parent / (output.stem + "-official-output")
+            run_dir.mkdir(parents=True, exist_ok=True)
+            command = [sys.executable, str(source / "video_generate.py"),
+                       "--model_id", str(weights), "--outdir", output.stem,
+                       "--task_type", task, "--height", str(height), "--width", str(width),
+                       "--num_frames", str(frames), "--num_inference_steps", str(4 if payload.get("testMode") else 30),
+                       "--prompt", prompt, "--seed", str(int(payload.get("seed") or 42)), "--offload"]
+            if image_path:
+                command.extend(["--image", image_path])
+            _run(command, source)
+            generated = [Path(p) for p in glob.glob(str(source / "results" / output.stem / "*.mp4"))]
+            if not generated:
+                raise RuntimeError("SkyReels-V1 terminou sem produzir MP4 no diretório oficial results.")
+            shutil.copy2(max(generated, key=lambda p: p.stat().st_mtime), output)
+        elif model_id == "ltx23":
+            checkpoint = weights / "ltx-2.3-22b-distilled-1.1.safetensors"
+            upsampler = weights / "ltx-2.3-spatial-upscaler-x2-1.1.safetensors"
+            gemma_root = weights / "gemma-3-12b"
+            if not checkpoint.is_file() or not upsampler.is_file():
+                raise RuntimeError("LTX-2.3 exige ltx-2.3-22b-distilled-1.1.safetensors e ltx-2.3-spatial-upscaler-x2-1.1.safetensors.")
+            if not gemma_root.is_dir():
+                raise RuntimeError("Baixe o encoder Gemma 3 12B em modelos/ltx23/gemma-3-12b (repositório google/gemma-3-12b-it-qat-q4_0-unquantized).")
+            resolution = str(payload.get("resolution", "720p")).lower()
+            width, height = (768, 432) if resolution in ("240p", "480p") else (1280, 720)
+            frames = max(9, ((duration * 24 - 1) // 8) * 8 + 1)
+            command = [sys.executable, "-m", "ltx_pipelines.distilled",
+                       "--distilled-checkpoint-path", str(checkpoint),
+                       "--spatial-upsampler-path", str(upsampler),
+                       "--gemma-root", str(gemma_root), "--prompt", prompt,
+                       "--output-path", str(output), "--height", str(height), "--width", str(width),
+                       "--num-frames", str(frames), "--seed", str(int(payload.get("seed") or 42))]
+            if image_path:
+                command.extend(["--image", image_path, "0", "0.8"])
+            _run(command, source)
+        elif model_id == "minimax-h3":
+            import torch
+            from diffusers import ComponentsManager, ModularPipeline
+            from diffusers.utils.export_utils import encode_video
+            if not torch.cuda.is_available():
+                raise RuntimeError("MiniMax H3 exige GPU CUDA. O pipeline oficial usa BF16 e offload; memória RAM/VRAM suficiente continua obrigatória.")
+            manager = ComponentsManager()
+            manager.enable_auto_cpu_offload(device="cuda", memory_reserve_margin="12GB")
+            workflow = "fl2va"
+            pipe = ModularPipeline.from_pretrained(str(weights), workflow=workflow, components_manager=manager)
+            pipe.load_components(dtype=torch.bfloat16)
+            frames = max(124, min(344, 17 * max(7, round((duration * 24 - 5) / 17)) + 5))
+            frames = max(124, min(344, ((frames - 5 + 16) // 17) * 17 + 5))
+            kwargs = {"prompt": prompt, "num_frames": frames,
+                      "generator": torch.Generator(device="cuda").manual_seed(int(payload.get("seed") or 42)),
+                      "output": ["videos", "audio", "sampling_rate"]}
+            if image_path:
+                from diffusers.utils import load_image
+                kwargs["image"] = load_image(image_path)
+            result = pipe(**kwargs)
+            encode_video(result["videos"][0], fps=24, output_path=str(output),
+                         audio=result["audio"][0], audio_sample_rate=result["sampling_rate"])
+        elif model_id in ("pyramid", "pyramid-mini"):
+            import torch
+            import PIL
+            from PIL import Image
+            from diffusers.utils import export_to_video
+            from pyramid_dit import PyramidDiTForVideoGeneration
+            model_name = "pyramid_mmdit" if model_id == "pyramid" else "pyramid_flux"
+            model_variant = "diffusion_transformer_384p" if str(payload.get("resolution", "")).lower() in ("240p", "480p") else "diffusion_transformer_768p"
+            model_dtype = "bf16"
+            if not torch.cuda.is_available():
+                raise RuntimeError("Pyramid-Flow oficial requer CUDA para o caminho gerenciado.")
+            torch.cuda.set_device(0)
+            model = PyramidDiTForVideoGeneration(str(weights), model_dtype, model_name=model_name, model_variant=model_variant)
+            model.vae.to("cuda"); model.dit.to("cuda"); model.text_encoder.to("cuda")
+            model.vae.enable_tiling()
+            width, height = (640, 384) if model_variant.endswith("384p") else (1280, 768)
+            temp = max(1, min(16, round(duration * 24 / 15)))
+            with torch.no_grad(), torch.cuda.amp.autocast(enabled=True, dtype=torch.bfloat16):
+                if image_path:
+                    image = Image.open(image_path).convert("RGB").resize((width, height))
+                    frames = model.generate_i2v(prompt=prompt, input_image=image,
+                        num_inference_steps=[2, 2, 2] if payload.get("testMode") else [10, 10, 10],
+                        temp=temp, guidance_scale=7.0, video_guidance_scale=4.0,
+                        output_type="pil", save_memory=True)
+                else:
+                    frames = model.generate(prompt=prompt,
+                        num_inference_steps=[2, 2, 2] if payload.get("testMode") else [20, 20, 20],
+                        video_num_inference_steps=[2, 2, 2] if payload.get("testMode") else [10, 10, 10],
+                        height=height, width=width, temp=temp, guidance_scale=7.0,
+                        video_guidance_scale=5.0, output_type="pil", save_memory=True)
+            export_to_video(frames, str(output), fps=24)
+        elif model_id == "opensora":
+            if os.name == "nt":
+                raise RuntimeError("Open-Sora oficial requer Linux e torchrun. Use WSL2/Linux.")
+            run_dir = output.parent / (output.stem + "-official-output")
+            run_dir.mkdir(parents=True, exist_ok=True)
+            config = "configs/diffusion/inference/t2i2v_256px.py"
+            command = [shutil.which("torchrun") or str(Path(sys.executable).with_name("torchrun")),
+                       "--nproc_per_node", "1", "--standalone",
+                       str(source / "scripts" / "diffusion" / "inference.py"),
+                       str(source / config), "--save-dir", str(run_dir),
+                       "--prompt", prompt, "--seed", str(int(payload.get("seed") or 42)),
+                       "--offload", "True", "--model.from_pretrained", str(weights)]
+            _run(command, source)
+            generated = [Path(p) for p in glob.glob(str(run_dir / "**" / "*.mp4"), recursive=True)]
+            if not generated:
+                raise RuntimeError("Open-Sora concluiu sem gerar MP4. Verifique se o checkpoint é compatível com a configuração t2i2v_256px.")
+            shutil.copy2(max(generated, key=lambda p: p.stat().st_mtime), output)
         else:
             raise RuntimeError("Não há adaptador oficial registrado para " + model_id)
         if not output.is_file() or output.stat().st_size < 1024:
