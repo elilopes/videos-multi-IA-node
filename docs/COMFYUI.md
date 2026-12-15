@@ -3,7 +3,7 @@
 ## Requisitos
 
 - Uma instância ComfyUI em execução, local ou em servidor remoto.
-- Modelos e custom nodes instalados diretamente nessa instância.
+- Workflows API e custom nodes necessários disponíveis na instância. Os pesos podem ser baixados e instalados automaticamente quando o backend Node está no mesmo computador/volume do ComfyUI; para instâncias remotas, o instalador local não acessa o disco remoto.
 - Workflows exportados em **API format**. O JSON do editor visual padrão não é equivalente ao JSON de execução.
 
 ## Iniciar uma instância local
