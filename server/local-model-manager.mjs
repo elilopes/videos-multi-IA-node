@@ -116,7 +116,9 @@ export function createLocalModelManager() {
     const files = siblings.map(item => ({ path: item.rfilename, size: Number(item.size || item.lfs?.size || 0), lfsSha256: item.lfs?.oid && /^[a-f0-9]{64}$/i.test(item.lfs.oid) ? item.lfs.oid.toLowerCase() : null })).filter(item => { const extension = item.path.toLowerCase().split('.').pop(); const checkpoint = ['safetensors', 'bin', 'pt', 'pth', 'ckpt'].includes(extension); return safeRelative(item.path) && shouldDownload(item.path) && (modelId !== 'ltx096' || !checkpoint || item.path.includes('0.9.6')) && (modelId !== 'ltx098' || !checkpoint || item.path.includes('0.9.8')) && (modelId !== 'ltx23' || !checkpoint || ['ltx-2.3-22b-distilled-1.1.safetensors','ltx-2.3-spatial-upscaler-x2-1.1.safetensors'].includes(item.path)) && (modelId !== 'minimax-h3' || (!item.path.startsWith('FL2VA/') && !item.path.startsWith('Ref2VA/') && (variant === 'ref2va' ? !item.path.startsWith('transformer/') : !item.path.startsWith('transformer_ref/')))); });
     const extraRepos = modelId === 'ltx23'
       ? [{ repo: 'google/gemma-3-12b-it-qat-q4_0-unquantized', prefix: 'gemma-3-12b' }]
-      : modelId === 'onlyflow'
+      : modelId === 'skya1'
+        ? [{ repo: 'multimodalart/diffposetalk', prefix: 'diffposetalk' }]
+        : modelId === 'onlyflow'
         ? [
             { repo: 'stable-diffusion-v1-5/stable-diffusion-v1-5', prefix: 'stable-diffusion-v1-5' },
             { repo: 'h94/IP-Adapter', prefix: 'ip-adapter', filter: name => name === 'models/ip-adapter_sd15.bin' || name === 'models/image_encoder/config.json' || name === 'models/image_encoder/model.safetensors' },
