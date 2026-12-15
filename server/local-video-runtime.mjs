@@ -31,6 +31,7 @@ const registry={
  ltx23:{runtime:['comfyui'],native:false},
  'minimax-h3':{runtime:['comfyui'],native:false},
  onlyflow:{runtime:['comfyui'],native:false},
+ skya1:{runtime:['comfyui'],native:false},
  skya:{runtime:['comfyui'],native:false},
  pyramid:{runtime:['comfyui'],native:false},
  'pyramid-mini':{runtime:['comfyui'],native:false},
