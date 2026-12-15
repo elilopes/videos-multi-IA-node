@@ -74,7 +74,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     if (terminal.has(job.status) || (job.cancelRequested && job.status !== 'cancel_requested')) return cleanJob(job);
     try {
       const state = await remoteStatus(job);
-      if (job.cancelRequested && state.status === 'running') state.status = 'cancel_requested';
+      if (job.cancelRequested && !terminal.has(state.status)) state.status = 'cancel_requested';
       return await update(job.id, { ...state, lastPolledAt: now(), pollError: null });
     } catch (error) {
       return update(job.id, { lastPolledAt: now(), pollError: error.message || 'Falha ao consultar provedor.', pollAttempts: (job.pollAttempts || 0) + 1 });
