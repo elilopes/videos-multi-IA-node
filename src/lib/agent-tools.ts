@@ -1,17 +1,19 @@
 import { db, makeId, now } from './db';
 import { searchProjectHistory, syncProjectSnapshot, recordProjectEvent } from './project-sync';
 import { importScriptAssets } from './script-asset-import';
+import { isProviderEnabled } from './provider-preferences';
 import type { Project, Scene, Character } from './types';
 
-export type AgentToolId = 'project.inspect'|'project.search'|'script.analyze'|'script.import_assets'|'storyboard.create_scenes'|'library.create_assets';
-export type AgentToolInput = {query?:string;script?:string;documentId?:string;genre?:string;format?:string;targetDuration?:string;scenes?:Array<{title:string;synopsis:string;characterNames?:string[];location?:string;productionNotes?:string;dialogue?:Array<{character:string;line:string}>}>;assets?:Array<{name:string;category:string;description?:string}>};
+export type AgentToolId = 'project.inspect'|'project.search'|'script.analyze'|'script.import_assets'|'storyboard.create_scenes'|'library.create_assets'|'video.submit';
+export type AgentToolInput = {query?:string;script?:string;documentId?:string;genre?:string;format?:string;targetDuration?:string;scenes?:Array<{title:string;synopsis:string;characterNames?:string[];location?:string;productionNotes?:string;dialogue?:Array<{character:string;line:string}>}>;assets?:Array<{name:string;category:string;description?:string}>;prompt?:string;strategy?:'manual'|'automatic';providerId?:'kling'|'runway';durationSeconds?:5|10|15|30;resolution?:'240p'|'480p'|'720p'|'1080p'|'1440p'|'4K';quality?:'low'|'standard'|'high'|'ultra'};
 export const agentStudioTools = [
 {id:'project.inspect',name:'Consultar projeto',description:'Lê cenas, personagens, roteiros, ativos, mídia, vídeos, jobs ComfyUI, configurações de produção e timeline.',approval:false},
 {id:'project.search',name:'Pesquisar histórico',description:'Pesquisa lexical/vetorial no histórico central do projeto.',approval:false},
 {id:'script.analyze',name:'Analisar roteiro',description:'Executa o serviço real Script Studio e salva a análise no projeto.',approval:false},
 {id:'script.import_assets',name:'Importar ativos do roteiro',description:'Cria registros reais de personagens, cenários, objetos e cenas. Requer aprovação.',approval:true},
 {id:'storyboard.create_scenes',name:'Criar cenas',description:'Cria cenas reais no storyboard do projeto. Requer aprovação.',approval:true},
-{id:'library.create_assets',name:'Adicionar ativos',description:'Cria ativos reais na biblioteca do projeto. Requer aprovação.',approval:true}
+{id:'library.create_assets',name:'Adicionar ativos',description:'Cria ativos reais na biblioteca do projeto. Requer aprovação.',approval:true},
+{id:'video.submit',name:'Enviar geração de vídeo',description:'Envia um job real ao orquestrador de vídeo existente (Kling/Runway), registra o vídeo no projeto e exige aprovação humana.',approval:true}
 ] as const;
 const clean=(v:unknown)=>typeof v==='string'?v.trim():v==null?'':String(v).trim();
 async function projectExists(id:string):Promise<Project>{const p=await db.projects.get(id);if(!p)throw new Error('Projeto não encontrado.');return p;}
@@ -59,6 +61,28 @@ export async function executeAgentTool(args:{toolId:AgentToolId;input:AgentToolI
   for(const item of proposed){const name=clean(item.name),category=item.category;if(!name||!allowed.has(category)||seen.has(category+'|'+name.toLowerCase()))continue;const record={id:makeId(),projectId,category,name,description:clean(item.description),sourceKey:'agent:'+category+':'+name.toLowerCase(),metadata:{source:'agent-studio'},createdAt:now(),updatedAt:now()};await db.projectAssets.add(record);created.push(record);seen.add(category+'|'+name.toLowerCase());}
   for(const asset of created)await recordProjectEvent({id:makeId(),projectId,type:'agent.library.asset.created',title:'Ativo criado por agente: '+asset.name,description:asset.description.slice(0,240),entityId:asset.id,entityType:'projectAsset',createdAt:asset.createdAt});await syncProjectSnapshot(projectId);
   return {summary:created.length+' ativos adicionados à biblioteca.',data:created.map(a=>({id:a.id,name:a.name,category:a.category})),createdIds:created.map(a=>a.id)};
+ }
+ if(toolId==='video.submit'){
+  const prompt=clean(input.prompt);if(!prompt)throw new Error('Informe input.prompt para gerar vídeo.');
+  const strategy=input.strategy==='automatic'?'automatic':'manual';const requested=input.providerId==='runway'?'runway':'kling';
+  const candidates=(strategy==='automatic'?(['kling','runway'] as const):([requested] as const)).filter(id=>isProviderEnabled(id));
+  if(!candidates.length)throw new Error('Nenhum provedor de vídeo permitido está habilitado nas configurações.');
+  const modelMap={kling:'kling-4.0',runway:'Gen-4.5'};const videoId=makeId();const timestamp=now();
+  const video={id:videoId,projectId, title:'Vídeo gerado por agente — '+project.title,provider:strategy==='automatic'?'Roteamento automático':requested,status:'queued' as const,durationSeconds:input.durationSeconds||5,resolution:input.resolution||'720p',quality:input.quality||'standard',createdAt:timestamp};
+  await db.videos.add(video);
+  const payload:any={projectId,videoId,strategy,allowedProviders:candidates,models:modelMap,prompt:prompt.slice(0,2500),mode:'text-to-video',durationSeconds:video.durationSeconds,variantsCount:1,resolution:video.resolution,quality:video.quality};
+  if(strategy==='manual'){payload.providerId=requested;payload.model=modelMap[requested];}
+  try{
+   const planResponse=await fetch('/api/video-orchestrator/plan',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
+   const planData=await planResponse.json().catch(()=>({}));if(!planResponse.ok)throw new Error(planData.error||'O orquestrador não conseguiu planejar a geração.');
+   const response=await fetch('/api/video-orchestrator/jobs',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
+   const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Falha ao enviar job ao orquestrador.');
+   const chosen=planData.plan?.selected;const effectiveProvider=chosen?.providerId||requested;const effectiveModel=chosen?.model||modelMap[effectiveProvider as keyof typeof modelMap]||'modelo selecionado';
+   await db.videos.update(videoId,{provider:effectiveProvider,status:'generating',structuredPrompt:prompt});
+   await recordProjectEvent({id:makeId(),projectId,type:'agent.video.submitted',title:'Geração de vídeo enviada por agente',description:effectiveProvider+' / '+effectiveModel,entityId:videoId,entityType:'video',createdAt:now()});
+   await syncProjectSnapshot(projectId);
+   return {summary:'Job de vídeo enviado ao orquestrador. Provedor: '+effectiveProvider+'; modelo: '+effectiveModel+'. Acompanhe em Vídeos gerados.',data:{videoId,providerId:effectiveProvider,model:effectiveModel,job:data}};
+  }catch(error){await db.videos.update(videoId,{status:'failed'});throw error;}
  }
  throw new Error('Ferramenta não registrada: '+toolId);
 }
