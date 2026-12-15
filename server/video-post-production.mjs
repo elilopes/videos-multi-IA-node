@@ -1,4 +1,4 @@
-import { promises as fs } from 'node:fs';
+import { promises as fs, createReadStream } from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -92,7 +92,8 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
   await run(process.env.FFMPEG_PATH||'ffmpeg',args);
   const stat=await fs.stat(output);if(stat.size<1024)throw Object.assign(new Error('FFmpeg produziu um arquivo vazio ou inválido.'),{status:422});
   const metadata=await probe(output);if(!metadata.video||metadata.video.width!==width||metadata.video.height!==height||metadata.duration<=0)throw Object.assign(new Error('A validação final do MP4 falhou: resolução ou duração inválida.'),{status:422});
-  return {id,filename:path.basename(output),resultUrl:'/api/video-post-production/exports/'+id,format:'mp4',codec:'h264',audioPresent:metadata.audioPresent,width:metadata.video.width,height:metadata.video.height,durationSeconds:metadata.duration,sizeBytes:stat.size};
+  const stored=await objectStorage.put(createReadStream(output),{projectId,objectId:id,filename:'timeline-export-'+id+'.mp4',mimeType:'video/mp4'});
+  return {id,filename:path.basename(output),resultUrl:'/api/video-post-production/exports/'+id,storageObjectId:stored.id,storageUrl:'/api/storage/objects/'+stored.id+'?projectId='+encodeURIComponent(projectId),format:'mp4',codec:'h264',audioPresent:metadata.audioPresent,width:metadata.video.width,height:metadata.video.height,durationSeconds:metadata.duration,sizeBytes:stat.size};
  };
  const get=async id=>{if(!/^[a-f0-9-]{36}$/.test(String(id)))throw Object.assign(new Error('ID de exportação inválido.'),{status:400});const file=path.join(root,'export-'+id+'.mp4');try{const stat=await fs.stat(file);return {path:file,size:stat.size};}catch{throw Object.assign(new Error('Exportação não encontrada.'),{status:404});}};
  return {render,get};
