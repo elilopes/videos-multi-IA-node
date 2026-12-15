@@ -70,7 +70,7 @@ async function inspect(runtime){
 export function createLocalVideoRuntime({onGenerate}={}){
  const install=async(runtime,modelId)=>{
   if(!['diffusers','native'].includes(runtime))throw Object.assign(new Error('Somente Diffusers e pipelines nativos possuem ambiente Python gerenciado.'),{status:400});
-  await ensureDirs();const py=pythonFor(runtime);
+  await ensureDirs();const interpreter=await run(PYTHON,['-c','import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")']);const pythonVersion=interpreter.stdout.trim();if(!['3.10','3.11','3.12'].includes(pythonVersion))throw Object.assign(new Error('Diffusers e os pipelines locais exigem Python 3.10, 3.11 ou 3.12. Encontrado: '+pythonVersion+'. Configure MULTIAI_PYTHON para um interpretador compatível.'),{status:400});const py=pythonFor(runtime);
   try{await fs.access(py);}catch{await fs.mkdir(path.dirname(py),{recursive:true});await run(PYTHON,['-m','venv',path.join(DATA,'venvs',runtime)]);}
   const [,pipArgs]=pipFor(runtime);
   await run(py,['-m','pip','install','--upgrade','pip','setuptools','wheel']);
