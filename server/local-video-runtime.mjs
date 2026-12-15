@@ -264,7 +264,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
    const baseUrl=new URL(String(comfySettings?.baseUrl||'http://127.0.0.1:8188'));
    if(remoteUrl.origin!==baseUrl.origin)throw Object.assign(new Error('O vídeo retornado pelo ComfyUI não pertence ao servidor configurado.'),{status:502});
    if(!/\.mp4$/i.test(remoteUrl.searchParams.get('filename')||''))throw Object.assign(new Error('Para validar o ComfyUI, configure o nó de saída para produzir MP4.'),{status:409});
-   const response=await fetch(remoteUrl);
+   const response=await fetch(remoteUrl,{headers:comfySettings?.apiKey?{'X-API-Key':String(comfySettings.apiKey)}:{}});
    if(!response.ok)throw Object.assign(new Error('Não foi possível baixar o vídeo de teste do ComfyUI (HTTP '+response.status+').'),{status:502});
    const declaredSize=Number(response.headers.get('content-length')||0);
    if(declaredSize>256*1024*1024)throw Object.assign(new Error('O vídeo de teste do ComfyUI excede o limite de 256 MiB.'),{status:413});
@@ -275,7 +275,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
    await fs.writeFile(outputPath,bytes,{mode:0o600});
    resultUrl='/api/local/videos/'+path.basename(outputPath);
   }
-  const py=pythonFor(runtime==='native'?'native':runtime==='diffusers'?'diffusers':'diffusers',runtime==='native'?modelId:undefined);
+  const py=runtime==='comfyui'?PYTHON:pythonFor(runtime,runtime==='native'?modelId:undefined);
   const {stdout}=await run(py,[path.join(ROOT,'server','local_runtime_worker.py'),'verify-video','--video',outputPath],{timeout:0});
   const verification=JSON.parse(stdout);const {path:verifiedPath,...verificationSummary}=verification;
   const report={status:'passed',modelId,runtime,generatedAt:new Date().toISOString(),installationCheck:runtime==='native'?(await validate({modelId,runtime})).installationCheck:undefined,verification:verificationSummary,resultUrl};
