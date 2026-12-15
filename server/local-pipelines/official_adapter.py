@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import sys
 
 
 def _run(command, cwd):
@@ -67,7 +68,7 @@ def generate_official(payload):
                 task = "t2v-1.3B" if model_id == "wan21" else ("i2v-14B" if image_path else "t2v-14B")
             size = _dimensions(payload, "wan")
             frames = max(17, min(241, duration * 24 + 1))
-            command = [os.environ.get("PYTHON", "python"), str(source / "generate.py"),
+            command = [sys.executable, str(source / "generate.py"),
                        "--task", task, "--size", size, "--ckpt_dir", str(weights),
                        "--prompt", prompt, "--frame_num", str(frames), "--save_file", str(output),
                        "--offload_model", "True", "--t5_cpu"]
