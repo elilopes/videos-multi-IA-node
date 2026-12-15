@@ -63,3 +63,20 @@ O coordenador pode incluir uma ferramenta por tarefa no plano JSON. O Agent Stud
 A análise de roteiro usa o provedor/modelo efetivo da persona por meio do backend existente e só persiste o documento após aprovação individual. A importação usa a análise salva mais recente quando não é fornecido um documentId. A criação de cenas e ativos valida a estrutura recebida, associa todos os registros ao projectId ativo, registra eventos e sincroniza o snapshot central. A ferramenta video.submit verifica os provedores Kling/Runway habilitados, planeja e envia o job ao orquestrador existente, registra o vídeo e sincroniza o projeto; o estado generating só é registrado após aceitação do job pelo serviço. A ferramenta comfyui.submit valida projeto/cena, workflow API, nó e entrada do prompt, aplica somente os mapeamentos configurados e envia o grafo à API /prompt; o prompt_id é salvo no histórico ComfyUI. A instância precisa estar acessível pelo navegador e aceitar a chamada CORS; a chave de API digitada apenas em memória no painel ComfyUI não é compartilhada com agentes. Os ativos duplicados são ignorados/reutilizados quando aplicável.
 
 As permissões são restritivas por padrão: personas existentes e novas começam com consulta de projeto e pesquisa do histórico. O usuário deve habilitar explicitamente as ferramentas de análise, importação, storyboard ou biblioteca no editor da persona. A permissão não substitui a confirmação humana exigida por uma ferramenta mutável.
+
+
+## Timeline e pós-produção assistidas por agentes
+
+O Agent Studio também oferece ferramentas para o editor de sequência e montagem:
+
+| Ferramenta | Operação | Aprovação |
+|---|---|---|
+| timeline.inspect | Consulta sequências, clipes, parâmetros de imagem/áudio e versões existentes | Não; somente leitura |
+| timeline.edit | Atualiza a montagem completa de uma sequência: ordem e associação de clipes, duração, transições, brilho, contraste, saturação e ganho de áudio | Sim, por tarefa |
+| timeline.restore_version | Restaura uma versão selecionada da sequência | Sim, por tarefa |
+
+A persona precisa receber a permissão correspondente em seu editor. A ferramenta de edição valida se a sequência, as cenas e os vídeos pertencem ao projeto ativo e limita os valores dos parâmetros audiovisuais. Antes de aplicar qualquer edição, cria um snapshot imutável da sequência atual. A restauração também cria um checkpoint do estado que será substituído, de modo que a operação pode ser revertida sem apagar versões anteriores.
+
+As versões são registradas no IndexedDB e sincronizadas na coleção `timelineVersions` do backend Node, permitindo recuperar o histórico em outros dispositivos após a sincronização do projeto. Cada registro guarda número da versão, sequência, clipes, motivo, origem (usuário/agente/restauração), persona responsável quando aplicável e timestamp. A execução mutável permanece sujeita a aprovação humana individual; a aprovação geral do plano não autoriza automaticamente alterações na timeline.
+
+As operações cobrem os controles audiovisuais que já existem no editor. Elas não prometem renderização de efeitos/transições que o exportador WebM ainda não implemente: o pipeline atual aplica brilho, contraste, saturação, ganho de áudio e fade visual, enquanto dissolve/wipe permanecem descritores de montagem até que o renderizador ofereça esses efeitos.
