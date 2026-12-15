@@ -25,18 +25,21 @@ const registry={
  cog2:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',native:false},
  cog5:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',diffusersImageClass:'CogVideoXImageToVideoPipeline',native:false},
  cog15:{runtime:['diffusers','comfyui'],diffusersClass:'CogVideoXPipeline',diffusersImageClass:'CogVideoXImageToVideoPipeline',native:false},
- skyv1:{runtime:['comfyui'],native:false},
+ skyv1:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-V1',branch:'main'}},
+ 'minimax-h3':{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/MiniMax-AI/MiniMax-H3',branch:'main'}},
+ pyramid:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeTorch:['torch==2.1.2','torchvision==0.16.2'],nativePythonVersion:'3.8.10',nativeSource:{repo:'https://github.com/jy0205/Pyramid-Flow',branch:'main'}},
+ 'pyramid-mini':{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeTorch:['torch==2.1.2','torchvision==0.16.2'],nativePythonVersion:'3.8.10',nativeSource:{repo:'https://github.com/jy0205/Pyramid-Flow',branch:'main'}},
+ opensora:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeLinuxOnly:true,nativeTorch:['torch==2.4.0','torchvision==0.19.0'],nativeSource:{repo:'https://github.com/hpcaitech/Open-Sora',branch:'main'}},
  skyv2:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-V2',branch:'main'}},
  skyv3:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeTorch:['torch==2.8.0','torchvision==0.23.0'],nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-V3',branch:'main'}},
- ltx23:{runtime:['comfyui'],native:false},
- 'minimax-h3':{runtime:['comfyui'],native:false},
+ ltx23:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Lightricks/LTX-2',branch:'main'}},
+
  onlyflow:{runtime:['comfyui'],native:false},
  skya1:{runtime:['comfyui'],native:false},
  skya:{runtime:['comfyui'],native:false},
- pyramid:{runtime:['comfyui'],native:false},
- 'pyramid-mini':{runtime:['comfyui'],native:false},
+
  svd:{runtime:['diffusers','comfyui'],diffusersClass:'StableVideoDiffusionPipeline',native:false},
- opensora:{runtime:['comfyui'],native:false}
+
 };
 const requirements={
  diffusers:['torch==2.5.1','torchvision==0.20.1','diffusers==0.32.2','transformers==4.46.3','accelerate==1.1.1','safetensors==0.4.5','imageio==2.36.0','imageio-ffmpeg==0.5.1'],
@@ -48,6 +51,7 @@ const run=(command,args,options={})=>new Promise((resolve,reject)=>{
  child.on('error',reject);child.on('close',code=>code===0?resolve({stdout,stderr}):reject(Object.assign(new Error((stderr||stdout||'Processo terminou com código '+code).slice(-5000)),{code,stdout,stderr})));
 });
 const pythonFor=(runtime,modelId)=>path.join(DATA,'venvs',runtime==='native'&&modelId?'native-'+modelId:runtime,process.platform==='win32'?'Scripts/python.exe':'bin/python');
+const pythonBaseFor=(runtime,modelId)=>runtime==='native'&&['pyramid','pyramid-mini'].includes(modelId)?(process.env.MULTIAI_PYTHON_PYRAMID||PYTHON):PYTHON;
 const pipFor=runtime=>[pythonFor(runtime),['-m','pip']];
 async function ensureDirs(){await fs.mkdir(path.join(DATA,'venvs'),{recursive:true,mode:0o700});await fs.mkdir(MODELS,{recursive:true,mode:0o700});}
 async function modelPath(id){return path.join(MODELS,id);}
@@ -63,7 +67,7 @@ async function verifyWeights(id){
   const target=path.resolve(dir,item.path);if(!target.startsWith(dir+path.sep))continue;
   try{const hash=await hashFile(target);checksumResults.push({path:item.path,valid:hash.toLowerCase()===item.sha256.toLowerCase()});}catch{checksumResults.push({path:item.path,valid:false,missing:true});}
  }
- return {path:dir,directoryExists:entries.length>0,fileCount:files.length,weightCount:weightFiles.length,weightsPresent:weightFiles.length>0,configPresent:files.some(f=>path.basename(f)==='model_index.json'||path.basename(f)==='config.json')||((id==='ltx2'&&['diffusion_models/ltx-2.5-22b-distilled-transformer-bf16.safetensors','text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors','vae/ltx-2.5-video-vae-bf16.safetensors','vae/ltx-2.5-audio-vae-bf16.safetensors','latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors'].every(rel=>files.some(f=>f.includes(rel.split('/').join(path.sep)))))||(id==='mochi'&&files.some(f=>path.basename(f)==='dit.safetensors')&&files.some(f=>path.basename(f)==='decoder.safetensors'))||(id==='ltx096'&&files.some(f=>path.basename(f)==='ltxv-2b-0.9.6-distilled-04-25.safetensors'))||(id==='ltx098'&&files.some(f=>path.basename(f)==='ltxv-13b-0.9.8-distilled.safetensors'||path.basename(f)==='ltxv-2b-0.9.8-distilled.safetensors')&&files.some(f=>path.basename(f)==='ltxv-spatial-upscaler-0.9.8.safetensors'))),manifestPresent:Boolean(manifest),manifestValid:Boolean(manifest&&typeof manifest.revision==='string'&&manifest.revision.trim()&&Array.isArray(manifest.files)&&manifest.files.length>0),revision:manifest?.revision||null,variant:manifest?.variant||'default',checksumResults,checksumsValid:checksumResults.length>0&&checksumResults.every(x=>x.valid),sample:weightFiles.slice(0,10).map(f=>path.relative(dir,f))};
+ return {path:dir,directoryExists:entries.length>0,fileCount:files.length,weightCount:weightFiles.length,weightsPresent:weightFiles.length>0,configPresent:files.some(f=>path.basename(f)==='model_index.json'||path.basename(f)==='config.json')||((id==='ltx2'&&['diffusion_models/ltx-2.5-22b-distilled-transformer-bf16.safetensors','text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors','vae/ltx-2.5-video-vae-bf16.safetensors','vae/ltx-2.5-audio-vae-bf16.safetensors','latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors'].every(rel=>files.some(f=>f.includes(rel.split('/').join(path.sep)))))||(id==='ltx23'&&files.some(f=>path.basename(f)==='ltx-2.3-22b-distilled-1.1.safetensors')&&files.some(f=>path.basename(f)==='ltx-2.3-spatial-upscaler-x2-1.1.safetensors')&&files.some(f=>f.includes('gemma-3-12b')))||(id==='minimax-h3'&&files.some(f=>path.basename(f)==='modular_model_index.json')&&files.some(f=>f.includes('transformer')))||(['pyramid','pyramid-mini','opensora'].includes(id)&&weightFiles.length>0)||(id==='mochi'&&files.some(f=>path.basename(f)==='dit.safetensors')&&files.some(f=>path.basename(f)==='decoder.safetensors'))||(id==='ltx096'&&files.some(f=>path.basename(f)==='ltxv-2b-0.9.6-distilled-04-25.safetensors'))||(id==='ltx098'&&files.some(f=>path.basename(f)==='ltxv-13b-0.9.8-distilled.safetensors'||path.basename(f)==='ltxv-2b-0.9.8-distilled.safetensors')&&files.some(f=>path.basename(f)==='ltxv-spatial-upscaler-0.9.8.safetensors'))),manifestPresent:Boolean(manifest),manifestValid:Boolean(manifest&&typeof manifest.revision==='string'&&manifest.revision.trim()&&Array.isArray(manifest.files)&&manifest.files.length>0),revision:manifest?.revision||null,variant:manifest?.variant||'default',checksumResults,checksumsValid:checksumResults.length>0&&checksumResults.every(x=>x.valid),sample:weightFiles.slice(0,10).map(f=>path.relative(dir,f))};
 }
 async function inspect(runtime,modelId){
  const py=pythonFor(runtime,modelId);try{await fs.access(py);}catch{return {installed:false,runtime,pythonPath:py};}
@@ -76,17 +80,19 @@ export function createLocalVideoRuntime({onGenerate}={}){
   if(!['diffusers','native'].includes(runtime))throw Object.assign(new Error('Somente Diffusers e pipelines nativos possuem ambiente Python gerenciado.'),{status:400});
   if(runtime==='native'&&(!modelId||!registry[modelId]?.native||!registry[modelId]?.nativeSource))throw Object.assign(new Error('Este modelo ainda não possui adaptador nativo oficial integrado.'),{status:409});
   await ensureDirs();
-  const interpreter=await run(PYTHON,['-c','import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")']);
+  const selectedPython=pythonBaseFor(runtime,modelId);
+  const interpreter=await run(selectedPython,['-c','import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")']);
   const pythonVersion=interpreter.stdout.trim();
-  if(!['3.10','3.11','3.12'].includes(pythonVersion))throw Object.assign(new Error('O runtime local exige Python 3.10, 3.11 ou 3.12. Encontrado: '+pythonVersion+'. Configure MULTIAI_PYTHON.'),{status:400});
+  const supported=runtime==='native'&&registry[modelId].nativePythonVersion?pythonVersion===registry[modelId].nativePythonVersion:['3.10','3.11','3.12'].includes(pythonVersion.slice(0,4));
+  if(!supported)throw Object.assign(new Error(runtime==='native'&&registry[modelId].nativePythonVersion?'Este modelo exige Python '+registry[modelId].nativePythonVersion+'. Configure MULTIAI_PYTHON_PYRAMID.':'O runtime local exige Python 3.10, 3.11 ou 3.12. Encontrado: '+pythonVersion+'. Configure MULTIAI_PYTHON.'),{status:400});
   if(runtime==='native'&&registry[modelId].nativeLinuxOnly&&process.platform!=='linux')throw Object.assign(new Error('O pipeline oficial deste modelo requer Linux. Em Windows, execute o backend local em WSL2/Linux e conecte a interface a esse backend.'),{status:400});
   if(runtime==='native'&&modelId==='mochi'&&pythonVersion==='3.10')throw Object.assign(new Error('Mochi oficial exige Python 3.11 ou superior.'),{status:400});
   if(runtime==='native'&&modelId==='skyv3'&&pythonVersion!=='3.12')throw Object.assign(new Error('SkyReels-V3 oficial recomenda Python 3.12; configure MULTIAI_PYTHON para Python 3.12.'),{status:400});
   const envName=runtime==='native'?'native-'+modelId:runtime;
   const py=pythonFor(runtime,modelId);
-  try{await fs.access(py);}catch{await fs.mkdir(path.dirname(py),{recursive:true});await run(PYTHON,['-m','venv',path.join(DATA,'venvs',envName)]);}
+  try{await fs.access(py);}catch{await fs.mkdir(path.dirname(py),{recursive:true});await run(selectedPython,['-m','venv',path.join(DATA,'venvs',envName)]);}
   await run(py,['-m','pip','install','--upgrade','pip','setuptools','wheel']);
-  const baseRequirements=runtime==='native'&&modelId?(['mochi','ltx2'].includes(modelId)?[]:(registry[modelId].nativeTorch||requirements.native)):requirements[runtime];
+  const baseRequirements=runtime==='native'&&modelId?(['mochi','ltx2','ltx23','minimax-h3'].includes(modelId)?[]:(registry[modelId].nativeTorch||requirements.native)):requirements[runtime];
   if(baseRequirements.length)await run(py,['-m','pip','install',...baseRequirements]);
   let adapterRequirements=null;let sourceCommit=null;let sourceDir=null;
   if(runtime==='native'){
@@ -109,11 +115,15 @@ export function createLocalVideoRuntime({onGenerate}={}){
         finally{await fs.unlink(reqFile).catch(()=>{});}
       }
     }catch(error){if(error.code!=='ENOENT'&&error.code!=='OFFICIAL_UV_LOCK')throw error;}
+    if(modelId==='minimax-h3'){
+      await run(py,['-m','pip','install','-r',path.join(sourceDir,'requirements.txt')],{timeout:0});
+      adapterRequirements='official MiniMax H3 requirements.txt';
+    }
     if(['ltx096','ltx098'].includes(modelId)){
       await run(py,['-m','pip','install','-e','.[inference]'],{cwd:sourceDir,timeout:0});
       adapterRequirements='official LTX-Video inference extra';
     }
-    if(['mochi','ltx2'].includes(modelId)){
+    if(['mochi','ltx2','ltx23'].includes(modelId)){
       const uvHome=path.join(DATA,'uv-tools');
       const uvPython=path.join(uvHome,process.platform==='win32'?'Scripts/python.exe':'bin/python');
       const uvBinary=path.join(uvHome,process.platform==='win32'?'Scripts/uv.exe':'bin/uv');
