@@ -503,6 +503,6 @@ Use **Baixar para desktop** only for Hugging Face repositories exposed with a di
 
 ## Adaptadores nativos oficiais de vídeo
 
-O runtime offline possui adaptadores nativos por modelo para **Wan 2.1 (1.3B/14B), Wan 2.2 (TI2V 5B/A14B), LTX-2.5, HunyuanVideo-1.5 e SkyReels-V3 Reference-to-Video**. Cada um instala seu código oficial em `data/local-ai/sources/<model-id>` e usa ambiente Python isolado em `data/local-ai/venvs/native-<model-id>`. O instalador grava o commit do repositório oficial e as versões instaladas de pacotes.
+O runtime offline possui adaptadores nativos por modelo para **Wan 2.1 (1.3B/14B), Wan 2.2 (TI2V 5B/A14B), LTX-2.5, HunyuanVideo 13B/1.5 e SkyReels-V2/V3**. Cada um instala seu código oficial em `data/local-ai/sources/<model-id>` e usa ambiente Python isolado em `data/local-ai/venvs/native-<model-id>`. O instalador grava o commit do repositório oficial e as versões instaladas de pacotes.
 
 Os pesos continuam em `modelos/<model-id>/`; depois de baixá-los, registre a revisão e os hashes SHA-256 na interface e valide o runtime. O adaptador SkyReels-V3 exige imagem de referência. Os modelos sem adaptador nativo específico continuam limitados a ComfyUI (quando houver workflow compatível) ou ao runtime Diffusers explicitamente declarado. Consulte [server/local-pipelines/README.md](server/local-pipelines/README.md) para a matriz e limitações.
