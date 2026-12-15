@@ -1,0 +1,1 @@
+# The official LTX-Video package is installed with its inference extra.
