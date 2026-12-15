@@ -346,6 +346,7 @@ const server = http.createServer(async (req, res) => {
       }
       return send(res, 200, result);
     }
+    if (url.pathname === '/api/local-ai/comfyui-detect' && req.method === 'GET') { try { return send(res, 200, { result: await localModelManager.detectComfyUI() }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao detectar ComfyUI.' }); } }
     if (url.pathname === '/api/local-ai/download-model' && req.method === 'POST') { const input = await bodyJson(req, 4096); try { return send(res, 200, { result: await localModelManager.download(input) }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Download dos pesos oficiais falhou.' }); } }
     if (url.pathname.startsWith('/api/local-ai/')) { const handled = await localVideoRuntime.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
     const localVideoMatch=url.pathname.match(/^\/api\/local\/videos\/([a-zA-Z0-9._-]+)$/);
