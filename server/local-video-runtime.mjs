@@ -135,16 +135,23 @@ export function createLocalVideoRuntime({onGenerate}={}){
   if(!SAFE_ID.test(modelId)||!registry[modelId])throw Object.assign(new Error('Modelo offline desconhecido.'),{status:400});
   if(!registry[modelId].runtime.includes(runtime))throw Object.assign(new Error('Runtime não declarado para este modelo.'),{status:400});
   const [environment,weights]=await Promise.all([inspect(runtime==='comfyui'?'diffusers':runtime,runtime==='native'?modelId:undefined),verifyWeights(modelId)]);
-  const available=runtime==='comfyui'?false:environment.installed&&environment.pythonSupported&&environment.torch?.available&&environment.dependencyCheck?.ok!==false&&(environment.cuda?.available!==true||environment.cuda?.allocationTest===true);
   const nativeDir=path.join(ROOT,'server','local-pipelines',modelId);
   const nativeSourceDir=path.join(DATA,'sources',modelId);
   const nativeAdapter=runtime==='native'?Boolean(registry[modelId].native&&await fs.access(path.join(nativeDir,'pipeline.py')).then(()=>true).catch(()=>false)):undefined;
   const nativeSourceInstalled=runtime==='native'?await fs.access(path.join(nativeSourceDir,'multiai-source-lock.json')).then(()=>true).catch(()=>false):undefined;
+  let installationCheck;
+  if(runtime==='native'&&nativeAdapter&&nativeSourceInstalled&&environment.installed){
+   try{
+    const {stdout}=await run(pythonFor('native',modelId),[path.join(ROOT,'server','local_runtime_worker.py'),'preflight','--model-id',modelId,'--source-path',nativeSourceDir],{timeout:0});
+    installationCheck=JSON.parse(stdout);
+   }catch(error){installationCheck={ok:false,error:String(error.message||error).slice(-6000)};}
+  }
+  const available=runtime==='comfyui'?false:environment.installed&&environment.pythonSupported&&environment.torch?.available&&environment.dependencyCheck?.ok!==false&&(environment.cuda?.available!==true||environment.cuda?.allocationTest===true);
   let driver={available:false,detail:'nvidia-smi indisponível'};
   try{const smi=execFileSync('nvidia-smi',[],{encoding:'utf8',timeout:3000,windowsHide:true,stdio:['ignore','pipe','ignore']});driver={available:true,version:smi.match(/Driver Version:\s*([0-9.]+)/i)?.[1],cudaVersion:smi.match(/CUDA Version:\s*([0-9.]+)/i)?.[1]};}catch{}
   const torchCuda=environment.cuda?.available===true;const allocationTest=environment.cuda?.allocationTest===true;const cudaValidation={torchCuda,allocationTest,torchCudaVersion:environment.cuda?.version||null,driver,compatible:driver.available?(torchCuda&&allocationTest):true,detail:driver.available&&!torchCuda?'Driver NVIDIA encontrado, mas PyTorch não reconhece CUDA. Reinstale PyTorch com build CUDA compatível.':driver.available&&torchCuda&&!allocationTest?'CUDA detectada, mas a alocação/teste de kernel falhou.':torchCuda?'PyTorch executou operação CUDA de teste.':'Sem CUDA utilizável no ambiente; inferência dependerá de CPU/offload.'};
   const diffusersSupported=runtime==='diffusers'&&Boolean(registry[modelId].diffusersClass)&&environment.diffusers?.available===true;
-  return {modelId,runtime,environment,weights,nativeAdapter,nativeSourceInstalled,diffusersSupported,cudaValidation,ready:Boolean(available&&weights.weightsPresent&&weights.configPresent&&(runtime!=='native'||(nativeAdapter&&nativeSourceInstalled))&&(runtime!=='diffusers'||diffusersSupported)&&weights.manifestValid&&weights.checksumsValid&&(!driver.available||cudaValidation.compatible)),notes:!weights.manifestValid?'Registre uma revisão imutável dos pesos e gere os hashes SHA-256.':!weights.configPresent?'Configuração do modelo (model_index.json ou config.json) não encontrada.':!weights.checksumsValid?'Um ou mais hashes SHA-256 dos pesos não conferem.':driver.available&&!cudaValidation.compatible?cudaValidation.detail:runtime==='native'&&!nativeAdapter?'Pipeline oficial nativo ainda não foi integrado para este modelo.':runtime==='native'&&!nativeSourceInstalled?'Código-fonte oficial ainda não instalado. Execute instalar runtime nativo.':runtime==='diffusers'&&!diffusersSupported?'Não existe classe Diffusers validada para este modelo no registro atual.':!weights.weightsPresent?'Pesos não encontrados em '+weights.path:undefined};
+  return {modelId,runtime,environment,weights,nativeAdapter,nativeSourceInstalled,installationCheck,diffusersSupported,cudaValidation,ready:Boolean(available&&weights.weightsPresent&&weights.configPresent&&(runtime!=='native'||(nativeAdapter&&nativeSourceInstalled&&installationCheck?.ok))&&(runtime!=='diffusers'||diffusersSupported)&&weights.manifestValid&&weights.checksumsValid&&(!driver.available||cudaValidation.compatible)),notes:!weights.manifestValid?'Registre uma revisão imutável dos pesos e gere os hashes SHA-256.':!weights.configPresent?'Configuração do modelo (model_index.json ou config.json) não encontrada.':!weights.checksumsValid?'Um ou mais hashes SHA-256 dos pesos não conferem.':driver.available&&!cudaValidation.compatible?cudaValidation.detail:runtime==='native'&&!nativeAdapter?'Pipeline oficial nativo ainda não foi integrado para este modelo.':runtime==='native'&&!nativeSourceInstalled?'Código-fonte oficial ainda não instalado.':runtime==='native'&&!installationCheck?.ok?'O CLI oficial não passou no preflight. Consulte installationCheck para ver os imports/dependências ausentes.':runtime==='diffusers'&&!diffusersSupported?'Não existe classe Diffusers validada para este modelo no registro atual.':!weights.weightsPresent?'Pesos não encontrados em '+weights.path:undefined};
  };
  const pinModel=async({modelId,revision})=>{
   if(!SAFE_ID.test(modelId)||!registry[modelId])throw Object.assign(new Error('Modelo offline desconhecido.'),{status:400});
@@ -220,7 +227,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   if(runtime==='native'){
    const adapter=path.join(ROOT,'server','local-pipelines',modelId,'pipeline.py');
    const payloadFile=path.join(DATA,'outputs','native-input-'+Date.now()+'.json');
-   const outputDir=path.join(DATA,'outputs');await fs.mkdir(outputDir,{recursive:true});
+   const outputDir=path.join(DATA,'outputs',input.validationTest?'validation':'');await fs.mkdir(outputDir,{recursive:true});
    const output=path.join(outputDir,modelId+'-'+Date.now()+'.mp4');
    await fs.writeFile(payloadFile,JSON.stringify({...input,modelPath:await modelPath(modelId),sourceCodePath:path.join(DATA,'sources',modelId),outputPath:output}),{mode:0o600});
    try{await run(pythonFor('native',modelId),[path.join(ROOT,'server','local_runtime_worker.py'),'native','--adapter',adapter,'--payload-file',payloadFile]);}
@@ -228,10 +235,11 @@ export function createLocalVideoRuntime({onGenerate}={}){
    await fs.access(output);
    return {id:'local-'+Date.now(),status:'succeeded',resultUrl:'/api/local/videos/'+path.basename(output),resultStorageUri:output,providerId:'local',model:modelId};
   }
-  const outputDir=path.join(DATA,'outputs');await fs.mkdir(outputDir,{recursive:true});
+  const outputDir=path.join(DATA,'outputs',input.validationTest?'validation':'');await fs.mkdir(outputDir,{recursive:true});
   const output=path.join(outputDir,modelId+'-'+Date.now()+'.mp4');
   const py=pythonFor('diffusers');
   const args=[path.join(ROOT,'server','local_runtime_worker.py'),'generate','--model-id',modelId,'--model-path',(await modelPath(modelId)),'--prompt',String(input.prompt||''),'--output',output,'--duration',String(Math.max(1,Math.min(20,Number(input.durationSeconds)||5))),'--width',String(input.resolution==='1080p'?1920:1280),'--height',String(input.resolution==='1080p'?1080:720)];
+  if(input.validationTest)args.push('--test-mode');
   let tempImage=null;
   if(input.sourceImage){
    const match=String(input.sourceImage).match(/^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/);
@@ -242,9 +250,25 @@ export function createLocalVideoRuntime({onGenerate}={}){
   try{await run(py,args,{timeout:0});}finally{if(tempImage)await fs.unlink(tempImage).catch(()=>{});}
   return {id:'local-'+Date.now(),status:'succeeded',resultUrl:'/api/local/videos/'+path.basename(output),resultStorageUri:output,providerId:'local',model:modelId};
  };
+ const testGeneration=async({modelId,runtime,sourceImage})=>{
+  if(!['native','diffusers'].includes(runtime))throw Object.assign(new Error('O teste de inferência individual está disponível para Diffusers e pipelines nativos. Para ComfyUI, valide o workflow diretamente no ComfyUI.'),{status:400});
+  if(modelId==='skyv3'&&!sourceImage)throw Object.assign(new Error('SkyReels-V3 Reference-to-Video exige uma imagem de referência para o teste.'),{status:400});
+  const input={modelId,runtime,mode:sourceImage?'image-to-video':'text-to-video',sourceImage:sourceImage||undefined,prompt:'A cinematic validation shot: a red vintage car drives slowly along a quiet tree-lined road at golden hour, stable camera, natural motion, consistent lighting.',durationSeconds:1,resolution:'480p',seed:42,testMode:true,validationTest:true};
+  const generated=await generate(input);
+  const py=pythonFor(runtime,runtime==='native'?modelId:undefined);
+  const {stdout}=await run(py,[path.join(ROOT,'server','local_runtime_worker.py'),'verify-video','--video',generated.resultStorageUri],{timeout:0});
+  const verification=JSON.parse(stdout);
+  const report={status:'passed',modelId,runtime,generatedAt:new Date().toISOString(),installationCheck:runtime==='native'?(await validate({modelId,runtime})).installationCheck:undefined,verification,resultUrl:generated.resultUrl,resultStorageUri:generated.resultStorageUri};
+  const reportDir=path.join(DATA,'outputs','validation');await fs.mkdir(reportDir,{recursive:true});
+  await fs.writeFile(path.join(reportDir,modelId+'-latest-validation.json'),JSON.stringify(report,null,2),{mode:0o600});
+  const tests=(await fs.readdir(reportDir)).filter(name=>name.startsWith(modelId+'-')&&name.endsWith('.mp4')).sort();
+  for(const stale of tests.slice(0,Math.max(0,tests.length-3)))await fs.unlink(path.join(reportDir,stale)).catch(()=>{});
+  return report;
+ };
  const handle=async(req,res,url,io)=>{
   if(url.pathname==='/api/local-ai/status'&&req.method==='GET'){await ensureDirs();const runtimes=await Promise.all(['diffusers'].map(inspect));const nativeModels=await Promise.all(Object.keys(registry).filter(id=>registry[id].native).map(async modelId=>({modelId,...await inspect('native',modelId)})));return io.send(res,200,{runtimes,nativeModels,models:registry});}
   if(url.pathname==='/api/local-ai/install'&&req.method==='POST'){const input=await io.readJson(req,4096);try{return io.send(res,200,{result:await install(input.runtime,input.modelId)});}catch(e){return io.send(res,e.status||500,{error:e.message||'Instalação falhou.'});}}
+  if(url.pathname==='/api/local-ai/test-generation'&&req.method==='POST'){const input=await io.readJson(req,8*1024*1024);try{return io.send(res,200,{result:await testGeneration(input)});}catch(e){return io.send(res,e.status||500,{error:e.message||'Geração real de validação falhou.'});}}
   if(url.pathname==='/api/local-ai/validate'&&req.method==='POST'){const input=await io.readJson(req,4096);try{return io.send(res,200,{result:await validate(input)});}catch(e){return io.send(res,e.status||500,{error:e.message||'Validação falhou.'});}}
   if(url.pathname==='/api/local-ai/pin-model'&&req.method==='POST'){const input=await io.readJson(req,4096);try{return io.send(res,200,{result:await pinModel(input)});}catch(e){return io.send(res,e.status||500,{error:e.message||'Falha ao registrar versão dos pesos.'});}}
   if(url.pathname==='/api/local-ai/models'&&req.method==='GET'){const results=await Promise.all(Object.keys(registry).map(async id=>({id,...await verifyWeights(id)})));return io.send(res,200,{models:results,modelsRoot:MODELS});}
