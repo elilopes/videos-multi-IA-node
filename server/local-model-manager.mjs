@@ -33,7 +33,8 @@ const SOURCES = Object.freeze({
   skyv1: { repo: 'Skywork/SkyReels-V1', version: 'SkyReels V1' },
   skyv2: { repo: 'Skywork/SkyReels-V2-I2V-14B-720P', version: 'SkyReels V2 14B', variants: { i2v: { repo: 'Skywork/SkyReels-V2-I2V-14B-720P', version: 'SkyReels V2 I2V 14B 720P' }, df: { repo: 'Skywork/SkyReels-V2-DF-14B-720P', version: 'SkyReels V2 Diffusion Forcing 14B 720P' }, t2v: { repo: 'Skywork/SkyReels-V2-T2V-14B-540P', version: 'SkyReels V2 T2V 14B 540P' } } },
   skyv3: { repo: 'Skywork/SkyReels-V3-R2V-14B', version: 'SkyReels V3', variants: { r2v: { repo: 'Skywork/SkyReels-V3-R2V-14B', version: 'SkyReels V3 R2V 14B' }, v2v: { repo: 'Skywork/SkyReels-V3-V2V-14B', version: 'SkyReels V3 V2V 14B' }, a2v: { repo: 'Skywork/SkyReels-V3-A2V-19B', version: 'SkyReels V3 A2V 19B' } } },
-  skya: { repo: 'Skywork/SkyReels-A2', version: 'SkyReels A2' }
+  skya: { repo: 'Skywork/SkyReels-A2', version: 'SkyReels A2' },
+  skya1: { repo: 'Skywork/SkyReels-A1', version: 'SkyReels A1' }
 });
 
 const token = () => process.env.HF_TOKEN || process.env.HUGGING_FACE_HUB_TOKEN || '';
