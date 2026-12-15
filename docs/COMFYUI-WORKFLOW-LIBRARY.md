@@ -16,6 +16,8 @@ A aba Sistema → ComfyUI → Workflows contém links para exemplos mantidos pel
 | LTX-2.5 | V2V IC-LoRA | Transformação de vídeo para vídeo | https://github.com/Lightricks/ComfyUI-LTXVideo/blob/master/example_workflows/2.5/LTX-2.5_V2V_ICLoRA_Single_Stage_Distilled.json |
 | Wan 2.1 | Fun Control | Controle de movimento/guia com custom nodes Wan | https://github.com/Comfy-Org/example_workflows/tree/main/wan2.1_fun_control |
 | HunyuanVideo | T2V / I2V | Geração por texto e imagem | https://github.com/Comfy-Org/example_workflows/tree/main/hunyuan-video |
+| Wan 2.1 | Fun Inpainting | Edição localizada por máscara | https://github.com/Comfy-Org/example_workflows/tree/main/wan2.1_fun_inp |
+| Wan 2.1 | First / Last Frame | Condicionamento por quadro inicial e final | https://github.com/Comfy-Org/example_workflows/tree/main/wan2.1_flf2v |
 | Várias famílias | Catálogo oficial ComfyUI | Wan 2.1/2.2, LTX, HunyuanVideo, CogVideoX, Mochi e mais | https://comfy.org/workflows/tag/video-generation/ |
 
 ## Como importar corretamente
