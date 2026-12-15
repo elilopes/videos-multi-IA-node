@@ -10,9 +10,9 @@ const MODELS=path.resolve(process.env.MULTIAI_MODELS_PATH||path.join(ROOT,'model
 const PYTHON=process.env.MULTIAI_PYTHON|| (process.platform==='win32'?'python':'python3');
 const SAFE_ID=/^[a-z0-9][a-z0-9-]{0,63}$/;
 const registry={
- wan21:{runtime:['diffusers','native','comfyui'],diffusersClass:null,native:false},
+ wan21:{runtime:['native','comfyui'],diffusersClass:null,native:false},
  'wan21-14b':{runtime:['diffusers','native','comfyui'],diffusersClass:null,native:false},
- wan22:{runtime:['diffusers','native','comfyui'],diffusersClass:null,native:false},
+ wan22:{runtime:['native','comfyui'],diffusersClass:null,native:false},
  'wan22-14b':{runtime:['diffusers','native','comfyui'],diffusersClass:null,native:false},
  ltx096:{runtime:['native','comfyui'],native:false},
  ltx098:{runtime:['native','comfyui'],native:false},
