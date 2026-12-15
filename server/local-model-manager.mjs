@@ -21,7 +21,7 @@ const SOURCES = Object.freeze({
   ltx2: { repo: 'Lightricks/LTX-2.5', version: 'LTX-2.5' },
   ltx23: { repo: 'Lightricks/LTX-2.3', version: 'LTX-2.3', variants: { distilled: { repo: 'Lightricks/LTX-2.3', version: 'LTX-2.3 Distilled 1.1' } } },
   'minimax-h3': { repo: 'MiniMaxAI/MiniMax-H3', version: 'MiniMax H3', variants: { t2va: { repo: 'MiniMaxAI/MiniMax-H3', version: 'MiniMax H3 T2VA' }, fl2va: { repo: 'MiniMaxAI/MiniMax-H3', version: 'MiniMax H3 FL2VA' }, ref2va: { repo: 'MiniMaxAI/MiniMax-H3', version: 'MiniMax H3 Ref2VA' } } },
-  onlyflow: { repo: 'obvious-research/onlyflow', version: 'OnlyFlow (optical-flow conditioning)' },
+  onlyflow: { repo: 'obvious-research/OnlyFlow', version: 'OnlyFlow (optical-flow conditioning)' },
   hunyuan13: { repo: 'tencent/HunyuanVideo', version: 'HunyuanVideo' },
   hunyuan15: { repo: 'tencent/HunyuanVideo-1.5', version: 'HunyuanVideo 1.5' },
   mochi: { repo: 'genmo/mochi-1-preview', version: 'Mochi 1 Preview' },
