@@ -120,7 +120,7 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
     acceptedByBackend=true;
    }
    for(const variantId of variantVideoIds)await db.videos.update(variantId,{status:'queued',provider:providerId==='automatic'?'Orquestrador multi-IA':providerId==='veo'?'Google Veo':providerId==='runway'?'Runway':'Kling'});
-   onNotice('Cena adicionada à fila global. Provedor e fallback serão escolhidos conforme capacidades, credenciais e preços configurados.');
+   onNotice(providerId==='replicate'?'Prediction enviada ao Replicate; o backend acompanhará o status e buscará o resultado.':providerId==='fal'?'Requisição enviada à fila fal.ai; o backend acompanhará status, resultado e cancelamento.':'Cena adicionada à fila global. Provedor e fallback serão escolhidos conforme capacidades, credenciais e preços configurados.');
    setPrompt('');await refresh();await onRefresh();
   }catch(error){if(extraVariantIds.length&&!acceptedByBackend)await db.videos.bulkDelete(extraVariantIds).catch(()=>{});onNotice(error instanceof Error?error.message:'Falha ao enviar geração.');}
   finally{setBusy(false);}
