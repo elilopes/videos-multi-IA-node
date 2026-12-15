@@ -9,8 +9,9 @@ O painel **Adicionar objeto ao vídeo · ComfyUI** fica no Editor de Produção 
 3. Descreva a integração visual e informe o intervalo de aparição em segundos.
 4. Informe posição X/Y e escala em percentuais, caso o workflow tenha inputs para esses parâmetros.
 5. Importe o workflow API do ComfyUI e mapeie os IDs dos nós e os nomes exatos dos inputs.
-6. Salve a configuração e execute. O estúdio envia os arquivos, cria um job, consulta `/history/{prompt_id}`, procura um artefato final MP4/WebM/MOV/MKV e baixa o resultado por `/view`.
-7. O resultado é gravado no Node Object Storage e registrado como novo item na biblioteca de vídeos. O painel apresenta uma prévia do vídeo concluído.
+6. Use **Testar conexão e validar workflow**. O estúdio consulta `/object_info` e confirma se os tipos de nós e os inputs mapeados existem na instalação conectada. Corrija os mapeamentos antes de executar.
+7. Salve a configuração e execute. O estúdio envia os arquivos, cria um job, consulta `/history/{prompt_id}`, procura um artefato final MP4/WebM/MOV/MKV e baixa o resultado por `/view`.
+8. O resultado é gravado no Node Object Storage e registrado como novo item na biblioteca de vídeos. O painel apresenta uma prévia do vídeo concluído e permite adicioná-lo à timeline da sequência ativa.
 
 ## Contrato esperado do workflow
 
@@ -27,7 +28,7 @@ O workflow pode usar modelos de vídeo/inpainting/composição compatíveis inst
 
 ## Mapeamento dos inputs
 
-Os campos obrigatórios são nó e input de vídeo e nó e input da imagem do objeto. Os campos de prompt, início, fim, X, Y e escala são opcionais. Quando mapeados, os valores são injetados diretamente no input indicado. Os nomes e tipos precisam corresponder exatamente ao workflow API exportado pelo ComfyUI.
+Os campos obrigatórios são nó e input de vídeo e nó e input da imagem do objeto. Os campos de prompt, início, fim, X, Y e escala são opcionais. Quando mapeados, os valores são injetados diretamente no input indicado. Os nomes e tipos precisam corresponder exatamente ao workflow API exportado pelo ComfyUI. Antes do envio, o painel consulta /object_info, valida a existência de cada class_type e confere se os inputs configurados aparecem tanto no workflow quanto na definição do nó instalado. A validação de metadados não garante que o workflow produza uma composição visual correta; a execução e a inspeção do vídeo continuam necessárias.
 
 O JSON do workflow e o mapeamento ficam salvos nas configurações locais do navegador, no registro `comfySettings`. O job guarda um snapshot do workflow enviado.
 
@@ -39,7 +40,7 @@ O JSON do workflow e o mapeamento ficam salvos nas configurações locais do nav
 - Polling máximo: 12 minutos.
 - O estúdio só considera concluído quando encontra um arquivo de vídeo final. Uma sequência de imagens não é aceita como resultado final.
 - A URL do ComfyUI deve estar acessível pelo navegador e permitir CORS para a origem do estúdio.
-- O upload usa `POST /upload/image`, conforme o contrato de upload já usado pelo painel de remoção. Alguns loaders customizados podem exigir adaptação para receber vídeo por esse endpoint.
+- O upload usa `POST /upload/image` para armazenar os arquivos no diretório de entrada do ComfyUI. O workflow precisa usar um loader que aceite o arquivo de vídeo enviado; extensões de vídeo podem ter convenções próprias de carregamento.
 - A autenticação do ComfyUI não é encaminhada por este painel; instâncias que exigem autenticação podem rejeitar as chamadas.
 
 ## O que ainda depende do ambiente ComfyUI
@@ -47,3 +48,18 @@ O JSON do workflow e o mapeamento ficam salvos nas configurações locais do nav
 O painel executa o workflow real e não gera tracking, sombras, oclusões ou perspectiva por conta própria. Para uma composição convincente, o workflow deve implementar esses recursos. Não há garantia de qualidade sem testar com os modelos, custom nodes, versões e hardware da instalação ComfyUI utilizada.
 
 O resultado é salvo como novo vídeo; o original não é sobrescrito. Após atualizar a lista de vídeos do projeto, o resultado pode ser selecionado como fonte de um clipe na timeline.
+
+## Critérios de aceitação para validar uma instalação
+
+Antes de considerar a função operacional no seu ambiente, execute um teste com um vídeo curto e uma imagem de objeto com fundo transparente. Confira:
+
+- O teste de conexão consegue ler /object_info.
+- O workflow usa os IDs, classes e inputs presentes na instalação.
+- O vídeo e a imagem são recebidos pelos respectivos loaders.
+- O objeto aparece apenas no intervalo selecionado, sem alterar o restante do clipe indevidamente.
+- O objeto acompanha o movimento e respeita oclusões em frente/atrás de elementos da cena.
+- Escala, perspectiva, iluminação, sombras e reflexos permanecem coerentes ao longo dos frames.
+- O ComfyUI publica um arquivo de vídeo final; o estúdio baixa, armazena e reproduz esse arquivo.
+- A prévia salva corretamente na biblioteca e pode ser adicionada à sequência ativa da timeline.
+
+Se qualquer critério visual falhar, a correção é feita no workflow/modelos do ComfyUI; a validação de /object_info cobre apenas a compatibilidade estrutural dos nós e inputs.
