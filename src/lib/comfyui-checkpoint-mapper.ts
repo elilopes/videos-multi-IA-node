@@ -1,6 +1,6 @@
 export type ComfyModelInventory = Record<string, string[]>;
 const MODEL_ALIASES: Record<string, string[]> = {
-  wan21: ['wan2.1', 'wan21'], 'wan21-14b': ['wan2.1', 'wan21'], wan22: ['wan2.2', 'wan22'], 'wan22-14b': ['wan2.2', 'wan22'],
+  wan21: ['wan2.1', 'wan2_1', 'wan21'], 'wan21-14b': ['wan2.1', 'wan2_1', 'wan21'], wan22: ['wan2.2', 'wan2_2', 'wan22'], 'wan22-14b': ['wan2.2', 'wan2_2', 'wan22'],
   ltx096: ['ltxv-2b-0.9.6', 'ltx-0.9.6'], ltx098: ['ltxv-', 'ltx-0.9.8'], ltx2: ['ltx-2.5', 'ltx2.5'], ltx23: ['ltx-2.3', 'ltx2.3'],
   'minimax-h3': ['minimax-h3', 'minimax_h3', 'h3-'], hunyuan13: ['hunyuanvideo', 'hunyuan-video'], hunyuan15: ['hunyuanvideo-1.5', 'hunyuan_video_1.5'],
   mochi: ['mochi'], cog2: ['cogvideox-2b', 'cogvideox_2b'], cog5: ['cogvideox-5b', 'cogvideox_5b'], cog15: ['cogvideox1.5', 'cogvideox_1.5'],
