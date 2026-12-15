@@ -43,13 +43,14 @@ def generate(args):
         if not args.image_path: raise RuntimeError("Stable Video Diffusion exige imagem inicial.")
         from PIL import Image
         image=Image.open(args.image_path).convert("RGB")
+        image=image.resize((args.width,args.height))
         frames=pipe(image,num_frames=25,num_inference_steps=25).frames[0]
     else:
-        frames=pipe(prompt=args.prompt,num_frames=min(49,args.duration*8),num_inference_steps=30).frames[0]
+        frames=pipe(prompt=args.prompt,width=args.width,height=args.height,num_frames=min(49,args.duration*8),num_inference_steps=30).frames[0]
     export_to_video(frames,args.output,fps=8)
     print(json.dumps({"output":args.output}))
 if __name__=="__main__":
-    parser=argparse.ArgumentParser();parser.add_argument("command");parser.add_argument("--model-id");parser.add_argument("--model-path");parser.add_argument("--prompt",default="");parser.add_argument("--output");parser.add_argument("--duration",type=int,default=5);parser.add_argument("--image-path");parser.add_argument("--adapter");parser.add_argument("--payload-file")
+    parser=argparse.ArgumentParser();parser.add_argument("command");parser.add_argument("--model-id");parser.add_argument("--model-path");parser.add_argument("--prompt",default="");parser.add_argument("--output");parser.add_argument("--duration",type=int,default=5);parser.add_argument("--width",type=int,default=1280);parser.add_argument("--height",type=int,default=720);parser.add_argument("--image-path");parser.add_argument("--adapter");parser.add_argument("--payload-file")
     args=parser.parse_args()
     try:
         if args.command=="inspect": inspect()
