@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { createComfyUIModelInstaller } from './comfyui-model-installer.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MODELS = path.resolve(process.env.MULTIAI_MODELS_PATH || path.join(ROOT, 'modelos'));
@@ -94,7 +95,8 @@ async function downloadFile(url, destination, expectedSize) {
 }
 
 export function createLocalModelManager() {
-  const download = async ({ modelId, revision = 'main', variant = 'default' }) => {
+  const comfyInstaller = createComfyUIModelInstaller();
+  const download = async ({ modelId, revision = 'main', variant = 'default', installComfyUI = false }) => {
     if (!SAFE_ID.test(String(modelId || ''))) throw Object.assign(new Error('ID de modelo inválido.'), { status: 400 });
     const source = SOURCES[modelId];
     if (!source) throw Object.assign(new Error('Este modelo ainda não possui um repositório oficial único validado para download automático. Use os links oficiais ou importe os pesos manualmente.'), { status: 409 });
@@ -146,7 +148,9 @@ export function createLocalModelManager() {
     const tempManifest = manifestPath + '.tmp';
     await fs.writeFile(tempManifest, JSON.stringify(manifest, null, 2), { mode: 0o600 });
     await fs.rename(tempManifest, manifestPath);
-    return { modelId, repository, revision: resolvedRevision, version: modelVersion, variant, files: manifest.files.length, totalBytes: manifest.totalBytes, manifestPath, integrity: 'verified', manifest };
+    const result = { modelId, repository, revision: resolvedRevision, version: modelVersion, variant, files: manifest.files.length, totalBytes: manifest.totalBytes, manifestPath, integrity: 'verified', manifest };
+    if (installComfyUI) result.comfyui = await comfyInstaller.install({ modelId, modelDir, manifest });
+    return result;
   };
-  return { download };
+  return { download, detectComfyUI: comfyInstaller.detect };
 }
