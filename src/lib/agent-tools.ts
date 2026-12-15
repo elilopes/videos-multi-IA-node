@@ -9,7 +9,7 @@ export type AgentToolInput = {query?:string;script?:string;documentId?:string;ge
 export const agentStudioTools = [
 {id:'project.inspect',name:'Consultar projeto',description:'Lê cenas, personagens, roteiros, ativos, mídia, vídeos, jobs ComfyUI, configurações de produção e timeline.',approval:false},
 {id:'project.search',name:'Pesquisar histórico',description:'Pesquisa lexical/vetorial no histórico central do projeto.',approval:false},
-{id:'script.analyze',name:'Analisar roteiro',description:'Executa o serviço real Script Studio e salva a análise no projeto.',approval:false},
+{id:'script.analyze',name:'Analisar roteiro',description:'Executa o serviço real Script Studio e salva a análise no projeto. Requer aprovação.',approval:true},
 {id:'script.import_assets',name:'Importar ativos do roteiro',description:'Cria registros reais de personagens, cenários, objetos e cenas. Requer aprovação.',approval:true},
 {id:'storyboard.create_scenes',name:'Criar cenas',description:'Cria cenas reais no storyboard do projeto. Requer aprovação.',approval:true},
 {id:'library.create_assets',name:'Adicionar ativos',description:'Cria ativos reais na biblioteca do projeto. Requer aprovação.',approval:true},
