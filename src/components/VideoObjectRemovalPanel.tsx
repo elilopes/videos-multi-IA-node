@@ -60,7 +60,7 @@ export default function VideoObjectRemovalPanel({project,videos,onNotice}:Props)
  const run=async()=>{
   if(runLockRef.current)return;runLockRef.current=true;
   const reject=(message:string)=>{runLockRef.current=false;onNotice(message);};
-  const selected=videos.find(v=>v.id===videoId);const latestSettings=await db.comfySettings.get('default');const activeSettings=latestSettings||settings;if(latestSettings)setSettings(latestSettings);
+  const selected=videos.find(v=>v.id===videoId);let latestSettings:any=null;try{latestSettings=await db.comfySettings.get('default');}catch{reject('Não foi possível ler as configurações do ComfyUI.');return;}const activeSettings=latestSettings||settings;if(latestSettings)setSettings(latestSettings);
   if(!activeSettings?.baseUrl||!activeSettings?.workflowJson){reject('Configure o ComfyUI e importe um workflow API antes de executar.');return;}
   if(!selected&&!videoFile){reject('Selecione um vídeo do projeto ou envie um arquivo de vídeo.');return;}
   const sourceKey=videoFile?'file:'+project.id+':'+videoFile.name+':'+videoFile.size+':'+videoFile.lastModified:selected?'video:'+project.id+':'+selected.id:'';
