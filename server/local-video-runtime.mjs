@@ -36,7 +36,7 @@ const registry={
 
  onlyflow:{runtime:['comfyui'],native:false},
  skya1:{runtime:['comfyui'],native:false},
- skya:{runtime:['comfyui'],native:false},
+ skya:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeTorch:['torch==2.4.0','torchvision==0.19.0'],nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-A2',branch:'main'}},
 
  svd:{runtime:['diffusers','comfyui'],diffusersClass:'StableVideoDiffusionPipeline',native:false},
 
