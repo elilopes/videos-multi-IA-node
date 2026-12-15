@@ -30,6 +30,7 @@ const registry={
  skyv3:{runtime:['native','comfyui'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeTorch:['torch==2.8.0','torchvision==0.23.0'],nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-V3',branch:'main'}},
  ltx23:{runtime:['comfyui'],native:false},
  'minimax-h3':{runtime:['comfyui'],native:false},
+ onlyflow:{runtime:['comfyui'],native:false},
  skya:{runtime:['comfyui'],native:false},
  pyramid:{runtime:['comfyui'],native:false},
  'pyramid-mini':{runtime:['comfyui'],native:false},
