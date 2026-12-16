@@ -389,7 +389,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   if(!['none','model','sequential'].includes(options.offload||'none')||!['none','int4','int8'].includes(options.quantization||'none')||!['float16','bfloat16','float32'].includes(options.dtype||'float16')||!['auto','cpu','cuda'].includes(options.device||'auto'))throw Object.assign(new Error('Opções Diffusers inválidas.'),{status:400});
   if(options.loras!==undefined&&!Array.isArray(options.loras))throw Object.assign(new Error('Lista de LoRAs inválida.'),{status:400});
   const loras=Array.isArray(options.loras)?options.loras:[];
-  if(loras.length>8||loras.some(item=>!item||typeof item.name!=='string'||!/^[A-Za-z0-9_.-]+\\.(safetensors|bin)$/i.test(item.name)||!Number.isFinite(Number(item.weight))||Number(item.weight)<0||Number(item.weight)>2))throw Object.assign(new Error('Lista de LoRAs inválida.'),{status:400});
+  if(loras.length>8||loras.some(item=>!item||typeof item.name!=='string'||!/^[A-Za-z0-9_.-]+\.(safetensors|bin)$/i.test(item.name)||!Number.isFinite(Number(item.weight))||Number(item.weight)<0||Number(item.weight)>2))throw Object.assign(new Error('Lista de LoRAs inválida.'),{status:400});
   const dir=diffusersConfigPath();await fs.mkdir(dir,{recursive:true,mode:0o700});
   const file=path.join(dir,projectId+'.json');let data={};try{data=JSON.parse(await fs.readFile(file,'utf8'));}catch(error){if(error.code!=='ENOENT')throw error;}
   data[modelId]={...options,updatedAt:new Date().toISOString()};
