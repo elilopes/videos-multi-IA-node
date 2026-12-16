@@ -1,37 +1,54 @@
-# Diffusers runtime
+# Diffusers Runtime Manager
 
-O runtime Diffusers do MultiAI Film Studio possui adaptadores explicitamente registrados para CogVideoX 2B, CogVideoX 5B, CogVideoX 1.5 5B e Stable Video Diffusion. Não tenta carregar qualquer arquitetura arbitrária por uma classe genérica: cada família usa sua classe oficial de pipeline, evitando inferência incorreta de componentes.
+O MultiAI Film Studio possui um **Diffusers Runtime Manager central**, independente dos adaptadores. O gerenciador compartilhado fica em `server/diffusers_runtime_manager.py`; o worker de execução delega a ele carregamento, validação de classe/versão, placement, quantização, LoRAs, telemetria e descarregamento. Os adaptadores Node/Python continuam declarando capacidades e particularidades de cada modelo.
 
-## Instalação
+## Arquitetura e registro de pipelines
 
-Em Configurações de IA, selecione o modelo e o runtime Diffusers e execute **Instalar / atualizar ambiente Python**. O ambiente gerenciado fixa Python/PyTorch/Diffusers/Transformers/Accelerate/PEFT/bitsandbytes. Depois baixe os pesos para `modelos/<modelId>/`, registre a revisão e valide pipeline, dependências e pesos. Os pesos são carregados com `local_files_only=True`; inferência não baixa silenciosamente componentes externos.
+O registro central declara, por modelo:
+- caminho completo da classe de pipeline e intervalo compatível de versões Diffusers;
+- classes alternativas por tarefa, como I2V;
+- tarefas aceitas (T2V/I2V);
+- componentes que podem ser quantizados e classe especializada de carregamento;
+- suporte declarado a LoRA.
 
-## Memória e precisão
+Atualmente, o registro inclui CogVideoX 2B, 5B, 1.5 5B e Stable Video Diffusion. O carregador usa `from_pretrained(..., local_files_only=True)` para checkpoints locais. Novas famílias devem adicionar um registro explícito e validar classe, versão, componentes, tarefas e checkpoint; não há fallback para uma classe arbitrária que possa carregar pesos incorretamente.
 
-Na criação de vídeo offline, as opções Diffusers são enviadas pelo backend Node:
-- `offload=none`: mantém os componentes na GPU (maior VRAM).
-- `offload=model`: `enable_model_cpu_offload()`.
-- `offload=sequential`: `enable_sequential_cpu_offload()`, menor VRAM e normalmente maior latência.
-- `dtype=float16|bfloat16|float32`: BF16 é recusado quando a GPU não oferece suporte.
+## Ciclo de vida
 
-## Quantização
+O manager centraliza:
+- criação e carregamento do pipeline;
+- seleção de dispositivo `auto|cpu|cuda`;
+- `enable_model_cpu_offload()` e `enable_sequential_cpu_offload()`;
+- carregamento e combinação de até oito adapters LoRA, com peso individual;
+- desativação de LoRAs e atualização de pesos pela API do pipeline;
+- liberação de hooks, coleta de lixo, sincronização CUDA, `empty_cache()` e `ipc_collect()` ao descarregar.
 
-- INT8 e INT4 usam `bitsandbytes` e `BitsAndBytesConfig` no transformer CogVideoX.
-- Stable Video Diffusion não anuncia quantização INT4/INT8 neste adaptador, porque sua UNet não foi homologada com essa configuração.
-- FP8 genérico é recusado. FP8 requer checkpoint, arquitetura, kernels e caminho de carregamento explicitamente compatíveis; converter qualquer pipeline automaticamente seria inseguro.
+O manager é criado por execução de geração no worker. Portanto, não mantém um pipeline residente entre jobs: descarrega o pipeline no bloco `finally`, inclusive quando a inferência falha.
 
-Quantização requer CUDA e pode depender de versão de driver, arquitetura de GPU e build de bitsandbytes. A validação de dependências não substitui teste de inferência na GPU alvo.
+## Memória e quantização
+
+- Precisões: FP16, BF16 (com verificação da GPU) e FP32.
+- INT8 e INT4: bitsandbytes/Transformers, somente em componentes explicitamente registrados. No momento, o transformer CogVideoX.
+- FP8: permanece desabilitado até haver backend, checkpoint, componente e combinação de hardware efetivamente homologados. A mera presença de torchao/Quanto não habilita FP8 automaticamente.
+- CPU/GPU: CPU pode ser selecionada quando o pipeline/precisão permitir; CUDA explícita falha se o PyTorch não detectar GPU.
+- Offloading: usa as APIs oficiais do pipeline; combinações não compatíveis são rejeitadas antes da inferência.
+
+A estimativa de VRAM combina tamanho dos pesos locais, precisão/quantização e um termo heurístico de ativações. É uma aproximação, não uma garantia de memória. A interface compara o pico estimado com a VRAM livre reportada pelo PyTorch e bloqueia a execução sem offload quando a estimativa já excede a memória livre. O diagnóstico também apresenta RAM disponível, VRAM total/livre, alocada/reservada e presença de CUDA, PEFT, bitsandbytes, Quanto e TorchAO.
 
 ## LoRA
 
-Importe arquivos LoRA pelo formulário de geração (até 128 MiB) ou copie-os manualmente para:
+Importe arquivos LoRA pelo formulário ou coloque-os em `modelos/<modelId>/loras/`. A API lista nome, tamanho e SHA-256; o upload aceita `.safetensors` e `.bin` de até 128 MiB. A interface permite selecionar múltiplos adapters e controlar cada peso (0–2). O gerenciador valida nome/caminho, limite, suporte da classe e metadados opcionais de compatibilidade no arquivo lateral `<arquivo>.safetensors.json` (campo `modelId`). A validação definitiva da arquitetura/checkpoint ocorre no carregamento do adapter pelo Diffusers/PEFT; adapters incompatíveis geram erro, não são silenciosamente ignorados.
 
-```
-modelos/<modelId>/loras/
-```
+## Configuração por projeto e diagnóstico
 
-A interface de geração permite importar e selecionar um arquivo `.safetensors` ou `.bin` e peso de 0 a 2. O backend resolve somente o nome do arquivo dentro desse diretório, rejeita caminhos e traversal, carrega o adapter pelo PEFT/Diffusers e aplica `set_adapters`. Até oito adapters podem ser enviados pela API. LoRAs de SD/UNet não são automaticamente compatíveis com CogVideoX; use LoRAs treinadas para o transformer e a versão do modelo selecionado.
+- `GET /api/local-ai/diffusers/manager?modelId=...`: diagnóstico de versões, recursos e memória, com estimativa de VRAM.
+- `GET /api/local-ai/diffusers/config?projectId=...&modelId=...`: lê a configuração persistida.
+- `PUT /api/local-ai/diffusers/config`: salva dispositivo, offload, precisão, quantização e lista de LoRAs no backend, separada por projeto e modelo.
 
-## Limites explícitos
+A tela de geração carrega a configuração do projeto, permite salvá-la e executa preflight de compatibilidade e memória antes de enviar o job.
 
-O suporte Diffusers não é universal: modelos que usam APIs próprias, pipelines modulares, código oficial externo ou componentes não suportados continuam nos runtimes nativos/ComfyUI. CogVideoX e SVD são as famílias Diffusers homologadas no registro atual. O preflight informa a disponibilidade de LoRA, offloading, PEFT e bitsandbytes. Uma geração de teste real com ffprobe continua sendo necessária para homologar o hardware.
+## Instalação e limites
+
+Em Configurações de IA, instale o ambiente Diffusers e baixe os pesos para `modelos/<modelId>/`. O ambiente inclui PyTorch, Diffusers, Transformers, Accelerate, PEFT, bitsandbytes e psutil. A instalação não baixa silenciosamente os checkpoints de inferência.
+
+O suporte atual não é universal: arquiteturas com APIs próprias, pipelines modulares, código oficial externo ou componentes não registrados continuam nos runtimes nativos/ComfyUI. O preflight não substitui uma geração de teste real em cada GPU/driver/combinação de checkpoint, quantização e LoRA.
