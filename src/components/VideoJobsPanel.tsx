@@ -90,6 +90,16 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
  const uploadTransitionFrame=async(file:File|null,setter:(value:string)=>void)=>{
   if(!file)return;try{const value=await readImageFile(file);setter(value);}catch(error){onNotice(error instanceof Error?error.message:'Falha ao carregar quadro.');}
  };
+ const uploadDiffusersLora=async(file:File|null)=>{
+  if(!file)return;
+  if(!/\\.(safetensors|bin)$/i.test(file.name)||file.size>128*1024*1024){onNotice('Use um arquivo LoRA .safetensors/.bin de até 128 MiB.');return;}
+  try{
+   const data=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||''));reader.onerror=()=>reject(new Error('Falha ao ler o arquivo LoRA.'));reader.readAsDataURL(file);});
+   const response=await fetch('/api/local-ai/loras',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({modelId:offlineModelId,filename:file.name,data})});
+   const result=await response.json();if(!response.ok)throw new Error(result.error||'Upload da LoRA falhou.');
+   setDiffusersLora(file.name);onNotice('LoRA instalada: '+file.name+' · SHA-256 '+result.result.sha256);
+  }catch(error){onNotice(error instanceof Error?error.message:'Falha ao instalar LoRA.');}
+ };
  const submit=async()=>{
   if(providerId==='local'&&(!isProviderEnabled('offline:'+offlineModelId)||(localRuntime==='comfyui'&&!isProviderEnabled('offline:comfyui')))){onNotice('Ative o modelo offline selecionado nas Configurações de IA.');return;}
   if(providerId!=='automatic'&&providerId!=='local'&&!isProviderEnabled(providerId)){onNotice('Este provedor está desativado nas Configurações de IA. Ative-o para gerar vídeos.');return;}
@@ -170,9 +180,10 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
      <label>CPU offloading<select value={diffusersOffload} onChange={e=>setDiffusersOffload(e.target.value as 'none'|'model'|'sequential')}><option value="none">Sem offload (mais VRAM)</option><option value="model">Model CPU offload</option><option value="sequential">Sequential CPU offload (menos VRAM, mais lento)</option></select></label>
      <label>Precisão<select value={diffusersDtype} onChange={e=>setDiffusersDtype(e.target.value as 'float16'|'bfloat16'|'float32')}><option value="float16">FP16</option><option value="bfloat16">BF16 (GPU compatível)</option><option value="float32">FP32 (alto consumo)</option></select></label>
      <label>Quantização<select value={diffusersQuant} onChange={e=>setDiffusersQuant(e.target.value as 'none'|'int8'|'int4')}><option value="none">Desativada</option><option value="int8" disabled={offlineModelId==='svd'}>bitsandbytes INT8</option><option value="int4" disabled={offlineModelId==='svd'}>bitsandbytes INT4</option></select></label>
-     <label>LoRA local (opcional)<input value={diffusersLora} onChange={e=>setDiffusersLora(e.target.value)} placeholder="personagem.safetensors"/></label>
+     <label>LoRA instalada<input value={diffusersLora} onChange={e=>setDiffusersLora(e.target.value)} placeholder="personagem.safetensors"/></label>
+     <label>Importar LoRA<input type="file" accept=".safetensors,.bin" onChange={e=>void uploadDiffusersLora(e.target.files?.[0]||null)}/></label>
      <label>Peso da LoRA (0–2)<input type="number" min="0" max="2" step="0.05" value={diffusersLoraWeight} onChange={e=>setDiffusersLoraWeight(e.target.value)}/></label>
-     <small style={{gridColumn:'1 / -1'}}>Coloque os arquivos LoRA compatíveis com o modelo em modelos/{offlineModelId}/loras/. O peso é aplicado por adapter. LoRAs incompatíveis com a arquitetura serão rejeitadas pelo Diffusers. INT4/INT8 requer bitsandbytes, CUDA e suporte da arquitetura do pipeline; não reduz necessariamente todos os componentes do modelo.</small>
+     <small style={{gridColumn:'1 / -1'}}>Importe a LoRA aqui (até 128 MiB); o backend salva em modelos/{offlineModelId}/loras/. O peso é aplicado por adapter. LoRAs incompatíveis com a arquitetura serão rejeitadas pelo Diffusers. INT4/INT8 requer bitsandbytes, CUDA e suporte da arquitetura do pipeline; não reduz necessariamente todos os componentes do modelo.</small>
     </div>}
     {providerId==='local'?<label>Duração<select value={duration} onChange={e=>setDuration(e.target.value)}>{[2,3,4,5,6,8,10,12].map(n=><option key={n} value={n}>{n} segundos</option>)}</select></label>:providerId==='replicate'||providerId==='fal'?<label>Duração de referência para orçamento (segundos)<input type="number" min="1" max="300" value={duration} onChange={e=>setDuration(e.target.value)}/></label>:<label>Duração<select value={duration} onChange={e=>setDuration(e.target.value)}>{(providerId==='kling'?Array.from({length:model==='kling-4.0'?28:model==='kling-4.0-flash'?18:13},(_,i)=>i+3):providerId==='runway'?Array.from({length:9},(_,i)=>i+2):[4,6,8]).map(n=><option key={n} value={n}>{n} segundos</option>)}</select></label>}
     <label>Resolução<select value={resolution} onChange={e=>setResolution(e.target.value)}><option>720p</option><option disabled={providerId==='runway'}>1080p</option>{(providerId==='veo'||model==='kling-4.0')&&<option>4K</option>}</select></label>
