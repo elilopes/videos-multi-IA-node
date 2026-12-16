@@ -74,3 +74,20 @@ test('keeps widget order when a widget input is connected', () => {
   assert.equal(result.ok, true);
   assert.deepEqual(result.prompt['3'].inputs, { first: ['1', 0], second: 222 });
 });
+
+test('uses actual ComfyUI object_info and infers unconnected required widgets', () => {
+  const actualObjectInfo = {
+    CheckpointLoaderSimple: { input: { required: { ckpt_name: ['COMBO', { options: ['video.safetensors'] }] } } },
+    CLIPTextEncode: { input: { required: { text: ['STRING', { multiline: true }], clip: ['CLIP', {}] } } },
+  };
+  const result = convertComfyVisualWorkflow({
+    nodes: [
+      { id: 11, type: 'CheckpointLoaderSimple', mode: 0, inputs: [], widgets_values: ['video.safetensors'], outputs: [{ links: [71] }] },
+      { id: 12, type: 'CLIPTextEncode', mode: 0, inputs: [{ name: 'clip', link: 71 }], widgets_values: ['A dramatic shot'], outputs: [] },
+    ],
+    links: [[71, 11, 1, 12, 1, 'CLIP']],
+  }, actualObjectInfo);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.prompt['11'].inputs, { ckpt_name: 'video.safetensors' });
+  assert.deepEqual(result.prompt['12'].inputs, { text: 'A dramatic shot', clip: ['11', 1] });
+});
