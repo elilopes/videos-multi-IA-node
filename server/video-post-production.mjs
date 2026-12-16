@@ -126,9 +126,9 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
     }else if(edit.kind==='text'){
      const fontSize=number(edit.fontSize,56,12,180),color=/^#[0-9a-f]{6}$/i.test(String(edit.color||''))?edit.color:'#ffffff';
      const px=number(edit.x,50,0,100)/100,py=number(edit.y,15,0,100)/100;
-     filters.push(\`[\${current}]drawtext=text='\${escapeDrawtext(edit.text)}':fontcolor=\${color}:fontsize=\${fontSize}:x=(w-text_w)*\${px.toFixed(4)}:y=h*\${py.toFixed(4)}:enable='between(t,\${start.toFixed(3)}\\,\${end.toFixed(3)})'[\${next}]\`);
+     filters.push("["+current+"]drawtext=text='"+escapeDrawtext(edit.text)+"':fontcolor="+color+":fontsize="+fontSize+":x=(w-text_w)*"+px.toFixed(4)+":y=h*"+py.toFixed(4)+":enable='between(t,"+start.toFixed(3)+"\\,"+end.toFixed(3)+")'["+next+"]");
     }else{
-const asset=visualAssets.get(edit.assetId);if(!asset)throw bad('Imagem de overlay não encontrada no armazenamento do projeto.',404);
+     const asset=visualAssets.get(edit.assetId);if(!asset)throw bad('Imagem de overlay não encontrada no armazenamento do projeto.',404);
      const overlay='ov'+i+'_'+effectIndex;
      filters.push('['+asset.inputIndex+':v:0]scale='+w+':'+h+':force_original_aspect_ratio=decrease,pad='+w+':'+h+':(ow-iw)/2:(oh-ih)/2:color=black@0,format=rgba,setpts=PTS-STARTPTS['+overlay+']');
      filters.push('['+current+']['+overlay+']overlay='+x+':'+y+':eof_action=pass:shortest=0:enable=\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\':['+next+']');
