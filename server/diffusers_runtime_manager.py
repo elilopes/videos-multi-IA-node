@@ -1,0 +1,337 @@
+"""Shared Diffusers lifecycle manager.
+
+Model adapters declare pipeline specs; this module owns loading, placement,
+quantization, LoRA composition, memory diagnostics and teardown.
+"""
+from __future__ import annotations
+
+import gc
+import importlib
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+
+PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
+    "cog2": {
+        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline",
+        "mode_classes": {"image-to-video": "diffusers.CogVideoXImageToVideoPipeline"},
+        "quantizable_components": ["transformer"], "lora": True,
+        "tasks": ["text-to-video", "image-to-video"],
+    },
+    "cog5": {
+        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline",
+        "mode_classes": {"image-to-video": "diffusers.CogVideoXImageToVideoPipeline"},
+        "quantizable_components": ["transformer"], "lora": True,
+        "tasks": ["text-to-video", "image-to-video"],
+    },
+    "cog15": {
+        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline",
+        "mode_classes": {"image-to-video": "diffusers.CogVideoXImageToVideoPipeline"},
+        "quantizable_components": ["transformer"], "lora": True,
+        "tasks": ["text-to-video", "image-to-video"],
+    },
+    "svd": {
+        "version": ">=0.32.2,<1.0", "class": "diffusers.StableVideoDiffusionPipeline",
+        "mode_classes": {}, "quantizable_components": [], "lora": True,
+        "tasks": ["image-to-video"],
+    },
+}
+
+DTYPES = {"float16": "float16", "bfloat16": "bfloat16", "float32": "float32"}
+QUANTIZATIONS = {"none", "int4", "int8", "fp8"}
+OFFLOADS = {"none", "model", "sequential"}
+
+
+def register_pipeline_spec(model_id: str, spec: dict[str, Any]) -> None:
+    if not model_id or not isinstance(spec, dict) or not isinstance(spec.get("class"), str):
+        raise ValueError("Pipeline spec precisa de model_id e caminho de classe.")
+    PIPELINE_REGISTRY[model_id] = dict(spec)
+
+
+def _resolve_class(path: str):
+    module_name, _, attr = path.rpartition(".")
+    if not module_name or not attr:
+        raise RuntimeError("Caminho de classe Diffusers inválido: " + path)
+    return getattr(importlib.import_module(module_name), attr)
+
+
+def _version_ok(installed: str, constraint: str) -> bool:
+    try:
+        from packaging.specifiers import SpecifierSet
+        from packaging.version import Version
+        return Version(installed) in SpecifierSet(constraint)
+    except Exception:
+        return False
+
+
+def _dtype(torch, name: str):
+    if name not in DTYPES:
+        raise RuntimeError("Precisão não suportada: " + str(name))
+    value = getattr(torch, DTYPES[name])
+    if name == "bfloat16" and torch.cuda.is_available() and not torch.cuda.is_bf16_supported():
+        raise RuntimeError("A GPU não oferece suporte BF16.")
+    if name == "float16" and not torch.cuda.is_available():
+        return torch.float32
+    return value
+
+
+def memory_snapshot(torch=None) -> dict[str, Any]:
+    import psutil
+    vm = psutil.virtual_memory()
+    result = {
+        "ram": {"totalBytes": int(vm.total), "availableBytes": int(vm.available),
+                "usedBytes": int(vm.used), "percent": float(vm.percent)},
+        "cuda": {"available": False, "devices": []},
+    }
+    if torch is not None and torch.cuda.is_available():
+        result["cuda"]["available"] = True
+        for index in range(torch.cuda.device_count()):
+            props = torch.cuda.get_device_properties(index)
+            free, total = torch.cuda.mem_get_info(index)
+            result["cuda"]["devices"].append({
+                "index": index, "name": torch.cuda.get_device_name(index),
+                "totalBytes": int(total), "freeBytes": int(free),
+                "allocatedBytes": int(torch.cuda.memory_allocated(index)),
+                "reservedBytes": int(torch.cuda.memory_reserved(index)),
+                "capability": list(torch.cuda.get_device_capability(index)),
+            })
+    return result
+
+
+def estimate_vram(model_path: str, dtype_name: str, quantization: str = "none",
+                  width: int = 1280, height: int = 720, frames: int = 49) -> dict[str, Any]:
+    root = Path(model_path)
+    weight_bytes = 0
+    if root.exists():
+        for item in root.rglob("*"):
+            if item.is_file() and item.suffix.lower() in {".safetensors", ".bin", ".pt", ".pth"}:
+                try:
+                    weight_bytes += item.stat().st_size
+                except OSError:
+                    pass
+    multiplier = {"float16": 1.0, "bfloat16": 1.0, "float32": 2.0}.get(dtype_name, 1.0)
+    if quantization == "int8":
+        multiplier *= 0.62
+    elif quantization == "int4":
+        multiplier *= 0.38
+    elif quantization == "fp8":
+        multiplier *= 0.55
+    # A heuristic, deliberately labelled as an estimate: activations vary by architecture.
+    activation = int(max(1, width * height * max(1, frames)) * 1.6)
+    estimated = int(weight_bytes * multiplier + activation)
+    return {"estimatedModelBytes": int(weight_bytes * multiplier),
+            "estimatedActivationBytes": activation, "estimatedPeakBytes": estimated,
+            "confidence": "heuristic", "note": "Estimativa aproximada; resolução, frames, atenção, VAE e arquitetura alteram o pico real."}
+
+
+class DiffusersRuntimeManager:
+    def __init__(self):
+        self.pipeline = None
+        self.model_id = None
+        self.spec = None
+        self.adapter_names: list[str] = []
+        self.device = "cpu"
+        self.options: dict[str, Any] = {}
+
+    def capabilities(self, model_id: str | None = None) -> dict[str, Any]:
+        result = {"python": sys.version.split()[0], "registry": PIPELINE_REGISTRY,
+                  "installed": {}, "memory": None}
+        try:
+            import torch
+            import diffusers
+            result["installed"] = {"torch": torch.__version__, "diffusers": diffusers.__version__}
+            result["memory"] = memory_snapshot(torch)
+            result["features"] = {
+                "cuda": bool(torch.cuda.is_available()),
+                "bf16": bool(torch.cuda.is_available() and torch.cuda.is_bf16_supported()),
+                "bitsandbytes": importlib.util.find_spec("bitsandbytes") is not None,
+                "peft": importlib.util.find_spec("peft") is not None,
+                "quanto": importlib.util.find_spec("optimum.quanto") is not None,
+                "torchao": importlib.util.find_spec("torchao") is not None,
+            }
+            if model_id:
+                spec = PIPELINE_REGISTRY.get(model_id)
+                if spec:
+                    result["model"] = {"modelId": model_id, "class": spec["class"],
+                        "versionCompatible": _version_ok(diffusers.__version__, spec.get("version", "")),
+                        "tasks": spec.get("tasks", []), "quantizableComponents": spec.get("quantizable_components", []),
+                        "lora": bool(spec.get("lora"))}
+        except Exception as exc:
+            result["error"] = str(exc)[:1000]
+        return result
+
+    def _quantization_config(self, torch, dtype, quantization: str, spec: dict[str, Any]):
+        if quantization == "none":
+            return None
+        if quantization not in QUANTIZATIONS:
+            raise RuntimeError("Quantização inválida.")
+        if quantization == "fp8":
+            raise RuntimeError("FP8 não está habilitado: nenhum quantizador FP8 foi homologado para este pipeline/checkpoint.")
+        if not spec.get("quantizable_components"):
+            raise RuntimeError("Este pipeline não declara componentes compatíveis com quantização.")
+        try:
+            from transformers import BitsAndBytesConfig
+            import bitsandbytes  # noqa: F401
+        except Exception as exc:
+            raise RuntimeError("INT4/INT8 requer transformers e bitsandbytes funcionais: " + str(exc))
+        if not torch.cuda.is_available():
+            raise RuntimeError("INT4/INT8 bitsandbytes exige CUDA neste runtime.")
+        args = {"load_in_8bit": quantization == "int8", "load_in_4bit": quantization == "int4"}
+        if quantization == "int4":
+            args["bnb_4bit_compute_dtype"] = dtype
+        return BitsAndBytesConfig(**args)
+
+    def load(self, model_id: str, model_path: str, mode: str = "text-to-video",
+             options: dict[str, Any] | None = None):
+        import torch
+        import diffusers
+        options = dict(options or {})
+        spec = PIPELINE_REGISTRY.get(model_id)
+        if not spec:
+            raise RuntimeError("Modelo sem registro Diffusers: " + str(model_id))
+        if not _version_ok(diffusers.__version__, spec.get("version", "")):
+            raise RuntimeError("Diffusers " + diffusers.__version__ + " incompatível; esperado " + spec["version"])
+        if mode not in spec.get("tasks", []):
+            raise RuntimeError("O adaptador não declara suporte a " + mode + ".")
+        offload = options.get("offload", "none")
+        quantization = options.get("quantization", "none")
+        dtype_name = options.get("dtype", "float16" if torch.cuda.is_available() else "float32")
+        placement = options.get("device", "auto")
+        if offload not in OFFLOADS or placement not in {"auto", "cpu", "cuda"}:
+            raise RuntimeError("Placement ou estratégia de offload inválida.")
+        if offload != "none" and placement == "cpu":
+            raise RuntimeError("CPU offload requer pipeline com execução CUDA; selecione device=auto/cuda.")
+        if placement == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("CUDA foi solicitado, mas não está disponível.")
+        dtype = _dtype(torch, dtype_name)
+        quant_config = self._quantization_config(torch, dtype, quantization, spec)
+        pipeline_class_path = spec.get("mode_classes", {}).get(mode, spec["class"])
+        pipeline_class = _resolve_class(pipeline_class_path)
+        load_kwargs = {"torch_dtype": dtype, "local_files_only": True}
+        if quant_config is not None:
+            component = spec["quantizable_components"][0]
+            component_class_path = spec.get("quantized_component_classes", {}).get(component)
+            if not component_class_path:
+                raise RuntimeError("O registro do modelo não fornece classe de componente quantizado validada.")
+            component_class = _resolve_class(component_class_path)
+            load_kwargs[component] = component_class.from_pretrained(
+                model_path, subfolder=component, quantization_config=quant_config,
+                torch_dtype=dtype, local_files_only=True)
+        self.unload()
+        self.pipeline = pipeline_class.from_pretrained(model_path, **load_kwargs)
+        self.model_id, self.spec, self.options = model_id, spec, options
+        self.device = "cuda" if torch.cuda.is_available() and placement != "cpu" else "cpu"
+        self._apply_loras(options.get("loras", []))
+        if self.device == "cuda":
+            if offload == "model":
+                self.pipeline.enable_model_cpu_offload()
+            elif offload == "sequential":
+                self.pipeline.enable_sequential_cpu_offload()
+            elif quant_config is None:
+                self.pipeline.to("cuda")
+        return self.pipeline
+
+    def _apply_loras(self, loras: list[dict[str, Any]]):
+        if not isinstance(loras, list) or len(loras) > 8:
+            raise RuntimeError("Informe de zero a oito LoRAs.")
+        if loras and not self.spec.get("lora"):
+            raise RuntimeError("O pipeline não declara suporte a LoRA.")
+        if loras and not (hasattr(self.pipeline, "load_lora_weights") and hasattr(self.pipeline, "set_adapters")):
+            raise RuntimeError("A versão/classe do pipeline não oferece API de LoRA compatível.")
+        names, weights = [], []
+        root = Path(self.options.get("model_path") or "")
+        lora_root = (root / "loras").resolve()
+        for index, item in enumerate(loras):
+            if not isinstance(item, dict):
+                raise RuntimeError("Configuração LoRA inválida.")
+            filename = str(item.get("name", ""))
+            weight = float(item.get("weight", 1.0))
+            if Path(filename).name != filename or filename in {"", ".", ".."}:
+                raise RuntimeError("Nome de LoRA inválido.")
+            if not 0.0 <= weight <= 2.0:
+                raise RuntimeError("Peso LoRA deve estar entre 0 e 2.")
+            target = (lora_root / filename).resolve()
+            if lora_root not in target.parents or not target.is_file():
+                raise RuntimeError("LoRA local não encontrada: " + filename)
+            sidecar = target.with_suffix(target.suffix + ".json")
+            if sidecar.exists():
+                metadata = json.loads(sidecar.read_text(encoding="utf-8"))
+                expected = metadata.get("modelId")
+                if expected and expected != self.model_id:
+                    raise RuntimeError("LoRA " + filename + " declara compatibilidade com " + str(expected) + ", não " + self.model_id)
+            adapter_name = "multiai_" + str(index)
+            self.pipeline.load_lora_weights(str(lora_root), weight_name=filename, adapter_name=adapter_name)
+            names.append(adapter_name)
+            weights.append(weight)
+        if names:
+            self.pipeline.set_adapters(names, adapter_weights=weights)
+        self.adapter_names = names
+
+    def set_lora_weights(self, weights: list[float]):
+        if self.pipeline is None or not self.adapter_names:
+            raise RuntimeError("Nenhum adapter LoRA está carregado.")
+        if len(weights) != len(self.adapter_names) or any(not 0 <= float(w) <= 2 for w in weights):
+            raise RuntimeError("Pesos LoRA devem corresponder aos adapters carregados e ficar entre 0 e 2.")
+        self.pipeline.set_adapters(self.adapter_names, adapter_weights=[float(w) for w in weights])
+
+    def disable_loras(self):
+        if self.pipeline is None:
+            return
+        if hasattr(self.pipeline, "disable_lora"):
+            self.pipeline.disable_lora()
+        elif self.adapter_names:
+            self.pipeline.set_adapters(self.adapter_names, adapter_weights=[0.0] * len(self.adapter_names))
+
+    def unload(self):
+        old = self.pipeline
+        self.pipeline = None
+        self.adapter_names = []
+        self.model_id = self.spec = None
+        if old is not None:
+            try:
+                if hasattr(old, "maybe_free_model_hooks"):
+                    old.maybe_free_model_hooks()
+            except Exception:
+                pass
+            del old
+        gc.collect()
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+                torch.cuda.empty_cache()
+                if hasattr(torch.cuda, "ipc_collect"):
+                    torch.cuda.ipc_collect()
+        except Exception:
+            pass
+
+
+def manager_diagnostics(model_id: str | None = None) -> dict[str, Any]:
+    manager = DiffusersRuntimeManager()
+    return manager.capabilities(model_id)
+
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model-id")
+    parser.add_argument("--model-path")
+    parser.add_argument("--dtype", default="float16")
+    parser.add_argument("--quantization", default="none")
+    parser.add_argument("--width", type=int, default=1280)
+    parser.add_argument("--height", type=int, default=720)
+    parser.add_argument("--frames", type=int, default=49)
+    args = parser.parse_args()
+    import torch
+    result = manager_diagnostics(args.model_id)
+    if args.model_path:
+        result["memoryEstimate"] = estimate_vram(args.model_path, args.dtype, args.quantization,
+            args.width, args.height, args.frames)
+    print(json.dumps(result, default=str))
+
+
+if __name__ == "__main__":
+    main()
