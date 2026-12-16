@@ -42,7 +42,7 @@ const registry={
 
 };
 const requirements={
- diffusers:['torch==2.5.1','torchvision==0.20.1','diffusers==0.32.2','transformers==4.46.3','accelerate==1.1.1','peft==0.14.0','bitsandbytes==0.45.5','safetensors==0.4.5','imageio==2.36.0','imageio-ffmpeg==0.5.1'],
+ diffusers:['torch==2.5.1','torchvision==0.20.1','diffusers==0.32.2','transformers==4.46.3','accelerate==1.1.1','peft==0.14.0','bitsandbytes==0.45.5','psutil==6.1.0','safetensors==0.4.5','imageio==2.36.0','imageio-ffmpeg==0.5.1'],
  native:['torch==2.5.1','torchvision==0.20.1','safetensors==0.4.5','imageio==2.36.0','imageio-ffmpeg==0.5.1']
 };
 const run=(command,args,options={})=>new Promise((resolve,reject)=>{
