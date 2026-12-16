@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { convertComfyVisualWorkflow, inspectComfyWorkflow, isComfyApiPrompt } from './comfyui-workflow-converter.ts';
+import { convertComfyVisualWorkflow, inspectComfyWorkflow, isComfyApiPrompt } from './comfyui-workflow-converter.mjs';
 
 const objectInfo = {
   CheckpointLoaderSimple: { input: { required: { ckpt_name: ['COMBO', { widget: { name: 'ckpt_name' }, default: 'model.safetensors' }] } } },
