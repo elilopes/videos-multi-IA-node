@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { convertComfyVisualWorkflow, inspectComfyWorkflow, isComfyApiPrompt } from './comfyui-workflow-converter.ts';
+
+const objectInfo = {
+  CheckpointLoaderSimple: { input: { required: { ckpt_name: ['COMBO', { widget: { name: 'ckpt_name' }, default: 'model.safetensors' }] } } },
+  CLIPTextEncode: { input: { required: { text: ['STRING', { widget: { name: 'text' }, default: '' }], clip: ['CLIP', {}] } } },
+  KSampler: { input: { required: { seed: ['INT', { widget: { name: 'seed' }, default: 0 }], model: ['MODEL', {}] } } },
+};
+
+test('detects API and visual workflow formats', () => {
+  assert.equal(inspectComfyWorkflow({ '1': { class_type: 'X', inputs: {} } }), 'api');
+  assert.equal(inspectComfyWorkflow({ nodes: [], links: [] }), 'visual');
+  assert.equal(inspectComfyWorkflow({ nope: true }), 'invalid');
+  assert.equal(isComfyApiPrompt({ '1': { class_type: 'X', inputs: {} } }), true);
+});
+
+test('converts standard visual nodes, widget values and links', () => {
+  const result = convertComfyVisualWorkflow({
+    nodes: [
+      { id: 1, type: 'CheckpointLoaderSimple', mode: 0, inputs: [{ name: 'ckpt_name', link: null }], widgets_values: ['video.safetensors'], outputs: [{ links: [10] }] },
+      { id: 2, type: 'CLIPTextEncode', mode: 0, inputs: [{ name: 'text', link: null }, { name: 'clip', link: 10 }], widgets_values: ['A cinematic scene'], outputs: [{ links: null }] },
+    ],
+    links: [[10, 1, 1, 2, 1, 'CLIP']],
+  }, objectInfo);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.prompt['1'].inputs, { ckpt_name: 'video.safetensors' });
+  assert.deepEqual(result.prompt['2'].inputs, { text: 'A cinematic scene', clip: ['1', 1] });
+});
+
+test('reports unknown custom nodes instead of silently omitting them', () => {
+  const result = convertComfyVisualWorkflow({ nodes: [{ id: 7, type: 'MissingCustomNode', mode: 0, inputs: [], widgets_values: [] }], links: [] }, objectInfo);
+  assert.equal(result.ok, false);
+  assert.equal(result.errors[0].code, 'unknown_node');
+  assert.equal(result.errors[0].nodeId, '7');
+});
+
+test('rejects bypassed nodes and unresolved links', () => {
+  const bypassed = convertComfyVisualWorkflow({ nodes: [{ id: 1, type: 'CheckpointLoaderSimple', mode: 2, inputs: [], widgets_values: [] }], links: [] }, objectInfo);
+  assert.equal(bypassed.ok, false);
+  assert.ok(bypassed.errors.some(item => item.code === 'inactive_node_mode'));
+
+  const unresolved = convertComfyVisualWorkflow({
+    nodes: [{ id: 2, type: 'CLIPTextEncode', mode: 0, inputs: [{ name: 'text', link: null }, { name: 'clip', link: 404 }], widgets_values: ['hello'] }],
+    links: [],
+  }, objectInfo);
+  assert.equal(unresolved.ok, false);
+  assert.ok(unresolved.errors.some(item => item.code === 'unresolved_link'));
+});
+
+test('reports subgraph definitions and preserves conversion warnings', () => {
+  const result = convertComfyVisualWorkflow({ nodes: [{ id: 1, type: 'CheckpointLoaderSimple', mode: 0, inputs: [], widgets_values: ['a', 'extra'] }], links: [], definitions: { subgraphs: [{}] } }, objectInfo);
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some(item => item.code === 'subgraph_definitions'));
+  assert.ok(result.warnings.some(item => item.code === 'extra_widget_values'));
+});
