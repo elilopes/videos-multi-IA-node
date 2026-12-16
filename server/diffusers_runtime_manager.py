@@ -18,7 +18,7 @@ PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
     "cog2": {
         "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline",
         "mode_classes": {"image-to-video": "diffusers.CogVideoXImageToVideoPipeline"},
-        "quantizable_components": ["transformer"], "lora": True,
+        "quantizable_components": ["transformer"], "quantized_component_classes": {"transformer": "diffusers.CogVideoXTransformer3DModel"}, "lora": True,
         "tasks": ["text-to-video", "image-to-video"],
     },
     "cog5": {
