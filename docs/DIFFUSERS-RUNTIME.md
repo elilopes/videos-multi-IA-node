@@ -24,13 +24,13 @@ Quantização requer CUDA e pode depender de versão de driver, arquitetura de G
 
 ## LoRA
 
-Copie arquivos LoRA compatíveis com a arquitetura/checkpoint para:
+Importe arquivos LoRA pelo formulário de geração (até 128 MiB) ou copie-os manualmente para:
 
 ```
 modelos/<modelId>/loras/
 ```
 
-A interface de geração aceita um arquivo `.safetensors` ou `.bin` e peso de 0 a 2. O backend resolve somente o nome do arquivo dentro desse diretório, rejeita caminhos e traversal, carrega o adapter pelo PEFT/Diffusers e aplica `set_adapters`. Até oito adapters podem ser enviados pela API. LoRAs de SD/UNet não são automaticamente compatíveis com CogVideoX; use LoRAs treinadas para o transformer e a versão do modelo selecionado.
+A interface de geração permite importar e selecionar um arquivo `.safetensors` ou `.bin` e peso de 0 a 2. O backend resolve somente o nome do arquivo dentro desse diretório, rejeita caminhos e traversal, carrega o adapter pelo PEFT/Diffusers e aplica `set_adapters`. Até oito adapters podem ser enviados pela API. LoRAs de SD/UNet não são automaticamente compatíveis com CogVideoX; use LoRAs treinadas para o transformer e a versão do modelo selecionado.
 
 ## Limites explícitos
 
