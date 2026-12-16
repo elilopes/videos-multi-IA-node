@@ -86,13 +86,14 @@ def _has_module(name: str) -> bool:
 
 
 def memory_snapshot(torch=None) -> dict[str, Any]:
-    import psutil
-    vm = psutil.virtual_memory()
-    result = {
-        "ram": {"totalBytes": int(vm.total), "availableBytes": int(vm.available),
-                "usedBytes": int(vm.used), "percent": float(vm.percent)},
-        "cuda": {"available": False, "devices": []},
-    }
+    try:
+        import psutil
+        vm = psutil.virtual_memory()
+        ram = {"available": True, "totalBytes": int(vm.total), "availableBytes": int(vm.available),
+               "usedBytes": int(vm.used), "percent": float(vm.percent)}
+    except Exception as exc:
+        ram = {"available": False, "reason": str(exc)[:300]}
+    result = {"ram": ram, "cuda": {"available": False, "devices": []}}
     if torch is not None and torch.cuda.is_available():
         result["cuda"]["available"] = True
         for index in range(torch.cuda.device_count()):
