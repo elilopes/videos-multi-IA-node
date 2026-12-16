@@ -285,6 +285,12 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const output=path.join(outputDir,(input.validationTest?'validation-':'')+modelId+'-'+Date.now()+'.mp4');
   const py=pythonFor('diffusers');
   const args=[path.join(ROOT,'server','local_runtime_worker.py'),'generate','--model-id',modelId,'--model-path',(await modelPath(modelId)),'--prompt',String(input.prompt||''),'--output',output,'--duration',String(Math.max(1,Math.min(20,Number(input.durationSeconds)||5))),'--width',String(input.resolution==='1080p'?1920:['240p','480p'].includes(String(input.resolution).toLowerCase())?832:1280),'--height',String(input.resolution==='1080p'?1080:['240p','480p'].includes(String(input.resolution).toLowerCase())?480:720),'--mode',input.mode==='image-to-video'?'image-to-video':'text-to-video','--seed',String(Number.isFinite(Number(input.seed))?Number(input.seed):42)];
+  const diffusersOptions=input.diffusersOptions||{};
+  if(runtime==='diffusers'){
+   const allowedOffload=['none','model','sequential'];const allowedQuantization=['none','int8','int4','fp8'];const allowedDtype=['float16','bfloat16','float32'];
+   if(!allowedOffload.includes(diffusersOptions.offload||'none')||!allowedQuantization.includes(diffusersOptions.quantization||'none')||!allowedDtype.includes(diffusersOptions.dtype||'float16')||!Array.isArray(diffusersOptions.loras||[])||(diffusersOptions.loras||[]).length>8)throw Object.assign(new Error('Configuração Diffusers inválida.'),{status:400});
+   const optionsFile=path.join(DATA,'outputs','diffusers-options-'+Date.now()+'.json');await fs.writeFile(optionsFile,JSON.stringify({offload:diffusersOptions.offload||'none',quantization:diffusersOptions.quantization||'none',dtype:diffusersOptions.dtype||'float16',loras:diffusersOptions.loras||[]}),{mode:0o600});args.push('--options-file',optionsFile);input._diffusersOptionsFile=optionsFile;
+  }
   if(input.validationTest)args.push('--test-mode');
   let tempImage=null;
   if(input.sourceImage){
@@ -293,7 +299,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
    tempImage=path.join(DATA,'outputs','input-'+Date.now()+'.'+(match[1]==='jpeg'?'jpg':'png'));
    await fs.writeFile(tempImage,Buffer.from(match[2],'base64'),{mode:0o600});args.push('--image-path',tempImage);
   }
-  try{await run(py,args,{timeout:0});}finally{if(tempImage)await fs.unlink(tempImage).catch(()=>{});}
+  try{await run(py,args,{timeout:0});}finally{if(tempImage)await fs.unlink(tempImage).catch(()=>{});if(input._diffusersOptionsFile)await fs.unlink(input._diffusersOptionsFile).catch(()=>{});}
   return {id:'local-'+Date.now(),status:'succeeded',resultUrl:'/api/local/videos/'+path.basename(output),resultStorageUri:output,providerId:'local',model:modelId};
  };
  const testGeneration=async({modelId,runtime,sourceImage,sourceVideo,sourceAudio,referenceImages,comfySettings,modelVariant})=>{
