@@ -63,8 +63,8 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
   }
   const visualAssets=new Map();
   for(const edit of visualEdits){
+   if(!clipData.some(({clip})=>String(clip.videoId||'')===String(edit.videoId)))throw bad('O efeito visual referencia um vídeo que não está na timeline.');
    if(edit.kind!=='overlay')continue;
-   if(!clipData.some(({clip})=>String(clip.videoId||'')===String(edit.videoId)))throw bad('O overlay referencia um vídeo que não está na timeline.');
    if(visualAssets.has(edit.assetId))continue;
    const item=await objectStorage.get(projectId,String(edit.assetId));
    if(!String(item.metadata?.mimeType||'').toLowerCase().startsWith('image/'))throw bad('O ativo do overlay precisa ser uma imagem.');
@@ -72,12 +72,12 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
    visualAssets.set(edit.assetId,{path:item.path,inputIndex:inputs.length});
    inputs.push({path:item.path,type:'image'});
   }
-  const clipTimelineStarts=[],clipCoordinateStarts=[];
+  const clipTimelineStarts=[],clipCoordinateStarts=[],clipOverlaps=[];
   let timelineDuration=0,coordinateCursor=0;
   for(let i=0;i<clipData.length;i++){
    const item=clipData[i],transitionSeconds=i===0||item.transition==='cut'?0:number(item.clip.transitionSeconds,.5,0,5);
    const overlap=Math.min(transitionSeconds,timelineDuration/2,item.duration/2);
-   clipTimelineStarts.push(timelineDuration-overlap);
+   clipTimelineStarts.push(timelineDuration-overlap);clipOverlaps.push(overlap);
    clipCoordinateStarts.push(coordinateCursor);
    timelineDuration=timelineDuration-overlap+item.duration;
    coordinateCursor+=item.duration;
@@ -124,7 +124,7 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
   let current=clipLabels[0];
   for(let i=1;i<clipData.length;i++){
    const item=clipData[i],transitionSeconds=item.transition==='cut'?0:number(item.clip.transitionSeconds,.5,0,5);
-   const duration=Math.min(transitionSeconds,clipTimelineStarts[i]+clipData[i-1].duration/2,item.duration/2);
+   const duration=clipOverlaps[i];
    const next='joined'+i;
    if(duration>0){
     const type=item.transition==='dissolve'?'dissolve':item.transition==='wipe'?'wipeleft':'fade';
