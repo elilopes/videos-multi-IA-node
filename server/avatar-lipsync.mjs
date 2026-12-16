@@ -52,7 +52,7 @@ export function createAvatarLipSyncService({modelsRoot,runtimeRoot,outputRoot,ob
   if(j.engine==='musetalk')steps.push(['Instalando PyTorch CUDA 11.8',venv,['-m','pip','install','torch==2.0.1','torchvision==0.15.2','torchaudio==2.0.2','--index-url','https://download.pytorch.org/whl/cu118'],root]);
   if(j.engine==='echomimic_v3')steps.push(['Instalando PyTorch CUDA 12.1',venv,['-m','pip','install','torch>=2.1.2','--index-url','https://download.pytorch.org/whl/cu121'],root]);
   if(j.engine==='musetalk'||j.engine==='echomimic_v3'||j.engine==='latentsync')steps.push(['Instalando dependências oficiais',venv,['-m','pip','install','-r',path.join(source,'requirements.txt')],source]);
-  if(j.engine==='musetalk')steps.push(['Baixando pesos oficiais MuseTalk','bash',[path.join(source,'download_weights.sh')],source]);
+  if(j.engine==='musetalk'){const activate=path.join(path.dirname(venv),'activate'),script=path.join(source,'download_weights.sh');steps.push(['Baixando pesos oficiais MuseTalk','bash',['-c','source "'+activate+'" && bash "'+script+'"'],source]);}
   if(j.engine!=='musetalk')steps.push(['Instalando cliente Hugging Face',venv,['-m','pip','install','huggingface_hub[cli]'],root]);
   const hf=path.join(runtimes,j.engine,'bin','hf');
   if(j.engine==='latentsync'){steps.push(['Baixando checkpoint LatentSync 1.6',hf,['download','ByteDance/LatentSync-1.6','latentsync_unet.pt','--local-dir',weights],root]);steps.push(['Baixando Whisper tiny',hf,['download','ByteDance/LatentSync-1.6','whisper/tiny.pt','--local-dir',path.join(weights,'checkpoints')],root]);}
