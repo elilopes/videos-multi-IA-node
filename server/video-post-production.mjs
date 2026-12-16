@@ -21,7 +21,8 @@ async function probe(file){
  return {duration:Number(data.format?.duration)||0,video:video?{width:Number(video.width),height:Number(video.height)}:null,audioPresent:streams.some(x=>x.codec_type==='audio')};
 }
 const bad=(message,status=400)=>Object.assign(new Error(message),{status});
-function escapeDrawtext(value){return String(value).replace(/\\\\/g,'\\\\\\\\').replace(/:/g,'\\\\:').replace(/'/g,"\\\\'").replace(/%/g,'\\\\%').replace(/,/g,'\\\\,').replace(/\\r?\\n/g,' ');}\nfunction validateVisualEdit(edit,index){
+function escapeDrawtext(value){return String(value).replace(/\\\\/g,'\\\\\\\\').replace(/:/g,'\\\\:').replace(/'/g,"\\\\'").replace(/%/g,'\\\\%').replace(/,/g,'\\\\,').replace(/\\r?\\n/g,' ');}
+function validateVisualEdit(edit,index){
  if(!edit||!['overlay','mask','pixel-mask','text'].includes(edit.kind))throw bad('Efeito visual '+(index+1)+' possui tipo inválido.');
  if(!SAFE_ID.test(String(edit.videoId||''))&&!SAFE_ID.test(String(edit.clipId||'')))throw bad('Efeito visual '+(index+1)+' não está associado a um clipe/vídeo válido.');
  for(const key of ['x','y','width','height']){
