@@ -48,7 +48,7 @@ export function validateEditPlan(raw, sequence) {
 export function createEditDirectorService({callProvider}) {
   return {
     async plan({providerId,model,prompt,sequence,projectTitle=''}) {
-      if(!['openai','gemini','claude','openai-compatible'].includes(providerId)) throw fail('Selecione um provedor de linguagem habilitado.');
+      if(!['openai','openai-compatible'].includes(providerId)) throw fail('Selecione um provedor de linguagem habilitado.');
       if(typeof prompt!=='string'||prompt.trim().length<3||prompt.length>6000) throw fail('Descreva a edição em até 6.000 caracteres.');
       if(!isObject(sequence)||!Array.isArray(sequence.clips)||sequence.clips.length>500) throw fail('Sequência inválida ou grande demais.');
       const compact={title:String(sequence.title||'Sequência').slice(0,120),clips:sequence.clips.map((c,i)=>({id:String(c.id),index:i+1,duration:Number(c.duration)||0,transition:c.transition||'cut',brightness:Number(c.brightness)||0,contrast:Number(c.contrast??100),saturation:Number(c.saturation??100),audioGain:Number(c.audioGain??100),sceneId:String(c.sceneId||'')}))};
