@@ -58,6 +58,23 @@ export function createEditDirectorService({callProvider}) {
       const content=response.body?.choices?.[0]?.message?.content??response.body?.content?.[0]?.text??response.body?.candidates?.[0]?.content?.parts?.[0]?.text;
       if(!content) throw fail('Resposta do provedor sem conteúdo JSON.',502);
       return validateEditPlan(content,sequence);
+    },
+    async analyzeShorts({providerId,model,transcript}) {
+      if(!['openai','openai-compatible'].includes(providerId)) throw fail('Selecione OpenAI ou um endpoint OpenAI-compatible.');
+      if(typeof transcript!=='string'||transcript.trim().length<30||transcript.length>30000) throw fail('Informe uma transcrição com timestamps (30 a 30.000 caracteres).');
+      const system='Analise a transcrição com timestamps e retorne SOMENTE JSON válido: {"highlights":[{"title":"...","startSeconds":12,"endSeconds":42,"score":0-100,"hook":"...","reason":"..."}]}. Gere no máximo 12 momentos de 15 a 90 segundos. Use apenas timestamps presentes ou interpolação conservadora entre timestamps próximos. Não invente timestamps fora do intervalo observado. Score mede força narrativa do trecho, não prevê viralização real. Prefira trechos com contexto completo, gancho, conflito, revelação, opinião ou conclusão.';
+      const response=await callProvider(providerId,'/v1/chat/completions','POST',{model:String(model||'').slice(0,200),temperature:0.2,response_format:{type:'json_object'},messages:[{role:'system',content:system},{role:'user',content:transcript}]});
+      if(!response.ok) throw fail('Provedor recusou a análise de Shorts (HTTP '+response.status+').',502);
+      const content=response.body?.choices?.[0]?.message?.content;
+      if(!content) throw fail('Resposta do provedor sem conteúdo JSON.',502);
+      const parsed=extractJson(content);
+      if(!Array.isArray(parsed.highlights)) throw fail('A resposta não contém a lista de momentos.',502);
+      const highlights=parsed.highlights.slice(0,12).map(item=>{
+        const startSeconds=clamp(item.startSeconds,0,86400),endSeconds=clamp(item.endSeconds,0,86400);
+        if(endSeconds<=startSeconds||endSeconds-startSeconds<5) throw fail('Um momento sugerido possui intervalo inválido.',502);
+        return {title:String(item.title||'Momento').slice(0,120),startSeconds,endSeconds,score:clamp(item.score,0,100),hook:String(item.hook||'').slice(0,240),reason:String(item.reason||'').slice(0,400)};
+      });
+      return {highlights};
     }
   };
 }
