@@ -78,6 +78,13 @@ def _dtype(torch, name: str):
     return value
 
 
+def _has_module(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ModuleNotFoundError, ValueError):
+        return False
+
+
 def memory_snapshot(torch=None) -> dict[str, Any]:
     import psutil
     vm = psutil.virtual_memory()
@@ -147,10 +154,10 @@ class DiffusersRuntimeManager:
             result["features"] = {
                 "cuda": bool(torch.cuda.is_available()),
                 "bf16": bool(torch.cuda.is_available() and torch.cuda.is_bf16_supported()),
-                "bitsandbytes": importlib.util.find_spec("bitsandbytes") is not None,
-                "peft": importlib.util.find_spec("peft") is not None,
-                "quanto": importlib.util.find_spec("optimum.quanto") is not None,
-                "torchao": importlib.util.find_spec("torchao") is not None,
+                "bitsandbytes": _has_module("bitsandbytes"),
+                "peft": _has_module("peft"),
+                "quanto": _has_module("optimum.quanto"),
+                "torchao": _has_module("torchao"),
             }
             if model_id:
                 spec = PIPELINE_REGISTRY.get(model_id)
