@@ -306,7 +306,7 @@ if(vectorVaultState.openai){
 }
 const suggestCharacterMemory = createCharacterMemoryService({ callProvider: providerCall, projectData });
 const detectNarrativeChanges = createNarrativeDetectionService({ callProvider: providerCall, projectData });
-const runScriptStudio = createScriptStudioService({ callProvider: providerCall });
+const runScriptStudio = createScriptStudioService({ callProvider: providerCall });\nconst { createEditDirectorService } = await import('./edit-director.mjs');\nconst editDirector = createEditDirectorService({ callProvider: providerCall });
 const attempts = new Map();
 const server = http.createServer(async (req, res) => {
   try {
@@ -451,6 +451,17 @@ const server = http.createServer(async (req, res) => {
       return send(res,200,{...result,stats:vectorIndex.stats(projectId)});
     }
     if (url.pathname === '/api/project-data/vector-index' && req.method === 'GET') return send(res,200,vectorIndex.stats(url.searchParams.get('projectId')||''));
+    if(url.pathname==='/api/edit-director/plan'&&req.method==='POST'){
+      const input=await bodyJson(req,512*1024);
+      if(!/^[a-zA-Z0-9_-]{1,128}$/.test(String(input.projectId||'')))return send(res,400,{error:'projectId inválido.'});
+      try{return send(res,200,{plan:await editDirector.plan({providerId:String(input.providerId||''),model:String(input.model||''),prompt:input.prompt,sequence:input.sequence,projectTitle:String(input.projectTitle||'')})});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha ao planejar edição.'});}
+    }
+    if(url.pathname==='/api/edit-director/shorts'&&req.method==='POST'){
+      const input=await bodyJson(req,128*1024);
+      try{return send(res,200,await editDirector.analyzeShorts({providerId:String(input.providerId||''),model:String(input.model||''),transcript:input.transcript}));}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha na análise de Shorts.'});}
+    }
     if(url.pathname==='/api/script-studio'&&req.method==='POST'){const input=await bodyJson(req,512*1024);const result=await runScriptStudio(input);return send(res,200,result);}
     if(url.pathname==='/api/project-data/narrative/detect'&&req.method==='POST'){const input=await bodyJson(req,1024*1024);const result=await detectNarrativeChanges({projectId:String(input.projectId||''),conversationId:String(input.conversationId||''),providerId:input.providerId,model:input.model,fallbacks:Array.isArray(input.fallbacks)?input.fallbacks.slice(0,3):[],messages:Array.isArray(input.messages)?input.messages.slice(-16):[]});return send(res,200,result);}
     const memoryMatch=url.pathname.match(/^\/api\/project-data\/characters\/([a-zA-Z0-9_-]{1,128})\/memory-suggestions$/);
