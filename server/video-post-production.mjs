@@ -7,6 +7,7 @@ const SAFE_ID=/^[a-zA-Z0-9_-]{1,128}$/;
 const TRANSITIONS=new Set(['cut','fade','dissolve','wipe']);
 const FORMATS={ '720p':[1280,720], '1080p':[1920,1080], '480p':[854,480] };
 const number=(value,fallback,min,max)=>Math.max(min,Math.min(max,Number.isFinite(Number(value))?Number(value):fallback));
+const even=value=>Math.max(2,Math.round(value/2)*2);
 const run=(command,args,timeout=30*60*1000)=>new Promise((resolve,reject)=>{
  const child=spawn(command,args,{windowsHide:true,stdio:['ignore','pipe','pipe']});let stdout='',stderr='';
  const timer=setTimeout(()=>{child.kill('SIGKILL');reject(Object.assign(new Error('Renderização excedeu o tempo limite.'),{status:504}));},timeout);
@@ -19,55 +20,116 @@ async function probe(file){
  const data=JSON.parse(stdout),streams=data.streams||[],video=streams.find(x=>x.codec_type==='video');
  return {duration:Number(data.format?.duration)||0,video:video?{width:Number(video.width),height:Number(video.height)}:null,audioPresent:streams.some(x=>x.codec_type==='audio')};
 }
+const bad=(message,status=400)=>Object.assign(new Error(message),{status});
+function validateVisualEdit(edit,index){
+ if(!edit||!['overlay','mask'].includes(edit.kind))throw bad('Efeito visual '+(index+1)+' possui tipo inválido.');
+ if(!SAFE_ID.test(String(edit.videoId||'')))throw bad('Efeito visual '+(index+1)+' não está associado a um vídeo válido.');
+ for(const key of ['x','y','width','height']){
+  const value=Number(edit[key]);
+  if(!Number.isFinite(value)||value<0||value>100||(key==='width'||key==='height')&&value<=0)throw bad('Geometria inválida no efeito visual '+(index+1)+'.');
+ }
+ if(Number(edit.x)+Number(edit.width)>100.001||Number(edit.y)+Number(edit.height)>100.001)throw bad('O efeito visual '+(index+1)+' ultrapassa os limites do quadro.');
+ const start=Number(edit.startAt),duration=Number(edit.duration);
+ if(!Number.isFinite(start)||start<0||!Number.isFinite(duration)||duration<=0||duration>86400)throw bad('Intervalo inválido no efeito visual '+(index+1)+'.');
+ if(edit.kind==='overlay'&&!SAFE_ID.test(String(edit.assetId||'')))throw bad('Overlay '+(index+1)+' não possui imagem de referência válida.');
+}
 export function createVideoPostProductionService({objectStorage,outputDir}){
  const root=path.resolve(outputDir);
  const render=async input=>{
   const projectId=String(input?.projectId||'');
-  if(!SAFE_ID.test(projectId))throw Object.assign(new Error('projectId inválido.'),{status:400});
-  if(!Array.isArray(input.clips)||!input.clips.length||input.clips.length>100)throw Object.assign(new Error('A timeline precisa conter de 1 a 100 clipes.'),{status:400});
+  if(!SAFE_ID.test(projectId))throw bad('projectId inválido.');
+  if(!Array.isArray(input.clips)||!input.clips.length||input.clips.length>100)throw bad('A timeline precisa conter de 1 a 100 clipes.');
+  const visualEdits=Array.isArray(input.visualEdits)?input.visualEdits:[];
+  if(visualEdits.length>200)throw bad('A timeline aceita no máximo 200 overlays/mascaramentos.');
+  visualEdits.forEach(validateVisualEdit);
   const format=FORMATS[String(input.format||'1080p').toLowerCase()]?String(input.format).toLowerCase():'1080p';
   const [width,height]=FORMATS[format],fps=number(input.fps,30,24,60);
   await fs.mkdir(root,{recursive:true,mode:0o700});
   const inputs=[],clipData=[];
   for(let i=0;i<input.clips.length;i++){
-   const clip=input.clips[i];if(!SAFE_ID.test(String(clip.objectId||'')))throw Object.assign(new Error('Vídeo ausente ou referência inválida no clipe '+(i+1)+'.'),{status:400});
+   const clip=input.clips[i];if(!SAFE_ID.test(String(clip.objectId||'')))throw bad('Vídeo ausente ou referência inválida no clipe '+(i+1)+'.');
    const item=await objectStorage.get(projectId,String(clip.objectId));
-   const media=await probe(item.path);if(!media.video||media.duration<=0)throw Object.assign(new Error('O arquivo do clipe '+(i+1)+' não contém vídeo decodificável.'),{status:422});
+   const media=await probe(item.path);if(!media.video||media.duration<=0)throw bad('O arquivo do clipe '+(i+1)+' não contém vídeo decodificável.',422);
    const duration=number(clip.duration,media.duration,.25,media.duration);
    const transition=TRANSITIONS.has(clip.transition)?clip.transition:'cut';
-   inputs.push(item.path);clipData.push({clip,media,duration,transition});
+   inputs.push({path:item.path,type:'video'});clipData.push({clip,media,duration,transition});
   }
   const audioData=[];
   for(const track of (Array.isArray(input.audioTracks)?input.audioTracks:[]).slice(0,40)){
    if(track.muted||!SAFE_ID.test(String(track.assetId||'')))continue;
    const item=await objectStorage.get(projectId,String(track.assetId));
-   const media=await probe(item.path);if(!media.audioPresent)throw Object.assign(new Error('A trilha '+String(track.name||'áudio')+' não contém stream de áudio.'),{status:422});
-   inputs.push(item.path);audioData.push({track,media,inputIndex:inputs.length-1});
+   const media=await probe(item.path);if(!media.audioPresent)throw bad('A trilha '+String(track.name||'áudio')+' não contém stream de áudio.',422);
+   inputs.push({path:item.path,type:'audio'});audioData.push({track,media,inputIndex:inputs.length-1});
+  }
+  const visualAssets=new Map();
+  for(const edit of visualEdits){
+   if(edit.kind!=='overlay')continue;
+   if(!clipData.some(({clip})=>String(clip.videoId||'')===String(edit.videoId)))throw bad('O overlay referencia um vídeo que não está na timeline.');
+   if(visualAssets.has(edit.assetId))continue;
+   const item=await objectStorage.get(projectId,String(edit.assetId));
+   if(!String(item.metadata?.mimeType||'').toLowerCase().startsWith('image/'))throw bad('O ativo do overlay precisa ser uma imagem.');
+   const stat=await fs.stat(item.path);if(stat.size>50*1024*1024)throw bad('A imagem do overlay excede 50 MiB.',413);
+   visualAssets.set(edit.assetId,{path:item.path,inputIndex:inputs.length});
+   inputs.push({path:item.path,type:'image'});
+  }
+  const clipTimelineStarts=[],clipCoordinateStarts=[];
+  let timelineDuration=0,coordinateCursor=0;
+  for(let i=0;i<clipData.length;i++){
+   const item=clipData[i],transitionSeconds=i===0||item.transition==='cut'?0:number(item.clip.transitionSeconds,.5,0,5);
+   const overlap=Math.min(transitionSeconds,timelineDuration/2,item.duration/2);
+   clipTimelineStarts.push(timelineDuration-overlap);
+   clipCoordinateStarts.push(coordinateCursor);
+   timelineDuration=timelineDuration-overlap+item.duration;
+   coordinateCursor+=item.duration;
   }
   const filters=[],clipLabels=[],audioLabels=[];
   for(let i=0;i<clipData.length;i++){
    const {clip,duration,media}=clipData[i],brightness=number(clip.brightness,0,-50,50)/100,contrast=number(clip.contrast,100,50,200)/100,saturation=number(clip.saturation,100,0,200)/100;
-   const label='v'+i;clipLabels.push(label);
-   filters.push('['+i+':v:0]trim=duration='+duration.toFixed(3)+',setpts=PTS-STARTPTS,scale='+width+':'+height+':force_original_aspect_ratio=decrease,pad='+width+':'+height+':(ow-iw)/2:(oh-ih)/2:color=black,fps='+fps+',setsar=1,eq=brightness='+brightness.toFixed(3)+':contrast='+contrast.toFixed(3)+':saturation='+saturation.toFixed(3)+',format=yuv420p,settb=AVTB['+label+']');
+   let current='vbase'+i;clipLabels.push(current);
+   filters.push('['+i+':v:0]trim=duration='+duration.toFixed(3)+',setpts=PTS-STARTPTS,scale='+width+':'+height+':force_original_aspect_ratio=decrease,pad='+width+':'+height+':(ow-iw)/2:(oh-ih)/2:color=black,fps='+fps+',setsar=1,eq=brightness='+brightness.toFixed(3)+':contrast='+contrast.toFixed(3)+':saturation='+saturation.toFixed(3)+',format=yuv420p['+current+']');
+   let effectIndex=0;
+   for(const edit of visualEdits){
+    if(String(edit.videoId)!==String(clip.videoId||''))continue;
+    const localStart=Number(edit.startAt)-clipCoordinateStarts[i],localEnd=localStart+Number(edit.duration);
+    if(localEnd<=0||localStart>=duration)continue;
+    const start=Math.max(0,localStart),end=Math.min(duration,localEnd);
+    if(end<=start)continue;
+    const x=even(width*Number(edit.x)/100),y=even(height*Number(edit.y)/100);
+    const w=Math.min(width-x,even(width*Number(edit.width)/100)),h=Math.min(height-y,even(height*Number(edit.height)/100));
+    if(w<2||h<2)throw bad('A região do efeito visual é pequena demais para a resolução de saída.');
+    const next='ve'+i+'_'+effectIndex++;
+    if(edit.kind==='mask'){
+     const base='mb'+i+'_'+effectIndex,source='ms'+i+'_'+effectIndex,blur='mf'+i+'_'+effectIndex;
+     const radius=number(edit.strength,12,1,100);
+     filters.push('['+current+']split=2['+base+']['+source+']');
+     filters.push('['+source+']crop='+w+':'+h+':'+x+':'+y+',boxblur=luma_radius='+radius+':luma_power=2:chroma_radius='+Math.max(1,Math.round(radius/2))+':chroma_power=2['+blur+']');
+     filters.push('['+base+']['+blur+']overlay='+x+':'+y+':enable=\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\':['+next+']');
+    }else{
+     const asset=visualAssets.get(edit.assetId);if(!asset)throw bad('Imagem de overlay não encontrada no armazenamento do projeto.',404);
+     const overlay='ov'+i+'_'+effectIndex;
+     filters.push('['+asset.inputIndex+':v:0]scale='+w+':'+h+':force_original_aspect_ratio=decrease,pad='+w+':'+h+':(ow-iw)/2:(oh-ih)/2:color=black@0,format=rgba,setpts=PTS-STARTPTS['+overlay+']');
+     filters.push('['+current+']['+overlay+']overlay='+x+':'+y+':eof_action=pass:shortest=0:enable=\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\':['+next+']');
+    }
+    current=next;
+   }
+   const finalLabel='v'+i;
+   if(current!==finalLabel)filters.push('['+current+']null['+finalLabel+']');
+   else clipLabels[i]=finalLabel;
+   clipLabels[i]=finalLabel;
    if(media.audioPresent&&number(clip.audioGain,100,0,200)>0){
-    let offset=0;for(let j=0;j<i;j++){offset+=clipData[j].duration;const incoming=clipData[j+1];if(incoming.transition!=='cut')offset-=Math.min(number(incoming.clip.transitionSeconds,.5,0,5),clipData[j].duration/2,incoming.duration/2);}
     const a='aclip'+i;audioLabels.push(a);
-    filters.push('['+i+':a:0]atrim=duration='+duration.toFixed(3)+',asetpts=PTS-STARTPTS,volume='+(number(clip.audioGain,100,0,200)/100).toFixed(3)+',adelay='+Math.round(offset*1000)+'|'+Math.round(offset*1000)+'['+a+']');
+    filters.push('['+i+':a:0]atrim=duration='+duration.toFixed(3)+',asetpts=PTS-STARTPTS,volume='+(number(clip.audioGain,100,0,200)/100).toFixed(3)+',adelay='+Math.round(clipTimelineStarts[i]*1000)+'|'+Math.round(clipTimelineStarts[i]*1000)+'['+a+']');
    }
   }
-  let current=clipLabels[0],timelineDuration=clipData[0].duration;
+  let current=clipLabels[0];
   for(let i=1;i<clipData.length;i++){
    const item=clipData[i],transitionSeconds=item.transition==='cut'?0:number(item.clip.transitionSeconds,.5,0,5);
-   const duration=Math.min(transitionSeconds,timelineDuration/2,item.duration/2);
+   const duration=Math.min(transitionSeconds,clipTimelineStarts[i]+clipData[i-1].duration/2,item.duration/2);
    const next='joined'+i;
    if(duration>0){
     const type=item.transition==='dissolve'?'dissolve':item.transition==='wipe'?'wipeleft':'fade';
-    filters.push('['+current+']['+clipLabels[i]+']xfade=transition='+type+':duration='+duration.toFixed(3)+':offset='+(timelineDuration-duration).toFixed(3)+'['+next+']');
-    timelineDuration+=item.duration-duration;
-   }else{
-    filters.push('['+current+']['+clipLabels[i]+']concat=n=2:v=1:a=0['+next+']');
-    timelineDuration+=item.duration;
-   }
+    filters.push('['+current+']['+clipLabels[i]+']xfade=transition='+type+':duration='+duration.toFixed(3)+':offset='+clipTimelineStarts[i].toFixed(3)+'['+next+']');
+   }else filters.push('['+current+']['+clipLabels[i]+']concat=n=2:v=1:a=0['+next+']');
    current=next;
   }
   filters.push('['+current+']null[vout]');
@@ -81,20 +143,21 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
    if(fadeOut>0)chain+=',afade=t=out:st='+Math.max(0,actual-fadeOut).toFixed(3)+':d='+fadeOut.toFixed(3);
    chain+=',adelay='+Math.round(start*1000)+'|'+Math.round(start*1000)+'['+label+']';filters.push(chain);audioLabels.push(label);
   }
-  if(audioLabels.length){filters.push(audioLabels.map(label=>'['+label+']').join('')+'amix=inputs='+audioLabels.length+':duration=longest:normalize=0,alimiter=limit=0.95[aout]');}
+  if(audioLabels.length)filters.push(audioLabels.map(label=>'['+label+']').join('')+'amix=inputs='+audioLabels.length+':duration=longest:normalize=0,alimiter=limit=0.95[aout]');
   const id=randomUUID(),output=path.join(root,'export-'+id+'.mp4');
-  const args=['-hide_banner','-y','-v','error'];for(const file of inputs)args.push('-i',file);
+  const args=['-hide_banner','-y','-v','error'];
+  for(const item of inputs){if(item.type==='image')args.push('-loop','1','-framerate',String(fps));args.push('-i',item.path);}
   args.push('-filter_complex',filters.join(';'),'-map','[vout]');if(audioLabels.length)args.push('-map','[aout]');
   const preset=['ultrafast','veryfast','faster','fast','medium','slow','slower','veryslow'].includes(input.preset)?input.preset:'medium';
   args.push('-t',timelineEnd.toFixed(3),'-r',String(fps),'-c:v','libx264','-preset',preset,'-crf',String(number(input.crf,18,14,28)),'-pix_fmt','yuv420p');
   if(audioLabels.length)args.push('-c:a','aac','-b:a','192k');
   args.push('-movflags','+faststart',output);
   await run(process.env.FFMPEG_PATH||'ffmpeg',args);
-  const stat=await fs.stat(output);if(stat.size<1024)throw Object.assign(new Error('FFmpeg produziu um arquivo vazio ou inválido.'),{status:422});
-  const metadata=await probe(output);if(!metadata.video||metadata.video.width!==width||metadata.video.height!==height||metadata.duration<=0)throw Object.assign(new Error('A validação final do MP4 falhou: resolução ou duração inválida.'),{status:422});
+  const stat=await fs.stat(output);if(stat.size<1024)throw bad('FFmpeg produziu um arquivo vazio ou inválido.',422);
+  const metadata=await probe(output);if(!metadata.video||metadata.video.width!==width||metadata.video.height!==height||metadata.duration<=0)throw bad('A validação final do MP4 falhou: resolução ou duração inválida.',422);
   const stored=await objectStorage.put(createReadStream(output),{projectId,objectId:id,filename:'timeline-export-'+id+'.mp4',mimeType:'video/mp4'});
-  return {id,filename:path.basename(output),resultUrl:'/api/video-post-production/exports/'+id,storageObjectId:stored.id,storageUrl:'/api/storage/objects/'+stored.id+'?projectId='+encodeURIComponent(projectId),format:'mp4',codec:'h264',audioPresent:metadata.audioPresent,width:metadata.video.width,height:metadata.video.height,durationSeconds:metadata.duration,sizeBytes:stat.size};
+  return {id,filename:path.basename(output),resultUrl:'/api/video-post-production/exports/'+id,storageObjectId:stored.id,storageUrl:'/api/storage/objects/'+stored.id+'?projectId='+encodeURIComponent(projectId),format:'mp4',codec:'h264',audioPresent:metadata.audioPresent,width:metadata.video.width,height:metadata.video.height,durationSeconds:metadata.duration,sizeBytes:stat.size,visualEditsRendered:visualEdits.length};
  };
- const get=async id=>{if(!/^[a-f0-9-]{36}$/.test(String(id)))throw Object.assign(new Error('ID de exportação inválido.'),{status:400});const file=path.join(root,'export-'+id+'.mp4');try{const stat=await fs.stat(file);return {path:file,size:stat.size};}catch{throw Object.assign(new Error('Exportação não encontrada.'),{status:404});}};
+ const get=async id=>{if(!/^[a-f0-9-]{36}$/.test(String(id)))throw bad('ID de exportação inválido.');const file=path.join(root,'export-'+id+'.mp4');try{const stat=await fs.stat(file);return {path:file,size:stat.size};}catch{throw bad('Exportação não encontrada.',404);}};
  return {render,get};
 }
