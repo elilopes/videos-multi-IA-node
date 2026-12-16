@@ -212,7 +212,7 @@ def generate(args):
 
 
 if __name__=="__main__":
-    parser=argparse.ArgumentParser();parser.add_argument("command");parser.add_argument("--model-id");parser.add_argument("--model-path");parser.add_argument("--prompt",default="");parser.add_argument("--output");parser.add_argument("--duration",type=int,default=5);parser.add_argument("--width",type=int,default=1280);parser.add_argument("--height",type=int,default=720);parser.add_argument("--image-path");parser.add_argument("--adapter");parser.add_argument("--payload-file");parser.add_argument("--source-path");parser.add_argument("--video");parser.add_argument("--mode",choices=["text-to-video","image-to-video"],default="text-to-video");parser.add_argument("--seed",type=int,default=42);parser.add_argument("--test-mode",action="store_true");parser.add_argument("--options-file")
+    parser=argparse.ArgumentParser();parser.add_argument("command");parser.add_argument("--model-id");parser.add_argument("--model-path");parser.add_argument("--prompt",default="");parser.add_argument("--output");parser.add_argument("--duration",type=int,default=5);parser.add_argument("--width",type=int,default=1280);parser.add_argument("--height",type=int,default=720);parser.add_argument("--image-path");parser.add_argument("--adapter");parser.add_argument("--payload-file");parser.add_argument("--source-path");parser.add_argument("--video");parser.add_argument("--mode",choices=["text-to-video","image-to-video"],default="text-to-video");parser.add_argument("--seed",type=int,default=42);parser.add_argument("--frames",type=int,default=49);parser.add_argument("--test-mode",action="store_true");parser.add_argument("--options-file")
     args=parser.parse_args()
     try:
         if args.command=="inspect": inspect()
