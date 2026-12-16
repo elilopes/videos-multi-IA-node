@@ -66,7 +66,7 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
         const visualInput = visualByName.get(name);
         let widgetValue;
         let hasWidgetValue = false;
-        const isWidget = Boolean(config.widget || visualInput?.widget || (!visualInput && schemaIndex === 0));
+        const isWidget = Boolean(config.widget || visualInput?.widget || (!visualInput && schemaIndex === 0) || (!visualInput && Array.isArray(widgetValues) && widgetIndex < widgetValues.length));
         if (isWidget) {
           if (Array.isArray(widgetValues) && widgetIndex < widgetValues.length) {
             widgetValue = widgetValues[widgetIndex++];
