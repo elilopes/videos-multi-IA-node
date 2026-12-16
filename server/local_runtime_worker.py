@@ -110,9 +110,20 @@ def preflight_diffusers(args):
             image_pipeline = CogVideoXImageToVideoPipeline
     from diffusers.utils import export_to_video
     check = subprocess.run([sys.executable, "-m", "pip", "check"], capture_output=True, text=True, timeout=30)
+    import peft
+    try:
+        import bitsandbytes
+        bnb = {"available": True, "version": getattr(bitsandbytes, "__version__", "unknown")}
+    except Exception as exc:
+        bnb = {"available": False, "error": str(exc)[:500]}
     result = {"modelId": args.model_id, "pipelineClass": Pipeline.__name__,
               "diffusersVersion": diffusers.__version__, "torchVersion": torch.__version__,
+              "peftVersion": getattr(peft, "__version__", "unknown"), "bitsandbytes": bnb,
               "cudaAvailable": bool(torch.cuda.is_available()),
+              "capabilities": {"modelCpuOffload": hasattr(Pipeline, "enable_model_cpu_offload"),
+                  "sequentialCpuOffload": hasattr(Pipeline, "enable_sequential_cpu_offload"),
+                  "lora": hasattr(Pipeline, "load_lora_weights") and hasattr(Pipeline, "set_adapters"),
+                  "cogvideoxQuantization": args.model_id != "svd"},
               "dependencyCheck": {"ok": check.returncode == 0, "output": (check.stdout + check.stderr)[:3000]},
               "videoExporter": callable(export_to_video),
               "imageToVideoPipelineClass": image_pipeline.__name__ if image_pipeline else None}
@@ -194,8 +205,18 @@ def generate(args):
         raise RuntimeError("Nenhuma classe Diffusers explicitamente validada para este modelo.")
     load_kwargs = {"torch_dtype": dtype, "local_files_only": True}
     if quant_config is not None:
-        load_kwargs["quantization_config"] = quant_config
-    pipe = cls.from_pretrained(args.model_path, **load_kwargs)
+        if model_id == "svd":
+            raise RuntimeError("INT4/INT8 ainda não é validado para os componentes UNet do Stable Video Diffusion; selecione FP16/BF16.")
+        try:
+            from diffusers import CogVideoXTransformer3DModel
+            transformer = CogVideoXTransformer3DModel.from_pretrained(args.model_path,
+                subfolder="transformer", quantization_config=quant_config,
+                torch_dtype=dtype, local_files_only=True)
+        except Exception as exc:
+            raise RuntimeError("Não foi possível quantizar o transformer CogVideoX com bitsandbytes: " + str(exc))
+        pipe = cls.from_pretrained(args.model_path, transformer=transformer, **load_kwargs)
+    else:
+        pipe = cls.from_pretrained(args.model_path, **load_kwargs)
     loras = options.get("loras", [])
     if not isinstance(loras, list) or len(loras) > 8:
         raise RuntimeError("Informe no máximo oito LoRAs.")
