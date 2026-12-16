@@ -8,7 +8,7 @@ import type {Project,Scene,Character,GeneratedVideo} from '../lib/types';
 type Transition='cut'|'fade'|'dissolve'|'wipe';
 type Clip={id:string;sceneId:string;videoId?:string;duration:number;transition:Transition;transitionSeconds:number;brightness:number;contrast:number;saturation:number;audioGain:number};
 type AudioTrack={id:string;assetId:string;name:string;kind:'music'|'sfx'|'narration';startAt:number;duration:number;gain:number;fadeIn:number;fadeOut:number;muted?:boolean};
-type VisualEdit={id:string;kind:'overlay'|'mask'|'pixel-mask';videoId?:string;assetId?:string;maskAssetId?:string;startAt:number;duration:number;x:number;y:number;width:number;height:number;strength:number};
+type VisualEdit={id:string;kind:'overlay'|'mask'|'pixel-mask';clipId?:string;videoId?:string;assetId?:string;maskAssetId?:string;startAt:number;duration:number;x:number;y:number;width:number;height:number;strength:number};
 type Sequence={id:string;projectId:string;title:string;clips:Clip[];audioTracks?:AudioTrack[];visualEdits?:VisualEdit[];createdAt:string;updatedAt:string};
 const presets=[['wide','Plano geral fixo','Plano geral','Câmera estável','Nível dos olhos','locked-off wide establishing shot'],['dolly-in','Dolly-in','Plano médio','Dolly-in','Nível dos olhos','smooth controlled dolly-in'],['dolly-out','Dolly-out','Plano geral','Dolly-out','Nível dos olhos','smooth controlled dolly-out'],['track','Travelling lateral','Plano geral','Travelling lateral','Nível dos olhos','smooth lateral tracking shot'],['orbit','Órbita 180°','Plano médio','Orbit 180°','Nível dos olhos','controlled 180-degree orbit'],['close','Close-up','Close-up','Câmera estável','Nível dos olhos','cinematic stable close-up'],['top','Plano zenital','Plano aberto','Crane down','Zenital','top-down overhead shot']] as const;
 const field:React.CSSProperties={display:'grid',gap:5,fontSize:12};const input:React.CSSProperties={width:'100%',padding:8,borderRadius:8,border:'1px solid var(--border,#444)',background:'var(--panel,#171717)',color:'inherit'};
@@ -52,7 +52,7 @@ export default function ProductionEditorPanel({project,scenes,characters,videos,
    const sourceUrl='/api/storage/objects/'+assetId+'?projectId='+encodeURIComponent(project.id);
    await db.generatedAssets.add({id:assetId,projectId:project.id,runId:'timeline-pixel-mask',sourceUrl,filename,mimeType:'image/png',size:file.size,providerId:'local',status:'available',createdAt:now()});
    const clipIndex=active.clips.findIndex(item=>item.id===pixelMaskClipId),startAt=active.clips.slice(0,clipIndex).reduce((total,item)=>total+item.duration,0);
-   const edit:VisualEdit={id:makeId(),kind:'pixel-mask',videoId:clip.videoId,maskAssetId:assetId,startAt,duration:clip.duration,x:0,y:0,width:100,height:100,strength:pixelMaskStrength};
+   const edit:VisualEdit={id:makeId(),kind:'pixel-mask',clipId:clip.id,videoId:clip.videoId,maskAssetId:assetId,startAt,duration:clip.duration,x:0,y:0,width:100,height:100,strength:pixelMaskStrength};
    await save({...active,visualEdits:[...(active.visualEdits||[]),edit]});
    onNotice('Máscara arbitrária por pixels adicionada à timeline. Branco aplica desfoque; preto preserva. O efeito será renderizado no backend FFmpeg.');
   }catch(error){onNotice('Não foi possível adicionar a máscara: '+(error instanceof Error?error.message:String(error)));}finally{setBusy(false);setProgress('');}
