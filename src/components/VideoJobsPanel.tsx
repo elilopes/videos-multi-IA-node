@@ -173,7 +173,13 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
     if(diffusersQuant!=='none'&&(!check.features?.cuda||!check.features?.bitsandbytes))throw new Error('A quantização selecionada exige CUDA e bitsandbytes detectados no runtime.');
     const gpu=check.memory?.cuda?.devices?.[0],estimated=check.memoryEstimate?.estimatedPeakBytes;
     if(diffusersDevice==='cuda'&&!gpu)throw new Error('CUDA foi selecionado, mas nenhuma GPU CUDA foi detectada pelo PyTorch.');
-    if(diffusersOffload==='none'&&gpu&&estimated&&gpu.freeBytes<estimated)throw new Error('VRAM livre insuficiente segundo a estimativa heurística ('+Math.round(gpu.freeBytes/1024**3*10)/10+' GB livres; pico estimado '+Math.round(estimated/1024**3*10)/10+' GB). Ative model/sequential CPU offload ou reduza resolução/duração.');
+    if(diffusersDevice==='cpu'&&diffusersOffload!=='none')throw new Error('CPU explícita não usa enable_model_cpu_offload/sequential; selecione offload=Sem offload.');
+    if(diffusersOffload==='none'&&gpu&&estimated&&gpu.freeBytes<estimated){
+     if(diffusersQuant==='none'&&diffusersDevice!=='cpu'){
+      body.diffusersOptions.offload='model';setDiffusersOffload('model');
+      onNotice('VRAM estimada insuficiente sem offload; aplicando fallback para enable_model_cpu_offload().');
+     }else throw new Error('VRAM livre insuficiente segundo a estimativa heurística ('+Math.round(gpu.freeBytes/1024**3*10)/10+' GB livres; pico estimado '+Math.round(estimated/1024**3*10)/10+' GB). Reduza resolução/duração ou altere a combinação de quantização/offload.');
+    }
    }
    if(providerId==='replicate'||providerId==='fal'){
     if(!model.trim())throw new Error('Informe o identificador do modelo no agregador.');
