@@ -87,8 +87,8 @@ test('Diffusers worker exposes guarded LoRA, offload, dtype and quantization pat
  for(const marker of ['DiffusersRuntimeManager','manager.unload()','manager-diagnostics'])assert.ok(worker.includes(marker),'Missing shared manager integration: '+marker);
  for(const marker of ['enable_model_cpu_offload','enable_sequential_cpu_offload','load_lora_weights','set_adapters','BitsAndBytesConfig','local_files_only','bfloat16','empty_cache','ipc_collect','estimate_vram','PIPELINE_REGISTRY'])assert.ok(manager.includes(marker),'Missing Diffusers manager capability: '+marker);
  for(const marker of ["peft==0.14.0","bitsandbytes==0.45.5","diffusersOptions","--options-file"])assert.ok(runtime.includes(marker),'Missing runtime integration: '+marker);
- assert.match(worker,/os\.path\.realpath\(os\.path\.join\(args\.model_path, "loras"\)\)/);
- assert.match(worker,/not candidate\.startswith\(lora_root \+ os\.sep\)/);
+ assert.match(manager,/lora_root = \(root \/ "loras"\)\.resolve\(\)/);
+ assert.match(manager,/lora_root not in target\.parents/);
 });
 
 test('Diffusers documentation describes model-specific quantization and hardware validation',async()=>{
