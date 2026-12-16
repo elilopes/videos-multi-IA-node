@@ -306,7 +306,8 @@ if(vectorVaultState.openai){
 }
 const suggestCharacterMemory = createCharacterMemoryService({ callProvider: providerCall, projectData });
 const detectNarrativeChanges = createNarrativeDetectionService({ callProvider: providerCall, projectData });
-const runScriptStudio = createScriptStudioService({ callProvider: providerCall });\nconst { createEditDirectorService } = await import('./edit-director.mjs');\nconst editDirector = createEditDirectorService({ callProvider: providerCall });
+const runScriptStudio = createScriptStudioService({ callProvider: providerCall });
+const { createEditDirectorService } = await import('./edit-director.mjs');\nconst editDirector = createEditDirectorService({ callProvider: providerCall });
 const attempts = new Map();
 const server = http.createServer(async (req, res) => {
   try {
