@@ -64,8 +64,23 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
   }
   const visualAssets=new Map(),pixelMaskAssets=new Map();
   for(const edit of visualEdits){
-   if(!clipData.some(({clip})=>String(clip.videoId||'')===String(edit.videoId)))throw bad('O efeito visual referencia um vídeo que não está na timeline.');
-   undefined
+   const target=clipData.find(({clip})=>String(clip.videoId||'')===String(edit.videoId));
+   if(!target)throw bad('O efeito visual referencia um vídeo que não está na timeline.');
+   if(edit.kind==='overlay'){
+    if(visualAssets.has(edit.assetId))continue;
+    const item=await objectStorage.get(projectId,String(edit.assetId));
+    if(!String(item.metadata?.mimeType||'').toLowerCase().startsWith('image/'))throw bad('O ativo do overlay precisa ser uma imagem.');
+    const stat=await fs.stat(item.path);if(stat.size>50*1024*1024)throw bad('A imagem do overlay excede 50 MiB.',413);
+    visualAssets.set(edit.assetId,{path:item.path,inputIndex:inputs.length});inputs.push({path:item.path,type:'image'});
+   }else if(edit.kind==='pixel-mask'){
+    if(pixelMaskAssets.has(edit.maskAssetId))continue;
+    const item=await objectStorage.get(projectId,String(edit.maskAssetId));
+    if(String(item.metadata?.mimeType||'').toLowerCase()!=='image/png')throw bad('A máscara arbitrária por pixels precisa ser um PNG.');
+    const stat=await fs.stat(item.path);if(stat.size>30*1024*1024)throw bad('A máscara PNG excede 30 MiB.',413);
+    const maskInfo=await probe(item.path);
+    if(!maskInfo.video||Math.abs(maskInfo.video.width/maskInfo.video.height-target.media.video.width/target.media.video.height)>.002)throw bad('A proporção da máscara PNG deve corresponder à do vídeo de origem.');
+    pixelMaskAssets.set(edit.maskAssetId,{path:item.path,inputIndex:inputs.length});inputs.push({path:item.path,type:'image'});
+   }
   }
   const clipTimelineStarts=[],clipCoordinateStarts=[],clipOverlaps=[];
   let timelineDuration=0,coordinateCursor=0;
