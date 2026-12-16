@@ -54,3 +54,17 @@ test('reports subgraph definitions and preserves conversion warnings', () => {
   assert.ok(result.errors.some(item => item.code === 'subgraph_definitions'));
   assert.ok(result.warnings.some(item => item.code === 'extra_widget_values'));
 });
+
+test('keeps widget order when a widget input is connected', () => {
+  const result = convertComfyVisualWorkflow({
+    nodes: [
+      { id: 1, type: 'CheckpointLoaderSimple', mode: 0, inputs: [{ name: 'ckpt_name', link: null }], widgets_values: ['model.safetensors'], outputs: [{ links: [10] }] },
+      { id: 3, type: 'KSampler', mode: 0, inputs: [{ name: 'seed', link: 10 }, { name: 'model', link: null }], widgets_values: [12345], outputs: [] },
+    ],
+    links: [[10, 1, 0, 3, 0, 'MODEL']],
+    definitions: { subgraphs: [] },
+  }, objectInfo);
+  assert.equal(result.ok, true);
+  assert.equal(result.prompt['3'].inputs.seed, ['1', 0].toString());
+  assert.equal(result.prompt['3'].inputs.model, undefined);
+});
