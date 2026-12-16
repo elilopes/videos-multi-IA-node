@@ -79,7 +79,8 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
         if (visualInput?.link !== undefined && visualInput.link !== null) {
           const link = links.get(Number(visualInput.link));
           if (!link) errors.push(issue('unresolved_link', 'A conexão da entrada não foi encontrada no grafo visual.', node, name));
-          else if (link.to !== id) errors.push(issue('link_target_mismatch', 'A conexão aponta para outro nó, não para esta entrada.', node, name));\n          else apiInputs[name] = [link.from, link.slot];
+          else if (link.to !== id) errors.push(issue('link_target_mismatch', 'A conexão aponta para outro nó, não para esta entrada.', node, name));
+          else apiInputs[name] = [link.from, link.slot];
           continue;
         }
         if (isWidget) {
