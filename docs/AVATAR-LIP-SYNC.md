@@ -1,35 +1,50 @@
 # Avatar & Lip Sync Studio
 
-## Escopo inicial
+## Runtime e adaptadores
 
-O módulo oferece dois fluxos independentes por projeto:
+O módulo mantém três adaptadores independentes, cada um com repositório, versão Python, PyTorch/CUDA e checkpoints próprios:
 
-- `image-audio`: imagem de referência + áudio de voz para avatar falante.
-- `video-audio`: vídeo de origem + novo áudio para sincronização labial.
-
-Os arquivos são enviados ao armazenamento privado do projeto pelo backend Node. O navegador é apenas interface de seleção e estado; não executa inferência nem codifica o vídeo final.
-
-## Motores catalogados
-
-| Motor | Repositório | Operações | Licença declarada |
+| Motor | Operações | Ambiente | GPU/VRAM de referência |
 |---|---|---|---|
-| MuseTalk | https://github.com/TMElyralab/MuseTalk | imagem+áudio, vídeo+áudio | MIT |
-| EchoMimicV3 | https://github.com/antgroup/echomimic_v3 | imagem+áudio | Apache-2.0 |
-| LatentSync | https://github.com/bytedance/LatentSync | vídeo+áudio | Apache-2.0 |
-| SadTalker | https://github.com/OpenTalker/SadTalker | imagem+áudio | Revisão necessária |
+| MuseTalk 1.5 | Imagem+áudio e vídeo+áudio | Python 3.10, PyTorch 2.0.1, CUDA 11.8 | NVIDIA; planejar pelo menos 8 GB |
+| EchoMimicV3 Flash | Imagem+áudio | Python 3.10/3.11, PyTorch 2.1.2+, CUDA 12.1 | 12 GB anunciado pelo projeto |
+| LatentSync 1.6 | Vídeo+áudio | Python 3.10.13, PyTorch 2.5.1, CUDA 12.1 | 18 GB para 1.6; 8 GB para 1.5 |
 
-Licença do código não implica automaticamente licença comercial de todos os pesos, datasets ou componentes auxiliares. SadTalker permanece marcado para revisão.
+A detecção de hardware usa `nvidia-smi` e consulta PyTorch dentro do ambiente de cada motor. O status de instalação só fica pronto quando Python/PyTorch, código oficial e checkpoints esperados são encontrados. O status não afirma que uma inferência real foi validada em GPU.
 
-## API inicial
+## Instalador
 
-- `GET /api/avatar-lipsync/catalog`: catálogo e tarefas declaradas.
-- `POST /api/avatar-lipsync/preflight`: valida projeto, motor, tarefa e presença do manifesto/runtime.
-- `PUT /api/storage/objects/:id?projectId=...&filename=...`: upload privado de mídia já existente.
+- O usuário inicia explicitamente a instalação pelo painel do projeto.
+- Cada motor recebe seu próprio `venv` em `data/avatar-lipsync/venvs/:engine`.
+- Código-fonte e checkpoints ficam em `models/avatar-lipsync/:engine`.
+- O instalador baixa repositórios e pesos oficiais e grava manifest/runtime após concluir os passos.
+- Nesta versão, a instalação automatizada é suportada em Linux/WSL2; Windows nativo retorna incompatibilidade explícita.
+- MuseTalk usa o script oficial `download_weights.sh`; EchoMimicV3 usa o perfil Flash; LatentSync usa checkpoints 1.6 do Hugging Face.
 
-O preflight procura `models/avatar-lipsync/:engine/multiai-model.json` e `multiai-avatar-runtime.json`. O segundo deve declarar o runner oficial validado. A presença desses arquivos não substitui a validação de Python, PyTorch, CUDA, VRAM, dependências e checkpoints.
+## Execução e fila
 
-## Configuração futura do runner
+- Fila global serializada para evitar concorrência de modelos pesados na mesma GPU.
+- Jobs de instalação e inferência têm estados, progresso, timestamps, logs limitados e cancelamento.
+- Jobs são persistidos em JSON local com permissões restritas e recuperados após reinício; jobs interrompidos são marcados como falha, não retomados falsamente.
+- Os logs são apresentados no painel; o MP4 só fica disponível quando o runner termina com sucesso e um arquivo MP4 é encontrado.
+- A saída é disponibilizada por endpoint autenticado de download do job.
 
-O adaptador por motor deverá fornecer um comando controlado pelo servidor, com argumentos estruturados, sem aceitar comandos arbitrários do cliente. O processo deverá produzir quadros/vídeo intermediário e áudio sincronizado; o pipeline FFmpeg do backend fará composição, áudio e MP4 final. Jobs terão estados explícitos e persistentes, logs saneados e cancelamento.
+## API
 
-Nenhum job de inferência é declarado como implementado nesta etapa. A interface informa claramente que preflight não gera vídeo.
+- `GET /api/avatar-lipsync/catalog`
+- `GET /api/avatar-lipsync/hardware`
+- `GET /api/avatar-lipsync/status?engine=musetalk`
+- `POST /api/avatar-lipsync/install` — inicia instalação em background.
+- `POST /api/avatar-lipsync/jobs` — valida assets do projeto e enfileira inferência.
+- `GET /api/avatar-lipsync/jobs/:id` — estado, progresso e logs.
+- `DELETE /api/avatar-lipsync/jobs/:id` — cancela job.
+- `GET /api/avatar-lipsync/jobs/:id/output` — baixa o MP4 concluído.
+- `POST /api/avatar-lipsync/preflight` — valida arquivos e prontidão do runtime.
+
+## Limitações explícitas
+
+- A inferência depende de GPU NVIDIA compatível e dos pesos licenciados/baixados. Não há fallback silencioso para CPU.
+- O progresso é derivado dos estágios e percentuais emitidos pelo runner; se o runner não emitir percentuais, o painel mostra o estágio e o último progresso conhecido.
+- A fila é serializada dentro de uma instância Node; não é ainda um sistema distribuído para múltiplos servidores.
+- MuseTalk e LatentSync usam os CLIs oficiais. EchoMimicV3 usa o CLI oficial Flash. Ajustes de caminhos de checkpoints podem ser necessários conforme a revisão dos repositórios upstream.
+- Não foram executados testes de inferência com GPU nesta etapa; o CI valida a lógica de servidor e o build, não a disponibilidade de CUDA no equipamento do usuário.

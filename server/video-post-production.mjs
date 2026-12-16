@@ -33,7 +33,8 @@ function validateVisualEdit(edit,index){
  const start=Number(edit.startAt),duration=Number(edit.duration);
  if(!Number.isFinite(start)||start<0||!Number.isFinite(duration)||duration<=0||duration>86400)throw bad('Intervalo inválido no efeito visual '+(index+1)+'.');
  if(edit.kind==='overlay'&&!SAFE_ID.test(String(edit.assetId||'')))throw bad('Overlay '+(index+1)+' não possui imagem de referência válida.');
- if(edit.kind==='pixel-mask'&&!SAFE_ID.test(String(edit.maskAssetId||'')))throw bad('Máscara por pixels '+(index+1)+' não possui PNG de referência válido.');\n if(edit.kind==='text'&&(typeof edit.text!=='string'||!edit.text.trim()||edit.text.length>160))throw bad('Texto gráfico '+(index+1)+' inválido.');
+ if(edit.kind==='pixel-mask'&&!SAFE_ID.test(String(edit.maskAssetId||'')))throw bad('Máscara por pixels '+(index+1)+' não possui PNG de referência válido.');
+ if(edit.kind==='text'&&(typeof edit.text!=='string'||!edit.text.trim()||edit.text.length>160))throw bad('Texto gráfico '+(index+1)+' inválido.');
 }
 export function createVideoPostProductionService({objectStorage,outputDir}){
  const root=path.resolve(outputDir);

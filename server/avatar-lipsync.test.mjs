@@ -1,40 +1,45 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {createAvatarLipSyncService} from './avatar-lipsync.mjs';
 
-test('catalog exposes supported avatar and video lip-sync engines',()=>{
- const service=createAvatarLipSyncService({modelsRoot:'/tmp/multiai-models'});
- const items=service.catalog();
- assert.ok(items.some(x=>x.id==='musetalk'&&x.tasks.includes('video-audio')));
- assert.ok(items.some(x=>x.id==='echomimic_v3'&&x.tasks.includes('image-audio')));
- assert.ok(items.some(x=>x.id==='latentsync'&&x.tasks.includes('video-audio')));
+test('catalog declares three independent engines and their supported task types',()=>{
+ const service=createAvatarLipSyncService({modelsRoot:'/tmp/avatar-models',runtimeRoot:'/tmp/avatar-venvs',outputRoot:'/tmp/avatar-output'});
+ const engines=service.catalog();
+ assert.deepEqual(engines.map(x=>x.id),['musetalk','echomimic_v3','latentsync']);
+ assert.ok(engines.find(x=>x.id==='musetalk').tasks.includes('video-audio'));
+ assert.ok(engines.find(x=>x.id==='echomimic_v3').tasks.includes('image-audio'));
+ assert.equal(engines.find(x=>x.id==='latentsync').minVram,18);
 });
-test('preflight reports missing runtime instead of claiming generation is ready',async()=>{
+
+test('hardware detection returns system memory and a non-fabricated NVIDIA state',async()=>{
+ const service=createAvatarLipSyncService({modelsRoot:'/tmp/avatar-models',runtimeRoot:'/tmp/avatar-venvs',outputRoot:'/tmp/avatar-output'});
+ const result=await service.hardware();
+ assert.equal(typeof result.totalMemoryGB,'number');
+ assert.equal(typeof result.nvidia.available,'boolean');
+ assert.ok(Array.isArray(result.nvidia.gpus));
+});
+
+test('preflight reports incomplete Python, source and weights rather than claiming readiness',async()=>{
  const root=await mkdtemp(path.join(os.tmpdir(),'multiai-avatar-'));
  try{
-  const service=createAvatarLipSyncService({modelsRoot:root});
+  const service=createAvatarLipSyncService({modelsRoot:root,runtimeRoot:path.join(root,'venvs'),outputRoot:path.join(root,'outputs')});
   const result=await service.preflight({projectId:'project_1',engine:'musetalk',task:'video-audio'});
   assert.equal(result.ready,false);
   assert.equal(result.status,'not-installed');
-  assert.ok(result.checks.some(x=>x.id==='runner'&&x.status==='missing'));
+  assert.ok(result.checks.some(x=>x.id==='python'&&x.status==='missing'));
+  assert.ok(result.checks.some(x=>x.id==='weights'&&x.status==='missing'));
  }finally{await rm(root,{recursive:true,force:true});}
 });
-test('preflight rejects unsupported task combinations',async()=>{
- const service=createAvatarLipSyncService({modelsRoot:'/tmp/multiai-models'});
- await assert.rejects(()=>service.preflight({projectId:'p1',engine:'latentsync',task:'image-audio'}),/não declara suporte/);
+
+test('preflight rejects unsupported engine/task combinations',async()=>{
+ const service=createAvatarLipSyncService({modelsRoot:'/tmp/avatar-models',runtimeRoot:'/tmp/avatar-venvs',outputRoot:'/tmp/avatar-output'});
+ await assert.rejects(()=>service.preflight({projectId:'p1',engine:'latentsync',task:'image-audio'}),/não suporta/);
 });
-test('preflight requires both verified model manifest and runner configuration',async()=>{
- const root=await mkdtemp(path.join(os.tmpdir(),'multiai-avatar-'));
- try{
-  const dir=path.join(root,'musetalk');await mkdir(dir);
-  await writeFile(path.join(dir,'multiai-model.json'),JSON.stringify({modelId:'musetalk',files:[{path:'weights.bin'}]}));
-  const service=createAvatarLipSyncService({modelsRoot:root});
-  const result=await service.preflight({projectId:'p1',engine:'musetalk',task:'image-audio'});
-  assert.equal(result.ready,false);
-  assert.equal(result.checks.find(x=>x.id==='weights').status,'ready');
-  assert.equal(result.checks.find(x=>x.id==='runner').status,'missing');
- }finally{await rm(root,{recursive:true,force:true});}
+
+test('submission validates operation before adding a job to the queue',()=>{
+ const service=createAvatarLipSyncService({modelsRoot:'/tmp/avatar-models',runtimeRoot:'/tmp/avatar-venvs',outputRoot:'/tmp/avatar-output'});
+ assert.throws(()=>service.submit({projectId:'p1',engine:'latentsync',task:'image-audio'}),/Operação não suportada/);
 });

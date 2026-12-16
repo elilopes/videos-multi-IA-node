@@ -1,38 +1,79 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 
 const SAFE_ID=/^[a-zA-Z0-9_-]{1,128}$/;
 const ENGINES={
-  musetalk:{id:'musetalk',name:'MuseTalk',repository:'https://github.com/TMElyralab/MuseTalk',license:'MIT',tasks:['image-audio','video-audio'],description:'Sincronização labial em retratos e vídeos; opção prioritária para dublagem.'},
-  echomimic_v3:{id:'echomimic_v3',name:'EchoMimicV3',repository:'https://github.com/antgroup/echomimic_v3',license:'Apache-2.0',tasks:['image-audio'],description:'Avatar falante a partir de imagem, com animação facial e corporal conforme o pipeline.'},
-  latentsync:{id:'latentsync',name:'LatentSync',repository:'https://github.com/bytedance/LatentSync',license:'Apache-2.0',tasks:['video-audio'],description:'Sincronização labial de vídeo baseada em difusão latente.'},
-  sadtalker:{id:'sadtalker',name:'SadTalker',repository:'https://github.com/OpenTalker/SadTalker',license:'license-review',tasks:['image-audio'],description:'Alternativa para retrato falante; verificar licença dos pesos e uso pretendido antes da distribuição.'}
+ musetalk:{id:'musetalk',name:'MuseTalk 1.5',repository:'https://github.com/TMElyralab/MuseTalk',license:'MIT',tasks:['image-audio','video-audio'],python:'3.10',torch:'2.0.1',cuda:'11.8',minVram:8},
+ echomimic_v3:{id:'echomimic_v3',name:'EchoMimicV3 Flash',repository:'https://github.com/antgroup/echomimic_v3',license:'Apache-2.0',tasks:['image-audio'],python:'3.10/3.11',torch:'2.1.2+',cuda:'12.1',minVram:12},
+ latentsync:{id:'latentsync',name:'LatentSync 1.6',repository:'https://github.com/bytedance/LatentSync',license:'Apache-2.0',tasks:['video-audio'],python:'3.10.13',torch:'2.5.1',cuda:'12.1',minVram:18}
 };
 const bad=(message,status=400)=>Object.assign(new Error(message),{status});
-export function createAvatarLipSyncService({modelsRoot}){
- const root=path.resolve(modelsRoot);
- const catalog=()=>Object.values(ENGINES).map(({id,name,repository,license,tasks,description})=>({id,name,repository,license,tasks,description}));
- const preflight=async input=>{
-  const engine=ENGINES[String(input?.engine||'')];if(!engine)throw bad('Motor de avatar/lipsync desconhecido.');
-  const task=String(input.task||'');
-  if(!engine.tasks.includes(task))throw bad(engine.name+' não declara suporte à operação '+task+'.');
-  if(!SAFE_ID.test(String(input.projectId||'')))throw bad('projectId inválido.');
-  const modelDir=path.resolve(root,engine.id);
-  if(!modelDir.startsWith(root+path.sep))throw bad('Diretório de modelo inválido.');
-  let manifest=null,installed=false;
-  try{
-   manifest=JSON.parse(await fs.readFile(path.join(modelDir,'multiai-model.json'),'utf8'));
-   installed=manifest.modelId===engine.id&&Array.isArray(manifest.files)&&manifest.files.length>0;
-  }catch{}
-  let runner=null;
-  try{const config=JSON.parse(await fs.readFile(path.join(modelDir,'multiai-avatar-runtime.json'),'utf8'));if(typeof config.runner==='string'&&config.runner.trim())runner=config.runner;}catch{}
-  const ready=installed&&Boolean(runner);
-  const checks=[
-   {id:'weights',label:'Pesos do modelo',status:installed?'ready':'missing'},
-   {id:'runner',label:'Adaptador de inferência',status:runner?'ready':'missing'},
-   {id:'license',label:'Licença',status:engine.license==='license-review'?'review':'declared'}
-  ];
-  return {engine:engine.id,task,ready,status:ready?'ready':'not-installed',checks,modelDirectory:modelDir,runnerConfigured:Boolean(runner),message:ready?'Pesos e adaptador declarados encontrados. A execução ainda depende de validar o ambiente Python/CUDA e os arquivos de entrada.':'Runtime ainda não está pronto. Instale os pesos oficiais e configure o adaptador de inferência antes de gerar.',requirements:{repository:engine.repository,license:engine.license,modelManifest:'multiai-model.json',runtimeConfig:'multiai-avatar-runtime.json'}};
+const now=()=>new Date().toISOString();
+
+export function createAvatarLipSyncService({modelsRoot,runtimeRoot,outputRoot,objectStorage,jobsPath}){
+ const root=path.resolve(modelsRoot),runtimes=path.resolve(runtimeRoot||path.join(modelsRoot,'..','venvs')),outputs=path.resolve(outputRoot||path.join(modelsRoot,'..','outputs'));
+ const jobsFile=path.resolve(jobsPath||path.join(outputs,'jobs.json'));
+ const jobs=new Map(),queue=[],processes=new Map();let active=false,writeChain=Promise.resolve();
+ const terminal=new Set(['succeeded','failed','cancelled']);
+ const engine=id=>{const e=ENGINES[String(id||'')];if(!e)throw bad('Motor Avatar/Lip Sync desconhecido.');return e;};
+ const pythonFor=id=>path.join(runtimes,id,process.platform==='win32'?'Scripts/python.exe':'bin/python');
+ const sourceFor=id=>path.join(root,id,'source');
+ const weightsFor=id=>id==='musetalk'?path.join(sourceFor(id),'models'):path.join(root,id,'weights');
+ const safeJob=j=>{const {logs,...rest}=j;const result=rest.result?.filePath?{fileName:rest.result.fileName,size:rest.result.size}:rest.result;return {...rest,result,logs:(logs||[]).slice(-80)};};
+ const persist=()=>{writeChain=writeChain.then(async()=>{await fs.mkdir(path.dirname(jobsFile),{recursive:true,mode:0o700});const temp=jobsFile+'.tmp';await fs.writeFile(temp,JSON.stringify({version:1,jobs:[...jobs.values()]}),{mode:0o600});await fs.rename(temp,jobsFile);await fs.chmod(jobsFile,0o600).catch(()=>{});});return writeChain;};
+ const log=async(j,stream,data)=>{for(const line of String(data).split(/\r?\n/).filter(Boolean)){j.logs.push({at:now(),stream,message:line.slice(0,2000)});if(j.logs.length>300)j.logs.shift();const m=line.match(/(?:^|\s)(\d{1,3})%/);if(m)j.progress=Math.max(j.progress,Math.min(95,Number(m[1])));if(/loading|prepar|download/i.test(line))j.stage='preparing';if(/inference|generat|sampling|denois/i.test(line))j.stage='inference';}await persist();};
+ const run=(j,command,args,cwd,timeout=6*60*60*1000)=>new Promise((resolve,reject)=>{const child=spawn(command,args,{cwd,windowsHide:true,stdio:['ignore','pipe','pipe']});processes.set(j.id,child);const timer=setTimeout(()=>child.kill('SIGTERM'),timeout);timer.unref?.();child.stdout.on('data',d=>void log(j,'stdout',d));child.stderr.on('data',d=>void log(j,'stderr',d));child.on('error',e=>{clearTimeout(timer);processes.delete(j.id);reject(e);});child.on('close',code=>{clearTimeout(timer);processes.delete(j.id);if(j.cancelRequested)return reject(bad('Job cancelado.',499));code===0?resolve():reject(bad('Processo terminou com código '+code+'. Consulte os logs do job.',422));});});
+ const capture=(command,args,cwd)=>new Promise((resolve,reject)=>{const child=spawn(command,args,{cwd,windowsHide:true,stdio:['ignore','pipe','pipe']});let stdout='',stderr='';child.stdout.on('data',d=>stdout+=d);child.stderr.on('data',d=>stderr+=d);child.on('error',reject);child.on('close',code=>code===0?resolve({stdout,stderr}):reject(new Error((stderr||stdout).slice(-2000))));});
+ const hardware=async()=>{let nvidia={available:false,gpus:[],error:null};await new Promise(resolve=>{const child=spawn('nvidia-smi',['--query-gpu=name,memory.total,driver_version','--format=csv,noheader,nounits'],{windowsHide:true});let out='';child.stdout?.on('data',d=>out+=d);child.on('error',e=>{nvidia.error=e.code||e.message;resolve();});child.on('close',code=>{if(code===0){nvidia.available=true;nvidia.gpus=out.trim().split(/\r?\n/).filter(Boolean).map(line=>{const [name,memory,driver]=line.split(',').map(v=>v.trim());return {name,memoryGB:Number(memory)/1024,driver};});}resolve();});});return {platform:process.platform,cpus:os.cpus().length,totalMemoryGB:Number((os.totalmem()/1024**3).toFixed(1)),nvidia};};
+ const inspect=async id=>{const e=engine(id),py=pythonFor(id);let pythonInstalled=false,torch=null;try{await fs.access(py);pythonInstalled=true;const r=await capture(py,['-c',"import json,torch;print(json.dumps({'version':torch.__version__,'cuda':torch.version.cuda,'cudaAvailable':torch.cuda.is_available(),'gpus':[{'name':torch.cuda.get_device_name(i),'vramGB':round(torch.cuda.get_device_properties(i).total_memory/1024**3,1)} for i in range(torch.cuda.device_count())]}))"]);torch=JSON.parse(r.stdout.trim());}catch(error){if(pythonInstalled)torch={error:error.message};}
+  const sourceInstalled=await fs.access(sourceFor(id)).then(()=>true).catch(()=>false),w=weightsFor(id);
+  const expected=id==='musetalk'?[path.join(w,'musetalkV15','unet.pth'),path.join(w,'whisper','config.json')]:id==='latentsync'?[path.join(w,'latentsync_unet.pt'),path.join(w,'checkpoints','whisper','tiny.pt')]:[path.join(w,'flash','echomimicv3-flash-pro','transformer','diffusion_pytorch_model.safetensors'),path.join(w,'flash','Wan2.1-Fun-V1.1-1.3B-InP')];
+  const checks=await Promise.all(expected.map(file=>fs.access(file).then(()=>true).catch(()=>false))),weightsInstalled=checks.every(Boolean);
+  return {engine:id,pythonInstalled,pythonPath:pythonInstalled?py:null,sourceInstalled,weightsInstalled,torch,installed:pythonInstalled&&sourceInstalled&&weightsInstalled&&Boolean(torch&&!torch.error),requirements:{python:e.python,torch:e.torch,cuda:e.cuda,minimumVramGB:e.minVram}};
  };
- return {catalog,preflight};
+ const catalog=()=>Object.values(ENGINES).map(e=>({...e}));
+ const enqueue=(kind,input)=>{const e=engine(input.engine);if(kind==='infer'&&!e.tasks.includes(input.task))throw bad('Operação não suportada pelo motor.');if(kind==='infer'&&!SAFE_ID.test(String(input.projectId||'')))throw bad('projectId inválido.');const j={id:randomUUID(),kind,engine:e.id,task:input.task||'',projectId:input.projectId||'',assets:input.assets||{},options:input.options||{},status:'queued',stage:'queued',progress:0,createdAt:now(),logs:[]};jobs.set(j.id,j);queue.push(j.id);void persist().then(pump);return safeJob(j);};
+ const get=id=>{const j=jobs.get(id);if(!j)throw bad('Job não encontrado.',404);return safeJob(j);};
+ const output=id=>{const j=jobs.get(id);if(!j||j.status!=='succeeded'||!j.result?.filePath)throw bad('Saída ainda não está disponível.',404);return {path:j.result.filePath,size:j.result.size,fileName:j.result.fileName};};
+ const cancel=async id=>{const j=jobs.get(id);if(!j)throw bad('Job não encontrado.',404);if(terminal.has(j.status))return safeJob(j);j.cancelRequested=true;const child=processes.get(id);if(child)child.kill('SIGTERM');else{const n=queue.indexOf(id);if(n>=0)queue.splice(n,1);j.status='cancelled';j.stage='cancelled';}await persist();return safeJob(j);};
+ const latestMp4=async dir=>{const found=[];const walk=async d=>{for(const item of await fs.readdir(d,{withFileTypes:true}).catch(()=>[])){const file=path.join(d,item.name);if(item.isDirectory())await walk(file);else if(item.isFile()&&file.toLowerCase().endsWith('.mp4'))found.push({path:file,mtime:(await fs.stat(file)).mtimeMs});}};await walk(dir);found.sort((a,b)=>b.mtime-a.mtime);return found[0]?.path||null;};
+ const install=async j=>{
+  const e=engine(j.engine),base=process.env.MULTIAI_PYTHON||(process.platform==='win32'?'python':'python3');
+  if(process.platform==='win32')throw bad('Instalação automatizada requer Linux/WSL2 nesta versão.',409);
+  const version=await capture(base,['--version']);if(!/Python 3\.(10|11)/.test(version.stdout+version.stderr))throw bad('Python 3.10/3.11 é necessário. Configure MULTIAI_PYTHON.',409);
+  const source=sourceFor(j.engine),venv=pythonFor(j.engine),weights=weightsFor(j.engine);await fs.mkdir(path.dirname(venv),{recursive:true,mode:0o700});
+  const sourceExists=await fs.access(source).then(()=>true).catch(()=>false);if(!sourceExists)await run(j,'git',['clone','--depth','1',e.repository,source],root);await fs.mkdir(weights,{recursive:true,mode:0o700});
+  const steps=[];
+  if(!(await fs.access(venv).then(()=>true).catch(()=>false)))steps.push(['Criando ambiente Python isolado',base,['-m','venv',path.dirname(path.dirname(venv))],root]);
+  steps.push(['Atualizando pip',venv,['-m','pip','install','--upgrade','pip','setuptools','wheel'],root]);
+  if(j.engine==='musetalk')steps.push(['Instalando PyTorch CUDA 11.8',venv,['-m','pip','install','torch==2.0.1','torchvision==0.15.2','torchaudio==2.0.2','--index-url','https://download.pytorch.org/whl/cu118'],root]);
+  if(j.engine==='echomimic_v3')steps.push(['Instalando PyTorch CUDA 12.1',venv,['-m','pip','install','torch>=2.1.2','--index-url','https://download.pytorch.org/whl/cu121'],root]);
+  if(j.engine==='musetalk'||j.engine==='echomimic_v3'||j.engine==='latentsync')steps.push(['Instalando dependências oficiais',venv,['-m','pip','install','-r',path.join(source,'requirements.txt')],source]);
+  if(j.engine==='musetalk')steps.push(['Baixando pesos oficiais MuseTalk','bash',[path.join(source,'download_weights.sh')],source]);
+  if(j.engine!=='musetalk')steps.push(['Instalando cliente Hugging Face',venv,['-m','pip','install','huggingface_hub[cli]'],root]);
+  const hf=path.join(runtimes,j.engine,'bin','hf');
+  if(j.engine==='latentsync'){steps.push(['Baixando checkpoint LatentSync 1.6',hf,['download','ByteDance/LatentSync-1.6','latentsync_unet.pt','--local-dir',weights],root]);steps.push(['Baixando Whisper tiny',hf,['download','ByteDance/LatentSync-1.6','whisper/tiny.pt','--local-dir',path.join(weights,'checkpoints')],root]);}
+  if(j.engine==='echomimic_v3'){steps.push(['Baixando pesos EchoMimicV3 Flash',hf,['download','BadToBest/EchoMimicV3','--local-dir',path.join(weights,'flash'),'--include','echomimicv3-flash-pro/**'],root]);steps.push(['Baixando base Wan2.1',hf,['download','alibaba-pai/Wan2.1-Fun-V1.1-1.3B-InP','--local-dir',path.join(weights,'flash','Wan2.1-Fun-V1.1-1.3B-InP')],root]);steps.push(['Baixando encoder Wav2Vec',hf,['download','TencentGameMate/chinese-wav2vec2-base','--local-dir',path.join(weights,'flash','chinese-wav2vec2-base')],root]);}
+  for(let i=0;i<steps.length;i++){if(j.cancelRequested)throw bad('Instalação cancelada.',499);const [label,cmd,args,cwd]=steps[i];j.stage=label;j.progress=Math.round(i/steps.length*90);await persist();await run(j,cmd,args,cwd);}
+  await fs.writeFile(path.join(root,j.engine,'multiai-model.json'),JSON.stringify({modelId:j.engine,repository:e.repository,installedAt:now()},null,2),{mode:0o600});
+  await fs.writeFile(path.join(root,j.engine,'multiai-avatar-runtime.json'),JSON.stringify({runtime:'python-venv',python:venv,source,weights,adapter:j.engine,version:1},null,2),{mode:0o600});
+  j.result=await inspect(j.engine);j.progress=100;j.stage='installation-complete';j.status='succeeded';await persist();
+ };
+ const infer=async j=>{
+  const source=sourceFor(j.engine),weights=weightsFor(j.engine),work=path.join(outputs,j.id),resultDir=path.join(outputs,j.id,'result');await fs.mkdir(resultDir,{recursive:true,mode:0o700});
+  const required=j.task==='image-audio'?['imageId','audioId']:['videoId','audioId'],inputs={};for(const key of required){const id=j.assets[key];if(!SAFE_ID.test(String(id||'')))throw bad('Arquivo obrigatório ausente: '+key);inputs[key]=await objectStorage.get(j.projectId,id);}
+  const py=pythonFor(j.engine);let args=[];
+  if(j.engine==='musetalk'){const yaml=path.join(work,'inference.yaml'),video=j.task==='image-audio'?inputs.image.path:inputs.video.path;await fs.writeFile(yaml,'task_0:\n  video_path: '+JSON.stringify(video)+'\n  audio_path: '+JSON.stringify(inputs.audio.path)+'\n',{mode:0o600});args=['-m','scripts.inference','--inference_config',yaml,'--result_dir',resultDir,'--unet_model_path',path.join(weights,'musetalkV15','unet.pth'),'--unet_config',path.join(weights,'musetalkV15','musetalk.json'),'--whisper_dir',path.join(weights,'whisper'),'--version','v15','--use_float16'];}
+  else if(j.engine==='latentsync'){if(j.task!=='video-audio')throw bad('LatentSync requer vídeo + áudio.');args=['-m','scripts.inference','--unet_config_path','configs/unet/stage2_512.yaml','--inference_ckpt_path',path.join(weights,'latentsync_unet.pt'),'--inference_steps','20','--guidance_scale','1.5','--video_path',inputs.video.path,'--audio_path',inputs.audio.path,'--video_out_path',path.join(resultDir,'latentsync-output.mp4')];}
+  else{args=['infer_flash.py','--image_path',inputs.image.path,'--audio_path',inputs.audio.path,'--prompt',String(j.options.prompt||'A person is speaking.'),'--num_inference_steps','8','--config_path','config/config.yaml','--model_name',path.join(weights,'flash','Wan2.1-Fun-V1.1-1.3B-InP'),'--ckpt_idx','50000','--transformer_path',path.join(weights,'flash','echomimicv3-flash-pro','transformer','diffusion_pytorch_model.safetensors'),'--save_path',resultDir,'--wav2vec_model_dir',path.join(weights,'flash','chinese-wav2vec2-base'),'--sampler_name','Flow_Unipc','--video_length','81','--guidance_scale','4.5','--audio_guidance_scale','2.5','--audio_scale','1.0','--neg_scale','1.0','--neg_steps','0','--seed','43','--weight_dtype','bfloat16','--sample_size','768','768','--fps','25'];}
+  j.stage='model-loading';j.progress=3;await persist();await run(j,py,args,source,j.options.timeoutMs||6*60*60*1000);
+  j.stage='collecting-output';j.progress=97;await persist();const file=await latestMp4(resultDir);if(!file)throw bad('O modelo terminou sem produzir MP4. Consulte os logs.',422);j.result={filePath:file,fileName:path.basename(file),size:(await fs.stat(file)).size};j.progress=100;j.stage='completed';j.status='succeeded';await persist();
+ };
+ const pump=async()=>{if(active)return;active=true;try{while(queue.length){const id=queue.shift(),j=jobs.get(id);if(!j||j.status!=='queued')continue;j.status='running';j.startedAt=now();await persist();try{if(j.kind==='install')await install(j);else await infer(j);}catch(error){j.status=error.status===499||j.cancelRequested?'cancelled':'failed';j.error=error.message||'Falha no job.';j.stage=j.status;await persist();}}}finally{active=false;}};
+ const recover=async()=>{try{const data=JSON.parse(await fs.readFile(jobsFile,'utf8'));for(const j of data.jobs||[]){if(j?.id){if(!terminal.has(j.status)){j.status='failed';j.error='Job interrompido pela reinicialização do backend.';}jobs.set(j.id,j);}}}catch(error){if(error.code!=='ENOENT')throw new Error('Arquivo de jobs Avatar/Lip Sync ilegível.');}};
+ const preflight=async input=>{const e=engine(input.engine),task=String(input.task||'');if(!e.tasks.includes(task))throw bad(e.name+' não suporta '+task+'.');if(!SAFE_ID.test(String(input.projectId||'')))throw bad('projectId inválido.');const state=await inspect(e.id);return {engine:e.id,task,ready:state.installed,status:state.installed?'ready':'not-installed',checks:[{id:'python',label:'Python/PyTorch',status:state.pythonInstalled?'ready':'missing'},{id:'source',label:'Código oficial',status:state.sourceInstalled?'ready':'missing'},{id:'weights',label:'Checkpoints',status:state.weightsInstalled?'ready':'missing'},{id:'cuda',label:'CUDA/GPU',status:state.torch?.cudaAvailable?'ready':'missing'}],message:state.installed?'Runtime validado; pronto para executar.':'Runtime incompleto. Instale o motor e os checkpoints antes de gerar.',requirements:state.requirements};};
+ return {catalog,preflight,hardware,inspect,installJob:input=>enqueue('install',input),submit:input=>enqueue('infer',input),get,output,cancel,recover};
 }
