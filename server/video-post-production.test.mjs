@@ -32,3 +32,24 @@ test('FFmpeg renderer creates validated H.264 MP4 with transitions, color gradin
   const exported=await service.get(result.id);assert.ok(exported.size>1024);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('FFmpeg renders project overlays and regional blur masks into the final MP4',async t=>{
+ const ffmpeg=spawnSync('ffmpeg',['-version'],{encoding:'utf8'}),ffprobe=spawnSync('ffprobe',['-version'],{encoding:'utf8'});
+ if(ffmpeg.error||ffprobe.error){t.skip('FFmpeg/ffprobe não instalados no runner.');return;}
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-visual-render-'));
+ try{
+  const video=path.join(dir,'source.mp4'),overlay=path.join(dir,'overlay.png');
+  const createVideo=spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','color=c=red:s=160x90:r=24:d=1','-c:v','libx264','-pix_fmt','yuv420p',video],{encoding:'utf8'});
+  const createOverlay=spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','color=c=yellow:s=48x48','-frames:v','1',overlay],{encoding:'utf8'});
+  assert.equal(createVideo.status,0,createVideo.stderr);assert.equal(createOverlay.status,0,createOverlay.stderr);
+  const media=new Map([['clip_visual',video],['overlay_visual',overlay]]);
+  const objectStorage={get:async(projectId,id)=>{if(projectId!=='project_visual'||!media.has(id))throw new Error('missing object');return {path:media.get(id),metadata:{projectId,id,mimeType:id==='overlay_visual'?'image/png':'video/mp4'}};},put:async(stream,options)=>{let bytes=0;for await(const chunk of stream)bytes+=chunk.length;return {id:options.objectId,size:bytes,projectId:options.projectId};}};
+  const service=createVideoPostProductionService({objectStorage,outputDir:path.join(dir,'exports')});
+  const result=await service.render({projectId:'project_visual',format:'480p',fps:24,clips:[{objectId:'clip_visual',videoId:'video_visual',duration:1,transition:'cut',brightness:0,contrast:100,saturation:100,audioGain:0}],visualEdits:[
+   {id:'mask_1',kind:'mask',videoId:'video_visual',startAt:.1,duration:.7,x:5,y:5,width:30,height:40,strength:5},
+   {id:'overlay_1',kind:'overlay',videoId:'video_visual',assetId:'overlay_visual',startAt:.2,duration:.6,x:55,y:20,width:25,height:50,strength:0}
+  ]});
+  assert.equal(result.format,'mp4');assert.equal(result.codec,'h264');assert.equal(result.visualEditsRendered,2);assert.equal(result.width,854);assert.equal(result.height,480);assert.ok(result.sizeBytes>1024);
+  const exported=await service.get(result.id);assert.ok(exported.size>1024);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
