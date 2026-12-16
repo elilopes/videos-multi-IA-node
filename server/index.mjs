@@ -283,6 +283,7 @@ const { createProjectDataService } = await import('./project-data.mjs');
 const { createVectorIndexService } = await import('./vector-index.mjs');
 const { createObjectStorageService } = await import('./object-storage.mjs');
 const { createVideoPostProductionService } = await import('./video-post-production.mjs');
+const { createAvatarLipSyncService } = await import('./avatar-lipsync.mjs');
 const { createCharacterMemoryService } = await import('./character-memory.mjs');
 const { createNarrativeDetectionService } = await import('./narrative-detection.mjs');
 const { createScriptStudioService } = await import('./script-studio.mjs');
@@ -297,6 +298,7 @@ const projectData = await createProjectDataService({ dataPath: path.resolve(proc
 const vectorIndex = await createVectorIndexService({ indexPath: path.resolve(process.env.MULTIAI_VECTOR_INDEX_PATH || path.join(ROOT, 'data', 'project-vectors.json')), embed: async input => { const result=await providerCall('openai','/v1/embeddings','POST',{model:'text-embedding-3-small',input}); if(!result.ok) throw new Error('Embedding indisponível (HTTP '+result.status+').'); return (result.body?.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } });
 const objectStorage = createObjectStorageService({ root: path.resolve(process.env.MULTIAI_OBJECT_STORAGE_PATH || path.join(ROOT, 'data', 'object-storage')) });
 const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
+const avatarLipSync = createAvatarLipSyncService({ modelsRoot: path.resolve(process.env.MULTIAI_AVATAR_MODELS_PATH || path.join(ROOT, 'models', 'avatar-lipsync')) });
 const vectorVaultState=await readVault().catch(()=>({}));
 if(vectorVaultState.openai){
   for(const projectId of projectData.projectIds()){
@@ -472,6 +474,21 @@ const server = http.createServer(async (req, res) => {
     if(objectMatch&&req.method==='PUT'){const metadata=await objectStorage.put(req,{projectId:url.searchParams.get('projectId')||'',objectId:objectMatch[1],filename:url.searchParams.get('filename')||'arquivo',mimeType:req.headers['content-type']||'application/octet-stream'});return send(res,201,{object:metadata});}
     if(objectMatch&&req.method==='GET'){const item=await objectStorage.get(url.searchParams.get('projectId')||'',objectMatch[1]);res.writeHead(200,{'content-type':item.metadata.mimeType,'content-length':item.metadata.size,'content-disposition':'inline; filename="'+item.metadata.filename.replace(/"/g,'')+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
     if(objectMatch&&req.method==='DELETE')return send(res,200,await objectStorage.remove(url.searchParams.get('projectId')||'',objectMatch[1]));
+    if(url.pathname==='/api/avatar-lipsync/catalog'&&req.method==='GET')return send(res,200,{engines:avatarLipSync.catalog()});
+    if(url.pathname==='/api/avatar-lipsync/preflight'&&req.method==='POST'){
+      const input=await bodyJson(req,16*1024);
+      try{
+        const projectId=String(input.projectId||''),task=String(input.task||''),assets=input.assets||{};
+        const required=task==='image-audio'?[['imageId','image/'],['audioId','audio/']]:task==='video-audio'?[['videoId','video/'],['audioId','audio/']]:[];
+        if(!required.length)throw Object.assign(new Error('Operação de avatar/lipsync inválida.'),{status:400});
+        for(const [key,prefix] of required){
+          if(!/^[a-zA-Z0-9_-]{1,128}$/.test(String(assets[key]||'')))throw Object.assign(new Error('Arquivo obrigatório ausente: '+key),{status:400});
+          const item=await objectStorage.get(projectId,String(assets[key]));
+          if(!String(item.metadata?.mimeType||'').toLowerCase().startsWith(prefix))throw Object.assign(new Error('Tipo de mídia inválido para '+key+'.'),{status:400});
+        }
+        return send(res,200,{result:await avatarLipSync.preflight({projectId,engine:input.engine,task})});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha no preflight de avatar/lipsync.'});}
+    }
     if(url.pathname==='/api/video-post-production/render'&&req.method==='POST'){
       const input=await bodyJson(req,1024*1024);
       try{return send(res,200,{result:await videoPostProduction.render(input)});}
