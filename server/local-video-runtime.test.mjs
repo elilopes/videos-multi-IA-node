@@ -44,7 +44,7 @@ test('official native adapter modules compile and only declared models expose na
  for(const candidate of candidates){const probe=spawnSync(candidate, candidate==='py'?['-3','--version']:['--version'],{encoding:'utf8'});if(!probe.error){command=candidate;break;}}
  if(!command){return;}
  const args=command==='py'?['-3','-m','py_compile']:['-m','py_compile'];
- const files=['server/local-pipelines/official_adapter.py',...['wan21','wan21-14b','wan22','wan22-14b','ltx096','ltx098','hunyuan13','hunyuan15','mochi','skyv1','skyv2','skyv3','ltx2','ltx23','minimax-h3','pyramid','pyramid-mini','opensora','skya','skya1','onlyflow'].map(id=>'server/local-pipelines/'+id+'/pipeline.py')];
+ const files=['server/local_runtime_worker.py','server/diffusers_runtime_manager.py','server/local-pipelines/official_adapter.py',...['wan21','wan21-14b','wan22','wan22-14b','ltx096','ltx098','hunyuan13','hunyuan15','mochi','skyv1','skyv2','skyv3','ltx2','ltx23','minimax-h3','pyramid','pyramid-mini','opensora','skya','skya1','onlyflow'].map(id=>'server/local-pipelines/'+id+'/pipeline.py')];
  const compiled=spawnSync(command,[...args,...files],{encoding:'utf8'});
  assert.equal(compiled.status,0,compiled.stderr||compiled.stdout);
  const {createLocalVideoRuntime}=await import('./local-video-runtime.mjs?native-registry='+randomUUID());
@@ -82,8 +82,10 @@ test('worker verifies an actual MP4 stream with ffprobe when FFmpeg tools are av
 test('Diffusers worker exposes guarded LoRA, offload, dtype and quantization paths',async()=>{
  const {readFile}=await import('node:fs/promises');
  const worker=await readFile(new URL('./local_runtime_worker.py',import.meta.url),'utf8');
+ const manager=await readFile(new URL('./diffusers_runtime_manager.py',import.meta.url),'utf8');
  const runtime=await readFile(new URL('./local-video-runtime.mjs',import.meta.url),'utf8');
- for(const marker of ['enable_model_cpu_offload','enable_sequential_cpu_offload','load_lora_weights','set_adapters','BitsAndBytesConfig','CogVideoXTransformer3DModel','local_files_only=True','bfloat16'])assert.ok(worker.includes(marker),'Missing Diffusers capability: '+marker);
+ for(const marker of ['DiffusersRuntimeManager','manager.unload()','manager-diagnostics'])assert.ok(worker.includes(marker),'Missing shared manager integration: '+marker);
+ for(const marker of ['enable_model_cpu_offload','enable_sequential_cpu_offload','load_lora_weights','set_adapters','BitsAndBytesConfig','local_files_only','bfloat16','empty_cache','ipc_collect','estimate_vram','PIPELINE_REGISTRY'])assert.ok(manager.includes(marker),'Missing Diffusers manager capability: '+marker);
  for(const marker of ["peft==0.14.0","bitsandbytes==0.45.5","diffusersOptions","--options-file"])assert.ok(runtime.includes(marker),'Missing runtime integration: '+marker);
  assert.match(worker,/os\.path\.realpath\(os\.path\.join\(args\.model_path, "loras"\)\)/);
  assert.match(worker,/not candidate\.startswith\(lora_root \+ os\.sep\)/);
@@ -113,6 +115,32 @@ test('Diffusers LoRA API stores validated files inside the selected model folder
   const invalidIo={...io,readJson:async()=>({modelId:'cog5',filename:'../escape.safetensors',data:'data:application/octet-stream;base64,QQ=='})};
   await runtime.handle({method:'POST'}, {}, new URL('http://localhost/api/local-ai/loras'),invalidIo);
   assert.equal(response.status,400);
+ }finally{
+  if(previousData===undefined)delete process.env.MULTIAI_LOCAL_AI_PATH;else process.env.MULTIAI_LOCAL_AI_PATH=previousData;
+  if(previousModels===undefined)delete process.env.MULTIAI_MODELS_PATH;else process.env.MULTIAI_MODELS_PATH=previousModels;
+  await rm(dir,{recursive:true,force:true});
+ }
+});
+
+test('Diffusers manager persists project-specific options and validates LoRA combinations',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-diffusers-config-'));
+ const previousData=process.env.MULTIAI_LOCAL_AI_PATH;const previousModels=process.env.MULTIAI_MODELS_PATH;
+ process.env.MULTIAI_LOCAL_AI_PATH=path.join(dir,'runtime');process.env.MULTIAI_MODELS_PATH=path.join(dir,'models');
+ try{
+  const {createLocalVideoRuntime}=await import('./local-video-runtime.mjs?diffusers-config='+randomUUID());
+  const runtime=createLocalVideoRuntime();let response;
+  const io={readJson:async()=>({projectId:'project-a',modelId:'cog5',options:{device:'auto',offload:'model',dtype:'float16',quantization:'none',loras:[{name:'character.safetensors',weight:0.85}]}}),send:(_res,status,data)=>{response={status,data};}};
+  await runtime.handle({method:'PUT'}, {}, new URL('http://localhost/api/local-ai/diffusers/config'),io);
+  assert.equal(response.status,200);assert.equal(response.data.result.config.loras[0].weight,0.85);
+  const readIo={send:(_res,status,data)=>{response={status,data};}};
+  await runtime.handle({method:'GET'}, {}, new URL('http://localhost/api/local-ai/diffusers/config?projectId=project-a&modelId=cog5'),readIo);
+  assert.equal(response.status,200);assert.equal(response.data.config.loras[0].name,'character.safetensors');
+  const invalidIo={...io,readJson:async()=>({projectId:'project-a',modelId:'cog5',options:{quantization:'fp8'}})};
+  await runtime.handle({method:'PUT'}, {}, new URL('http://localhost/api/local-ai/diffusers/config'),invalidIo);
+  assert.equal(response.status,400);
+  const otherProjectIo={send:(_res,status,data)=>{response={status,data};}};
+  await runtime.handle({method:'GET'}, {}, new URL('http://localhost/api/local-ai/diffusers/config?projectId=project-b&modelId=cog5'),otherProjectIo);
+  assert.equal(response.data.config,null);
  }finally{
   if(previousData===undefined)delete process.env.MULTIAI_LOCAL_AI_PATH;else process.env.MULTIAI_LOCAL_AI_PATH=previousData;
   if(previousModels===undefined)delete process.env.MULTIAI_MODELS_PATH;else process.env.MULTIAI_MODELS_PATH=previousModels;
