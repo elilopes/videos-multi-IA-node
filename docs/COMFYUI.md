@@ -4,7 +4,7 @@
 
 - Uma instância ComfyUI em execução, local ou em servidor remoto.
 - Workflows API e custom nodes necessários disponíveis na instância. Os pesos podem ser baixados e instalados automaticamente quando o backend Node está no mesmo computador/volume do ComfyUI; para instâncias remotas, o instalador local não acessa o disco remoto.
-- Workflows exportados em **API format**. O JSON do editor visual padrão não é equivalente ao JSON de execução.
+- Workflows visuais do editor ou prompts em **API format**. O estúdio converte automaticamente workflows visuais compatíveis usando o catálogo de nós retornado por /object_info; o formato API é interno à execução.
 
 ## Iniciar uma instância local
 
@@ -38,9 +38,12 @@ A lista de modelos mostra opções anunciadas pelos loaders padrão do ComfyUI (
 
 ## Workflows
 
-1. No ComfyUI, abra o workflow e use **Save (API Format)**.
-2. Importe o JSON na aba **Workflows**.
-3. Revise o grafo e preencha os IDs dos nós e os nomes exatos das entradas que receberão prompt, prompt negativo, largura, altura, frames e seed.
+1. No ComfyUI, salve o workflow normalmente pelo editor visual (**Save**). Não é necessário exportar manualmente em **Save (API Format)** para workflows compatíveis.
+2. Importe o JSON visual diretamente na aba **Workflows**. O estúdio preserva o arquivo original e consulta o endpoint /object_info da instância conectada.
+3. Clique em **Converter workflow visual para API**. Quando a conversão for segura, o estúdio gera e mantém o prompt API como representação interna de execução.
+4. Revise os diagnósticos. Nós desconhecidos/customizados, valores dinâmicos não identificados, nós desativados, conexões inválidas e subgrafos não suportados são apontados por nó/entrada; corrija o workflow e converta novamente. Um grafo com erros não é enviado ao endpoint /prompt.
+5. Workflows já exportados em API format continuam podendo ser importados e executados diretamente.
+6. Revise o grafo convertido e preencha os IDs dos nós e os nomes exatos das entradas que receberão prompt, prompt negativo, largura, altura, frames e seed.
 4. Configure um nó **Load Image** para a imagem de entrada opcional.
 5. Configure um segundo nó **Load Image** para a referência visual do personagem (ID e entrada).
 6. Configure um terceiro nó **Load Image** para o último frame da cena anterior (ID e entrada).
@@ -58,7 +61,7 @@ A lista de modelos mostra opções anunciadas pelos loaders padrão do ComfyUI (
 
 Quando a memória visual estiver ativada, a bíblia visual e a descrição do personagem também são anexadas ao prompt. Quando estiver desativada, esses dados não são anexados. O condicionamento visual efetivo depende do workflow/modelo: o workflow precisa realmente consumir as imagens dos nós Load Image. Nesta versão, a imagem de referência é aplicada ao personagem principal selecionado para a cena.
 
-O estúdio não tenta adivinhar o nó de texto ou a arquitetura do workflow. Campos sem mapeamento permanecem inalterados. O workflow pode conter nós personalizados que precisam estar instalados no servidor.
+O estúdio não tenta adivinhar a arquitetura sem metadados. A conversão usa as definições reais de /object_info, preserva o JSON visual original e não envia um prompt incompleto. Campos de geração que não sejam reconhecidos continuam exigindo mapeamento explícito. O workflow pode conter nós personalizados que precisam estar instalados e carregados no servidor.
 
 ## Execução e histórico
 
