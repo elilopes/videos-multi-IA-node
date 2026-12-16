@@ -22,7 +22,8 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
   const rawLinks = Array.isArray(workflow?.links) ? workflow.links : [];
   if (!nodes.length) return { ok: false, prompt, errors: [issue('empty_workflow', 'O workflow visual não contém nós.')], warnings, sourceFormat: 'visual' };
 
-  if (workflow.definitions && isRecord(workflow.definitions) && Object.values(workflow.definitions).some(value => Array.isArray(value) ? value.length > 0 : isRecord(value) && Object.keys(value).length > 0)) {
+  const subgraphs = workflow.definitions?.subgraphs;
+  if ((Array.isArray(subgraphs) && subgraphs.length > 0) || (isRecord(subgraphs) && Object.keys(subgraphs).length > 0)) {
     errors.push(issue('subgraph_definitions', 'O workflow contém definições de subgrafos. A conversão automática de subgrafos não é suportada nesta versão.'));
   }
 
