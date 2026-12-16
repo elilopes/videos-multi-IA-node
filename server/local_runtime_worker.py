@@ -173,6 +173,8 @@ def generate(args):
         raise RuntimeError("Quantização inválida.")
     if quantization == "fp8":
         raise RuntimeError("FP8 requer checkpoint e kernels específicos; não é seguro aplicá-lo genericamente.")
+    if quantization in ("int4", "int8") and offload != "none":
+        raise RuntimeError("CogVideoX bitsandbytes INT4/INT8 requer offload=none neste adaptador; desative CPU offloading.")
     if quantization != "none" and not torch.cuda.is_available():
         raise RuntimeError("Quantização INT8/INT4 requer CUDA.")
     dtype_name = options.get("dtype", "float16" if torch.cuda.is_available() else "float32")
