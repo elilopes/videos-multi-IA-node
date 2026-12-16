@@ -21,7 +21,7 @@ async function probe(file){
  return {duration:Number(data.format?.duration)||0,video:video?{width:Number(video.width),height:Number(video.height)}:null,audioPresent:streams.some(x=>x.codec_type==='audio')};
 }
 const bad=(message,status=400)=>Object.assign(new Error(message),{status});
-function escapeDrawtext(value){return String(value).replace(/\\\\/g,'\\\\\\\\').replace(/:/g,'\\\\:').replace(/'/g,"\\\\'").replace(/%/g,'\\\\%').replace(/,/g,'\\\\,').replace(/\\r?\\n/g,' ');}
+function escapeDrawtext(value){return String(value).replace(/\\/g,'\\\\').replace(/:/g,'\\:').replace(/'/g,"\\'").replace(/%/g,'\\%').replace(/,/g,'\\,').replace(/[\r\n]/g,' ');}
 function validateVisualEdit(edit,index){
  if(!edit||!['overlay','mask','pixel-mask','text'].includes(edit.kind))throw bad('Efeito visual '+(index+1)+' possui tipo inválido.');
  if(!SAFE_ID.test(String(edit.videoId||''))&&!SAFE_ID.test(String(edit.clipId||'')))throw bad('Efeito visual '+(index+1)+' não está associado a um clipe/vídeo válido.');
@@ -123,7 +123,12 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
      filters.push('['+current+']split=2['+base+']['+source+']');
      filters.push('['+source+']crop='+w+':'+h+':'+x+':'+y+',boxblur=luma_radius='+radius+':luma_power=2:chroma_radius='+Math.max(1,Math.round(radius/2))+':chroma_power=2['+blur+']');
      filters.push('['+base+']['+blur+']overlay='+x+':'+y+':enable=\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\':['+next+']');
-    }else if(edit.kind==='text'){\n     const fontSize=number(edit.fontSize,56,12,180),color=/^#[0-9a-f]{6}$/i.test(String(edit.color||''))?edit.color:'#ffffff';\n     const px=number(edit.x,50,0,100)/100,py=number(edit.y,15,0,100)/100;\n     filters.push('['+current+']drawtext=text=\\''+escapeDrawtext(edit.text)+'\\':fontcolor='+color+':fontsize='+fontSize+':x=(w-text_w)*'+px.toFixed(4)+':y=h*'+py.toFixed(4)+':enable=\\'between(t,'+start.toFixed(3)+'\\\\,'+end.toFixed(3)+')\\'['+next+']');\n    }else{\n    const asset=visualAssets.get(edit.assetId);if(!asset)throw bad('Imagem de overlay não encontrada no armazenamento do projeto.',404);
+    }else if(edit.kind==='text'){
+     const fontSize=number(edit.fontSize,56,12,180),color=/^#[0-9a-f]{6}$/i.test(String(edit.color||''))?edit.color:'#ffffff';
+     const px=number(edit.x,50,0,100)/100,py=number(edit.y,15,0,100)/100;
+     filters.push(\`[\${current}]drawtext=text='\${escapeDrawtext(edit.text)}':fontcolor=\${color}:fontsize=\${fontSize}:x=(w-text_w)*\${px.toFixed(4)}:y=h*\${py.toFixed(4)}:enable='between(t,\${start.toFixed(3)}\\,\${end.toFixed(3)})'[\${next}]\`);
+    }else{
+const asset=visualAssets.get(edit.assetId);if(!asset)throw bad('Imagem de overlay não encontrada no armazenamento do projeto.',404);
      const overlay='ov'+i+'_'+effectIndex;
      filters.push('['+asset.inputIndex+':v:0]scale='+w+':'+h+':force_original_aspect_ratio=decrease,pad='+w+':'+h+':(ow-iw)/2:(oh-ih)/2:color=black@0,format=rgba,setpts=PTS-STARTPTS['+overlay+']');
      filters.push('['+current+']['+overlay+']overlay='+x+':'+y+':eof_action=pass:shortest=0:enable=\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\':['+next+']');
