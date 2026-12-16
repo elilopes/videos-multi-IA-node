@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 
 test('model version pinning records immutable revision and SHA-256 for local weights',async()=>{
@@ -103,15 +103,15 @@ test('Diffusers LoRA API stores validated files inside the selected model folder
   const {createLocalVideoRuntime}=await import('./local-video-runtime.mjs?lora-api='+randomUUID());
   const runtime=createLocalVideoRuntime();let response;
   const io={readJson:async()=>({modelId:'cog5',filename:'portrait.safetensors',data:'data:application/octet-stream;base64,'+Buffer.from('safe-lora-test').toString('base64')}),send:(_res,status,data)=>{response={status,data};}};
-  await runtime.handle({}, {}, new URL('http://localhost/api/local-ai/loras'),io);
+  await runtime.handle({method:'POST'}, {}, new URL('http://localhost/api/local-ai/loras'),io);
   assert.equal(response.status,201);assert.equal(response.data.result.name,'portrait.safetensors');
   const stored=await readFile(path.join(dir,'models','cog5','loras','portrait.safetensors'));
   assert.equal(stored.toString(),'safe-lora-test');
   const listIo={send:(_res,status,data)=>{response={status,data};}};
-  await runtime.handle({}, {}, new URL('http://localhost/api/local-ai/loras?modelId=cog5'),listIo);
-  assert.equal(response.status,200);assert.equal(response.data.files.length,1);assert.equal(response.data.files[0].sha256,response.data.files[0].sha256);
+  await runtime.handle({method:'GET'}, {}, new URL('http://localhost/api/local-ai/loras?modelId=cog5'),listIo);
+  assert.equal(response.status,200);assert.equal(response.data.files.length,1);assert.equal(response.data.files[0].sha256,createHash('sha256').update('safe-lora-test').digest('hex'));
   const invalidIo={...io,readJson:async()=>({modelId:'cog5',filename:'../escape.safetensors',data:'data:application/octet-stream;base64,QQ=='})};
-  await runtime.handle({}, {}, new URL('http://localhost/api/local-ai/loras'),invalidIo);
+  await runtime.handle({method:'POST'}, {}, new URL('http://localhost/api/local-ai/loras'),invalidIo);
   assert.equal(response.status,400);
  }finally{
   if(previousData===undefined)delete process.env.MULTIAI_LOCAL_AI_PATH;else process.env.MULTIAI_LOCAL_AI_PATH=previousData;
