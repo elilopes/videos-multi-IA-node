@@ -26,6 +26,31 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
  const [diffusersDiagnostics,setDiffusersDiagnostics]=useState<any>(null);
  const [diffusersBusy,setDiffusersBusy]=useState(false);
  useEffect(()=>subscribeProviderPreferences(()=>{setPreferenceVersion(v=>v+1);setLocalRuntime(readOfflineRuntime(offlineModelId));}),[offlineModelId]);
+ useEffect(()=>{
+  if(localRuntime!=='diffusers'||providerId!=='local')return;
+  let cancelled=false;
+  const load=async()=>{
+   try{
+    const [configResponse,lorasResponse]=await Promise.all([
+     fetch('/api/local-ai/diffusers/config?projectId='+encodeURIComponent(projectId)+'&modelId='+encodeURIComponent(offlineModelId),{credentials:'same-origin'}),
+     fetch('/api/local-ai/loras?modelId='+encodeURIComponent(offlineModelId),{credentials:'same-origin'})
+    ]);
+    const [saved,listed]=await Promise.all([configResponse.json(),lorasResponse.json()]);
+    if(cancelled)return;
+    if(configResponse.ok&&saved.config){
+     const config=saved.config;
+     if(['none','model','sequential'].includes(config.offload))setDiffusersOffload(config.offload);
+     if(['float16','bfloat16','float32'].includes(config.dtype))setDiffusersDtype(config.dtype);
+     if(['none','int4','int8'].includes(config.quantization))setDiffusersQuant(config.quantization);
+     if(['auto','cpu','cuda'].includes(config.device))setDiffusersDevice(config.device);
+     if(Array.isArray(config.loras))setDiffusersLoras(config.loras.slice(0,8));
+    }
+    if(lorasResponse.ok)setDiffusersAvailableLoras(listed.files||[]);
+   }catch(error){if(!cancelled)onNotice(error instanceof Error?error.message:'Não foi possível carregar configuração Diffusers do projeto.');}
+  };
+  void load();return()=>{cancelled=true;};
+ },[projectId,offlineModelId,localRuntime,providerId]);
+
  useEffect(()=>{const handler=(event:Event)=>{const detail=(event as CustomEvent<Record<string,'comfyui'|'diffusers'|'native'>>).detail;setLocalRuntime(detail?.[offlineModelId]||readOfflineRuntime(offlineModelId));};window.addEventListener('multiai-offline-runtime-changed',handler);return()=>window.removeEventListener('multiai-offline-runtime-changed',handler);},[offlineModelId]);
  const [variantsCount,setVariantsCount]=useState('1');
  const [budgetLimit,setBudgetLimit]=useState('');
