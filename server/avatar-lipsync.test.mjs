@@ -39,6 +39,16 @@ test('preflight rejects unsupported engine/task combinations',async()=>{
  await assert.rejects(()=>service.preflight({projectId:'p1',engine:'latentsync',task:'image-audio'}),/não suporta/);
 });
 
+test('video inference requires an explicit face scan and selected tracked person',()=>{
+ const service=createAvatarLipSyncService({modelsRoot:'/tmp/avatar-models',runtimeRoot:'/tmp/avatar-venvs',outputRoot:'/tmp/avatar-output'});
+ assert.throws(()=>service.submit({projectId:'p1',engine:'musetalk',task:'video-audio',assets:{videoId:'video1',audioId:'audio1'},options:{}}),/Seleção de rosto expirada/);
+});
+
+test('EchoMimicV3 does not expose video face selection because its adapter is image-audio only',async()=>{
+ const service=createAvatarLipSyncService({modelsRoot:'/tmp/avatar-models',runtimeRoot:'/tmp/avatar-venvs',outputRoot:'/tmp/avatar-output'});
+ await assert.rejects(()=>service.scanFaces({projectId:'p1',videoId:'video1',engine:'echomimic_v3'}),/não aceita seleção de rosto/);
+});
+
 test('submission validates operation before adding a job to the queue',()=>{
  const service=createAvatarLipSyncService({modelsRoot:'/tmp/avatar-models',runtimeRoot:'/tmp/avatar-venvs',outputRoot:'/tmp/avatar-output'});
  assert.throws(()=>service.submit({projectId:'p1',engine:'latentsync',task:'image-audio'}),/Operação não suportada/);

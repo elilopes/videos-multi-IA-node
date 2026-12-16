@@ -48,3 +48,24 @@ A detecção de hardware usa `nvidia-smi` e consulta PyTorch dentro do ambiente 
 - A fila é serializada dentro de uma instância Node; não é ainda um sistema distribuído para múltiplos servidores.
 - MuseTalk e LatentSync usam os CLIs oficiais. EchoMimicV3 usa o CLI oficial Flash. Ajustes de caminhos de checkpoints podem ser necessários conforme a revisão dos repositórios upstream.
 - Não foram executados testes de inferência com GPU nesta etapa; o CI valida a lógica de servidor e o build, não a disponibilidade de CUDA no equipamento do usuário.
+
+## Seleção de pessoas em vídeos
+
+- MuseTalk e LatentSync (adaptadores com operação vídeo+áudio) usam o detector YuNet do OpenCV Zoo, instalado no ambiente Python isolado de cada motor.
+- A análise amostra o vídeo em intervalos de 0,5 s, associa detecções em tracks temporais e apresenta miniaturas, confiança e intervalo observado.
+- O usuário escolhe explicitamente o track da pessoa. O backend mantém o resultado da análise e exige o par `faceScanId` + `faceTrackId` ao enfileirar a inferência; IDs de análise expiram com a reinicialização do serviço.
+- O vídeo é recortado com coordenadas interpoladas ao longo do track, a inferência atua nesse recorte e FFmpeg recompõe o resultado sobre o vídeo original usando máscara elíptica suavizada.
+- Se o recorte necessário também contiver o centro de outro rosto rastreado, o job é bloqueado para evitar aplicar a fala à pessoa errada. Movimentos muito rápidos, oclusões, cruzamentos e rostos muito próximos podem exigir outro trecho ou nova análise.
+- EchoMimicV3 permanece imagem+áudio; não é apresentado como motor vídeo+áudio.
+
+## Muxagem e biblioteca de mídia
+
+- O backend sempre usa FFmpeg para gerar o MP4 final, substituir a faixa de áudio pelo áudio de voz selecionado, alinhar timestamps e codificar H.264/AAC com `faststart`.
+- Para vídeo+áudio, o áudio original é substituído; a composição final mantém o vídeo original e aplica o resultado do lip sync somente à região rastreada.
+- O MP4 validado é enviado ao object storage do projeto. O backend grava automaticamente um registro `assets` no Project Data com URL interna, MIME, tamanho, nome e origem `local`.
+- O painel também hidrata a biblioteca IndexedDB e sincroniza o snapshot, para o arquivo aparecer em **Biblioteca de mídia** sem upload manual.
+
+## Endpoint adicional
+
+- `POST /api/avatar-lipsync/faces` — recebe `projectId`, `videoId` e `engine`; retorna `scanId` e candidatos de rosto para seleção.
+- A submissão de um job vídeo+áudio exige `options.faceScanId` e `options.faceTrackId`.
