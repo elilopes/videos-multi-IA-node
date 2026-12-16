@@ -364,7 +364,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const modelId=String(input.modelId||'');const filename=String(input.filename||'');const data=String(input.data||'');
   if(!SAFE_ID.test(modelId)||!registry[modelId]?.runtime.includes('diffusers'))throw Object.assign(new Error('Modelo Diffusers inválido.'),{status:400});
   if(!/^[-A-Za-z0-9_.]+\\.(safetensors|bin)$/i.test(filename)||filename==='.'||filename==='..')throw Object.assign(new Error('Nome de LoRA inválido. Use .safetensors ou .bin.'),{status:400});
-  const match=data.match(/^data:application\\/(?:octet-stream|x-pytorch|x-safetensors);base64,([A-Za-z0-9+/=]+)$/)||data.match(/^data:application\\/vnd\\.safetensors;base64,([A-Za-z0-9+/=]+)$/)||data.match(/^data:;base64,([A-Za-z0-9+/=]+)$/);
+  const match=data.match(/^data:application\/(?:octet-stream|x-pytorch|x-safetensors);base64,([A-Za-z0-9+/=]+)$/)||data.match(/^data:application\/vnd\.safetensors;base64,([A-Za-z0-9+/=]+)$/)||data.match(/^data:;base64,([A-Za-z0-9+/=]+)$/);
   if(!match)throw Object.assign(new Error('Arquivo LoRA deve ser enviado em base64 com MIME binário válido.'),{status:400});
   const bytes=Buffer.from(match[1],'base64');if(!bytes.length||bytes.length>128*1024*1024)throw Object.assign(new Error('LoRA deve ter entre 1 byte e 128 MiB neste upload.'),{status:413});
   if(bytes.toString('base64').replace(/=+$/,'')!==match[1].replace(/=+$/,''))throw Object.assign(new Error('Base64 de LoRA inválido.'),{status:400});
