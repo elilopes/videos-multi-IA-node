@@ -354,7 +354,28 @@ export function createLocalVideoRuntime({onGenerate}={}){
   for(const stale of tests.slice(0,Math.max(0,tests.length-3)))await fs.unlink(path.join(DATA,'outputs',stale)).catch(()=>{});
   return report;
  };
+ const listLoras=async modelId=>{
+  if(!SAFE_ID.test(String(modelId||''))||!registry[modelId]?.runtime.includes('diffusers'))throw Object.assign(new Error('Modelo Diffusers inválido.'),{status:400});
+  const dir=path.join(await modelPath(modelId),'loras');let entries=[];try{entries=await fs.readdir(dir,{withFileTypes:true});}catch(error){if(error.code!=='ENOENT')throw error;}
+  const files=[];for(const entry of entries){if(!entry.isFile()||!/^[-A-Za-z0-9_.]+\\.(safetensors|bin)$/i.test(entry.name))continue;const full=path.join(dir,entry.name);const stat=await fs.stat(full);files.push({name:entry.name,sizeBytes:stat.size,sha256:await hashFile(full)});}
+  return {modelId,files};
+ };
+ const saveLora=async input=>{
+  const modelId=String(input.modelId||'');const filename=String(input.filename||'');const data=String(input.data||'');
+  if(!SAFE_ID.test(modelId)||!registry[modelId]?.runtime.includes('diffusers'))throw Object.assign(new Error('Modelo Diffusers inválido.'),{status:400});
+  if(!/^[-A-Za-z0-9_.]+\\.(safetensors|bin)$/i.test(filename)||filename==='.'||filename==='..')throw Object.assign(new Error('Nome de LoRA inválido. Use .safetensors ou .bin.'),{status:400});
+  const match=data.match(/^data:application\\/(?:octet-stream|x-pytorch|x-safetensors);base64,([A-Za-z0-9+/=]+)$/)||data.match(/^data:application\\/vnd\\.safetensors;base64,([A-Za-z0-9+/=]+)$/)||data.match(/^data:;base64,([A-Za-z0-9+/=]+)$/);
+  if(!match)throw Object.assign(new Error('Arquivo LoRA deve ser enviado em base64 com MIME binário válido.'),{status:400});
+  const bytes=Buffer.from(match[1],'base64');if(!bytes.length||bytes.length>8*1024*1024)throw Object.assign(new Error('LoRA deve ter entre 1 byte e 8 MiB neste upload.'),{status:413});
+  if(bytes.toString('base64').replace(/=+$/,'')!==match[1].replace(/=+$/,''))throw Object.assign(new Error('Base64 de LoRA inválido.'),{status:400});
+  const dir=path.join(await modelPath(modelId),'loras');await fs.mkdir(dir,{recursive:true,mode:0o700});
+  const target=path.join(dir,filename);const temp=target+'.'+process.pid+'.'+Date.now()+'.tmp';
+  await fs.writeFile(temp,bytes,{flag:'wx',mode:0o600});await fs.rename(temp,target);
+  return {modelId,name:filename,sizeBytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};
+ };
  const handle=async(req,res,url,io)=>{
+  if(url.pathname==='/api/local-ai/loras'&&req.method==='GET'){try{return io.send(res,200,await listLoras(url.searchParams.get('modelId')));}catch(e){return io.send(res,e.status||500,{error:e.message||'Falha ao listar LoRAs.'});}}
+  if(url.pathname==='/api/local-ai/loras'&&req.method==='POST'){try{return io.send(res,201,{result:await saveLora(await io.readJson(req,12*1024*1024))});}catch(e){return io.send(res,e.status||500,{error:e.message||'Falha ao salvar LoRA.'});}}
   if(url.pathname==='/api/local-ai/status'&&req.method==='GET'){await ensureDirs();const runtimes=await Promise.all(['diffusers'].map(inspect));const nativeModels=await Promise.all(Object.keys(registry).filter(id=>registry[id].native).map(async modelId=>({modelId,...await inspect('native',modelId)})));return io.send(res,200,{runtimes,nativeModels,models:registry});}
   if(url.pathname==='/api/local-ai/install'&&req.method==='POST'){const input=await io.readJson(req,4096);try{return io.send(res,200,{result:await install(input.runtime,input.modelId)});}catch(e){return io.send(res,e.status||500,{error:e.message||'Instalação falhou.'});}}
   if(url.pathname==='/api/local-ai/test-generation'&&req.method==='POST'){const input=await io.readJson(req,36*1024*1024);try{return io.send(res,200,{result:await testGeneration(input)});}catch(e){return io.send(res,e.status||500,{error:e.message||'Geração real de validação falhou.'});}}
