@@ -357,13 +357,13 @@ export function createLocalVideoRuntime({onGenerate}={}){
  const listLoras=async modelId=>{
   if(!SAFE_ID.test(String(modelId||''))||!registry[modelId]?.runtime.includes('diffusers'))throw Object.assign(new Error('Modelo Diffusers inválido.'),{status:400});
   const dir=path.join(await modelPath(modelId),'loras');let entries=[];try{entries=await fs.readdir(dir,{withFileTypes:true});}catch(error){if(error.code!=='ENOENT')throw error;}
-  const files=[];for(const entry of entries){if(!entry.isFile()||!/^[-A-Za-z0-9_.]+\\.(safetensors|bin)$/i.test(entry.name))continue;const full=path.join(dir,entry.name);const stat=await fs.stat(full);files.push({name:entry.name,sizeBytes:stat.size,sha256:await hashFile(full)});}
+  const files=[];for(const entry of entries){if(!entry.isFile()||!/^[-A-Za-z0-9_.]+\.(safetensors|bin)$/i.test(entry.name))continue;const full=path.join(dir,entry.name);const stat=await fs.stat(full);files.push({name:entry.name,sizeBytes:stat.size,sha256:await hashFile(full)});}
   return {modelId,files};
  };
  const saveLora=async input=>{
   const modelId=String(input.modelId||'');const filename=String(input.filename||'');const data=String(input.data||'');
   if(!SAFE_ID.test(modelId)||!registry[modelId]?.runtime.includes('diffusers'))throw Object.assign(new Error('Modelo Diffusers inválido.'),{status:400});
-  if(!/^[-A-Za-z0-9_.]+\\.(safetensors|bin)$/i.test(filename)||filename==='.'||filename==='..')throw Object.assign(new Error('Nome de LoRA inválido. Use .safetensors ou .bin.'),{status:400});
+  if(!/^[-A-Za-z0-9_.]+\.(safetensors|bin)$/i.test(filename)||filename==='.'||filename==='..')throw Object.assign(new Error('Nome de LoRA inválido. Use .safetensors ou .bin.'),{status:400});
   const match=data.match(/^data:application\/(?:octet-stream|x-pytorch|x-safetensors);base64,([A-Za-z0-9+/=]+)$/)||data.match(/^data:application\/vnd\.safetensors;base64,([A-Za-z0-9+/=]+)$/)||data.match(/^data:;base64,([A-Za-z0-9+/=]+)$/);
   if(!match)throw Object.assign(new Error('Arquivo LoRA deve ser enviado em base64 com MIME binário válido.'),{status:400});
   const bytes=Buffer.from(match[1],'base64');if(!bytes.length||bytes.length>128*1024*1024)throw Object.assign(new Error('LoRA deve ter entre 1 byte e 128 MiB neste upload.'),{status:413});
