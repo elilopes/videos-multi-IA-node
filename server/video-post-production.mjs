@@ -115,7 +115,7 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
      filters.push('['+current+']split=2['+base+']['+source+']');
      filters.push('['+source+']boxblur=luma_radius='+radius+':luma_power=2:chroma_radius='+Math.max(1,Math.round(radius/2))+':chroma_power=2['+blur+']');
      filters.push('['+asset.inputIndex+':v:0]scale='+width+':'+height+':flags=neighbor,format=gray,lut=y=\'if(gte(val,128),255,0)\',setsar=1['+mask+']');
-     filters.push('['+base+']['+blur+']['+mask+']maskedmerge=shortest=1:enable=\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\':['+next+']');
+     filters.push('['+base+']['+blur+']['+mask+']maskedmerge=enable=\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\':['+next+']');
     }else if(edit.kind==='mask'){
      const base='mb'+i+'_'+effectIndex,source='ms'+i+'_'+effectIndex,blur='mf'+i+'_'+effectIndex;
      const radius=number(edit.strength,12,1,100);
