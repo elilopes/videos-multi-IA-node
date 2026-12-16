@@ -53,3 +53,36 @@ test('FFmpeg renders project overlays and regional blur masks into the final MP4
   const exported=await service.get(result.id);assert.ok(exported.size>1024);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('FFmpeg applies an arbitrary per-pixel PNG mask only to its selected timeline clip',async t=>{
+ const ffmpeg=spawnSync('ffmpeg',['-version'],{encoding:'utf8'}),ffprobe=spawnSync('ffprobe',['-version'],{encoding:'utf8'});
+ if(ffmpeg.error||ffprobe.error){t.skip('FFmpeg/ffprobe não instalados no runner.');return;}
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-pixel-mask-'));
+ try{
+  const video=path.join(dir,'source.mp4'),mask=path.join(dir,'mask.png');
+  const createVideo=spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','testsrc2=s=160x90:r=24:d=1','-c:v','libx264','-pix_fmt','yuv420p',video],{encoding:'utf8'});
+  const createMask=spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','color=c=white:s=160x90','-frames:v','1',mask],{encoding:'utf8'});
+  assert.equal(createVideo.status,0,createVideo.stderr);assert.equal(createMask.status,0,createMask.stderr);
+  const media=new Map([['clip_pixels',video],['mask_pixels',mask]]);
+  const objectStorage={get:async(projectId,id)=>{if(projectId!=='project_pixels'||!media.has(id))throw new Error('missing object');return {path:media.get(id),metadata:{projectId,id,mimeType:id==='mask_pixels'?'image/png':'video/mp4'}};},put:async(stream,options)=>{let bytes=0;for await(const chunk of stream)bytes+=chunk.length;return {id:options.objectId,size:bytes,projectId:options.projectId};}};
+  const service=createVideoPostProductionService({objectStorage,outputDir:path.join(dir,'exports')});
+  const result=await service.render({projectId:'project_pixels',format:'480p',fps:24,clips:[{id:'clip_timeline_a',objectId:'clip_pixels',videoId:'video_pixels',duration:1,transition:'cut',brightness:0,contrast:100,saturation:100,audioGain:0}],visualEdits:[{id:'pixel_mask_1',kind:'pixel-mask',clipId:'clip_timeline_a',videoId:'video_pixels',maskAssetId:'mask_pixels',startAt:0,duration:1,x:0,y:0,width:100,height:100,strength:8}]});
+  assert.equal(result.format,'mp4');assert.equal(result.pixelMasksRendered,1);assert.equal(result.visualEditsRendered,1);assert.ok(result.sizeBytes>1024);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('FFmpeg rejects pixel masks with a mismatched aspect ratio',async t=>{
+ const ffmpeg=spawnSync('ffmpeg',['-version'],{encoding:'utf8'}),ffprobe=spawnSync('ffprobe',['-version'],{encoding:'utf8'});
+ if(ffmpeg.error||ffprobe.error){t.skip('FFmpeg/ffprobe não instalados no runner.');return;}
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-pixel-mask-invalid-'));
+ try{
+  const video=path.join(dir,'source.mp4'),mask=path.join(dir,'mask.png');
+  const a=spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','color=c=red:s=160x90:r=24:d=1','-c:v','libx264','-pix_fmt','yuv420p',video],{encoding:'utf8'});
+  const b=spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','color=c=white:s=64x64','-frames:v','1',mask],{encoding:'utf8'});
+  assert.equal(a.status,0,a.stderr);assert.equal(b.status,0,b.stderr);
+  const media=new Map([['clip_pixels',video],['mask_pixels',mask]]);
+  const objectStorage={get:async(projectId,id)=>({path:media.get(id),metadata:{projectId,id,mimeType:id==='mask_pixels'?'image/png':'video/mp4'}}),put:async()=>({id:'unused'})};
+  const service=createVideoPostProductionService({objectStorage,outputDir:path.join(dir,'exports')});
+  await assert.rejects(()=>service.render({projectId:'project_pixels',format:'480p',fps:24,clips:[{id:'clip_timeline_a',objectId:'clip_pixels',videoId:'video_pixels',duration:1}],visualEdits:[{id:'pixel_mask_1',kind:'pixel-mask',clipId:'clip_timeline_a',videoId:'video_pixels',maskAssetId:'mask_pixels',startAt:0,duration:1,x:0,y:0,width:100,height:100,strength:8}]}),/proporção da máscara/);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
