@@ -235,7 +235,7 @@ def generate(args):
         if not candidate.startswith(lora_root + os.sep) or not os.path.isfile(candidate):
             raise RuntimeError("LoRA local não encontrada em modelos/<modelo>/loras: " + name)
         adapter_name = "multiai_" + str(index)
-        pipe.load_lora_weights(candidate, adapter_name=adapter_name)
+        pipe.load_lora_weights(lora_root, weight_name=name, adapter_name=adapter_name)
         adapter_names.append(adapter_name)
         adapter_weights.append(weight)
     if adapter_names:
