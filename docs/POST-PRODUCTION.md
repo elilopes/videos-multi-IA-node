@@ -1,36 +1,37 @@
 # Renderização final e pós-produção
 
-## Renderização MP4 no backend
+## Arquitetura de renderização
 
-O editor oferece dois caminhos de exportação:
+O navegador é a interface de edição e pré-visualização da timeline. Ele envia ao backend somente referências de ativos do projeto e os parâmetros da sequência; não codifica o arquivo final nem usa MediaRecorder/canvas.captureStream para exportação.
 
-- **MP4 H.264/AAC (FFmpeg):** renderização no backend Node, independente do navegador. Exige ffmpeg e ffprobe no PATH do backend (ou FFMPEG_PATH / FFPROBE_PATH).
-- **WebM no navegador:** mantém o caminho anterior baseado em MediaRecorder, útil para sobreposições e mascaramentos visuais que ainda não fazem parte do renderizador FFmpeg.
+A renderização final é executada pelo serviço Node.js com FFmpeg/ffprobe. O endpoint autenticado POST /api/video-post-production/render recebe IDs de objetos já enviados ao armazenamento Node do mesmo projeto. O backend resolve os objetos por projectId, valida seus metadados e nunca aceita caminhos de arquivo arbitrários enviados pelo navegador.
 
-O endpoint autenticado POST /api/video-post-production/render recebe somente IDs de objetos já enviados ao armazenamento Node do mesmo projeto. O backend nunca aceita caminhos de arquivo arbitrários fornecidos pelo navegador.
+## Pipeline audiovisual único
 
-## Pipeline MP4
+1. O editor envia os vídeos usados pelos clipes para /api/storage/objects/:id e transmite ao endpoint de renderização os parâmetros da timeline, trilhas de áudio e visualEdits.
+2. O backend resolve os objetos do projeto, valida os streams com ffprobe e rejeita referências inexistentes, arquivos vazios ou formatos incompatíveis.
+3. Cada clipe é normalizado para resolução de saída, FPS, SAR e pixel format; brilho, contraste e saturação são aplicados com filtros eq.
+4. Overlays são resolvidos pelo assetId no object storage do mesmo projeto. O backend aceita somente ativos com MIME image/*, limita cada imagem a 50 MiB, dimensiona a imagem para a região percentual definida e compõe sua transparência com o vídeo no intervalo startAt/duration.
+5. Mascaramentos são aplicados no servidor como regiões retangulares percentuais: FFmpeg recorta a região, aplica boxblur com strength limitado e recompõe a região no clipe durante o intervalo definido. Nenhum processamento visual final depende de canvas no navegador.
+6. As transições entre clipes usam xfade (fade, dissolve ou wipe); cortes usam concatenação. Os efeitos visuais são compostos no fluxo de cada clipe antes da transição, respeitando a posição temporal da sequência e o vídeo associado.
+7. O áudio original dos clipes respeita o ganho individual. Trilhas de música, efeitos e narração são posicionadas no relógio global da sequência, com volume, fade-in, fade-out e mixagem limitada.
+8. Um único filter_complex reúne normalização, correção de cor, overlays, máscaras, transições e mixagem audiovisual. O backend codifica MP4 H.264, com AAC quando houver áudio, yuv420p e faststart.
+9. Após a codificação, ffprobe valida stream de vídeo, resolução e duração. O backend persiste o MP4 no object storage do mesmo projeto e o editor registra o ativo final na biblioteca de mídia.
 
-1. O editor envia os vídeos usados pelos clipes para /api/storage/objects/:id.
-2. O backend resolve os objetos pelo projectId, valida o stream com ffprobe e rejeita arquivos que não contenham vídeo.
-3. Cada clipe é normalizado para a resolução de saída, FPS, SAR e pixel format.
-4. Brilho, contraste e saturação são aplicados por clipe com filtros eq.
-5. As transições entre clipes usam xfade (fade, dissolve ou wipe); cortes usam concatenação sem sobreposição.
-6. O áudio original dos clipes respeita o ganho individual. Trilhas de música, efeitos e narração são posicionadas no relógio global da sequência, com volume, fade-in, fade-out e mixagem limitada.
-7. O arquivo é codificado como MP4 H.264, com AAC quando houver áudio, yuv420p e faststart. Após a validação, o backend persiste o arquivo no object storage do mesmo projeto e o editor registra o ativo final na biblioteca de mídia do projeto.
-8. O backend reabre o MP4 com ffprobe e só retorna sucesso se houver stream de vídeo, resolução esperada e duração válida.
+## Validações e limites
 
-## Limites explícitos
-
-- O renderizador MP4 atual aceita sequências de até 100 clipes e até 40 trilhas de áudio por exportação.
-- Os arquivos de origem precisam estar disponíveis no armazenamento Node do projeto; uploads individuais respeitam o limite de 250 MiB do object store.
-- A exportação MP4 ainda não aplica visualEdits (overlays e mascaramentos de região). O editor preserva a exportação WebM do navegador para sequências com esses efeitos e bloqueia o MP4 para não descartar silenciosamente as alterações.
-- A renderização final requer FFmpeg compilado com libx264 e AAC. Se o binário não oferecer esses encoders, o erro é retornado sem marcar o job como concluído.
-- O workflow de CI instala FFmpeg/ffprobe no runner Ubuntu e executa a geração de clipes sintéticos, transições, filtros de cor, mixagem de áudio e validação do MP4. Ele não substitui a validação de mídia real de cada projeto.
+- Até 100 clipes, 40 trilhas de áudio e 200 overlays/mascaramentos por exportação.
+- As referências de vídeo, áudio e imagens precisam existir no armazenamento Node do projeto; o endpoint não aceita caminhos locais enviados pelo cliente.
+- Cada imagem de overlay deve ter MIME image/* e no máximo 50 MiB. As coordenadas x/y/width/height são percentuais do quadro e não podem ultrapassar seus limites.
+- O upload de cada ativo continua sujeito ao limite de 250 MiB do object store.
+- A renderização final requer FFmpeg compilado com libx264 e AAC. Se os encoders não estiverem disponíveis, o erro é retornado sem marcar o job como concluído.
+- O workflow de CI instala FFmpeg/ffprobe no runner Ubuntu e executa mídia sintética para validar transições, filtros de cor, overlays, mascaramentos, mixagem de áudio e MP4 final. Isso não substitui a validação de mídia real de cada projeto.
 
 ## Teste local
 
+```bash
 npm run test:server
 npm run build
+```
 
 Instale FFmpeg completo (incluindo ffprobe) e confirme que ambos respondem no mesmo ambiente em que o backend Node é iniciado.
