@@ -78,3 +78,19 @@ test('worker verifies an actual MP4 stream with ffprobe when FFmpeg tools are av
   assert.ok(report.durationSeconds>0);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('Diffusers worker exposes guarded LoRA, offload, dtype and quantization paths',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const worker=await readFile(new URL('./local_runtime_worker.py',import.meta.url),'utf8');
+ const runtime=await readFile(new URL('./local-video-runtime.mjs',import.meta.url),'utf8');
+ for(const marker of ['enable_model_cpu_offload','enable_sequential_cpu_offload','load_lora_weights','set_adapters','BitsAndBytesConfig','CogVideoXTransformer3DModel','local_files_only=True','bfloat16'])assert.ok(worker.includes(marker),'Missing Diffusers capability: '+marker);
+ for(const marker of ["peft==0.14.0","bitsandbytes==0.45.5","diffusersOptions","--options-file"])assert.ok(runtime.includes(marker),'Missing runtime integration: '+marker);
+ assert.match(worker,/os\.path\.realpath\(os\.path\.join\(args\.model_path, "loras"\)\)/);
+ assert.match(worker,/not candidate\.startswith\(lora_root \+ os\.sep\)/);
+});
+
+test('Diffusers documentation describes model-specific quantization and hardware validation',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const doc=await readFile(new URL('../docs/DIFFUSERS-RUNTIME.md',import.meta.url),'utf8');
+ for(const marker of ['CogVideoX','Stable Video Diffusion','INT8','INT4','LoRA','offload','FP8'])assert.ok(doc.includes(marker));
+});
