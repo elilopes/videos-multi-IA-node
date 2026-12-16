@@ -214,6 +214,12 @@ class DiffusersRuntimeManager:
         if placement == "cuda" and not torch.cuda.is_available():
             raise RuntimeError("CUDA foi solicitado, mas não está disponível.")
         dtype = _dtype(torch, dtype_name)
+        if quantization != "none" and offload != "none":
+            raise RuntimeError("Este adaptador não homologou CPU offload combinado com componentes bitsandbytes quantizados; desative offload ou quantização.")
+        if offload == "model" and not hasattr(_resolve_class(spec.get("mode_classes", {}).get(mode, spec["class"])), "enable_model_cpu_offload"):
+            raise RuntimeError("A classe de pipeline não oferece enable_model_cpu_offload().")
+        if offload == "sequential" and not hasattr(_resolve_class(spec.get("mode_classes", {}).get(mode, spec["class"])), "enable_sequential_cpu_offload"):
+            raise RuntimeError("A classe de pipeline não oferece enable_sequential_cpu_offload().")
         quant_config = self._quantization_config(torch, dtype, quantization, spec)
         pipeline_class_path = spec.get("mode_classes", {}).get(mode, spec["class"])
         pipeline_class = _resolve_class(pipeline_class_path)
