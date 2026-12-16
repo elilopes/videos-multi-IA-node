@@ -94,3 +94,28 @@ test('Diffusers documentation describes model-specific quantization and hardware
  const doc=await readFile(new URL('../docs/DIFFUSERS-RUNTIME.md',import.meta.url),'utf8');
  for(const marker of ['CogVideoX','Stable Video Diffusion','INT8','INT4','LoRA','offload','FP8'])assert.ok(doc.includes(marker));
 });
+
+test('Diffusers LoRA API stores validated files inside the selected model folder and lists hashes',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-lora-upload-'));
+ const previousData=process.env.MULTIAI_LOCAL_AI_PATH;const previousModels=process.env.MULTIAI_MODELS_PATH;
+ process.env.MULTIAI_LOCAL_AI_PATH=path.join(dir,'runtime');process.env.MULTIAI_MODELS_PATH=path.join(dir,'models');
+ try{
+  const {createLocalVideoRuntime}=await import('./local-video-runtime.mjs?lora-api='+randomUUID());
+  const runtime=createLocalVideoRuntime();let response;
+  const io={readJson:async()=>({modelId:'cog5',filename:'portrait.safetensors',data:'data:application/octet-stream;base64,'+Buffer.from('safe-lora-test').toString('base64')}),send:(_res,status,data)=>{response={status,data};}};
+  await runtime.handle({}, {}, new URL('http://localhost/api/local-ai/loras'),io);
+  assert.equal(response.status,201);assert.equal(response.data.result.name,'portrait.safetensors');
+  const stored=await readFile(path.join(dir,'models','cog5','loras','portrait.safetensors'));
+  assert.equal(stored.toString(),'safe-lora-test');
+  const listIo={send:(_res,status,data)=>{response={status,data};}};
+  await runtime.handle({}, {}, new URL('http://localhost/api/local-ai/loras?modelId=cog5'),listIo);
+  assert.equal(response.status,200);assert.equal(response.data.files.length,1);assert.equal(response.data.files[0].sha256,response.data.files[0].sha256);
+  const invalidIo={...io,readJson:async()=>({modelId:'cog5',filename:'../escape.safetensors',data:'data:application/octet-stream;base64,QQ=='})};
+  await runtime.handle({}, {}, new URL('http://localhost/api/local-ai/loras'),invalidIo);
+  assert.equal(response.status,400);
+ }finally{
+  if(previousData===undefined)delete process.env.MULTIAI_LOCAL_AI_PATH;else process.env.MULTIAI_LOCAL_AI_PATH=previousData;
+  if(previousModels===undefined)delete process.env.MULTIAI_MODELS_PATH;else process.env.MULTIAI_MODELS_PATH=previousModels;
+  await rm(dir,{recursive:true,force:true});
+ }
+});
