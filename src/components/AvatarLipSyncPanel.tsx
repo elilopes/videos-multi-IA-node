@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { AudioLines, CheckCircle2, CircleAlert, Film, ImagePlus, LoaderCircle, Upload } from 'lucide-react';
 
 type Engine={id:string;name:string;repository:string;license:string;tasks:string[];description:string};
@@ -20,7 +20,7 @@ export default function AvatarLipSyncPanel({projectId,onNotice}:{projectId:strin
   try{const response=await fetch('/api/avatar-lipsync/catalog',{credentials:'same-origin'});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha ao carregar motores.');setEngines(data.engines||[]);setLoaded(true);}
   catch(e){onNotice(e instanceof Error?e.message:'Falha ao carregar motores.');}
  };
- if(!loaded)void loadCatalog();
+ useEffect(()=>{void loadCatalog();},[]);
  const upload=async(file:File,kind:'image'|'video'|'audio')=>{
   const allowed=kind==='image'?file.type.startsWith('image/'):kind==='video'?file.type.startsWith('video/'):file.type.startsWith('audio/');
   if(!allowed){onNotice('O formato do arquivo não corresponde ao campo selecionado.');return;}
@@ -45,7 +45,7 @@ export default function AvatarLipSyncPanel({projectId,onNotice}:{projectId:strin
    setPreflight(data.result);
   }catch(e){onNotice(e instanceof Error?e.message:'Falha na verificação do runtime.');}finally{setBusy('');}
  };
- const fileField=(label:string,kind:'image'|'video'|'audio',asset:Asset|null,accept:string,icon:React.ReactNode)=><label className="form-field"><span>{label}</span><span className="secondary-button" style={{display:'flex',alignItems:'center',gap:8,cursor:'pointer'}}>{icon}{busy===kind?<LoaderCircle size={15} className="spin"/>:asset?asset.name:'Selecionar arquivo'}<input type="file" accept={accept} hidden disabled={Boolean(busy)} onChange={e=>{const f=e.target.files?.[0];if(f)void upload(f,kind);e.currentTarget.value='';}}/></span>{asset&&<small>Armazenado · {asset.id}</small>}</label>;
+ const fileField=(label:string,kind:'image'|'video'|'audio',asset:Asset|null,accept:string,icon:ReactNode)=><label className="form-field"><span>{label}</span><span className="secondary-button" style={{display:'flex',alignItems:'center',gap:8,cursor:'pointer'}}>{icon}{busy===kind?<LoaderCircle size={15} className="spin"/>:asset?asset.name:'Selecionar arquivo'}<input type="file" accept={accept} hidden disabled={Boolean(busy)} onChange={e=>{const f=e.target.files?.[0];if(f)void upload(f,kind);e.currentTarget.value='';}}/></span>{asset&&<small>Armazenado · {asset.id}</small>}</label>;
  return <section className="section-block">
   <div className="section-heading"><div><h2>Avatar & Lip Sync Studio</h2><p>Crie avatares falantes a partir de imagem e áudio ou sincronize a boca de uma pessoa em um vídeo com uma nova faixa de voz.</p></div><span className="status-pill">Runtime nativo</span></div>
   <div className="form-grid">
