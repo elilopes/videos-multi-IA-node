@@ -159,120 +159,57 @@ def verify_video(args):
 def generate(args):
     import torch
     import diffusers
-    from diffusers import CogVideoXPipeline, StableVideoDiffusionPipeline
     from diffusers.utils import export_to_video
+    from diffusers_runtime_manager import DiffusersRuntimeManager, estimate_vram, memory_snapshot
     options = {}
     if args.options_file:
         with open(args.options_file, encoding="utf-8") as handle:
             options = json.load(handle)
-    offload = options.get("offload", "none")
-    quantization = options.get("quantization", "none")
-    if offload not in ("none", "model", "sequential"):
-        raise RuntimeError("Estratégia de offloading inválida.")
-    if quantization not in ("none", "int8", "int4", "fp8"):
-        raise RuntimeError("Quantização inválida.")
-    if quantization == "fp8":
-        raise RuntimeError("FP8 requer checkpoint e kernels específicos; não é seguro aplicá-lo genericamente.")
-    if quantization in ("int4", "int8") and offload != "none":
-        raise RuntimeError("CogVideoX bitsandbytes INT4/INT8 requer offload=none neste adaptador; desative CPU offloading.")
-    if quantization != "none" and not torch.cuda.is_available():
-        raise RuntimeError("Quantização INT8/INT4 requer CUDA.")
-    dtype_name = options.get("dtype", "float16" if torch.cuda.is_available() else "float32")
-    dtype_map = {"float16": torch.float16, "bfloat16": torch.bfloat16, "float32": torch.float32}
-    if dtype_name not in dtype_map:
-        raise RuntimeError("Precisão numérica inválida.")
-    dtype = dtype_map[dtype_name]
-    if dtype == torch.bfloat16 and torch.cuda.is_available() and not torch.cuda.is_bf16_supported():
-        raise RuntimeError("A GPU não oferece suporte BF16.")
-    quant_config = None
-    if quantization in ("int8", "int4"):
-        try:
-            from transformers import BitsAndBytesConfig
-            import bitsandbytes
-        except Exception as exc:
-            raise RuntimeError("INT8/INT4 requer transformers e bitsandbytes instalados no ambiente Diffusers: " + str(exc))
-        quant_args = {"load_in_8bit": quantization == "int8", "load_in_4bit": quantization == "int4"}
-        if quantization == "int4":
-            quant_args["bnb_4bit_compute_dtype"] = dtype
-        quant_config = BitsAndBytesConfig(**quant_args)
-    model_id = args.model_id
-    if model_id in ("cog2", "cog5", "cog15") and args.mode == "image-to-video":
-        from diffusers import CogVideoXImageToVideoPipeline
-        cls = CogVideoXImageToVideoPipeline
-    elif model_id in ("cog2", "cog5", "cog15"):
-        cls = CogVideoXPipeline
-    elif model_id == "svd":
-        cls = StableVideoDiffusionPipeline
-    else:
-        raise RuntimeError("Nenhuma classe Diffusers explicitamente validada para este modelo.")
-    load_kwargs = {"torch_dtype": dtype, "local_files_only": True}
-    if quant_config is not None:
-        if model_id == "svd":
-            raise RuntimeError("INT4/INT8 ainda não é validado para os componentes UNet do Stable Video Diffusion; selecione FP16/BF16.")
-        try:
-            from diffusers import CogVideoXTransformer3DModel
-            transformer = CogVideoXTransformer3DModel.from_pretrained(args.model_path,
-                subfolder="transformer", quantization_config=quant_config,
-                torch_dtype=dtype, local_files_only=True)
-        except Exception as exc:
-            raise RuntimeError("Não foi possível quantizar o transformer CogVideoX com bitsandbytes: " + str(exc))
-        pipe = cls.from_pretrained(args.model_path, transformer=transformer, **load_kwargs)
-    else:
-        pipe = cls.from_pretrained(args.model_path, **load_kwargs)
-    loras = options.get("loras", [])
-    if not isinstance(loras, list) or len(loras) > 8:
-        raise RuntimeError("Informe no máximo oito LoRAs.")
-    adapter_names, adapter_weights = [], []
-    lora_root = os.path.realpath(os.path.join(args.model_path, "loras"))
-    for index, item in enumerate(loras):
-        if not isinstance(item, dict):
-            raise RuntimeError("Configuração LoRA inválida.")
-        name = str(item.get("name", ""))
-        if not name or os.path.basename(name) != name or name in (".", ".."):
-            raise RuntimeError("Nome de LoRA inválido.")
-        weight = float(item.get("weight", 1.0))
-        if not 0.0 <= weight <= 2.0:
-            raise RuntimeError("Peso LoRA deve estar entre 0 e 2.")
-        candidate = os.path.realpath(os.path.join(lora_root, name))
-        if not candidate.startswith(lora_root + os.sep) or not os.path.isfile(candidate):
-            raise RuntimeError("LoRA local não encontrada em modelos/<modelo>/loras: " + name)
-        adapter_name = "multiai_" + str(index)
-        pipe.load_lora_weights(lora_root, weight_name=name, adapter_name=adapter_name)
-        adapter_names.append(adapter_name)
-        adapter_weights.append(weight)
-    if adapter_names:
-        pipe.set_adapters(adapter_names, adapter_weights=adapter_weights)
-    if torch.cuda.is_available():
-        if offload == "model":
-            pipe.enable_model_cpu_offload()
-        elif offload == "sequential":
-            pipe.enable_sequential_cpu_offload()
-        elif quant_config is None:
-            pipe.to("cuda")
-    generator_device = "cuda" if torch.cuda.is_available() else "cpu"
-    generator = torch.Generator(device=generator_device).manual_seed(args.seed)
-    common = {"num_inference_steps": 2 if args.test_mode else 30, "generator": generator}
-    if model_id == "svd":
-        if not args.image_path:
-            raise RuntimeError("Stable Video Diffusion exige imagem inicial.")
-        from PIL import Image
-        image = Image.open(args.image_path).convert("RGB").resize((args.width, args.height))
-        result = pipe(image, num_frames=9 if args.test_mode else 25, **common)
-    elif args.mode == "image-to-video":
-        if not args.image_path:
-            raise RuntimeError("CogVideoX Image-to-Video exige imagem inicial.")
-        from PIL import Image
-        image = Image.open(args.image_path).convert("RGB").resize((args.width, args.height))
-        result = pipe(prompt=args.prompt, image=image, width=args.width, height=args.height,
-                      num_frames=9 if args.test_mode else min(49, args.duration * 8), **common)
-    else:
-        result = pipe(prompt=args.prompt, width=args.width, height=args.height,
-                      num_frames=9 if args.test_mode else min(49, args.duration * 8), **common)
-    export_to_video(result.frames[0], args.output, fps=8)
-    print(json.dumps({"output": args.output, "pipelineClass": cls.__name__,
-        "diffusersVersion": diffusers.__version__, "dtype": dtype_name,
-        "offload": offload, "quantization": quantization,
-        "loras": [{"name": item["name"], "weight": item.get("weight", 1.0)} for item in loras]}))
+    options["model_path"] = args.model_path
+    options.setdefault("device", "auto")
+    manager = DiffusersRuntimeManager()
+    estimate = estimate_vram(args.model_path, options.get("dtype", "float16"),
+        options.get("quantization", "none"), args.width, args.height,
+        9 if args.test_mode else min(49, args.duration * 8))
+    before = memory_snapshot(torch)
+    # The manager validates the registered class/version, task, placement,
+    # quantizer, LoRAs and offload before handing the pipeline to the adapter.
+    pipe = manager.load(args.model_id, args.model_path,
+        "image-to-video" if args.mode == "image-to-video" else "text-to-video", options)
+    try:
+        generator_device = "cuda" if torch.cuda.is_available() else "cpu"
+        generator = torch.Generator(device=generator_device).manual_seed(args.seed)
+        common = {"num_inference_steps": 2 if args.test_mode else 30, "generator": generator}
+        if args.model_id == "svd":
+            if not args.image_path:
+                raise RuntimeError("Stable Video Diffusion exige imagem inicial.")
+            from PIL import Image
+            image = Image.open(args.image_path).convert("RGB").resize((args.width, args.height))
+            result = pipe(image, num_frames=9 if args.test_mode else 25, **common)
+        elif args.mode == "image-to-video":
+            if not args.image_path:
+                raise RuntimeError("O pipeline I2V exige imagem inicial.")
+            from PIL import Image
+            image = Image.open(args.image_path).convert("RGB").resize((args.width, args.height))
+            result = pipe(prompt=args.prompt, image=image, width=args.width, height=args.height,
+                num_frames=9 if args.test_mode else min(49, args.duration * 8), **common)
+        else:
+            result = pipe(prompt=args.prompt, width=args.width, height=args.height,
+                num_frames=9 if args.test_mode else min(49, args.duration * 8), **common)
+        frames = getattr(result, "frames", None)
+        if not frames or not frames[0]:
+            raise RuntimeError("Pipeline não retornou frames de vídeo.")
+        export_to_video(frames[0], args.output, fps=8)
+        after = memory_snapshot(torch)
+        print(json.dumps({"output": args.output, "pipelineClass": pipe.__class__.__name__,
+            "diffusersVersion": diffusers.__version__, "dtype": options.get("dtype", "float16"),
+            "offload": options.get("offload", "none"),
+            "quantization": options.get("quantization", "none"),
+            "loras": options.get("loras", []), "memoryEstimate": estimate,
+            "memoryBefore": before, "memoryAfter": after}))
+    finally:
+        manager.unload()
+
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser();parser.add_argument("command");parser.add_argument("--model-id");parser.add_argument("--model-path");parser.add_argument("--prompt",default="");parser.add_argument("--output");parser.add_argument("--duration",type=int,default=5);parser.add_argument("--width",type=int,default=1280);parser.add_argument("--height",type=int,default=720);parser.add_argument("--image-path");parser.add_argument("--adapter");parser.add_argument("--payload-file");parser.add_argument("--source-path");parser.add_argument("--video");parser.add_argument("--mode",choices=["text-to-video","image-to-video"],default="text-to-video");parser.add_argument("--seed",type=int,default=42);parser.add_argument("--test-mode",action="store_true");parser.add_argument("--options-file")
@@ -283,6 +220,11 @@ if __name__=="__main__":
         elif args.command=="preflight-diffusers": preflight_diffusers(args)
         elif args.command=="verify-video": verify_video(args)
         elif args.command=="generate": generate(args)
+        elif args.command=="manager-diagnostics":
+            from diffusers_runtime_manager import manager_diagnostics, estimate_vram
+            result=manager_diagnostics(args.model_id)
+            if args.model_path: result["memoryEstimate"]=estimate_vram(args.model_path,args.dtype,args.quantization,args.width,args.height,args.frames)
+            print(json.dumps(result,default=str))
         elif args.command=="native":
             with open(args.payload_file,encoding="utf-8") as handle: payload=json.load(handle)
             spec=importlib.util.spec_from_file_location("multiai_native_pipeline",args.adapter)
