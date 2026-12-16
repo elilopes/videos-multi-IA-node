@@ -58,10 +58,22 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
     const widgetValues = node.widgets_values;
     let widgetIndex = 0;
     const schemas = [info.input?.required || {}, info.input?.optional || {}];
-    for (const schema of schemas) {
+    for (let schemaIndex = 0; schemaIndex < schemas.length; schemaIndex++) {
+      const schema = schemas[schemaIndex];
       for (const [name, definition] of Object.entries(schema)) {
         const config = schemaConfig(definition);
         const visualInput = visualByName.get(name);
+        let widgetValue;
+        let hasWidgetValue = false;
+        if (config.widget) {
+          if (Array.isArray(widgetValues) && widgetIndex < widgetValues.length) {
+            widgetValue = widgetValues[widgetIndex++];
+            hasWidgetValue = true;
+          } else if (isRecord(widgetValues) && name in widgetValues) {
+            widgetValue = widgetValues[name];
+            hasWidgetValue = true;
+          }
+        }
         if (visualInput?.link !== undefined && visualInput.link !== null) {
           const link = links.get(Number(visualInput.link));
           if (!link) errors.push(issue('unresolved_link', 'A conexão da entrada não foi encontrada no grafo visual.', node, name));
@@ -69,24 +81,13 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
           continue;
         }
         if (config.widget) {
-          let value;
-          let hasValue = false;
-          if (Array.isArray(widgetValues) && widgetIndex < widgetValues.length) {
-            value = widgetValues[widgetIndex++];
-            hasValue = true;
-          } else if (isRecord(widgetValues) && name in widgetValues) {
-            value = widgetValues[name];
-            hasValue = true;
-          } else if (visualInput && 'value' in visualInput) {
-            value = visualInput.value;
-            hasValue = true;
-          }
-          if (hasValue) apiInputs[name] = value;
+          if (hasWidgetValue) apiInputs[name] = widgetValue;
+          else if (visualInput && 'value' in visualInput) apiInputs[name] = visualInput.value;
           else if (config.default !== undefined) apiInputs[name] = config.default;
           else errors.push(issue('missing_widget_value', 'Não foi possível identificar o valor do controle "' + name + '".', node, name));
         } else if (visualInput && 'value' in visualInput) {
           apiInputs[name] = visualInput.value;
-        } else if (config.forceInput) {
+        } else if (schemaIndex === 0) {
           errors.push(issue('missing_required_input', 'A entrada obrigatória "' + name + '" não possui conexão nem valor.', node, name));
         }
       }
