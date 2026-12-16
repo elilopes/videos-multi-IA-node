@@ -22,7 +22,7 @@ async function probe(file){
 }
 const bad=(message,status=400)=>Object.assign(new Error(message),{status});
 function validateVisualEdit(edit,index){
- if(!edit||!['overlay','mask'].includes(edit.kind))throw bad('Efeito visual '+(index+1)+' possui tipo inválido.');
+ if(!edit||!['overlay','mask','pixel-mask'].includes(edit.kind))throw bad('Efeito visual '+(index+1)+' possui tipo inválido.');
  if(!SAFE_ID.test(String(edit.videoId||'')))throw bad('Efeito visual '+(index+1)+' não está associado a um vídeo válido.');
  for(const key of ['x','y','width','height']){
   const value=Number(edit[key]);
@@ -32,6 +32,7 @@ function validateVisualEdit(edit,index){
  const start=Number(edit.startAt),duration=Number(edit.duration);
  if(!Number.isFinite(start)||start<0||!Number.isFinite(duration)||duration<=0||duration>86400)throw bad('Intervalo inválido no efeito visual '+(index+1)+'.');
  if(edit.kind==='overlay'&&!SAFE_ID.test(String(edit.assetId||'')))throw bad('Overlay '+(index+1)+' não possui imagem de referência válida.');
+ if(edit.kind==='pixel-mask'&&!SAFE_ID.test(String(edit.maskAssetId||'')))throw bad('Máscara por pixels '+(index+1)+' não possui PNG de referência válido.');
 }
 export function createVideoPostProductionService({objectStorage,outputDir}){
  const root=path.resolve(outputDir);
@@ -61,16 +62,10 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
    const media=await probe(item.path);if(!media.audioPresent)throw bad('A trilha '+String(track.name||'áudio')+' não contém stream de áudio.',422);
    inputs.push({path:item.path,type:'audio'});audioData.push({track,media,inputIndex:inputs.length-1});
   }
-  const visualAssets=new Map();
+  const visualAssets=new Map(),pixelMaskAssets=new Map();
   for(const edit of visualEdits){
    if(!clipData.some(({clip})=>String(clip.videoId||'')===String(edit.videoId)))throw bad('O efeito visual referencia um vídeo que não está na timeline.');
-   if(edit.kind!=='overlay')continue;
-   if(visualAssets.has(edit.assetId))continue;
-   const item=await objectStorage.get(projectId,String(edit.assetId));
-   if(!String(item.metadata?.mimeType||'').toLowerCase().startsWith('image/'))throw bad('O ativo do overlay precisa ser uma imagem.');
-   const stat=await fs.stat(item.path);if(stat.size>50*1024*1024)throw bad('A imagem do overlay excede 50 MiB.',413);
-   visualAssets.set(edit.assetId,{path:item.path,inputIndex:inputs.length});
-   inputs.push({path:item.path,type:'image'});
+   undefined
   }
   const clipTimelineStarts=[],clipCoordinateStarts=[],clipOverlaps=[];
   let timelineDuration=0,coordinateCursor=0;
@@ -98,7 +93,15 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
     const w=Math.min(width-x,even(width*Number(edit.width)/100)),h=Math.min(height-y,even(height*Number(edit.height)/100));
     if(w<2||h<2)throw bad('A região do efeito visual é pequena demais para a resolução de saída.');
     const next='ve'+i+'_'+effectIndex++;
-    if(edit.kind==='mask'){
+    if(edit.kind==='pixel-mask'){
+     const asset=pixelMaskAssets.get(edit.maskAssetId);if(!asset)throw bad('Máscara PNG não encontrada no armazenamento do projeto.',404);
+     const base='pm_base'+i+'_'+effectIndex,source='pm_source'+i+'_'+effectIndex,blur='pm_blur'+i+'_'+effectIndex,mask='pm_mask'+i+'_'+effectIndex;
+     const radius=number(edit.strength,12,1,100);
+     filters.push('['+current+']split=2['+base+']['+source+']');
+     filters.push('['+source+']boxblur=luma_radius='+radius+':luma_power=2:chroma_radius='+Math.max(1,Math.round(radius/2))+':chroma_power=2['+blur+']');
+     filters.push('['+asset.inputIndex+':v:0]scale='+width+':'+height+':flags=neighbor,format=gray,lut=y=\'if(gte(val,128),255,0)\',setsar=1['+mask+']');
+     filters.push('['+base+']['+blur+']['+mask+']maskedmerge=shortest=1:enable=\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\':['+next+']');
+    }else if(edit.kind==='mask'){
      const base='mb'+i+'_'+effectIndex,source='ms'+i+'_'+effectIndex,blur='mf'+i+'_'+effectIndex;
      const radius=number(edit.strength,12,1,100);
      filters.push('['+current+']split=2['+base+']['+source+']');
@@ -156,7 +159,7 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
   const stat=await fs.stat(output);if(stat.size<1024)throw bad('FFmpeg produziu um arquivo vazio ou inválido.',422);
   const metadata=await probe(output);if(!metadata.video||metadata.video.width!==width||metadata.video.height!==height||metadata.duration<=0)throw bad('A validação final do MP4 falhou: resolução ou duração inválida.',422);
   const stored=await objectStorage.put(createReadStream(output),{projectId,objectId:id,filename:'timeline-export-'+id+'.mp4',mimeType:'video/mp4'});
-  return {id,filename:path.basename(output),resultUrl:'/api/video-post-production/exports/'+id,storageObjectId:stored.id,storageUrl:'/api/storage/objects/'+stored.id+'?projectId='+encodeURIComponent(projectId),format:'mp4',codec:'h264',audioPresent:metadata.audioPresent,width:metadata.video.width,height:metadata.video.height,durationSeconds:metadata.duration,sizeBytes:stat.size,visualEditsRendered:visualEdits.length};
+  return {id,filename:path.basename(output),resultUrl:'/api/video-post-production/exports/'+id,storageObjectId:stored.id,storageUrl:'/api/storage/objects/'+stored.id+'?projectId='+encodeURIComponent(projectId),format:'mp4',codec:'h264',audioPresent:metadata.audioPresent,width:metadata.video.width,height:metadata.video.height,durationSeconds:metadata.duration,sizeBytes:stat.size,visualEditsRendered:visualEdits.length,pixelMasksRendered:visualEdits.filter(edit=>edit.kind==='pixel-mask').length};
  };
  const get=async id=>{if(!/^[a-f0-9-]{36}$/.test(String(id)))throw bad('ID de exportação inválido.');const file=path.join(root,'export-'+id+'.mp4');try{const stat=await fs.stat(file);return {path:file,size:stat.size};}catch{throw bad('Exportação não encontrada.',404);}};
  return {render,get};
