@@ -56,15 +56,21 @@ test('reports subgraph definitions and preserves conversion warnings', () => {
 });
 
 test('keeps widget order when a widget input is connected', () => {
+  const info = {
+    ...objectInfo,
+    WidgetPair: { input: { required: {
+      first: ['INT', { widget: { name: 'first' } }],
+      second: ['INT', { widget: { name: 'second' } }],
+    } } },
+  };
   const result = convertComfyVisualWorkflow({
     nodes: [
       { id: 1, type: 'CheckpointLoaderSimple', mode: 0, inputs: [{ name: 'ckpt_name', link: null }], widgets_values: ['model.safetensors'], outputs: [{ links: [10] }] },
-      { id: 3, type: 'KSampler', mode: 0, inputs: [{ name: 'seed', link: 10 }, { name: 'model', link: null }], widgets_values: [12345], outputs: [] },
+      { id: 3, type: 'WidgetPair', mode: 0, inputs: [{ name: 'first', link: 10 }, { name: 'second', link: null }], widgets_values: [111, 222], outputs: [] },
     ],
-    links: [[10, 1, 0, 3, 0, 'MODEL']],
+    links: [[10, 1, 0, 3, 0, 'INT']],
     definitions: { subgraphs: [] },
-  }, objectInfo);
+  }, info);
   assert.equal(result.ok, true);
-  assert.equal(result.prompt['3'].inputs.seed, ['1', 0].toString());
-  assert.equal(result.prompt['3'].inputs.model, undefined);
+  assert.deepEqual(result.prompt['3'].inputs, { first: ['1', 0], second: 222 });
 });
