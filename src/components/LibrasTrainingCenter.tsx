@@ -21,7 +21,7 @@ export default function LibrasTrainingCenter({projectId,onNotice}:{projectId:str
  const [start,setStart]=useState(0),[end,setEnd]=useState(0),[currentTime,setCurrentTime]=useState(0);
  const [reviewer,setReviewer]=useState(''),[reviewerProfile,setReviewerProfile]=useState('deaf-native'),[reviewerNote,setReviewerNote]=useState('');
  const [busy,setBusy]=useState(''),[sourceTitle,setSourceTitle]=useState('');
- const [rig,setRig]=useState<RigProfile|null>(null),[rigName,setRigName]=useState('Rig do avatar'),[boneMap,setBoneMap]=useState<Record<string,string>>(emptyMap()),[keys,setKeys]=useState<RigKey[]>([]);
+ const [rig,setRig]=useState<RigProfile|null>(null),[rigReport,setRigReport]=useState<any>(null),[rigName,setRigName]=useState('Rig do avatar'),[boneMap,setBoneMap]=useState<Record<string,string>>(emptyMap()),[keys,setKeys]=useState<RigKey[]>([]);
  const [keyBone,setKeyBone]=useState('mão direita'),[keyFrame,setKeyFrame]=useState(0),[keyValues,setKeyValues]=useState({x:0,y:0,z:0,rx:0,ry:0,rz:0});
  const player=useRef<HTMLVideoElement>(null);
  const selectedVideo=videos.find(v=>v.id===selectedVideoId);
