@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Validate ComfyUI custom node Python syntax
-        run: python -m py_compile comfyui/custom_nodes/ComfyUI-MultiAI-MaskSequenceLoader/mask_sequence_loader.py server/avatar-face-tracker.py server/subtitle-transcribe.py tools/libras/propose_motion_segments.py tools/libras/train_visual_model.py tools/libras/predict_visual_model.py
+        run: python -m py_compile comfyui/custom_nodes/ComfyUI-MultiAI-MaskSequenceLoader/mask_sequence_loader.py server/avatar-face-tracker.py server/subtitle-transcribe.py tools/libras/propose_motion_segments.py tools/libras/train_visual_model.py tools/libras/predict_visual_model.py tools/libras/train_libras_neural.py
       - uses: actions/setup-node@v4
         with:
           node-version: 20
