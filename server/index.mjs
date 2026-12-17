@@ -510,6 +510,24 @@ const server = http.createServer(async (req, res) => {
     if(url.pathname==='/api/libras/neural/status'&&req.method==='GET')return send(res,200,await librasNeuralRuntime.inspect());
     if(url.pathname==='/api/libras/neural/translate'&&req.method==='POST'){try{const input=await bodyJson(req,128*1024);return send(res,200,await librasNeuralRuntime.translate({projectId:String(input.projectId||''),text:String(input.text||''),language:String(input.language||'pt-BR')}));}catch(error){return send(res,error.status||500,{error:error.message||'Falha na tradução neural LIBRAS.'});}}
     if(url.pathname==='/api/libras/neural/review'&&req.method==='POST'){try{const input=await bodyJson(req,64*1024);return send(res,200,{neural:await librasNeuralRuntime.approveReview({reviewers:input.reviewers,metrics:input.metrics,testSamples:Number(input.testSamples),protocolVersion:String(input.protocolVersion||'libras-review-v1')})});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao registrar revisão linguística.'});}}
+    if(url.pathname==='/api/libras/blender/render'&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,64*1024),projectId=String(input.projectId||'');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('Projeto inválido.'),{status:400});
+        const reviewers=Array.isArray(input.reviewers)?input.reviewers:[];
+        if(input.humanReviewApproved!==true||reviewers.length<2||new Set(reviewers.map(item=>String(item?.id||''))).size!==reviewers.length||reviewers.some(item=>!String(item?.id||'').trim()||!['deaf-native','fluent-professional'].includes(item?.profile)))throw Object.assign(new Error('A renderização exige aprovação humana explícita e dois revisores independentes identificados.'),{status:403});
+        const sequence=await objectStorage.get(projectId,String(input.sequenceAssetId||''));
+        const rig=await objectStorage.get(projectId,String(input.rigAssetId||''));
+        if(!String(sequence.metadata?.mimeType||'').toLowerCase().includes('csv'))throw Object.assign(new Error('O asset da sequência deve ser CSV MMS.'),{status:415});
+        if(!['application/octet-stream','application/x-blender','model/blend'].includes(String(rig.metadata?.mimeType||'').toLowerCase())&&!String(rig.metadata?.filename||'').toLowerCase().endsWith('.blend'))throw Object.assign(new Error('O rig deve ser um arquivo Blender .blend.'),{status:415});
+        const outputDir=path.resolve(process.env.MULTIAI_LIBRAS_BLENDER_OUTPUT_PATH||path.join(ROOT,'data','libras','blender-output'));
+        await fs.mkdir(outputDir,{recursive:true});
+        const outputPath=path.join(outputDir,randomBytes(16).toString('hex')+'.mp4');
+        const rendered=await librasBlenderRuntime.render({projectId,csvPath:sequence.path,rigPath:rig.path,outputPath,approvedReview:true,adapterCommand:process.env.MULTIAI_MMS_BLENDER_ADAPTER||''});
+        const asset=await objectStorage.put(createReadStream(outputPath),{projectId,filename:'libras-avatar-'+rendered.jobId+'.mp4',mimeType:'video/mp4'});
+        return send(res,201,{render:rendered,asset,review:{approved:true,reviewers:reviewers.map(item=>({id:String(item.id),profile:item.profile})),approvedAt:new Date().toISOString()}});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha no render MMS/Blender.'});}
+    }
     if(url.pathname==='/api/subtitles/catalog'&&req.method==='GET')return send(res,200,{models:subtitleRuntime.catalog(),formats:['srt','vtt','ass','json']});
     if(url.pathname==='/api/subtitles/status'&&req.method==='GET')return send(res,200,await subtitleRuntime.inspect());
     if(url.pathname==='/api/subtitles/install'&&req.method==='POST')return send(res,202,{job:subtitleRuntime.installJob()});
