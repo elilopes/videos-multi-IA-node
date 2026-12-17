@@ -46,6 +46,14 @@
 - [MMS-Player](https://github.com/DFKI-SignLanguage/MMS-Player): referência para representação temporal e inflexões de sinais; GPL-3.0 e protótipo de pesquisa, não integrado.
 - [Tradutor de Português para Libras — Fernando Fernandes](https://github.com/FernandesFernandes/libras): projeto MIT consultado como referência de arquitetura. A implementação usa integração com VLibras, portanto não foi reutilizada para geração audiovisual.
 
+### Pesquisa de tradução neural Português–LIBRAS
+
+O estudo de **José Mario De Martino e Dener Stassun Christinele**, *Exploring Pre-Trained Transformers for Translating Portuguese Text to Brazilian Sign Language* (PROPOR 2024, páginas 67–75), apresenta transferência de aprendizado de modelos OPUS-MT para geração de glosas LIBRAS. O experimento usou 4.553 pares anotados (4.096 treino e 457 teste) e avaliou dez modelos parentais; o trabalho investiga a tradução texto→glosa, não a animação do avatar. Ele é uma referência para selecionar o modelo-base e o protocolo de avaliação, mas não fornece um checkpoint LIBRAS pronto para produção. O modelo Helsinki-NLP/opus-mt-pt-gl é um candidato de inicialização (Português→Galego, Apache-2.0), não um tradutor LIBRAS; precisa ser fine-tuned no corpus LIBRAS e avaliado antes de habilitar inferência.
+
+A base Mendeley pt-br2libras-gloss tem 127.349 pares, mas o número de pares não substitui a avaliação de qualidade, a consistência da anotação ou a validação de variantes linguísticas. O treinamento de um checkpoint derivado deve registrar o modelo-base, a versão e licença do corpus, o split, os hiperparâmetros, as métricas e os revisores linguísticos. Não foi selecionado nem ativado um checkpoint neural LIBRAS sem evidência de avaliação.
+
+Referência: [ACL Anthology 2024.propor-1.7](https://aclanthology.org/2024.propor-1.7/), De Martino & Christinele (2024). Modelo-base candidato: [Helsinki-NLP/opus-mt-pt-gl](https://huggingface.co/Helsinki-NLP/opus-mt-pt-gl).
+
 ### Pesquisa do Poli-Libras
 
 O repositório [poli-libras/poli-libras](https://github.com/poli-libras/poli-libras) declara GNU GPL v3 e descreve um tradutor baseado em análise sintática do português, com módulos Java `poli-libras-core`, `poli-libras-app` e `poli-libras-web`. A visualização histórica usa o avatar Virtual Jonah. O README consultado não identifica autores individuais; a atribuição pública disponível é ao projeto/organização **Poli-Libras**. O repositório contém dependências Java antigas e bibliotecas empacotadas, portanto não foi incorporado ao Node/React nem apresentado como modelo neural atual. A GPL-3.0 permite estudar e adaptar o código sob suas condições, mas qualquer incorporação futura exigirá manter avisos, identificar modificações, fornecer o código-fonte correspondente e revisar também as licenças das dependências e dos ativos do avatar.
