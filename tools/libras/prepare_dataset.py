@@ -183,7 +183,10 @@ def main():
     for idx, row in enumerate(rows):
         split = split_by_index[idx]
         for field in ("video_id", "recording_id", "signer_id", "interpreter_id"):
-            identity_splits[field + ":" + row[field]].add(split)
+            value = normalize_id(row[field])
+            if field == "interpreter_id" and value.lower() in {"", "unknown", "not_recorded", "not-recorded", "unavailable"}:
+                continue
+            identity_splits[field + ":" + value].add(split)
     leakage = {k: sorted(v) for k, v in identity_splits.items() if len(v) > 1}
     if leakage:
         raise SystemExit("Falha interna: identidade/gravação apareceu em mais de um split: " + str(list(leakage)[:5]))
