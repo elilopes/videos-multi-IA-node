@@ -73,7 +73,7 @@ def main():
         def source_key(value):
             value = unicodedata.normalize("NFD", value.lower())
             value = "".join(ch for ch in value if unicodedata.category(ch) != "Mn")
-            return re.sub(r"\\s+", " ", re.sub(r"[^\\w\\s]", " ", value, flags=re.UNICODE)).strip()
+            return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", value, flags=re.UNICODE)).strip()
         groups = {}
         for item in rows:
             groups.setdefault(source_key(item["source"]), []).append(item)
@@ -124,7 +124,7 @@ def main():
     tokenizer.save_pretrained(str(model_dir))
     with (output / "heldout-test.jsonl").open("w", encoding="utf-8") as handle:
         for item in test:
-            handle.write(json.dumps({"source": item["source"], "target": item["target"]}, ensure_ascii=False) + "\\n")
+            handle.write(json.dumps({"source": item["source"], "target": item["target"]}, ensure_ascii=False) + "\n")
 
     provenance = sorted({(x.get("source_url", ""), x.get("license", ""), x.get("source_owner", ""))
                          for x in train + validation + test})
