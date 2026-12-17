@@ -23,6 +23,11 @@ export default function SubtitleStudioPanel({projectId,onNotice}:{projectId:stri
  const [librasResult,setLibrasResult]=useState<any>(null);
  const [librasBusy,setLibrasBusy]=useState('');
  const [librasAnimation,setLibrasAnimation]=useState<any>(null);
+ const [neuralResult,setNeuralResult]=useState<any>(null);
+ const [mmsAssetId,setMmsAssetId]=useState('');
+ const [reviewerOne,setReviewerOne]=useState('');
+ const [reviewerTwo,setReviewerTwo]=useState('');
+ const [blenderResult,setBlenderResult]=useState<any>(null);
 
  const refreshStatus=async()=>{const r=await fetch('/api/subtitles/status',{credentials:'same-origin'});if(r.ok){const data=await r.json();setStatus(data);setInstalled(Boolean(data.installed));}};
  useEffect(()=>{let alive=true;void fetch('/api/libras/status',{credentials:'same-origin'}).then(r=>r.json()).then(v=>{if(alive){setLibrasStatus(v);setLibrasAnimation(v.animation||null);}}).catch(()=>{});return()=>{alive=false;};},[]);
