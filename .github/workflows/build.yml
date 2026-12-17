@@ -32,5 +32,14 @@ jobs:
           npm install
           npm run build
       - uses: dtolnay/rust-toolchain@stable
+      - name: Validate native Windows PowerShell installer syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path .\\Instalar-MultiAI-Windows.ps1), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
+      - name: Check local runtime JavaScript syntax
+        run: node --check server/local-video-runtime.mjs && node --check server/ollama-runtime.mjs
       - name: Check Tauri desktop backend
         run: cargo check --manifest-path src-tauri/Cargo.toml
