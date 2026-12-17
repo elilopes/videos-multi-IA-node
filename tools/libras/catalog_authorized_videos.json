@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "task": "pt-BR-to-LIBRAS-gloss-video-corpus",
+  "permissionAttestation": {
+    "status": "user_reported_authorized",
+    "recordedAt": "2026-12-17",
+    "scope": "training_and_internal_evaluation_only",
+    "writtenEvidenceAttached": false,
+    "note": "The user reported having authorization to use these five videos for LIBRAS training. The written instrument, rights holder identity, commercial use, redistribution, model-weight distribution and likeness/performer consent were not independently verified. Do not infer permissions beyond the reported training scope."
+  },
+  "signerSplitPlan": {
+    "train": [
+      "signer_001",
+      "signer_002",
+      "signer_003"
+    ],
+    "validation": [
+      "signer_004"
+    ],
+    "test": [
+      "signer_005"
+    ],
+    "policy": "identity_disjoint; fixed split for initial experiment; supplement with leave-one-signer-out cross-validation when corpus size permits"
+  },
+  "videos": [
+    {
+      "video_id": "libras_video_001",
+      "recording_id": "libras_recording_001",
+      "signer_id": "signer_001",
+      "interpreter_id": "not_recorded",
+      "source_title": "50 Sinais de Frases Mais Usadas da Libras no Dia a Dia para Iniciantes",
+      "filename": "50-Sinais-de-Frases-Mais-Usadas-da-Libras-no-Dia-a-Dia-para-Iniciantes_004_144p.mp4",
+      "relative_path": "data/libras/raw/libras_video_001.mp4",
+      "duration_seconds": 1032.753923,
+      "width": 256,
+      "height": 144,
+      "fps": 23.976,
+      "permission_status": "authorized",
+      "permission_basis": "user_attestation",
+      "permission_scope": "training_and_internal_evaluation_only",
+      "rights_evidence_note": "Autorização informada pelo usuário; documento escrito não anexado ao projeto.",
+      "license": "direct_permission_terms_not_documented",
+      "source_owner": "not_identified",
+      "capture_method": "source_video"
+    },
+    {
+      "video_id": "libras_video_002",
+      "recording_id": "libras_recording_002",
+      "signer_id": "signer_002",
+      "interpreter_id": "not_recorded",
+      "source_title": "75 Sinais em LIBRAS — Os Mais Usados no Dia a Dia para Iniciantes",
+      "filename": "75-SINAIS-EM-LIBRAS-Os-Mais-Usados-no-Dia-a-Dia-para-Iniciantes-Básico-Sinais-Ar_002_720p.mp4",
+      "relative_path": "data/libras/raw/libras_video_002.mp4",
+      "duration_seconds": 1350.542222,
+      "width": 1280,
+      "height": 720,
+      "fps": 23.976,
+      "permission_status": "authorized",
+      "permission_basis": "user_attestation",
+      "permission_scope": "training_and_internal_evaluation_only",
+      "rights_evidence_note": "Autorização informada pelo usuário; documento escrito não anexado ao projeto.",
+      "license": "direct_permission_terms_not_documented",
+      "source_owner": "not_identified",
+      "capture_method": "source_video",
+      "supersedes_filename": "75-SINAIS-EM-LIBRAS-Os-Mais-Usados-no-Dia-a-Dia-para-Iniciantes-Básico-Sinais-Ar_006_144p.mp4"
+    },
+    {
+      "video_id": "libras_video_003",
+      "recording_id": "libras_recording_003",
+      "signer_id": "signer_003",
+      "interpreter_id": "not_recorded",
+      "source_title": "35 Sinais de Libras Básicos Mais Usados",
+      "filename": "35-SINAIS-DE-LIBRAS-BÁSICOS-MAIS-USADOS-LÍNGUA-DE-SINAIS_006_144p.mp4",
+      "relative_path": "data/libras/raw/libras_video_003.mp4",
+      "duration_seconds": 1490.233469,
+      "width": 256,
+      "height": 144,
+      "fps": 29.97,
+      "permission_status": "authorized",
+      "permission_basis": "user_attestation",
+      "permission_scope": "training_and_internal_evaluation_only",
+      "rights_evidence_note": "Autorização informada pelo usuário; documento escrito não anexado ao projeto.",
+      "license": "direct_permission_terms_not_documented",
+      "source_owner": "not_identified",
+      "capture_method": "source_video"
+    },
+    {
+      "video_id": "libras_video_004",
+      "recording_id": "libras_recording_004",
+      "signer_id": "signer_004",
+      "interpreter_id": "not_recorded",
+      "source_title": "35 Sinais Essenciais da Libras Mais Usados no Dia a Dia",
+      "filename": "35-SINAIS-ESSENCIAS-DA-LIBRAS-MAIS-USADOS-NO-DIA-A-DIA_006_144p.mp4",
+      "relative_path": "data/libras/raw/libras_video_004.mp4",
+      "duration_seconds": 1079.867211,
+      "width": 256,
+      "height": 144,
+      "fps": 23.976,
+      "permission_status": "authorized",
+      "permission_basis": "user_attestation",
+      "permission_scope": "training_and_internal_evaluation_only",
+      "rights_evidence_note": "Autorização informada pelo usuário; documento escrito não anexado ao projeto.",
+      "license": "direct_permission_terms_not_documented",
+      "source_owner": "not_identified",
+      "capture_method": "source_video"
+    },
+    {
+      "video_id": "libras_video_005",
+      "recording_id": "libras_recording_005",
+      "signer_id": "signer_005",
+      "interpreter_id": "not_recorded",
+      "source_title": "50 Sinais Mais Fáceis e Mais Usados da Libras",
+      "filename": "50-sinais-MAIS-FÁCEIS-MAIS-USADOS-da-Libras-são-mais-que-50_006_144p.mp4",
+      "relative_path": "data/libras/raw/libras_video_005.mp4",
+      "duration_seconds": 1299.690522,
+      "width": 256,
+      "height": 144,
+      "fps": 29.97,
+      "permission_status": "authorized",
+      "permission_basis": "user_attestation",
+      "permission_scope": "training_and_internal_evaluation_only",
+      "rights_evidence_note": "Autorização informada pelo usuário; documento escrito não anexado ao projeto.",
+      "license": "direct_permission_terms_not_documented",
+      "source_owner": "not_identified",
+      "capture_method": "source_video"
+    }
+  ]
+}
