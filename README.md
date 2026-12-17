@@ -140,8 +140,9 @@ A versão Web usa um backend Node.js independente; ela não acessa o cofre Tauri
 
 1. Execute `npm run start` ou use o inicializador de duplo clique. Na primeira execução, o sistema cria `.env` com senha de workspace e segredos aleatórios e exibe a senha inicial no terminal; guarde-a em local seguro.
 2. Abra http://localhost:3000, acesse Configurações → Segurança e cadastre a senha inicial de acesso (mínimo de 4 caracteres). Em seguida, abra a tela de credenciais e informe a API Key do provedor. A senha de acesso é armazenada no backend como hash scrypt, nunca no código-fonte nem no navegador.
-3. Para configuração manual, copie `.env.example` para `.env`, gere `MULTIAI_API_SESSION` e `MULTIAI_MASTER_KEY` com `crypto.randomBytes`, defina uma senha de pelo menos 12 caracteres e mantenha `APP_ORIGIN=http://localhost:3000`.
-4. Se preferir iniciar os processos separadamente, execute `npm run server` e `npm run dev` em terminais distintos.
+3. Para ativar o login Google, crie um cliente OAuth 2.0 do tipo Aplicativo da Web no Google Cloud Console. Adicione `http://localhost:3000` às origens JavaScript autorizadas e `http://localhost:3000/api/auth/google/callback` às URIs de redirecionamento autorizadas. Em Configurações → Autenticação Google, informe Client ID, Client Secret e o único e-mail Google autorizado. O segredo é armazenado criptografado no cofre do backend. O login valida o e-mail verificado e só cria sessão para o endereço autorizado.
+4. Para configuração manual, copie `.env.example` para `.env`, gere `MULTIAI_API_SESSION` e `MULTIAI_MASTER_KEY` com `crypto.randomBytes` e mantenha `APP_ORIGIN=http://localhost:3000`. A senha de acesso é cadastrada pela interface.
+5. Se preferir iniciar os processos separadamente, execute `npm run server` e `npm run dev` em terminais distintos.
 
 ### Produção
 
