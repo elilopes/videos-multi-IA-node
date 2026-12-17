@@ -34,7 +34,7 @@ export function createAvatarLipSyncService({modelsRoot,runtimeRoot,outputRoot,ob
   if(!SAFE_ID.test(String(projectId||''))||!SAFE_ID.test(String(videoId||'')))throw bad('Referência de projeto/vídeo inválida.');
   const video=await objectStorage.get(projectId,videoId);if(!String(video.metadata?.mimeType||'').toLowerCase().startsWith('video/'))throw bad('O arquivo selecionado não é um vídeo.');
   await fs.access(faceModel);await fs.access(pythonFor(id));
-  const {stdout}=await capture(pythonFor(id),[faceTracker,'--video',video.path,'--model',faceModel,'--interval','0.5','--max-samples','1200'],moduleDir);
+  const {stdout}=await capture(pythonFor(id),[faceTracker,'--video',video.path,'--model',faceModel,'--interval','0.25','--max-samples','2400','--max-gap-seconds','8'],moduleDir);
   const analysis=JSON.parse(stdout.trim());if(!Array.isArray(analysis.faces)||!analysis.faces.length)throw bad('Nenhum rosto foi detectado no vídeo. Verifique a qualidade ou iluminação.',422);
   const cutoff=Date.now()-60*60*1000;for(const [key,value] of faceScans)if(Date.parse(value.createdAt)<cutoff)faceScans.delete(key);while(faceScans.size>=64)faceScans.delete(faceScans.keys().next().value);
   const scanId=randomUUID();faceScans.set(scanId,{projectId,videoId,engine:id,analysis,createdAt:now()});
@@ -50,21 +50,26 @@ export function createAvatarLipSyncService({modelsRoot,runtimeRoot,outputRoot,ob
  const coordinateExpression=(samples,key)=>{
   if(samples.length===1)return String(samples[0][key]);
   let expression=String(samples[samples.length-1][key]);
-  for(let i=samples.length-2;i>=0;i--){const a=samples[i],b=samples[i+1],duration=Math.max(.001,b.t-a.t);expression='if(lt(t\\,'+b.t.toFixed(3)+')\\,'+a[key]+'+('+ (b[key]-a[key]) +')*(t-'+a.t.toFixed(3)+')/'+duration.toFixed(3)+'\\,'+expression+')';}
+  for(let i=samples.length-2;i>=0;i--){
+   const a=samples[i],b=samples[i+1],duration=Math.max(.001,b.t-a.t);
+   const progress='((t-'+a.t.toFixed(3)+')/'+duration.toFixed(3)+')';
+   const eased='('+progress+'*'+progress+'*(3-2*'+progress+'))';
+   expression='if(lt(t\\,'+b.t.toFixed(3)+')\\,'+a[key]+'+('+ (b[key]-a[key]) +')*'+eased+'\\,'+expression+')';
+  }
   return expression;
  };
  const prepareSelectedFace=async(j,video,resultDir)=>{
   const {scan,track}=scanFor(j.options.faceScanId,j.projectId,j.assets.videoId,j.engine,j.options.faceTrackId);
   const samples=track.samples,videoW=scan.analysis.width,videoH=scan.analysis.height;
   const maxW=Math.max(...samples.map(x=>x.bbox[2])),maxH=Math.max(...samples.map(x=>x.bbox[3]));
-  const cropW=Math.min(even(videoW),even(Math.max(192,maxW*3.2))),cropH=Math.min(even(videoH),even(Math.max(192,maxH*3.4)));
+  const cropW=Math.min(even(videoW),even(Math.max(192,maxW*3.6))),cropH=Math.min(even(videoH),even(Math.max(192,maxH*3.8)));
   if(cropW<128||cropH<128)throw bad('Resolução insuficiente para recortar o rosto selecionado.');
   const points=samples.map(sample=>({t:sample.t,x:clamp(Math.round(sample.bbox[0]+sample.bbox[2]/2-cropW/2),0,videoW-cropW),y:clamp(Math.round(sample.bbox[1]+sample.bbox[3]/2-cropH/2),0,videoH-cropH)}));
   const overlappingOther=scan.analysis.faces.some(other=>other.id!==track.id&&samples.some((sample,index)=>{const near=other.samples.reduce((best,item)=>Math.abs(item.t-sample.t)<Math.abs(best.t-sample.t)?item:best,other.samples[0]);if(!near||Math.abs(near.t-sample.t)>1)return false;const point=points[index],cx=near.bbox[0]+near.bbox[2]/2,cy=near.bbox[1]+near.bbox[3]/2;return cx>=point.x&&cx<=point.x+cropW&&cy>=point.y&&cy<=point.y+cropH;}));
   if(overlappingOther)throw bad('Outra pessoa também aparece dentro do recorte da pessoa selecionada. Escolha um trecho com maior separação entre os rostos para evitar sincronizar o rosto errado.');
   const xExpr=coordinateExpression(points,'x'),yExpr=coordinateExpression(points,'y');
   const cropPath=path.join(resultDir,'selected-face-crop.mp4'),maskPath=path.join(resultDir,'selected-face-mask.png');
-  const cropFilter='crop='+cropW+':'+cropH+":x='"+xExpr+"':y='"+yExpr+"',fps=25,setsar=1";
+  const cropFilter='crop='+cropW+':'+cropH+":x='"+xExpr+"':y='"+yExpr+"',fps=25,setsar=1,format=yuv420p";
   await run(j,process.env.FFMPEG_PATH||'ffmpeg',['-hide_banner','-y','-v','error','-i',video.path,'-vf',cropFilter,'-an','-c:v','libx264','-preset','veryfast','-crf','18','-pix_fmt','yuv420p',cropPath],moduleDir,2*60*60*1000);
   await run(j,pythonFor(j.engine),[faceTracker,'--make-mask',maskPath,'--width',String(cropW),'--height',String(cropH)],moduleDir);
   return {videoPath:cropPath,maskPath,xExpr,yExpr,cropW,cropH,track};
