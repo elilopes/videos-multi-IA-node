@@ -1,5 +1,34 @@
 # LIBRAS: dicionário, rig, retargeting e composição
 
+
+## Modo de diagnóstico genérico do MMS-Player
+
+A interface LIBRAS tem um bloco separado **Laboratório de animação genérica · MMS-Player**. Ele aceita um CSV MMS importado para o projeto e chama `POST /api/libras/blender/diagnostic-preview`. Esse endpoint executa Blender/MMS-Player e salva MP4 + JSON de preview como assets do projeto sem exigir aprovação linguística. Os nomes dos arquivos incluem `mms-diagnostic-not-libras-validated`.
+
+Use um exemplo oficial do MMS-Player, como `MMS-examples/Duration-INDEX-X3.mms.csv`, para verificar se a instalação do Blender, o parser MMS, o dicionário e a renderização funcionam. O exemplo contém a glosa INDEX e é somente um teste do motor; não é um exemplo de tradução LIBRAS. O dicionário MMS instalado determina que movimento será exibido. Um dicionário de outra língua pode renderizar sinais dessa outra língua.
+
+O modo diagnóstico não passa pelo gate de composição LIBRAS e não pode ser usado para inferir correção linguística. Para verificar se uma tradução produz sinais incorretos, é necessário usar um dicionário de clipes LIBRAS real e licenciado, mapear cada glosa ao sinal correto, renderizar a sequência e pedir revisão a pessoas surdas nativas. O MMS-Player é sintetizador de sequência, não avaliador semântico da tradução.
+
+## Treinamento neural real
+
+O script `tools/libras/train_ptbr_libras.py` usa por padrão `Helsinki-NLP/opus-mt-pt-gl` como inicialização. Esse checkpoint é Português→Galego, não LIBRAS. O fine-tuning ensina o modelo a gerar a representação de glosas presente no corpus. O checkpoint final só é um modelo experimental de texto→glosa; não gera pose, clipe ou animação.
+
+1. Obtenha o CSV autorizado `pt-br2libras-gloss` e confira o cabeçalho `pt-br,libras-gloss`, a licença, a atribuição e se os pares realmente contêm anotações LIBRAS revisadas.
+2. Instale PyTorch adequado à sua CPU/CUDA e as dependências: `pip install -r tools/libras/requirements-training.txt`.
+3. Execute o fine-tuning:
+   ```bash
+   python tools/libras/train_ptbr_libras.py --csv data/libras/pt-br2libras-gloss.csv --output models/libras-neural --license "CC BY-SA 4.0"
+   ```
+4. O script agrupa ocorrências da mesma frase-fonte no mesmo split, separando aproximadamente 80% treino, 10% validação e 10% teste. O checkpoint e o manifesto ficam em `models/libras-neural/checkpoint` e `model-manifest.json`; o teste reservado fica em `heldout-test.jsonl`.
+5. Avalie sem treinar no conjunto de teste:
+   ```bash
+   python tools/libras/evaluate_ptbr_libras.py --test models/libras-neural/heldout-test.jsonl --checkpoint models/libras-neural/checkpoint --output models/libras-neural/evaluation-metrics.json
+   ```
+6. Faça avaliação humana cega por revisores surdos nativos e profissionais fluentes. Registre adequação linguística, gramática, omissões, acréscimos, negação, perguntas, classificadores, referências espaciais, expressões não manuais, variações regionais e consistência das glosas. BLEU/chrF são apenas métricas auxiliares.
+7. Só depois de avaliar o checkpoint e registrar revisão humana no manifesto o runtime local habilita inferência. A aprovação hoje é um registro declaratório no app, não certificação independente.
+
+O script não executa treinamento automaticamente quando o usuário importa o CSV: é necessário executar o comando no ambiente de ML, com espaço em disco, memória e hardware suficientes. Não há checkpoint LIBRAS pré-treinado ou pesos treinados incluídos no repositório. O modelo OPUS-MT tem decoder/tokenizador treinado para galego; por isso, compare este baseline com outras inicializações seq2seq e com um baseline de geração de glosas antes de decidir que é o melhor ponto de partida. Não use os scores originais Português→Galego como medida de qualidade LIBRAS.
+
 ## Integrações avaliadas
 
 ### VLibras e execução local
