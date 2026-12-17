@@ -276,8 +276,9 @@ async function providerRequest(req, res) {
 const { createVideoJobService } = await import('./video-jobs.mjs');
 const { createLocalVideoRuntime } = await import('./local-video-runtime.mjs');
 const { createLocalModelManager } = await import('./local-model-manager.mjs');
+const { createOllamaRuntime } = await import('./ollama-runtime.mjs');
 const localModelManager = createLocalModelManager();
-const localVideoRuntime = createLocalVideoRuntime();
+const ollamaRuntime = createOllamaRuntime();
 const { createVideoOrchestrator } = await import('./video-orchestrator.mjs');
 const { createProjectDataService } = await import('./project-data.mjs');
 const { createVectorIndexService } = await import('./vector-index.mjs');
@@ -292,11 +293,21 @@ const videoJobs = createVideoJobService({ jobsPath: path.resolve(process.env.MUL
 await videoJobs.recover().catch(error => process.stderr.write('Video job recovery failed: ' + error.message + '\\n'));
 const orchestratorVault = await readVault();
 const configuredVideoProviders = new Set(['kling','veo','runway','replicate','fal'].filter(id=>Boolean(orchestratorVault[id])));
-const videoOrchestrator = createVideoOrchestrator({ statePath: path.resolve(process.env.MULTIAI_VIDEO_ORCHESTRATOR_PATH || path.join(ROOT, 'data', 'video-orchestrator.json')), submitVideo: input => videoJobs.submit(input), runLocalVideo: input => localVideoRuntime.generate(input), getVideoJobs: () => videoJobs.list(), isConfigured: id => configuredVideoProviders.has(id) });
-await videoOrchestrator.recover().catch(error => process.stderr.write('Video orchestrator recovery failed: ' + error.message + '\\n'));
 const projectData = await createProjectDataService({ dataPath: path.resolve(process.env.MULTIAI_PROJECT_DATA_PATH || path.join(ROOT, 'data', 'project-data.json')), encryptData: encrypt, decryptData: decrypt });
 const vectorIndex = await createVectorIndexService({ indexPath: path.resolve(process.env.MULTIAI_VECTOR_INDEX_PATH || path.join(ROOT, 'data', 'project-vectors.json')), embed: async input => { const result=await providerCall('openai','/v1/embeddings','POST',{model:'text-embedding-3-small',input}); if(!result.ok) throw new Error('Embedding indisponível (HTTP '+result.status+').'); return (result.body?.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } });
 const objectStorage = createObjectStorageService({ root: path.resolve(process.env.MULTIAI_OBJECT_STORAGE_PATH || path.join(ROOT, 'data', 'object-storage')) });
+const localVideoRuntime = createLocalVideoRuntime({onGenerate:async(result,input,outputPath)=>{
+  const projectId=String(input.projectId||'');
+  if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!outputPath)return result;
+  const filename=path.basename(outputPath);
+  const object=await objectStorage.put(createReadStream(outputPath),{projectId,filename,mimeType:'video/mp4'});
+  const asset={id:object.id,projectId,runId:String(input.orchestratorJobId||result.id||object.id),videoId:typeof input.videoId==='string'?input.videoId:undefined,providerId:'local',model:String(input.modelId||input.model||''),localRuntime:String(input.runtime||''),sourceUrl:'/api/storage/objects/'+object.id+'?projectId='+encodeURIComponent(projectId),filename:object.filename,mimeType:object.mimeType,size:object.size,status:'available',createdAt:object.createdAt,updatedAt:object.createdAt};
+  try{await projectData.sync({projectId,collections:{assets:[asset]}});}
+  catch(error){await objectStorage.remove(projectId,object.id).catch(()=>{});throw error;}
+  return {...result,resultUrl:asset.sourceUrl,resultStorageUri:asset.sourceUrl,assetId:asset.id,asset};
+}});
+const videoOrchestrator = createVideoOrchestrator({ statePath: path.resolve(process.env.MULTIAI_VIDEO_ORCHESTRATOR_PATH || path.join(ROOT, 'data', 'video-orchestrator.json')), submitVideo: input => videoJobs.submit(input), runLocalVideo: input => localVideoRuntime.generate(input), getVideoJobs: () => videoJobs.list(), isConfigured: id => configuredVideoProviders.has(id) });
+await videoOrchestrator.recover().catch(error => process.stderr.write('Video orchestrator recovery failed: ' + error.message + '\\n'));
 const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
 const avatarLipSync = createAvatarLipSyncService({ modelsRoot: path.resolve(process.env.MULTIAI_AVATAR_MODELS_PATH || path.join(ROOT, 'models', 'avatar-lipsync')), runtimeRoot: path.resolve(process.env.MULTIAI_AVATAR_RUNTIME_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'venvs')), outputRoot: path.resolve(process.env.MULTIAI_AVATAR_OUTPUT_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'outputs')), jobsPath: path.resolve(process.env.MULTIAI_AVATAR_JOBS_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'jobs.json')), objectStorage, projectData });
 await avatarLipSync.recover().catch(error => process.stderr.write('Avatar/Lip Sync recovery failed: ' + error.message + '\\n'));
@@ -353,6 +364,7 @@ const server = http.createServer(async (req, res) => {
       }
       return send(res, 200, result);
     }
+    if (url.pathname === '/api/local-ai/ollama' && req.method === 'GET') return send(res, 200, { result: await ollamaRuntime.detect() });
     if (url.pathname === '/api/local-ai/comfyui-detect' && req.method === 'GET') { try { return send(res, 200, { result: await localModelManager.detectComfyUI() }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao detectar ComfyUI.' }); } }
     if (url.pathname === '/api/local-ai/download-model' && req.method === 'POST') { const input = await bodyJson(req, 4096); try { return send(res, 200, { result: await localModelManager.download(input) }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Download dos pesos oficiais falhou.' }); } }
     if (url.pathname.startsWith('/api/local-ai/')) { const handled = await localVideoRuntime.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
