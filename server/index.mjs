@@ -514,7 +514,7 @@ const server = http.createServer(async (req, res) => {
           return {id:String(item.id||''),word,gloss,category:String(item.category||'outros'),description:String(item.description||''),startSeconds:start,endSeconds:end,region:String(item.region||''),variant:String(item.variant||''),clipObjectId:/^[a-zA-Z0-9_-]{1,128}$/.test(String(item.clipObjectId||''))?String(item.clipObjectId):null,sourceObjectId:String(item.sourceObjectId),reviewerStatus:'approved'};
         });
         const seen=new Set();
-        for(const item of signs){const key=item.gloss.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();if(seen.has(key))throw Object.assign(new Error('Glosa duplicada na biblioteca publicada: '+item.gloss),{status:422});seen.add(key);}
+        for(const item of signs){const key=[item.gloss,item.region,item.variant].join('|').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toUpperCase();if(seen.has(key))throw Object.assign(new Error('Variante duplicada na biblioteca publicada: '+item.gloss),{status:422});seen.add(key);}
         const library={schemaVersion:1,projectId,language:'pt-BR-LIBRAS',updatedAt:new Date().toISOString(),signs};
         const directory=path.join(ROOT,'data','libras','project-libraries');await fs.mkdir(directory,{recursive:true});
         const destination=path.join(directory,projectId+'.json'),temp=destination+'.'+process.pid+'.'+randomBytes(6).toString('hex')+'.tmp';
