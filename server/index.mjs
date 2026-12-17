@@ -550,6 +550,13 @@ const server = http.createServer(async (req, res) => {
       }catch(error){return send(res,error.status||503,{error:error.message||'Falha ao inspecionar o rig. Verifique a instalação do Blender e o suporte a GLB/GLTF.'});}
       finally{if(workDir)await fs.rm(workDir,{recursive:true,force:true}).catch(()=>{});}
     }
+    if(url.pathname==='/api/libras/visual/status'&&req.method==='GET'){
+      const root=path.resolve(process.env.MULTIAI_LIBRAS_VISUAL_MODEL_PATH||path.join(ROOT,'models','libras-visual'));
+      let manifest=null,checkpointInstalled=false;
+      try{manifest=JSON.parse(await fs.readFile(path.join(root,'model-manifest.json'),'utf8'));}catch{}
+      try{checkpointInstalled=(await fs.stat(path.join(root,'model.pt'))).isFile();}catch{}
+      return send(res,200,{available:checkpointInstalled&&manifest?.task==='LIBRAS-reviewed-clip-classification',installed:checkpointInstalled,modelId:manifest?.modelId||null,classes:manifest?.classes?.length||0,evaluation:manifest?.evaluation||null,reason:!checkpointInstalled?'Modelo visual ainda não treinado ou instalado.':manifest?.task!=='LIBRAS-reviewed-clip-classification'?'Manifesto do classificador visual inválido.':null});
+    }
     if(url.pathname==='/api/libras/visual/recognize'&&req.method==='POST'){
       let workDir='';
       try{
