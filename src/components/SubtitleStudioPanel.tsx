@@ -28,6 +28,8 @@ export default function SubtitleStudioPanel({projectId,onNotice}:{projectId:stri
  const [reviewerOne,setReviewerOne]=useState('');
  const [reviewerTwo,setReviewerTwo]=useState('');
  const [blenderResult,setBlenderResult]=useState<any>(null);
+ const [diagnosticMmsAssetId,setDiagnosticMmsAssetId]=useState('');
+ const [diagnosticResult,setDiagnosticResult]=useState<any>(null);
  const [neuralBleu,setNeuralBleu]=useState('');
  const [neuralChrf,setNeuralChrf]=useState('');
  const [neuralTestSamples,setNeuralTestSamples]=useState('');
@@ -95,6 +97,18 @@ export default function SubtitleStudioPanel({projectId,onNotice}:{projectId:stri
    try{const r=await fetch('/api/libras/neural/review',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({reviewers:[{id:reviewerOne.trim(),profile:'deaf-native',nativeDeaf:true},{id:reviewerTwo.trim(),profile:'deaf-native',nativeDeaf:true}],metrics:{sacreBLEU:Number(neuralBleu),chrF:Number(neuralChrf)},testSamples:Number(neuralTestSamples)})});const data=await r.json();if(!r.ok)throw new Error(data.error||'Falha ao registrar avaliação humana.');setLibrasStatus((current:any)=>({...current,neural:data.neural}));onNotice('Revisão do checkpoint registrada. A inferência neural foi habilitada.');}
    catch(e){onNotice(e instanceof Error?e.message:'Falha ao registrar revisão do checkpoint.');}finally{setLibrasBusy('');}
   };
+  const uploadDiagnosticMms=async(file:File)=>{
+   if(!file.name.toLowerCase().endsWith('.csv')){onNotice('Selecione um arquivo CSV MMS.');return;}
+   setLibrasBusy('diagnostic-upload');
+   try{const id=crypto.randomUUID().replace(/-/g,'');const r=await fetch('/api/storage/objects/'+id+'?projectId='+encodeURIComponent(projectId)+'&filename='+encodeURIComponent('mms-diagnostic-'+file.name),{method:'PUT',credentials:'same-origin',headers:{'content-type':'text/csv'},body:file});const data=await r.json();if(!r.ok)throw new Error(data.error||'Falha ao salvar CSV MMS no projeto.');setDiagnosticMmsAssetId(id);setDiagnosticResult(null);onNotice('CSV MMS salvo. Ele está disponível para pré-visualização técnica, sem aprovação linguística.');}
+   catch(e){onNotice(e instanceof Error?e.message:'Falha ao importar CSV MMS.');}finally{setLibrasBusy('');}
+  };
+  const previewDiagnosticMms=async()=>{
+   if(!diagnosticMmsAssetId){onNotice('Importe primeiro um CSV MMS de teste.');return;}
+   setLibrasBusy('diagnostic-render');
+   try{const r=await fetch('/api/libras/blender/diagnostic-preview',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId,sequenceAssetId:diagnosticMmsAssetId,diagnosticOnly:true})});const data=await r.json();if(!r.ok)throw new Error(data.error||'Falha na pré-visualização MMS.');setDiagnosticResult(data);onNotice('Pré-visualização diagnóstica concluída. Não representa validação LIBRAS.');}
+   catch(e){onNotice(e instanceof Error?e.message:'Falha na pré-visualização diagnóstica.');}finally{setLibrasBusy('');}
+  };
   const renderMms=async()=>{
    if(!mmsAssetId||!reviewerOne.trim()||!reviewerTwo.trim()||reviewerOne.trim()===reviewerTwo.trim()){onNotice('Informe dois revisores independentes e exporte a sequência MMS.');return;}
    setLibrasBusy('render');
@@ -124,6 +138,7 @@ export default function SubtitleStudioPanel({projectId,onNotice}:{projectId:stri
    <p className="planner-note"><a href="https://data.mendeley.com/datasets/ryj88ckjww/1" target="_blank" rel="noreferrer">Obter o CSV oficial no Mendeley Data</a></p>
    <p className="planner-note">Fonte: Mendeley Data · DOI 10.17632/ryj88ckjww.1 · Autores: Manuella Lima, Daniel França, Diego Silva, Dilainne Albuquerque, Daniel Lacerda, Rostand Costa, Guido Souza Filho e Tiago Maritan de Araújo (UFPB). A importação requer o CSV obtido na página oficial do conjunto de dados.</p>
    {librasStatus?.corpus?.installed&&<p className="planner-note">Corpus pronto: {Number(librasStatus.corpus.entries).toLocaleString('pt-BR')} pares · versão {librasStatus.corpus.version} · licença {librasStatus.corpus.license}. O uso de adaptações do corpus deve respeitar a atribuição e ShareAlike.</p>}
+   <div className="conversation-row"><strong>Laboratório de animação genérica · MMS-Player</strong><p>Importe um CSV MMS de exemplo ou de teste para verificar se o Blender, o dicionário e a animação funcionam. Esta prévia ignora a aprovação linguística porque é exclusivamente diagnóstica. Sinais de outra língua ou movimentos genéricos NÃO são LIBRAS e não podem ser usados na composição final.</p><label className="form-field"><span>Arquivo de sequência MMS (.csv)</span><input type="file" accept=".csv,text/csv" disabled={Boolean(librasBusy)} onChange={e=>{const file=e.target.files?.[0];if(file)void uploadDiagnosticMms(file);e.currentTarget.value='';}}/></label><button className="secondary-button" disabled={!diagnosticMmsAssetId||!librasStatus?.blender?.available||Boolean(librasBusy)} onClick={()=>void previewDiagnosticMms()}>{librasBusy==='diagnostic-render'?'Renderizando prévia…':'Executar animação genérica de diagnóstico'}</button>{diagnosticResult&&<p className="planner-note">Prévia salva: {diagnosticResult.asset?.filename}. Estado linguístico: não validado. {diagnosticResult.notice}</p>}</div>
    <div className="form-field"><span>Dicionário de animações · manifesto JSON</span><input type="file" accept=".json,application/json" disabled={Boolean(librasBusy)} onChange={e=>{const file=e.target.files?.[0];if(file)void importLibrasAnimationManifest(file);e.currentTarget.value='';}}/><small>O manifesto associa cada glosa a um nome de sinal existente no dicionário instalado no MMS-Player. Só importe clipes cujos direitos de uso comercial, adaptação e redistribuição você confirmou.</small></div>
    {librasAnimation?.available&&<p className="planner-note">Manifesto ativo: {librasAnimation.mappedSigns} sinais mapeados · licença declarada: {librasAnimation.license?.name}. O manifesto não instala nem concede direitos sobre os arquivos de animação.</p>}
    <label className="form-field"><span>Texto em português brasileiro</span><textarea rows={5} value={librasText} onChange={e=>setLibrasText(e.target.value)} placeholder="Digite ou cole o texto que deseja consultar no corpus LIBRAS…" maxLength={30000}/></label>
