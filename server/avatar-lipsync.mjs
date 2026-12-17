@@ -62,9 +62,17 @@ export function createAvatarLipSyncService({modelsRoot,runtimeRoot,outputRoot,ob
   const {scan,track}=scanFor(j.options.faceScanId,j.projectId,j.assets.videoId,j.engine,j.options.faceTrackId);
   const samples=track.samples,videoW=scan.analysis.width,videoH=scan.analysis.height;
   const maxW=Math.max(...samples.map(x=>x.bbox[2])),maxH=Math.max(...samples.map(x=>x.bbox[3]));
-  const cropW=Math.min(even(videoW),even(Math.max(256,maxW*6.4))),cropH=Math.min(even(videoH),even(Math.max(320,maxH*8.0)));
+  const poseSamples=samples.filter(sample=>sample.pose),poseWidths=poseSamples.map(sample=>Math.abs(sample.pose.rightShoulder[0]-sample.pose.leftShoulder[0])*2.25+maxW*1.2),poseHeights=poseSamples.map(sample=>Math.max(sample.pose.leftHip[1],sample.pose.rightHip[1],...(sample.pose.leftWrist?[sample.pose.leftWrist[1]]:[]),...(sample.pose.rightWrist?[sample.pose.rightWrist[1]]:[]))-Math.min(sample.pose.nose[1],sample.bbox[1])+maxH*1.1);
+  const cropW=Math.min(even(videoW),even(Math.max(256,maxW*6.4,...poseWidths))),cropH=Math.min(even(videoH),even(Math.max(320,maxH*8.0,...poseHeights)));
   if(cropW<128||cropH<128)throw bad('Resolução insuficiente para recortar o rosto selecionado.');
-  const points=samples.map(sample=>({t:sample.t,x:clamp(Math.round(sample.bbox[0]+sample.bbox[2]/2-cropW/2),0,videoW-cropW),y:clamp(Math.round(sample.bbox[1]+sample.bbox[3]/2-cropH*0.30),0,videoH-cropH)}));
+  const points=samples.map(sample=>{
+   const pose=sample.pose,face=sample.bbox;
+   if(!pose)return {t:sample.t,x:clamp(Math.round(face[0]+face[2]/2-cropW/2),0,videoW-cropW),y:clamp(Math.round(face[1]+face[3]/2-cropH*.30),0,videoH-cropH)};
+   const shoulderY=(pose.leftShoulder[1]+pose.rightShoulder[1])/2,wrists=[pose.leftWrist,pose.rightWrist].filter(Boolean),hips=[pose.leftHip,pose.rightHip];
+   const headTop=Math.min(face[1],pose.nose[1]-face[3]*.55),left=Math.min(pose.leftShoulder[0],pose.rightShoulder[0],...wrists.map(p=>p[0]),face[0]),right=Math.max(pose.leftShoulder[0],pose.rightShoulder[0],...wrists.map(p=>p[0]),face[0]+face[2]);
+   const lower=Math.max(...hips.map(p=>p[1]),...wrists.map(p=>p[1]),shoulderY+face[3]*2.2),top=headTop-face[3]*.38,bottom=lower+face[3]*.30;
+   return {t:sample.t,x:clamp(Math.round((left+right)/2-cropW/2),0,videoW-cropW),y:clamp(Math.round((top+bottom)/2-cropH/2),0,videoH-cropH)};
+  });
   const overlappingOther=scan.analysis.faces.some(other=>other.id!==track.id&&samples.some((sample,index)=>{const near=other.samples.reduce((best,item)=>Math.abs(item.t-sample.t)<Math.abs(best.t-sample.t)?item:best,other.samples[0]);if(!near||Math.abs(near.t-sample.t)>1)return false;const point=points[index],cx=near.bbox[0]+near.bbox[2]/2,cy=near.bbox[1]+near.bbox[3]/2;return cx>=point.x&&cx<=point.x+cropW&&cy>=point.y&&cy<=point.y+cropH;}));
   if(overlappingOther)throw bad('Outra pessoa também aparece dentro do recorte da pessoa selecionada. Escolha um trecho com maior separação entre os rostos para evitar sincronizar o rosto errado.');
   const xExpr=coordinateExpression(points,'x'),yExpr=coordinateExpression(points,'y');
@@ -72,7 +80,7 @@ export function createAvatarLipSyncService({modelsRoot,runtimeRoot,outputRoot,ob
   const cropFilter='crop='+cropW+':'+cropH+":x='"+xExpr+"':y='"+yExpr+"',fps=25,setsar=1,format=yuv420p";
   await run(j,process.env.FFMPEG_PATH||'ffmpeg',['-hide_banner','-y','-v','error','-i',video.path,'-vf',cropFilter,'-an','-c:v','libx264','-preset','veryfast','-crf','18','-pix_fmt','yuv420p',cropPath],moduleDir,2*60*60*1000);
   await run(j,pythonFor(j.engine),[faceTracker,'--make-mask',maskPath,'--width',String(cropW),'--height',String(cropH)],moduleDir);
-  return {videoPath:cropPath,maskPath,xExpr,yExpr,cropW,cropH,track};
+  return {videoPath:cropPath,maskPath,xExpr,yExpr,cropW,cropH,track,poseCoverage:samples.length?poseSamples.length/samples.length:0,poseSamples:poseSamples.length};
  };
  const muxFinal=async(j,{task,modelFile,audioPath,originalVideo,selection,outputPath})=>{
   if(task==='video-audio'&&selection){
@@ -89,7 +97,7 @@ export function createAvatarLipSyncService({modelsRoot,runtimeRoot,outputRoot,ob
   const sourceInstalled=await fs.access(sourceFor(id)).then(()=>true).catch(()=>false),w=weightsFor(id);
   const expected=id==='musetalk'?[path.join(w,'musetalkV15','unet.pth'),path.join(w,'whisper','config.json')]:id==='latentsync'?[path.join(w,'latentsync_unet.pt'),path.join(w,'checkpoints','whisper','tiny.pt')]:[path.join(w,'flash','echomimicv3-flash-pro','transformer','diffusion_pytorch_model.safetensors'),path.join(w,'flash','Wan2.1-Fun-V1.1-1.3B-InP')];
   const checks=await Promise.all(expected.map(file=>fs.access(file).then(()=>true).catch(()=>false))),weightsInstalled=checks.every(Boolean),faceModelPresent=await fs.access(faceModel).then(()=>true).catch(()=>false),faceDetectorInstalled=faceModelPresent&&await capture(py,['-c','import cv2; assert hasattr(cv2, \'FaceDetectorYN\')'],root).then(()=>true).catch(()=>false);
-  const availableVramGB=Math.max(0,...(torch?.gpus||[]).map(g=>Number(g.vramGB)||0)),hardwareCompatible=Boolean(torch?.cudaAvailable&&availableVramGB>=e.minVram);return {engine:id,pythonInstalled,pythonPath:pythonInstalled?py:null,sourceInstalled,weightsInstalled,faceDetectorInstalled,torch,availableVramGB,hardwareCompatible,installed:pythonInstalled&&sourceInstalled&&weightsInstalled&&Boolean(torch&&!torch.error),requirements:{python:e.python,torch:e.torch,cuda:e.cuda,minimumVramGB:e.minVram}};
+  const availableVramGB=Math.max(0,...(torch?.gpus||[]).map(g=>Number(g.vramGB)||0)),hardwareCompatible=Boolean(torch?.cudaAvailable&&availableVramGB>=e.minVram);return {engine:id,pythonInstalled,pythonPath:pythonInstalled?py:null,sourceInstalled,weightsInstalled,faceDetectorInstalled,poseDetectorInstalled,torch,availableVramGB,hardwareCompatible,installed:pythonInstalled&&sourceInstalled&&weightsInstalled&&Boolean(torch&&!torch.error),requirements:{python:e.python,torch:e.torch,cuda:e.cuda,minimumVramGB:e.minVram}};
  };
  const catalog=()=>Object.values(ENGINES).map(e=>({...e}));
  const enqueue=(kind,input)=>{const e=engine(input.engine);if(kind==='infer'&&!e.tasks.includes(input.task))throw bad('Operação não suportada pelo motor.');if(kind==='infer'&&!SAFE_ID.test(String(input.projectId||'')))throw bad('projectId inválido.');if(kind==='infer'&&input.task==='video-audio')scanFor(input.options?.faceScanId,input.projectId,input.assets?.videoId,e.id,input.options?.faceTrackId);const j={id:randomUUID(),kind,engine:e.id,task:input.task||'',projectId:input.projectId||'',assets:input.assets||{},options:input.options||{},status:'queued',stage:'queued',progress:0,createdAt:now(),logs:[]};jobs.set(j.id,j);queue.push(j.id);void persist().then(pump);return safeJob(j);};
@@ -107,6 +115,7 @@ export function createAvatarLipSyncService({modelsRoot,runtimeRoot,outputRoot,ob
   const steps=[];
   await fs.mkdir(path.dirname(faceModel),{recursive:true,mode:0o700});
   steps.push(['Instalando OpenCV para detecção e rastreamento facial',venv,['-m','pip','install','opencv-python-headless==4.10.0.84'],root]);
+  steps.push(['Instalando MediaPipe Pose para landmarks do tronco e mãos',venv,['-m','pip','install','mediapipe==0.10.14'],root]);
   if(!(await fs.access(faceModel).then(()=>true).catch(()=>false)))steps.push(['Baixando detector facial YuNet oficial','curl',['-L','--fail','--retry','3','-o',faceModel,'https://github.com/opencv/opencv_zoo/raw/refs/heads/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx'],root]);
   steps.push(['Atualizando pip',venv,['-m','pip','install','--upgrade','pip','setuptools','wheel'],root]);
   if(j.engine==='musetalk')steps.push(['Instalando PyTorch CUDA 11.8',venv,['-m','pip','install','torch==2.0.1','torchvision==0.15.2','torchaudio==2.0.2','--index-url','https://download.pytorch.org/whl/cu118'],root]);
@@ -125,7 +134,7 @@ export function createAvatarLipSyncService({modelsRoot,runtimeRoot,outputRoot,ob
  const infer=async j=>{
   const source=sourceFor(j.engine),weights=weightsFor(j.engine),work=path.join(outputs,j.id),resultDir=path.join(outputs,j.id,'result');await fs.mkdir(resultDir,{recursive:true,mode:0o700});
   const required=j.task==='image-audio'?['imageId','audioId']:['videoId','audioId'],inputs={};for(const key of required){const id=j.assets[key];if(!SAFE_ID.test(String(id||'')))throw bad('Arquivo obrigatório ausente: '+key);inputs[key]=await objectStorage.get(j.projectId,id);}
-  if(j.task==='video-audio'){j.stage='tracking-selected-face-and-cropping';j.progress=2;await persist();}
+  if(j.task==='video-audio'){j.stage='tracking-face-shoulders-hips-and-hands';j.progress=2;await persist();}
   const selection=j.task==='video-audio'?await prepareSelectedFace(j,inputs.video,resultDir):null;
   const modelVideoPath=selection?.videoPath||inputs.video?.path;
   const py=pythonFor(j.engine);let args=[];
