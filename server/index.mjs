@@ -311,6 +311,9 @@ await videoOrchestrator.recover().catch(error => process.stderr.write('Video orc
 const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
 const avatarLipSync = createAvatarLipSyncService({ modelsRoot: path.resolve(process.env.MULTIAI_AVATAR_MODELS_PATH || path.join(ROOT, 'models', 'avatar-lipsync')), runtimeRoot: path.resolve(process.env.MULTIAI_AVATAR_RUNTIME_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'venvs')), outputRoot: path.resolve(process.env.MULTIAI_AVATAR_OUTPUT_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'outputs')), jobsPath: path.resolve(process.env.MULTIAI_AVATAR_JOBS_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'jobs.json')), objectStorage, projectData });
 await avatarLipSync.recover().catch(error => process.stderr.write('Avatar/Lip Sync recovery failed: ' + error.message + '\\n'));
+const { createSubtitleRuntime } = await import('./subtitle-runtime.mjs');
+const subtitleRuntime = createSubtitleRuntime({ runtimeRoot: path.resolve(process.env.MULTIAI_SUBTITLE_RUNTIME_PATH || path.join(ROOT, 'data', 'subtitle-runtime')), outputRoot: path.resolve(process.env.MULTIAI_SUBTITLE_OUTPUT_PATH || path.join(ROOT, 'data', 'subtitle-output')), jobsPath: path.resolve(process.env.MULTIAI_SUBTITLE_JOBS_PATH || path.join(ROOT, 'data', 'subtitle-jobs.json')), objectStorage, projectData });
+await subtitleRuntime.recover().catch(error => process.stderr.write('Subtitle runtime recovery failed: ' + error.message + '\\n'));
 const vectorVaultState=await readVault().catch(()=>({}));
 if(vectorVaultState.openai){
   for(const projectId of projectData.projectIds()){
@@ -487,6 +490,22 @@ const server = http.createServer(async (req, res) => {
     if(objectMatch&&req.method==='PUT'){const metadata=await objectStorage.put(req,{projectId:url.searchParams.get('projectId')||'',objectId:objectMatch[1],filename:url.searchParams.get('filename')||'arquivo',mimeType:req.headers['content-type']||'application/octet-stream'});return send(res,201,{object:metadata});}
     if(objectMatch&&req.method==='GET'){const item=await objectStorage.get(url.searchParams.get('projectId')||'',objectMatch[1]);res.writeHead(200,{'content-type':item.metadata.mimeType,'content-length':item.metadata.size,'content-disposition':'inline; filename="'+item.metadata.filename.replace(/"/g,'')+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
     if(objectMatch&&req.method==='DELETE')return send(res,200,await objectStorage.remove(url.searchParams.get('projectId')||'',objectMatch[1]));
+    if(url.pathname==='/api/subtitles/catalog'&&req.method==='GET')return send(res,200,{models:subtitleRuntime.catalog(),formats:['srt','vtt','ass','json']});
+    if(url.pathname==='/api/subtitles/status'&&req.method==='GET')return send(res,200,await subtitleRuntime.inspect());
+    if(url.pathname==='/api/subtitles/install'&&req.method==='POST')return send(res,202,{job:subtitleRuntime.installJob()});
+    if(url.pathname==='/api/subtitles/jobs'&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,32768),projectId=String(input.projectId||''),mediaId=String(input.mediaId||'');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(mediaId))throw Object.assign(new Error('Projeto ou arquivo de mídia inválido.'),{status:400});
+        const media=await objectStorage.get(projectId,mediaId),mime=String(media.metadata?.mimeType||'').toLowerCase();
+        if(!mime.startsWith('audio/')&&!mime.startsWith('video/'))throw Object.assign(new Error('Selecione um arquivo de áudio ou vídeo.'),{status:415});
+        const runtime=await subtitleRuntime.inspect();if(!runtime.installed)throw Object.assign(new Error('Instale o runtime de legendas antes de iniciar a transcrição.'),{status:409});
+        return send(res,202,{job:subtitleRuntime.submit({projectId,mediaId,model:String(input.model||'small'),language:String(input.language||'auto'),formats:Array.isArray(input.formats)?input.formats:['srt','vtt'],wordTimestamps:input.wordTimestamps!==false})});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao iniciar a transcrição.'});}
+    }
+    const subtitleJobMatch=url.pathname.match(/^\\/api\\/subtitles\\/jobs\\/([a-f0-9-]{36})$/);
+    if(subtitleJobMatch&&req.method==='GET'){try{return send(res,200,{job:subtitleRuntime.get(subtitleJobMatch[1])});}catch(error){return send(res,error.status||404,{error:error.message});}}
+    if(subtitleJobMatch&&req.method==='DELETE'){try{return send(res,200,{job:await subtitleRuntime.cancel(subtitleJobMatch[1])});}catch(error){return send(res,error.status||404,{error:error.message});}}
     if(url.pathname==='/api/avatar-lipsync/catalog'&&req.method==='GET')return send(res,200,{engines:avatarLipSync.catalog()});
     if(url.pathname==='/api/avatar-lipsync/hardware'&&req.method==='GET')return send(res,200,await avatarLipSync.hardware());
     if(url.pathname==='/api/avatar-lipsync/faces'&&req.method==='POST'){try{const input=await bodyJson(req,16384);const runtime=await avatarLipSync.inspect(String(input.engine||''));if(!runtime.installed||!runtime.faceDetectorInstalled)throw Object.assign(new Error('Instale primeiro o runtime, o OpenCV e o detector YuNet.'),{status:409});return send(res,200,{analysis:await avatarLipSync.scanFaces({projectId:String(input.projectId||''),videoId:String(input.videoId||''),engine:String(input.engine||'')})});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao analisar rostos.'});}}
