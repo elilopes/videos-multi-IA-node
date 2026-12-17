@@ -32,7 +32,7 @@ def main():
     ap=argparse.ArgumentParser()
     ap.add_argument("--dataset",required=True)
     ap.add_argument("--output",default="models/libras-neural")
-    ap.add_argument("--base-model",default="google/mt5-small")
+    ap.add_argument("--base-model",default="models/libras-neural/base-model")
     ap.add_argument("--epochs",type=int,default=8)
     ap.add_argument("--batch-size",type=int,default=2)
     ap.add_argument("--learning-rate",type=float,default=3e-5)
