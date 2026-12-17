@@ -8,9 +8,9 @@ Use JSONL (um objeto por linha) conforme os campos obrigatórios em `tools/libra
 - `recording_id`, `video_id`: IDs estáveis da gravação e do vídeo.
 - `signer_id`: pessoa sinalizante, usando pseudônimo estável.
 - `interpreter_id`: intérprete/capturador que opera a webcam, usando pseudônimo estável. Se for a mesma pessoa sinalizante, use o mesmo pseudônimo.
-- `source_url`, `source_title`, `source_owner`, `license`: proveniência e direitos.
+- `source_url`, `source_title`, `source_owner`, `license`, `rights_evidence_url`: proveniência e evidência documental da permissão/licença.
 - `permission_status`: `authorized`, `permission_pending` ou `blocked`. Só `authorized` entra nos splits prontos para treinamento.
-- `region`, `variant`: preservam variações geográficas/lexicais; não são rótulos de erro.
+- `capture_method`: registra `webcam` ou vídeo de origem. `region`, `variant`: preservam variações geográficas/lexicais; não são rótulos de erro.
 - `reviewer_status`: `approved` ou `not_evaluated`; padrão `not_evaluated`.
 - `start_seconds`, `end_seconds`: limites do segmento.
 
