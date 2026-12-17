@@ -123,12 +123,11 @@ def scan(video, model, interval, max_samples, max_gap_seconds=8.0):
             gap = frame_index - track["last_frame"]
             if gap > fps * max_gap_seconds:
                 continue
-            predicted = transform_bbox(track["last_bbox"], camera, width, height) if camera is not None else track["last_bbox"]
+            camera_prediction = transform_bbox(track["last_bbox"], camera, width, height) if camera is not None else track["last_bbox"]
             elapsed = max(1, gap) / fps
             vx, vy = track["velocity"]
-            predicted = (int(round(predicted[0] + vx * elapsed)), int(round(predicted[1] + vy * elapsed)), predicted[2], predicted[3])
+            predicted = (int(round(camera_prediction[0] + vx * elapsed)), int(round(camera_prediction[1] + vy * elapsed)), camera_prediction[2], camera_prediction[3])
             predicted = (max(0, min(width - 2, predicted[0])), max(0, min(height - 2, predicted[1])), min(predicted[2], width), min(predicted[3], height))
-            track["predicted_bbox"] = predicted
             for di, detection in enumerate(current):
                 bbox = detection["bbox"]
                 iou = overlap(predicted, bbox)
@@ -139,24 +138,25 @@ def scan(video, model, interval, max_samples, max_gap_seconds=8.0):
                 if distance <= max_distance and size_ratio >= .28 and (iou >= .005 or appearance >= .58):
                     gap_penalty = min(.22, elapsed * .025)
                     quality = .38 * iou + .27 * max(0, 1 - distance / max_distance) + .25 * appearance + .10 * size_ratio - gap_penalty
-                    candidates.append((quality, ti, di, predicted))
+                    candidates.append((quality, ti, di, camera_prediction))
         candidates.sort(key=lambda item: item[0], reverse=True)
         used_tracks, used_detections = set(), set()
         assignments = []
-        for quality, ti, di, predicted in candidates:
+        for quality, ti, di, camera_prediction in candidates:
             if ti in used_tracks or di in used_detections:
                 continue
             used_tracks.add(ti)
             used_detections.add(di)
-            assignments.append((ti, di, predicted))
-        for ti, di, predicted in assignments:
+            assignments.append((ti, di, camera_prediction))
+        for ti, di, camera_prediction in assignments:
             detection = current[di]
             bbox = detection["bbox"]
             track = tracks[ti]
             old_center = (track["last_bbox"][0] + track["last_bbox"][2] / 2, track["last_bbox"][1] + track["last_bbox"][3] / 2)
             new_center = (bbox[0] + bbox[2] / 2, bbox[1] + bbox[3] / 2)
             elapsed = max(1 / fps, (frame_index - track["last_frame"]) / fps)
-            measured = ((new_center[0] - old_center[0]) / elapsed, (new_center[1] - old_center[1]) / elapsed)
+            camera_center = (camera_prediction[0] + camera_prediction[2] / 2, camera_prediction[1] + camera_prediction[3] / 2)
+            measured = ((new_center[0] - camera_center[0]) / elapsed, (new_center[1] - camera_center[1]) / elapsed)
             track["velocity"] = (.55 * track["velocity"][0] + .45 * measured[0], .55 * track["velocity"][1] + .45 * measured[1])
             track["last_bbox"], track["last_frame"] = bbox, frame_index
             track["samples"].append({"t": round(frame_index / fps, 3), "bbox": list(bbox)})
