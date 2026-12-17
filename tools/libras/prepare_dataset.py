@@ -56,6 +56,7 @@ def main():
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--train-ratio", type=float, default=.8)
     ap.add_argument("--validation-ratio", type=float, default=.1)
+    ap.add_argument("--split-map", help="JSON map signer_id -> train|validation|test; recommended for fixed signer holdouts")
     args = ap.parse_args()
     if args.train_ratio <= 0 or args.validation_ratio <= 0 or args.train_ratio + args.validation_ratio >= 1:
         raise SystemExit("Ratios inválidas: treino e validação devem ser positivos e deixar espaço para teste.")
@@ -70,9 +71,11 @@ def main():
             raise SystemExit(f"JSON inválido na linha {line_no}: {exc}")
         for key in ("source", "target", "recording_id", "video_id", "signer_id",
                     "interpreter_id", "source_url", "source_title", "source_owner",
-                    "license", "rights_evidence_url", "permission_status"):
+                    "license", "permission_status"):
             if not normalize_id(row.get(key)):
                 raise SystemExit(f"Linha {line_no}: campo obrigatório ausente: {key}")
+        if not normalize_id(row.get("rights_evidence_url") or row.get("rights_evidence_note")):
+            raise SystemExit(f"Linha {line_no}: informe rights_evidence_url ou rights_evidence_note (não invente URL).")
         if row["permission_status"] not in ALLOWED_PERMISSION:
             raise SystemExit(f"Linha {line_no}: permission_status inválido.")
         if row.get("reviewer_status", "not_evaluated") not in REVIEW_STATUS:
@@ -101,7 +104,10 @@ def main():
     first_seen = {}
     for idx, row in enumerate(rows):
         for field in ("recording_id", "video_id", "signer_id", "interpreter_id"):
-            token = field + ":" + normalize_id(row[field])
+            value = normalize_id(row[field])
+            if field == "interpreter_id" and value.lower() in {"", "unknown", "not_recorded", "not-recorded", "unavailable"}:
+                continue
+            token = field + ":" + value
             if token in first_seen:
                 uf.union(idx, first_seen[token])
             else:
@@ -117,9 +123,6 @@ def main():
             "Não é possível criar treino, validação e teste sem vazamento; colete mais pessoas/gravações."
         )
 
-    rng = random.Random(args.seed)
-    rng.shuffle(groups)
-    # Greedy component assignment, preserving whole identity/video components.
     total = len(rows)
     targets = {
         "train": total * args.train_ratio,
@@ -128,22 +131,40 @@ def main():
     }
     assigned = {name: [] for name in SPLITS}
     counts = {name: 0 for name in SPLITS}
-    ordered_groups = sorted(groups, key=len, reverse=True)
-    # Seed every split with one independent identity component. This prevents
-    # small-but-valid corpora (three components) from producing an empty split.
-    for split, group in zip(SPLITS, ordered_groups[:3]):
-        assigned[split].extend(group)
-        counts[split] += len(group)
-    for group in ordered_groups[3:]:
-        candidates = []
-        for split in SPLITS:
-            projected = counts[split] + len(group)
-            overflow = max(0, projected - targets[split])
-            deficit = max(0, targets[split] - counts[split])
-            candidates.append((overflow, -deficit, counts[split] / max(targets[split], 1), split))
-        split = min(candidates)[-1]
-        assigned[split].extend(group)
-        counts[split] += len(group)
+    if args.split_map:
+        split_map = json.loads(Path(args.split_map).read_text(encoding="utf-8"))
+        for group in groups:
+            signer_splits = {split_map.get(rows[idx]["signer_id"]) for idx in group}
+            signer_splits.discard(None)
+            if len(signer_splits) > 1:
+                raise SystemExit("split-map conflitante dentro de um componente de identidade.")
+            if not signer_splits:
+                raise SystemExit("split-map precisa mapear todos os signer_id presentes.")
+            split = signer_splits.pop()
+            if split not in SPLITS:
+                raise SystemExit("split-map aceita somente train, validation ou test.")
+            assigned[split].extend(group)
+            counts[split] += len(group)
+        if any(not assigned[name] for name in SPLITS):
+            raise SystemExit("split-map precisa preencher train, validation e test.")
+    else:
+        rng = random.Random(args.seed)
+        rng.shuffle(groups)
+        ordered_groups = sorted(groups, key=len, reverse=True)
+        # Seed each split with an independent component, then balance remaining groups.
+        for split, group in zip(SPLITS, ordered_groups[:3]):
+            assigned[split].extend(group)
+            counts[split] += len(group)
+        for group in ordered_groups[3:]:
+            candidates = []
+            for split in SPLITS:
+                projected = counts[split] + len(group)
+                overflow = max(0, projected - targets[split])
+                deficit = max(0, targets[split] - counts[split])
+                candidates.append((overflow, -deficit, counts[split] / max(targets[split], 1), split))
+            split = min(candidates)[-1]
+            assigned[split].extend(group)
+            counts[split] += len(group)
 
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
@@ -170,7 +191,8 @@ def main():
     manifest = {
         "schemaVersion": 1,
         "task": "pt-BR-to-LIBRAS-gloss-and-video-corpus",
-        "splitPolicy": "connected-components-by-recording-video-signer-interpreter",
+        "splitPolicy": "connected-components-by-recording-video-signer-and-known-interpreter",
+        "splitMap": args.split_map or None,
         "seed": args.seed,
         "ratiosRequested": targets,
         "rows": len(rows),
