@@ -4,9 +4,9 @@
   "permissionAttestation": {
     "status": "user_reported_authorized",
     "recordedAt": "2026-12-17",
-    "scope": "training_and_internal_evaluation_only",
+    "scope": "training_and_avatar_use_for_the_two_videos_uploaded_in_this_conversation",
     "writtenEvidenceAttached": false,
-    "note": "The user reported having authorization to use these five videos for LIBRAS training. The written instrument, rights holder identity, commercial use, redistribution, model-weight distribution and likeness/performer consent were not independently verified. Do not infer permissions beyond the reported training scope."
+    "note": "The user explicitly confirmed that they hold authorization to use all videos uploaded here. This attestation applies to the two files uploaded in this conversation; the permission scope recorded for other catalog entries is unchanged."
   },
   "signerSplitPlan": {
     "train": [
@@ -57,8 +57,8 @@
       "fps": 23.976,
       "permission_status": "authorized",
       "permission_basis": "user_attestation",
-      "permission_scope": "training_and_internal_evaluation_only",
-      "rights_evidence_note": "Autorização informada pelo usuário; documento escrito não anexado ao projeto.",
+      "permission_scope": "training_and_avatar_use",
+      "rights_evidence_note": "O usuário confirmou expressamente possuir autorização de uso dos vídeos enviados nesta conversa, incluindo extração de segmentos, treinamento interno e uso no avatar MultiAI.",
       "license": "direct_permission_terms_not_documented",
       "source_owner": "not_identified",
       "capture_method": "source_video",
@@ -136,11 +136,11 @@
       "width": 1280,
       "height": 720,
       "fps": 25,
-      "permission_status": "permission_pending",
-      "permission_basis": "user_requested_training_use",
-      "permission_scope": "not_verified",
-      "rights_evidence_note": "O vídeo foi enviado pelo usuário para uso no projeto. A titularidade, licença, autorização de extração/treinamento e consentimento de imagem ainda precisam ser documentados; manter fora dos conjuntos de treino até validação.",
-      "license": "not_verified",
+      "permission_status": "authorized",
+      "permission_basis": "user_attestation",
+      "permission_scope": "training_and_avatar_use",
+      "rights_evidence_note": "O usuário confirmou expressamente possuir autorização de uso dos vídeos enviados nesta conversa, incluindo extração de segmentos, treinamento interno e uso no avatar MultiAI.",
+      "license": "direct_permission_terms_not_documented",
       "source_owner": "not_identified",
       "capture_method": "source_video"
     }
