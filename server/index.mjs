@@ -5,7 +5,7 @@ import { createReadStream } from 'node:fs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createCipheriv, createDecipheriv, createHmac, createSign, createPrivateKey, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, createSign, createPrivateKey, createHash, randomBytes, timingSafeEqual, scryptSync } from 'node:crypto';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 try {
@@ -27,6 +27,7 @@ const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
 const APP_ORIGIN = process.env.APP_ORIGIN || 'http://localhost:3000';
 const LOGIN_PASSWORD = process.env.MULTIAI_LOGIN_PASSWORD || '';
+const LOGIN_CONFIG_PATH = path.join(ROOT, 'data', 'login-password.json');
 const SESSION_SECRET = process.env.MULTIAI_API_SESSION || '';
 const MASTER_HEX = process.env.MULTIAI_MASTER_KEY || '';
 const VAULT_PATH = path.resolve(process.env.MULTIAI_SECRET_STORE_PATH || path.join(ROOT, 'data', 'provider-secrets.enc.json'));
@@ -62,7 +63,6 @@ const PROVIDERS = Object.freeze({
   kling: { origin: 'https://api-singapore.klingai.com', auth: 'kling' },
   veo: { origin: 'https://aiplatform.googleapis.com', auth: 'google-service-account' },
 });
-if (LOGIN_PASSWORD.length < 4) throw new Error('MULTIAI_LOGIN_PASSWORD precisa ter pelo menos 4 caracteres.');
 if (SESSION_SECRET.length < 32) throw new Error('MULTIAI_API_SESSION precisa ter pelo menos 32 caracteres.');
 if (!/^[a-fA-F0-9]{64}$/.test(MASTER_HEX)) throw new Error('MULTIAI_MASTER_KEY precisa ter 64 caracteres hexadecimais.');
 if (new URL(APP_ORIGIN).protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(new URL(APP_ORIGIN).hostname)) throw new Error('APP_ORIGIN deve usar HTTPS fora de localhost.');
@@ -75,6 +75,36 @@ function send(res, status, data, headers = {}) {
 function equal(a, b) {
   const x = Buffer.from(String(a)); const y = Buffer.from(String(b));
   return x.length === y.length && timingSafeEqual(x, y);
+}
+async function readLoginConfig() {
+  try {
+    const value = JSON.parse(await fs.readFile(LOGIN_CONFIG_PATH, 'utf8'));
+    return value && typeof value.salt === 'string' && typeof value.hash === 'string' ? value : null;
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw new Error('Arquivo de configuração de senha inválido; arquivo preservado.');
+  }
+}
+async function writeLoginPassword(password) {
+  const salt = randomBytes(16).toString('hex');
+  const hash = scryptSync(password, salt, 64).toString('hex');
+  const record = { algorithm: 'scrypt', salt, hash, updatedAt: new Date().toISOString() };
+  await fs.mkdir(path.dirname(LOGIN_CONFIG_PATH), { recursive: true, mode: 0o700 });
+  const temp = LOGIN_CONFIG_PATH + '.' + process.pid + '.' + randomBytes(6).toString('hex') + '.tmp';
+  await fs.writeFile(temp, JSON.stringify(record), { mode: 0o600, flag: 'wx' });
+  await fs.rename(temp, LOGIN_CONFIG_PATH);
+  await fs.chmod(LOGIN_CONFIG_PATH, 0o600).catch(() => {});
+}
+async function loginPasswordConfigured() {
+  return Boolean(await readLoginConfig()) || Boolean(LOGIN_PASSWORD);
+}
+async function verifyLoginPassword(password) {
+  const record = await readLoginConfig();
+  if (record) {
+    const candidate = scryptSync(String(password || ''), record.salt, 64).toString('hex');
+    return equal(candidate, record.hash);
+  }
+  return Boolean(LOGIN_PASSWORD) && equal(password || '', LOGIN_PASSWORD);
 }
 function cookie(value, age) {
   const secure = new URL(APP_ORIGIN).protocol === 'https:' ? '; Secure' : '';
@@ -345,17 +375,40 @@ const server = http.createServer(async (req, res) => {
     if (!url.pathname.startsWith('/api/')) return send(res, 404, { error: 'Não encontrado.' });
     if (!sameOrigin(req)) return send(res, 403, { error: 'Origem não autorizada.' });
     if (url.pathname === '/api/health' && req.method === 'GET') return send(res, 200, { ok: true });
+    if (url.pathname === '/api/session/status' && req.method === 'GET') {
+      const configured = await loginPasswordConfigured();
+      return send(res, 200, { configured, authenticated: configured && authenticated(req), setupRequired: !configured });
+    }
+    if (url.pathname === '/api/session/setup' && req.method === 'POST') {
+      if (await loginPasswordConfigured()) return send(res, 409, { error: 'A senha de acesso já está configurada.' });
+      const input = await bodyJson(req, 16384);
+      const password = String(input.password || '');
+      if (password.length < 4) return send(res, 400, { error: 'A senha precisa ter pelo menos 4 caracteres.' });
+      await writeLoginPassword(password);
+      const expiry = Math.floor(Date.now() / 1000) + TTL;
+      return send(res, 200, { configured: true, authenticated: true, expires_at: expiry }, { 'set-cookie': cookie(sessionToken(expiry), TTL) });
+    }
     if (url.pathname === '/api/session' && req.method === 'POST') {
       const ip = req.socket.remoteAddress || 'unknown'; const attempt = attempts.get(ip) || { count: 0, reset: Date.now() + 60000 };
       if (Date.now() > attempt.reset) { attempt.count = 0; attempt.reset = Date.now() + 60000; }
       if (attempt.count >= 8) return send(res, 429, { error: 'Muitas tentativas; aguarde um minuto.' });
       const input = await bodyJson(req, 16384);
-      if (!equal(input.password || '', LOGIN_PASSWORD)) { attempt.count++; attempts.set(ip, attempt); return send(res, 401, { error: 'Senha de acesso inválida.' }); }
+      if (!await verifyLoginPassword(input.password || '')) { attempt.count++; attempts.set(ip, attempt); return send(res, 401, { error: 'Senha de acesso inválida.' }); }
       attempts.delete(ip);
       const expiry = Math.floor(Date.now() / 1000) + TTL;
       return send(res, 200, { authenticated: true, expires_at: expiry }, { 'set-cookie': cookie(sessionToken(expiry), TTL) });
     }
     if (url.pathname === '/api/session' && req.method === 'GET') return send(res, authenticated(req) ? 200 : 401, { authenticated: authenticated(req) });
+    if (url.pathname === '/api/session/password' && req.method === 'PUT') {
+      if (!authenticated(req)) return send(res, 401, { error: 'Autentique a sessão antes de alterar a senha.' });
+      const input = await bodyJson(req, 16384);
+      if (!await verifyLoginPassword(input.currentPassword || '')) return send(res, 401, { error: 'A senha atual está incorreta.' });
+      const password = String(input.newPassword || '');
+      if (password.length < 4) return send(res, 400, { error: 'A nova senha precisa ter pelo menos 4 caracteres.' });
+      await writeLoginPassword(password);
+      const expiry = Math.floor(Date.now() / 1000) + TTL;
+      return send(res, 200, { configured: true, authenticated: true }, { 'set-cookie': cookie(sessionToken(expiry), TTL) });
+    }
     if (url.pathname === '/api/session' && req.method === 'DELETE') return send(res, 200, { authenticated: false }, { 'set-cookie': cookie('', 0) });
     if (!authenticated(req)) return send(res, 401, { error: 'Sessão expirada ou não autenticada.' });
     if (url.pathname === '/api/local/hardware' && req.method === 'GET') {
