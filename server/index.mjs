@@ -415,7 +415,7 @@ const server = http.createServer(async (req, res) => {
       const clientId = String(input.clientId || '').trim();
       const clientSecret = String(input.clientSecret || '').trim();
       const allowedEmail = String(input.allowedEmail || '').trim().toLowerCase();
-      if (!clientId.endsWith('.apps.googleusercontent.com') || clientSecret.length < 8 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(allowedEmail)) return send(res, 400, { error: 'Informe Client ID, Client Secret e o e-mail Google autorizado.' });
+      if (!clientId.endsWith('.apps.googleusercontent.com') || clientSecret.length < 8 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(allowedEmail)) return send(res, 400, { error: 'Informe Client ID, Client Secret e o e-mail Google autorizado.' });
       vault.googleOAuth = encrypt(JSON.stringify({ clientId, clientSecret, allowedEmail }));
       await writeVault(vault);
       return send(res, 200, { configured: true });
