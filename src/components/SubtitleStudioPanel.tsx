@@ -22,9 +22,10 @@ export default function SubtitleStudioPanel({projectId,onNotice}:{projectId:stri
  const [librasText,setLibrasText]=useState('');
  const [librasResult,setLibrasResult]=useState<any>(null);
  const [librasBusy,setLibrasBusy]=useState('');
+ const [librasAnimation,setLibrasAnimation]=useState<any>(null);
 
  const refreshStatus=async()=>{const r=await fetch('/api/subtitles/status',{credentials:'same-origin'});if(r.ok){const data=await r.json();setStatus(data);setInstalled(Boolean(data.installed));}};
- useEffect(()=>{let alive=true;void fetch('/api/libras/status',{credentials:'same-origin'}).then(r=>r.json()).then(v=>{if(alive)setLibrasStatus(v);}).catch(()=>{});return()=>{alive=false;};},[]);
+ useEffect(()=>{let alive=true;void fetch('/api/libras/status',{credentials:'same-origin'}).then(r=>r.json()).then(v=>{if(alive){setLibrasStatus(v);setLibrasAnimation(v.animation||null);}}).catch(()=>{});return()=>{alive=false;};},[]);
  useEffect(()=>{let alive=true;void Promise.all([fetch('/api/subtitles/catalog',{credentials:'same-origin'}).then(r=>r.json()),fetch('/api/subtitles/status',{credentials:'same-origin'}).then(r=>r.json())]).then(([catalog,state])=>{if(!alive)return;setModels(catalog.models||[]);setStatus(state);setInstalled(Boolean(state.installed));}).catch(e=>onNotice(e instanceof Error?e.message:'Falha ao carregar modelos de legendas.'));return()=>{alive=false;};},[]);
  useEffect(()=>{if(!job||['succeeded','failed','cancelled'].includes(job.status))return;let alive=true;const timer=window.setInterval(()=>{void fetch('/api/subtitles/jobs/'+job.id,{credentials:'same-origin'}).then(r=>r.json()).then(v=>{if(alive&&v.job)setJob(v.job);}).catch(()=>{});},1800);return()=>{alive=false;window.clearInterval(timer);};},[job?.id,job?.status]);
  useEffect(()=>{if(job?.status==='succeeded'){onNotice('Legendas geradas e salvas na biblioteca de mídia do projeto.');void refreshStatus();}},[job?.id,job?.status]);
@@ -53,6 +54,19 @@ export default function SubtitleStudioPanel({projectId,onNotice}:{projectId:stri
   setLibrasBusy('transcript');
   try{const r=await fetch(asset.sourceUrl,{credentials:'same-origin'});if(!r.ok)throw new Error('Não foi possível abrir o arquivo de legenda.');const raw=await r.text();const text=raw.replace(/^\uFEFF/,'').replace(/<[^>]+>/g,'').split(/\r?\n/).filter(line=>{const v=line.trim();return v&&!/^\d+$/.test(v)&&!/^WEBVTT$/i.test(v)&&!v.includes('-->');}).join(' ').replace(/\s+/g,' ').trim();if(!text)throw new Error('A legenda não contém texto para traduzir.');setLibrasText(text.slice(0,30000));setLibrasResult(null);onNotice('Texto da transcrição carregado para consulta LIBRAS.');}
   catch(e){onNotice(e instanceof Error?e.message:'Falha ao carregar transcrição.');}finally{setLibrasBusy('');}
+ };
+ const importLibrasAnimationManifest=async(file:File)=>{
+  if(!file.name.toLowerCase().endsWith('.json')){onNotice('Selecione um manifesto JSON de mapeamento LIBRAS.');return;}
+  if(file.size>5*1024*1024){onNotice('O manifesto excede 5 MiB.');return;}
+  setLibrasBusy('manifest');
+  try{const raw=await file.text();const r=await fetch('/api/libras/animation-manifest',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:raw});const data=await r.json();if(!r.ok)throw new Error(data.error||'Falha ao importar manifesto.');setLibrasAnimation(data.animation);onNotice('Manifesto de animação importado. Verifique se o dicionário MMS correspondente está instalado.');}
+  catch(e){onNotice(e instanceof Error?e.message:'Falha ao importar manifesto de animação.');}finally{setLibrasBusy('');}
+ };
+ const exportMmsSequence=async()=>{
+  if(!librasResult?.segments?.length){onNotice('Faça primeiro a consulta ao corpus LIBRAS.');return;}
+  setLibrasBusy('mms');
+  try{const r=await fetch('/api/libras/mms',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({segments:librasResult.segments})});if(!r.ok){const data=await r.json();throw new Error(data.error||'Falha ao preparar sequência MMS.');}const blob=await r.blob();const href=URL.createObjectURL(blob);const link=document.createElement('a');link.href=href;link.download='multiai-libras-sequence.mms.csv';link.click();URL.revokeObjectURL(href);onNotice('Sequência MMS exportada. Ela ainda precisa ser processada pelo MMS-Player com um dicionário LIBRAS compatível.');}
+  catch(e){onNotice(e instanceof Error?e.message:'Falha ao exportar sequência MMS.');}finally{setLibrasBusy('');}
  };
  const translateLibras=async()=>{
   if(!librasText.trim()){onNotice('Digite ou cole o texto em português para consultar o corpus LIBRAS.');return;}
@@ -83,9 +97,12 @@ export default function SubtitleStudioPanel({projectId,onNotice}:{projectId:stri
    <p className="planner-note"><a href="https://data.mendeley.com/datasets/ryj88ckjww/1" target="_blank" rel="noreferrer">Obter o CSV oficial no Mendeley Data</a></p>
    <p className="planner-note">Fonte: Mendeley Data · DOI 10.17632/ryj88ckjww.1 · Autores: Manuella Lima, Daniel França, Diego Silva, Dilainne Albuquerque, Daniel Lacerda, Rostand Costa, Guido Souza Filho e Tiago Maritan de Araújo (UFPB). A importação requer o CSV obtido na página oficial do conjunto de dados.</p>
    {librasStatus?.corpus?.installed&&<p className="planner-note">Corpus pronto: {Number(librasStatus.corpus.entries).toLocaleString('pt-BR')} pares · versão {librasStatus.corpus.version} · licença {librasStatus.corpus.license}. O uso de adaptações do corpus deve respeitar a atribuição e ShareAlike.</p>}
+   <div className="form-field"><span>Dicionário de animações · manifesto JSON</span><input type="file" accept=".json,application/json" disabled={Boolean(librasBusy)} onChange={e=>{const file=e.target.files?.[0];if(file)void importLibrasAnimationManifest(file);e.currentTarget.value='';}}/><small>O manifesto associa cada glosa a um nome de sinal existente no dicionário instalado no MMS-Player. Só importe clipes cujos direitos de uso comercial, adaptação e redistribuição você confirmou.</small></div>
+   {librasAnimation?.available&&<p className="planner-note">Manifesto ativo: {librasAnimation.mappedSigns} sinais mapeados · licença declarada: {librasAnimation.license?.name}. O manifesto não instala nem concede direitos sobre os arquivos de animação.</p>}
    <label className="form-field"><span>Texto em português brasileiro</span><textarea rows={5} value={librasText} onChange={e=>setLibrasText(e.target.value)} placeholder="Digite ou cole o texto que deseja consultar no corpus LIBRAS…" maxLength={30000}/></label>
    {job?.status==='succeeded'&&job.result?.assets?.some(asset=>/\.(srt|vtt)$/i.test(asset.filename))&&<button className="secondary-button" disabled={Boolean(librasBusy)} onClick={()=>void useCurrentTranscript()}>{librasBusy==='transcript'?'Carregando transcrição…':'Usar transcrição gerada neste projeto'}</button>}
    <button className="primary-button" disabled={!librasStatus?.corpus?.installed||Boolean(librasBusy)||!librasText.trim()} onClick={()=>void translateLibras()}>{librasBusy==='translate'?'Consultando corpus…':'Consultar tradução para glosa'}</button>
+   {librasResult&&<button className="secondary-button" disabled={!librasAnimation?.available||Boolean(librasBusy)||!librasResult.segments.some((segment:any)=>segment.gloss)} onClick={()=>void exportMmsSequence()}>{librasBusy==='mms'?'Preparando MMS…':'Exportar sequência MMS para o avatar'}</button>}
    {librasResult&&<div className="libras-results"><strong>Resultado · correspondência exata do corpus</strong>{librasResult.segments.map((segment:any,index:number)=><div className="conversation-row" key={index}><small>{segment.match==='exact'?'Correspondência exata':'Sem correspondência exata'} · {Number(segment.start).toFixed(1)}–{Number(segment.end).toFixed(1)} s (tempo estimado)</small><p><b>Português:</b> {segment.sourceText}</p>{segment.gloss?<p><b>Glosa LIBRAS:</b> {segment.gloss}</p>:<><p>Não há tradução exata para esta frase. Sugestões próximas (não são traduções confirmadas):</p>{(segment.suggestions||[]).map((suggestion:any,i:number)=><p key={i}>{suggestion.sourceText} → {suggestion.gloss} · similaridade {Math.round(suggestion.similarity*100)}%</p>)}</>}</div>)}
     <p className="planner-note">{librasResult.notice} {librasResult.animationReady?'Animação autorizada disponível.':'Esta etapa gera glosa textual; a animação do avatar ainda requer um dicionário de clipes LIBRAS licenciado e validado.'}</p>
    </div>}
