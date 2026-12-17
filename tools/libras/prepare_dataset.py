@@ -127,7 +127,13 @@ def main():
     }
     assigned = {name: [] for name in SPLITS}
     counts = {name: 0 for name in SPLITS}
-    for group in sorted(groups, key=len, reverse=True):
+    ordered_groups = sorted(groups, key=len, reverse=True)
+    # Seed every split with one independent identity component. This prevents
+    # small-but-valid corpora (three components) from producing an empty split.
+    for split, group in zip(SPLITS, ordered_groups[:3]):
+        assigned[split].extend(group)
+        counts[split] += len(group)
+    for group in ordered_groups[3:]:
         candidates = []
         for split in SPLITS:
             projected = counts[split] + len(group)
