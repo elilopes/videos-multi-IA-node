@@ -520,10 +520,13 @@ const server = http.createServer(async (req, res) => {
         if(!String(sequence.metadata?.mimeType||'').toLowerCase().includes('csv'))throw Object.assign(new Error('O asset da sequência deve ser CSV MMS.'),{status:415});
         const outputDir=path.resolve(process.env.MULTIAI_LIBRAS_BLENDER_OUTPUT_PATH||path.join(ROOT,'data','libras','blender-output'));
         await fs.mkdir(outputDir,{recursive:true});
-        const outputPath=path.join(outputDir,randomBytes(16).toString('hex')+'.mp4');
-        const rendered=await librasBlenderRuntime.render({projectId,csvPath:sequence.path,outputPath,approvedReview:true});
+        const renderId=randomBytes(16).toString('hex');
+        const outputPath=path.join(outputDir,renderId+'.mp4');
+        const previewPath=path.join(outputDir,renderId+'.animation.preview.json');
+        const rendered=await librasBlenderRuntime.render({projectId,csvPath:sequence.path,outputPath,previewPath,approvedReview:true});
         const asset=await objectStorage.put(createReadStream(outputPath),{projectId,filename:'libras-avatar-'+rendered.jobId+'.mp4',mimeType:'video/mp4'});
-        return send(res,201,{render:rendered,asset,review:{approved:true,reviewers:reviewers.map(item=>({id:String(item.id),profile:item.profile})),approvedAt:new Date().toISOString()}});
+        const animationAsset=await objectStorage.put(createReadStream(previewPath),{projectId,filename:'libras-avatar-'+rendered.jobId+'.animation.preview.json',mimeType:'application/json'});
+        return send(res,201,{render:rendered,asset,animationAsset,retargeting:{status:'preview-exported-not-retargeted',note:'O JSON exportado contém transformações e blendshapes do personagem MMS. É necessário validar e retargetar para o rig GLB do MultiAI antes de usar esse avatar na composição.'},review:{approved:true,reviewers:reviewers.map(item=>({id:String(item.id),profile:item.profile})),approvedAt:new Date().toISOString()}});
       }catch(error){return send(res,error.status||500,{error:error.message||'Falha no render MMS/Blender.'});}
     }
     if(url.pathname==='/api/subtitles/catalog'&&req.method==='GET')return send(res,200,{models:subtitleRuntime.catalog(),formats:['srt','vtt','ass','json']});
