@@ -62,7 +62,7 @@ const PROVIDERS = Object.freeze({
   kling: { origin: 'https://api-singapore.klingai.com', auth: 'kling' },
   veo: { origin: 'https://aiplatform.googleapis.com', auth: 'google-service-account' },
 });
-if (LOGIN_PASSWORD.length < 12) throw new Error('MULTIAI_LOGIN_PASSWORD precisa ter pelo menos 12 caracteres.');
+if (LOGIN_PASSWORD.length < 4) throw new Error('MULTIAI_LOGIN_PASSWORD precisa ter pelo menos 4 caracteres.');
 if (SESSION_SECRET.length < 32) throw new Error('MULTIAI_API_SESSION precisa ter pelo menos 32 caracteres.');
 if (!/^[a-fA-F0-9]{64}$/.test(MASTER_HEX)) throw new Error('MULTIAI_MASTER_KEY precisa ter 64 caracteres hexadecimais.');
 if (new URL(APP_ORIGIN).protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(new URL(APP_ORIGIN).hostname)) throw new Error('APP_ORIGIN deve usar HTTPS fora de localhost.');
