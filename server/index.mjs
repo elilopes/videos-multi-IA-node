@@ -502,6 +502,24 @@ const server = http.createServer(async (req, res) => {
     if(objectMatch&&req.method==='PUT'){const metadata=await objectStorage.put(req,{projectId:url.searchParams.get('projectId')||'',objectId:objectMatch[1],filename:url.searchParams.get('filename')||'arquivo',mimeType:req.headers['content-type']||'application/octet-stream'});return send(res,201,{object:metadata});}
     if(objectMatch&&req.method==='GET'){const item=await objectStorage.get(url.searchParams.get('projectId')||'',objectMatch[1]);res.writeHead(200,{'content-type':item.metadata.mimeType,'content-length':item.metadata.size,'content-disposition':'inline; filename="'+item.metadata.filename.replace(/"/g,'')+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
     if(objectMatch&&req.method==='DELETE')return send(res,200,await objectStorage.remove(url.searchParams.get('projectId')||'',objectMatch[1]));
+    if(url.pathname==='/api/libras/rig/inspect'&&req.method==='POST'){
+      let workDir='';
+      try{
+        const input=await bodyJson(req,64*1024),projectId=String(input.projectId||''),avatarObjectId=String(input.avatarObjectId||'');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(avatarObjectId))throw Object.assign(new Error('Projeto ou avatar inválido.'),{status:400});
+        const avatar=await objectStorage.get(projectId,avatarObjectId);
+        if(!/\.(glb|gltf)$/i.test(String(avatar.metadata?.filename||'')))throw Object.assign(new Error('O avatar precisa estar em GLB ou GLTF.'),{status:415});
+        workDir=await fs.mkdtemp(path.join(os.tmpdir(),'multiai-libras-rig-'));
+        const inputPath=path.join(workDir,path.basename(avatar.metadata.filename));
+        const reportPath=path.join(workDir,'rig-report.json');
+        await fs.copyFile(avatar.path,inputPath);
+        const blender=process.env.BLENDER_BIN||'blender';
+        execFileSync(blender,['--background','--python',path.join(ROOT,'tools','libras','inspect_avatar_rig.py'),'--','--input',inputPath,'--output',reportPath],{timeout:180000,stdio:'pipe'});
+        const report=JSON.parse(await fs.readFile(reportPath,'utf8'));
+        return send(res,200,{report});
+      }catch(error){return send(res,error.status||503,{error:error.message||'Falha ao inspecionar o rig. Verifique a instalação do Blender e o suporte a GLB/GLTF.'});}
+      finally{if(workDir)await fs.rm(workDir,{recursive:true,force:true}).catch(()=>{});}
+    }
     if(url.pathname==='/api/libras/segments/extract'&&req.method==='POST'){
       let workDir='';
       try{
