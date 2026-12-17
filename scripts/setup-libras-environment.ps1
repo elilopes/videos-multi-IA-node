@@ -46,6 +46,9 @@ if (-not $SkipNeuralPackages) {
   if (-not (Test-Path (Join-Path $Venv "Scripts\python.exe"))) { & $PythonExe -m venv $Venv }
   $VenvPython = Join-Path $Venv "Scripts\python.exe"
   & $VenvPython -m pip install --upgrade pip
+  if ($LASTEXITCODE -ne 0) { throw "Falha ao atualizar pip." }
+  & $VenvPython -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+  if ($LASTEXITCODE -ne 0) { throw "Falha ao instalar PyTorch CPU." }
   & $VenvPython -m pip install -r (Join-Path $Root "requirements-libras-neural.txt")
   if ($LASTEXITCODE -ne 0) { throw "Falha ao instalar dependências neurais." }
   $BaseModelPath = Join-Path $ModelRoot "base-model"
