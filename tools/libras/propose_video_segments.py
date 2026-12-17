@@ -71,7 +71,7 @@ def main():
     root = Path(args.input_dir)
     rows = []
     for video in catalog["videos"]:
-        media = root / video.get("filename") or Path(video["relative_path"]).name
+        media = root / (video.get("filename") or Path(video["relative_path"]).name)
         if not media.is_file():
             raise SystemExit(f"Vídeo ausente: {media}")
         duration, times, energy = motion_curve(media, args.sample_fps)
