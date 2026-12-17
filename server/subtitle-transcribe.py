@@ -14,8 +14,14 @@ def stamp(seconds, separator=","):
         millis = 0
     return f"{hours:02d}:{minutes:02d}:{whole:02d}{separator}{millis:03d}"
 
+def ass_stamp(seconds):
+    value = max(0.0, float(seconds or 0))
+    hours = int(value // 3600)
+    minutes = int((value % 3600) // 60)
+    return f"{hours}:{minutes:02d}:{value % 60:05.2f}"
+
 def clean(text):
-    return str(text or "").replace("\\r", " ").strip()
+    return str(text or "").replace("\r", " ").strip()
 
 def main():
     parser = argparse.ArgumentParser()
@@ -67,15 +73,13 @@ def main():
         text = row["text"]
         srt.extend([str(index), f'{stamp(row["start"])} --> {stamp(row["end"])}', text, ""])
         vtt.extend([f'{stamp(row["start"], ".")} --> {stamp(row["end"], ".")}', text, ""])
-        start_ass = stamp(row["start"], ".")[:-1]
-        end_ass = stamp(row["end"], ".")[:-1]
-        ass_text = text.replace("\\n", "\\N").replace("{", "\\{").replace("}", "\\}")
-        ass.append(f"Dialogue: 0,{start_ass},{end_ass},Default,,0,0,0,,{ass_text}")
+        ass_text = text.replace("\n", "\\N").replace("{", "\\{").replace("}", "\\}")
+        ass.append(f'Dialogue: 0,{ass_stamp(row["start"])},{ass_stamp(row["end"])},Default,,0,0,0,,{ass_text}')
 
     out = Path(args.output_dir)
-    (out / "captions.srt").write_text("\\n".join(srt), encoding="utf-8")
-    (out / "captions.vtt").write_text("\\n".join(vtt), encoding="utf-8")
-    (out / "captions.ass").write_text("\\n".join(ass) + "\\n", encoding="utf-8")
+    (out / "captions.srt").write_text("\n".join(srt), encoding="utf-8")
+    (out / "captions.vtt").write_text("\n".join(vtt), encoding="utf-8")
+    (out / "captions.ass").write_text("\n".join(ass) + "\n", encoding="utf-8")
     payload = {
         "language": info.language,
         "language_probability": float(info.language_probability),
