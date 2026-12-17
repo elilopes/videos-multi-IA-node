@@ -123,6 +123,26 @@
       "license": "direct_permission_terms_not_documented",
       "source_owner": "not_identified",
       "capture_method": "source_video"
+    },
+    {
+      "video_id": "libras_video_006",
+      "recording_id": "libras_recording_006",
+      "signer_id": "signer_006",
+      "interpreter_id": "not_recorded",
+      "source_title": "100 Verbos Mais Usados em Libras — Mais que 100 Sinais/Verbos da Libras para Iniciantes",
+      "filename": "100-VERBOS-MAIS-USADOS-EM-LIBRAS-Mais-que-100-Sinais-Verbos-da-Libras-para-In_001_720p.mp4",
+      "relative_path": "data/libras/raw/100-VERBOS-MAIS-USADOS-EM-LIBRAS-Mais-que-100-Sinais-Verbos-da-Libras-para-In_001_720p.mp4",
+      "duration_seconds": 1699.096961,
+      "width": 1280,
+      "height": 720,
+      "fps": 25,
+      "permission_status": "permission_pending",
+      "permission_basis": "user_requested_training_use",
+      "permission_scope": "not_verified",
+      "rights_evidence_note": "O vídeo foi enviado pelo usuário para uso no projeto. A titularidade, licença, autorização de extração/treinamento e consentimento de imagem ainda precisam ser documentados; manter fora dos conjuntos de treino até validação.",
+      "license": "not_verified",
+      "source_owner": "not_identified",
+      "capture_method": "source_video"
     }
   ]
 }
