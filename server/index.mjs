@@ -502,6 +502,36 @@ const server = http.createServer(async (req, res) => {
     if(objectMatch&&req.method==='PUT'){const metadata=await objectStorage.put(req,{projectId:url.searchParams.get('projectId')||'',objectId:objectMatch[1],filename:url.searchParams.get('filename')||'arquivo',mimeType:req.headers['content-type']||'application/octet-stream'});return send(res,201,{object:metadata});}
     if(objectMatch&&req.method==='GET'){const item=await objectStorage.get(url.searchParams.get('projectId')||'',objectMatch[1]);res.writeHead(200,{'content-type':item.metadata.mimeType,'content-length':item.metadata.size,'content-disposition':'inline; filename="'+item.metadata.filename.replace(/"/g,'')+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
     if(objectMatch&&req.method==='DELETE')return send(res,200,await objectStorage.remove(url.searchParams.get('projectId')||'',objectMatch[1]));
+    if(url.pathname==='/api/libras/library'&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,5*1024*1024),projectId=String(input.projectId||'');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('Projeto inválido.'),{status:400});
+        if(!Array.isArray(input.signs)||input.signs.length>10000)throw Object.assign(new Error('Lista de sinais inválida.'),{status:400});
+        const signs=input.signs.map((item,index)=>{
+          const word=String(item?.word||'').trim(),gloss=String(item?.gloss||'').trim().toLocaleUpperCase('pt-BR');
+          const start=Number(item?.startSeconds),end=Number(item?.endSeconds);
+          if(!word||!gloss||!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start||!String(item?.sourceObjectId||'').match(/^[a-zA-Z0-9_-]{1,128}$/))throw Object.assign(new Error('Sinal inválido na posição '+index+'.'),{status:422});
+          return {id:String(item.id||''),word,gloss,category:String(item.category||'outros'),description:String(item.description||''),startSeconds:start,endSeconds:end,region:String(item.region||''),variant:String(item.variant||''),clipObjectId:/^[a-zA-Z0-9_-]{1,128}$/.test(String(item.clipObjectId||''))?String(item.clipObjectId):null,sourceObjectId:String(item.sourceObjectId),reviewerStatus:'approved'};
+        });
+        const seen=new Set();
+        for(const item of signs){const key=item.gloss.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();if(seen.has(key))throw Object.assign(new Error('Glosa duplicada na biblioteca publicada: '+item.gloss),{status:422});seen.add(key);}
+        const library={schemaVersion:1,projectId,language:'pt-BR-LIBRAS',updatedAt:new Date().toISOString(),signs};
+        const directory=path.join(ROOT,'data','libras','project-libraries');await fs.mkdir(directory,{recursive:true});
+        const destination=path.join(directory,projectId+'.json'),temp=destination+'.'+process.pid+'.'+randomBytes(6).toString('hex')+'.tmp';
+        await fs.writeFile(temp,JSON.stringify(library,null,2),{encoding:'utf8',flag:'wx'});await fs.rename(temp,destination);
+        return send(res,200,{ok:true,count:signs.length,updatedAt:library.updatedAt});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao publicar biblioteca de Libras.'});}
+    }
+    if(url.pathname==='/api/libras/library'&&req.method==='GET'){
+      try{
+        const projectId=String(url.searchParams.get('projectId')||''),query=String(url.searchParams.get('q')||'').trim().toLocaleLowerCase('pt-BR');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('Projeto inválido.'),{status:400});
+        const file=path.join(ROOT,'data','libras','project-libraries',projectId+'.json');
+        let library;try{library=JSON.parse(await fs.readFile(file,'utf8'));}catch(error){if(error.code==='ENOENT')return send(res,200,{schemaVersion:1,projectId,signs:[]});throw error;}
+        const signs=(library.signs||[]).filter(item=>!query||[item.word,item.gloss,item.category,item.description].join(' ').toLocaleLowerCase('pt-BR').includes(query)).map(item=>({...item,clipUrl:item.clipObjectId?'/api/storage/objects/'+item.clipObjectId+'?projectId='+encodeURIComponent(projectId):null,sourceUrl:'/api/storage/objects/'+item.sourceObjectId+'?projectId='+encodeURIComponent(projectId)}));
+        return send(res,200,{schemaVersion:library.schemaVersion,projectId,updatedAt:library.updatedAt,signs});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao consultar biblioteca de Libras.'});}
+    }
     if(url.pathname==='/api/libras/rig/inspect'&&req.method==='POST'){
       let workDir='';
       try{
