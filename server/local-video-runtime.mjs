@@ -2,7 +2,9 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn, execFileSync } from 'node:child_process';
-import { createReadStream } from 'node:fs';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 
@@ -262,7 +264,22 @@ export function createLocalVideoRuntime({onGenerate}={}){
  };
  const generate=async input=>{
   const {modelId,runtime}=input;
-  if(runtime==='comfyui')return runComfyUI(input);
+  if(runtime==='comfyui'){
+   const result=await runComfyUI(input);
+   if(typeof onGenerate!=='function'||!input.projectId||input.validationTest)return result;
+   const remote=new URL(result.resultUrl);
+   const headers={};if(typeof input.comfySettings?.apiKey==='string'&&input.comfySettings.apiKey.trim())headers['X-API-Key']=input.comfySettings.apiKey.trim();
+   const response=await fetch(remote,{headers,signal:AbortSignal.timeout(30*60*1000)});
+   if(!response.ok)throw Object.assign(new Error('Não foi possível baixar o MP4 concluído pelo ComfyUI (HTTP '+response.status+').'),{status:502});
+   const outputDir=path.join(DATA,'outputs');await fs.mkdir(outputDir,{recursive:true});
+   const output=path.join(outputDir,'comfyui-'+Date.now()+'.mp4');
+   let size=0;
+   const limit=new Transform({transform(chunk,encoding,callback){size+=chunk.length;if(size>250*1024*1024)return callback(Object.assign(new Error('O MP4 do ComfyUI excede o limite de 250 MiB do armazenamento central.'),{status:413}));callback(null,chunk);}});
+   try{
+    await pipeline(Readable.fromWeb(response.body),limit,createWriteStream(output,{flags:'wx',mode:0o600}));
+    return await publishGenerated({...result,resultStorageUri:output},input,output);
+   }catch(error){await fs.rm(output,{force:true});throw error;}
+  }
   if(input.transitionMode)throw Object.assign(new Error('Transição com quadro inicial e final ainda não está implementada nos adaptadores offline.'),{status:400});
   if(runtime==='diffusers'&&input.mode==='image-to-video'&&modelId!=='svd'&&!registry[modelId]?.diffusersImageClass)throw Object.assign(new Error('Este modelo não declara um pipeline Diffusers imagem-para-vídeo.'),{status:400});
   if(runtime==='diffusers'&&input.mode==='text-to-video'&&modelId==='svd')throw Object.assign(new Error('Stable Video Diffusion exige uma imagem inicial.'),{status:400});
