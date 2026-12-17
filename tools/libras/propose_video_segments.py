@@ -66,11 +66,16 @@ def main():
     ap.add_argument("--output", required=True, help="CSV de candidatos para correção humana")
     ap.add_argument("--sample-fps", type=float, default=8.0)
     ap.add_argument("--min-gap", type=float, default=0.8)
+    ap.add_argument("--video-id", action="append", default=[], help="Process only this video_id; may be repeated")
     args = ap.parse_args()
     catalog = json.loads(Path(args.catalog).read_text(encoding="utf-8"))
     root = Path(args.input_dir)
     rows = []
-    for video in catalog["videos"]:
+    selected = [v for v in catalog["videos"] if not args.video_id or v["video_id"] in set(args.video_id)]
+    missing_ids = set(args.video_id) - {v["video_id"] for v in selected}
+    if missing_ids:
+        raise SystemExit("video_id não encontrado no catálogo: " + ", ".join(sorted(missing_ids)))
+    for video in selected:
         media = root / (video.get("filename") or Path(video["relative_path"]).name)
         if not media.is_file():
             raise SystemExit(f"Vídeo ausente: {media}")
@@ -83,7 +88,7 @@ def main():
                 "segment_id": f'{video["video_id"]}_seg_{n:04d}',
                 "video_id": video["video_id"], "recording_id": video["recording_id"],
                 "signer_id": video["signer_id"], "start_seconds": f"{start:.3f}",
-                "end_seconds": f"{end:.3f}", "source_ptbr": "", "gloss": "",
+                "end_seconds": f"{end:.3f}", "source_ptbr": "", "gloss": "", "category": "", "description": "",
                 "boundary_status": "needs_human_review",
                 "annotation_status": "unannotated", "reviewer_status": "not_evaluated",
                 "region": "unspecified", "variant": "unspecified"
