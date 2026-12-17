@@ -28,12 +28,17 @@ export function createLibrasMmsCsv(segments,manifest){
   const rows=['maingloss,framestart,frameend,duration,transition,domarm,ndomarm'];
   for(const [index,segment] of segments.entries()){
     if(typeof segment.gloss!=='string'||!segment.gloss.trim())throw fail('O segmento '+index+' não possui glosa revisada.',422);
-    for(const token of segment.gloss.trim().split(/\s+/u)){
+    const tokens=segment.gloss.trim().split(/\\s+/u);
+    const start=Number(segment.start),end=Number(segment.end);
+    const segmentDuration=Number.isFinite(start)&&Number.isFinite(end)&&end>start?end-start:tokens.length*.38;
+    const perSign=Math.max(.25,segmentDuration/tokens.length);
+    for(const token of tokens){
       const mmsGloss=mapping.get(normalize(token));
       if(!mmsGloss)throw fail('A glosa "'+token+'" não está mapeada no dicionário de animações.',422);
-      rows.push([mmsGloss,0,0,'100%','0.25','',''].map(cell).join(','));
+      // MMS relative-time mode consumes duration in seconds; frame bounds remain zero.
+      rows.push([mmsGloss,0,0,perSign.toFixed(3),'0.15','',''].map(cell).join(','));
     }
   }
   if(rows.length===1)throw fail('Nenhum sinal foi mapeado para a sequência MMS.',422);
-  return rows.join('\n')+'\n';
+  return rows.join('\\n')+'\\n';
 }
