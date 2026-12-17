@@ -134,3 +134,23 @@ test('offline jobs use the selected local runtime without requiring online provi
   orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('local video jobs expose the automatically published project media URL',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-local-media-'));
+ try{
+  let received;
+  const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),runLocalVideo:async input=>{
+   received=input;
+   return {id:'local-output',status:'succeeded',resultUrl:'/api/storage/objects/object_local?projectId=project_local',assetId:'object_local'};
+  }});
+  await orchestrator.recover();
+  const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_local',videoId:'video_local',providerId:'local',offlineModelId:'wan21',localRuntime:'native'}),send:(res,status,data)=>({status,data})});
+  assert.equal(result.status,202);
+  for(let attempt=0;attempt<100&&orchestrator.list()[0]?.status!=='succeeded';attempt++)await new Promise(resolve=>setTimeout(resolve,10));
+  const job=orchestrator.list()[0];
+  assert.equal(received.projectId,'project_local');
+  assert.equal(job.status,'succeeded');
+  assert.equal(job.resultUrl,'/api/storage/objects/object_local?projectId=project_local');
+  orchestrator.close();
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
