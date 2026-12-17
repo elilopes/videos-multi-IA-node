@@ -28,7 +28,30 @@ const HOST = process.env.HOST || '127.0.0.1';
 const APP_ORIGIN = new URL(process.env.APP_ORIGIN || 'http://localhost:3000').origin;
 const LOGIN_PASSWORD = process.env.MULTIAI_LOGIN_PASSWORD || '';
 const LOGIN_CONFIG_PATH = path.join(ROOT, 'data', 'login-password.json');
-const SESSION_SECRET = process.env.MULTIAI_API_SESSION || '';
+const SESSION_SECRET_PATH = path.join(ROOT, 'data', 'api-session-secret');
+async function loadOrCreateSessionSecret() {
+  const secretPath = SESSION_SECRET_PATH;
+  try {
+    const existing = (await fs.readFile(secretPath, 'utf8')).trim();
+    if (existing.length < 32) throw new Error('Arquivo data/api-session-secret inválido; arquivo preservado.');
+    return existing;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  await fs.mkdir(path.dirname(secretPath), { recursive: true, mode: 0o700 });
+  const generated = randomBytes(48).toString('base64url');
+  try {
+    await fs.writeFile(secretPath, generated, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    await fs.chmod(secretPath, 0o600).catch(() => {});
+    return generated;
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    const existing = (await fs.readFile(secretPath, 'utf8')).trim();
+    if (existing.length < 32) throw new Error('Arquivo data/api-session-secret inválido; arquivo preservado.');
+    return existing;
+  }
+}
+const SESSION_SECRET = process.env.MULTIAI_API_SESSION || await loadOrCreateSessionSecret();
 const MASTER_HEX = process.env.MULTIAI_MASTER_KEY || '';
 const VAULT_PATH = path.resolve(process.env.MULTIAI_SECRET_STORE_PATH || path.join(ROOT, 'data', 'provider-secrets.enc.json'));
 const COOKIE = 'multiai_session';
