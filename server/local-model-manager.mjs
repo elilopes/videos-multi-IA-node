@@ -111,7 +111,10 @@ export function createLocalModelManager() {
     const source = SOURCES[modelId];
     if (!source) throw Object.assign(new Error('Este modelo ainda não possui um repositório oficial único validado para download automático. Use os links oficiais ou importe os pesos manualmente.'), { status: 409 });
     const matchingDefault = source.variants ? Object.values(source.variants).find(item => item.repo === source.repo) : null;
-    const selectedSource = source.variants?.[variant] || (variant === 'default' ? (matchingDefault || Object.values(source.variants || {})[0] || source) : null);
+    // Some catalog variants change the task (for example audio/video) without changing the HF repository.
+    const selectedSource = source.variants
+      ? (source.variants[variant] || (variant === 'default' ? (matchingDefault || Object.values(source.variants)[0]) : null))
+      : source;
     if (!selectedSource) throw Object.assign(new Error('Variante não mapeada para este modelo: ' + variant), { status: 400 });
     const repository = selectedSource.repo;
     const modelVersion = selectedSource.version || source.version;
