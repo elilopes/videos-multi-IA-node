@@ -28,10 +28,10 @@ O checkpoint-base `google/mt5-small` é um modelo multilíngue pré-treinado, li
 CSV obrigatório:
 
 ```csv
-pt-br,libras-gloss,split
+pt-br,libras-gloss,split,signer_id
 ```
 
-Cada linha precisa conter uma frase/expressão em português e sua sequência de glosas revisada. `split` aceita `train`, `validation` ou `test`. O treino exige pelo menos 10 pares e amostras em todos os três conjuntos. Faça a separação por pessoa sinalizante, intérprete, sessão ou fonte antes de treinar; não distribua frases do mesmo registro entre treino e teste.
+Cada linha precisa conter uma frase/expressão em português, sua sequência de glosas revisada, o split e um `signer_id` pseudônimo. `split` aceita `train`, `validation` ou `test`. O treino exige pelo menos 10 pares e amostras em todos os três conjuntos. O script bloqueia qualquer `signer_id` repetido entre splits; cada partição precisa conter pessoas sinalizantes distintas. Isso evita vazamento de identidade e exige uma amostra de dados diversificada.
 
 Com o corpus pronto:
 
