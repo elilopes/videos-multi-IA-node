@@ -5,7 +5,9 @@ export function validateLibrasAnimationManifest(value){
   if(!value||value.schemaVersion!==1||value.language!=='pt-BR-LIBRAS'||value.rigProfile!=='multiai-upper-body-v1')throw fail('Manifesto incompatível: esperado schemaVersion 1, pt-BR-LIBRAS e multiai-upper-body-v1.');
   const license=value.license||{};
   if(typeof license.name!=='string'||!license.name.trim()||typeof license.sourceUrl!=='string'||!/^https:\/\//i.test(license.sourceUrl)||typeof license.attribution!=='string'||!license.attribution.trim())throw fail('Declare nome da licença, URL da fonte e atribuição.');
-  if(license.useAllowed!==true||license.adaptationAllowed!==true||license.rightsConfirmed!==true)throw fail('Confirme os direitos de uso e adaptação dos clipes para a finalidade Libras declarada.',403);\n  if(license.commercialUse!==undefined&&typeof license.commercialUse!=='boolean')throw fail('commercialUse deve ser true ou false.');\n  if(license.redistribution!==undefined&&typeof license.redistribution!=='boolean')throw fail('redistribution deve ser true ou false.');
+  if(license.useAllowed!==true||license.adaptationAllowed!==true||license.rightsConfirmed!==true)throw fail('Confirme os direitos de uso e adaptação dos clipes para a finalidade Libras declarada.',403);
+  if(license.commercialUse!==undefined&&typeof license.commercialUse!=='boolean')throw fail('commercialUse deve ser true ou false.');
+  if(license.redistribution!==undefined&&typeof license.redistribution!=='boolean')throw fail('redistribution deve ser true ou false.');
   if(!Array.isArray(value.clips)||!value.clips.length||value.clips.length>50000)throw fail('O manifesto deve conter de 1 a 50.000 mapeamentos.');
   const seen=new Set();
   const clips=value.clips.map((item,index)=>{
