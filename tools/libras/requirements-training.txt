@@ -1,0 +1,7 @@
+# Training stack compatible with the Seq2SeqTrainer API used by this script.
+# Install a PyTorch build appropriate for the target CPU/CUDA platform first.
+transformers>=4.45,<5
+datasets>=2.20,<4
+sentencepiece>=0.2
+accelerate>=0.34
+sacrebleu>=2.4
