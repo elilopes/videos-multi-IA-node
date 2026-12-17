@@ -57,7 +57,7 @@ Não há dicionário Libras instalado por esta configuração. O pacote de dicio
 
 Para habilitar a renderização, prepare:
 1. Um diretório `MMS_DICTIONARY_DIR` com os arquivos de dicionário compatíveis com MMS-Player.
-2. Um manifesto `data/libras/animation-manifest.json` (ou o caminho em `MULTIAI_LIBRAS_ANIMATION_MANIFEST_PATH`) com `language=pt-BR-LIBRAS`, `rigProfile=multiai-upper-body-v1`, licença, fonte, atribuição, confirmação dos direitos de uso comercial, adaptação e redistribuição, e mapeamentos revisados `gloss → mmsGloss`.
+2. Um manifesto `data/libras/animation-manifest.json` (ou o caminho em `MULTIAI_LIBRAS_ANIMATION_MANIFEST_PATH`) com `language=pt-BR-LIBRAS`, `rigProfile=multiai-upper-body-v1`, licença, fonte, atribuição, confirmação dos direitos de uso e adaptação para a finalidade declarada; comercialização e redistribuição só quando também autorizadas, e mapeamentos revisados `gloss → mmsGloss`.
 3. Os clipes/entradas MMS correspondentes às glosas realmente existentes no dicionário.
 
 O manifesto é importado por `POST /api/libras/animation-manifest`. A validação do servidor exige direitos explicitamente confirmados e pelo menos um mapeamento. O preflight verifica Blender 4.2.23, `main.py`, diretório preenchido e manifesto com direitos e mapeamentos. Ainda é necessário validar que cada `mmsGloss` existe de fato no dicionário e que o movimento representa Libras corretamente.
