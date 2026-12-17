@@ -6,6 +6,8 @@
     "name": "",
     "sourceUrl": "https://",
     "attribution": "",
+    "useAllowed": false,
+    "adaptationAllowed": false,
     "commercialUse": false,
     "redistribution": false,
     "rightsConfirmed": false
