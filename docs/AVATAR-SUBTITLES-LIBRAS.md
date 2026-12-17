@@ -46,6 +46,10 @@
 - [MMS-Player](https://github.com/DFKI-SignLanguage/MMS-Player): referência para representação temporal e inflexões de sinais; GPL-3.0 e protótipo de pesquisa, não integrado.
 - [Tradutor de Português para Libras — Fernando Fernandes](https://github.com/FernandesFernandes/libras): projeto MIT consultado como referência de arquitetura. A implementação usa integração com VLibras, portanto não foi reutilizada para geração audiovisual.
 
+### Pesquisa do Poli-Libras
+
+O repositório [poli-libras/poli-libras](https://github.com/poli-libras/poli-libras) declara GNU GPL v3 e descreve um tradutor baseado em análise sintática do português, com módulos Java `poli-libras-core`, `poli-libras-app` e `poli-libras-web`. A visualização histórica usa o avatar Virtual Jonah. O README consultado não identifica autores individuais; a atribuição pública disponível é ao projeto/organização **Poli-Libras**. O repositório contém dependências Java antigas e bibliotecas empacotadas, portanto não foi incorporado ao Node/React nem apresentado como modelo neural atual. A GPL-3.0 permite estudar e adaptar o código sob suas condições, mas qualquer incorporação futura exigirá manter avisos, identificar modificações, fornecer o código-fonte correspondente e revisar também as licenças das dependências e dos ativos do avatar.
+
 ### Preparação de animação com MMS-Player
 
 - Foi criado um exportador de sequência no formato CSV MMS do projeto [DFKI-SignLanguage/MMS-Player](https://github.com/DFKI-SignLanguage/MMS-Player). O MultiAI não incorpora nem copia o código GPL-3.0 do MMS-Player; ele produz um arquivo de entrada para uma instalação separada.
