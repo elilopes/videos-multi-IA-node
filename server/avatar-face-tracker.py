@@ -89,6 +89,25 @@ def pose_landmarks(frame, pose):
     return points if all(name in points for name in required) else None
 
 
+def hand_landmarks(frame, hands_engine):
+    result = hands_engine.process(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+    hands = []
+    if not result.multi_hand_landmarks:
+        return hands
+    h, w = frame.shape[:2]
+    for index, hand in enumerate(result.multi_hand_landmarks):
+        points = [(point.x * w, point.y * h) for point in hand.landmark]
+        left, right = min(p[0] for p in points), max(p[0] for p in points)
+        top, bottom = min(p[1] for p in points), max(p[1] for p in points)
+        label = "hand-" + str(index + 1)
+        score = 0.0
+        if result.multi_handedness and index < len(result.multi_handedness):
+            classification = result.multi_handedness[index].classification[0]
+            label, score = classification.label.lower(), float(classification.score)
+        hands.append({"label": label, "bbox": [round(left, 2), round(top, 2), round(right - left, 2), round(bottom - top, 2)], "confidence": round(score, 3)})
+    return hands
+
+
 def pose_matches_face(pose_points, bbox):
     if not pose_points:
         return False
@@ -124,6 +143,7 @@ def scan(video, model, interval, max_samples, max_gap_seconds=8.0):
     diagonal = float(np.hypot(width, height))
     tracks, previous_gray = [], None
     pose_engine = mp.solutions.pose.Pose(static_image_mode=False, model_complexity=1, smooth_landmarks=True, enable_segmentation=False, min_detection_confidence=.5, min_tracking_confidence=.5)
+    hands_engine = mp.solutions.hands.Hands(static_image_mode=False, max_num_hands=2, model_complexity=1, min_detection_confidence=.5, min_tracking_confidence=.5)
     sample_number = frame_index = 0
     while frame_index < frame_count and sample_number < max_samples:
         cap.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
@@ -132,6 +152,7 @@ def scan(video, model, interval, max_samples, max_gap_seconds=8.0):
             break
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         pose_points = pose_landmarks(frame, pose_engine)
+        hands_points = hand_landmarks(frame, hands_engine)
         camera = estimate_camera_motion(previous_gray, gray)
         detector.setInputSize((width, height))
         _, detections = detector.detect(frame)
@@ -144,7 +165,7 @@ def scan(video, model, interval, max_samples, max_gap_seconds=8.0):
                 x, y = max(0, x), max(0, y)
                 w, h = min(w, width - x), min(h, height - y)
                 bbox = (x, y, w, h)
-                current.append({"bbox": bbox, "score": float(item[-1]), "appearance": appearance_descriptor(frame, bbox), "pose": pose_points if pose_matches_face(pose_points, bbox) else None})
+                current.append({"bbox": bbox, "score": float(item[-1]), "appearance": appearance_descriptor(frame, bbox), "pose": pose_points if pose_matches_face(pose_points, bbox) else None, "hands": hands_points if pose_matches_face(pose_points, bbox) else []})
         candidates = []
         for ti, track in enumerate(tracks):
             gap = frame_index - track["last_frame"]
@@ -188,7 +209,7 @@ def scan(video, model, interval, max_samples, max_gap_seconds=8.0):
             measured = ((new_center[0] - camera_center[0]) / elapsed, (new_center[1] - camera_center[1]) / elapsed)
             track["velocity"] = (.55 * track["velocity"][0] + .45 * measured[0], .55 * track["velocity"][1] + .45 * measured[1])
             track["last_bbox"], track["camera_bbox"], track["last_frame"] = bbox, bbox, frame_index
-            track["samples"].append({"t": round(frame_index / fps, 3), "bbox": list(bbox), "pose": detection["pose"]})
+            track["samples"].append({"t": round(frame_index / fps, 3), "bbox": list(bbox), "pose": detection["pose"], "hands": detection["hands"]})
             track["scores"].append(detection["score"])
             track["appearance"] = detection["appearance"]
             track["union"][0] = min(track["union"][0], bbox[0])
@@ -214,12 +235,13 @@ def scan(video, model, interval, max_samples, max_gap_seconds=8.0):
                 ok, encoded = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 84])
                 if ok:
                     thumbnail = "data:image/jpeg;base64," + base64.b64encode(encoded).decode("ascii")
-            tracks.append({"id": "face-" + str(len(tracks) + 1), "last_bbox": bbox, "last_frame": frame_index, "samples": [{"t": round(frame_index / fps, 3), "bbox": list(bbox), "pose": detection["pose"]}], "scores": [score], "union": [bbox[0], bbox[1], bbox[0] + bbox[2], bbox[1] + bbox[3]], "best_score": score, "thumbnail": thumbnail, "velocity": (0.0, 0.0), "camera_bbox": bbox, "appearance": detection["appearance"]})
+            tracks.append({"id": "face-" + str(len(tracks) + 1), "last_bbox": bbox, "last_frame": frame_index, "samples": [{"t": round(frame_index / fps, 3), "bbox": list(bbox), "pose": detection["pose"], "hands": detection["hands"]}], "scores": [score], "union": [bbox[0], bbox[1], bbox[0] + bbox[2], bbox[1] + bbox[3]], "best_score": score, "thumbnail": thumbnail, "velocity": (0.0, 0.0), "camera_bbox": bbox, "appearance": detection["appearance"]})
         previous_gray = gray
         sample_number += 1
         frame_index += step
     cap.release()
     pose_engine.close()
+    hands_engine.close()
     results = []
     for track in tracks:
         if not track["samples"]:
@@ -227,7 +249,7 @@ def scan(video, model, interval, max_samples, max_gap_seconds=8.0):
         x1, y1, x2, y2 = track["union"]
         results.append({"id": track["id"], "firstSeen": track["samples"][0]["t"], "lastSeen": track["samples"][-1]["t"], "samples": track["samples"], "bbox": [x1, y1, x2 - x1, y2 - y1], "sampleCount": len(track["samples"]), "confidence": round(float(np.mean(track["scores"])), 3), "thumbnail": track["thumbnail"]})
     results.sort(key=lambda item: (item["sampleCount"], item["confidence"]), reverse=True)
-    return {"duration": round(frame_count / fps, 3) if fps else 0, "width": width, "height": height, "fps": round(fps, 3), "sampleInterval": round(step / fps, 3), "tracking": {"method": "camera-compensated-motion-plus-local-appearance", "poseEstimator": "MediaPipe Pose", "upperBodyLandmarks": ["nose", "shoulders", "hips", "wrists"], "maxOcclusionGapSeconds": max_gap_seconds}, "faces": results[:16]}
+    return {"duration": round(frame_count / fps, 3) if fps else 0, "width": width, "height": height, "fps": round(fps, 3), "sampleInterval": round(step / fps, 3), "tracking": {"method": "camera-compensated-motion-plus-local-appearance", "poseEstimator": "MediaPipe Pose", "upperBodyLandmarks": ["nose", "shoulders", "hips"], "handDetector": "MediaPipe Hands", "handLandmarksPerHand": 21, "maxOcclusionGapSeconds": max_gap_seconds}, "faces": results[:16]}
 
 
 def main():
