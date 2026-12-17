@@ -28,6 +28,9 @@ class FilmStudioDatabase extends Dexie {
   crews!:Table<any,string>;
   splitComparisons!:Table<any,string>;
   agentRuns!:Table<any,string>;
+  librasVideos!:Table<any,string>;
+  librasSigns!:Table<any,string>;
+  librasRigs!:Table<any,string>;
   constructor(){
     super('multiai-film-studio');
     this.version(1).stores({
@@ -135,6 +138,22 @@ class FilmStudioDatabase extends Dexie {
       scriptDocuments:'id, projectId, task, createdAt', projectAssets:'id, projectId, category, name, sourceScriptId, sourceKey, createdAt',
       personas:'id, projectId, role, enabled, updatedAt', crews:'id, projectId, enabled, updatedAt',
       splitComparisons:'id, projectId, createdAt', agentRuns:'id, projectId, status, createdAt', timelineVersions:'id, projectId, sequenceId, version, createdAt'
+    });
+    this.version(17).stores({
+      projects:'id, updatedAt', scenes:'id, projectId, status, createdAt, scriptDocumentId', characters:'id, projectId, name',
+      conversations:'id, projectId, updatedAt, createdAt', messages:'id, projectId, conversationId, role, createdAt',
+      videos:'id, projectId, sceneId, status, createdAt', productionSettings:'projectId, mode, updatedAt',
+      comfyRuns:'id, projectId, promptId, status, createdAt', comfySettings:'id',
+      contextMemories:'id, projectId, category, priority, updatedAt', generatedAssets:'id, projectId, runId, videoId, createdAt',
+      projectEvents:'id, projectId, type, createdAt, entityId', productionSequences:'id, projectId, updatedAt',
+      narrativeSuggestions:'id, projectId, conversationId, characterId, status, createdAt',
+      characterVersions:'id, projectId, characterId, version, changeType, createdAt',
+      scriptDocuments:'id, projectId, task, createdAt', projectAssets:'id, projectId, category, name, sourceScriptId, sourceKey, createdAt',
+      personas:'id, projectId, role, enabled, updatedAt', crews:'id, projectId, enabled, updatedAt',
+      splitComparisons:'id, projectId, createdAt', agentRuns:'id, projectId, status, createdAt',
+      timelineVersions:'id, projectId, sequenceId, version, createdAt',
+      librasVideos:'id, projectId, createdAt', librasSigns:'id, projectId, videoId, word, gloss, category, reviewerStatus, createdAt',
+      librasRigs:'id, projectId, updatedAt'
     });
 
 
