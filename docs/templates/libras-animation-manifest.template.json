@@ -4,7 +4,8 @@
   "rigProfile": "multiai-upper-body-v1",
   "license": {
     "name": "",
-    "sourceUrl": "https://",
+    "sourceUrl": "",
+    "source": "Identificador do upload ou da fonte original",
     "attribution": "",
     "useAllowed": false,
     "adaptationAllowed": false,
