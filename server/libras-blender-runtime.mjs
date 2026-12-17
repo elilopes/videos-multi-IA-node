@@ -42,7 +42,9 @@ export function createLibrasBlenderRuntime({blender=process.env.BLENDER_BIN||'bl
   });
   const output=await fs.stat(outputPath).catch(()=>null);
   if(!output||!output.isFile()||output.size===0)throw fail('MMS-Player terminou sem produzir o MP4 esperado.',502);
-  const preview=await fs.stat(previewPath).catch(()=>null);\n  if(!preview||!preview.isFile()||preview.size===0)throw fail('MMS-Player terminou sem produzir o JSON de animação esperado.',502);\n  return {...result,outputPath,previewPath,size:output.size,previewSize:preview.size,renderer:'MMS-Player + Blender'};
+  const preview=await fs.stat(previewPath).catch(()=>null);
+  if(!preview||!preview.isFile()||preview.size===0)throw fail('MMS-Player terminou sem produzir o JSON de animação esperado.',502);
+  return {...result,outputPath,previewPath,size:output.size,previewSize:preview.size,renderer:'MMS-Player + Blender'};
  }
  return {inspect,render};
 }
