@@ -25,7 +25,7 @@ try {
 }
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
-const APP_ORIGIN = process.env.APP_ORIGIN || 'http://localhost:3000';
+const APP_ORIGIN = new URL(process.env.APP_ORIGIN || 'http://localhost:3000').origin;
 const LOGIN_PASSWORD = process.env.MULTIAI_LOGIN_PASSWORD || '';
 const LOGIN_CONFIG_PATH = path.join(ROOT, 'data', 'login-password.json');
 const SESSION_SECRET = process.env.MULTIAI_API_SESSION || '';
@@ -92,8 +92,7 @@ async function writeLoginPassword(password) {
   await fs.mkdir(path.dirname(LOGIN_CONFIG_PATH), { recursive: true, mode: 0o700 });
   const temp = LOGIN_CONFIG_PATH + '.' + process.pid + '.' + randomBytes(6).toString('hex') + '.tmp';
   await fs.writeFile(temp, JSON.stringify(record), { mode: 0o600, flag: 'wx' });
-  await fs.rename(temp, LOGIN_CONFIG_PATH);
-  await fs.chmod(LOGIN_CONFIG_PATH, 0o600).catch(() => {});
+  try { await fs.rename(temp, LOGIN_CONFIG_PATH); await fs.chmod(LOGIN_CONFIG_PATH, 0o600).catch(() => {}); } catch (error) { await fs.unlink(temp).catch(() => {}); throw new Error('Não foi possível gravar data/login-password.json. Verifique a permissão de escrita na pasta data. Detalhe: ' + error.message); }
 }
 async function loginPasswordConfigured() {
   return Boolean(await readLoginConfig()) || Boolean(LOGIN_PASSWORD);
@@ -126,7 +125,7 @@ function sameOrigin(req) {
   const site = req.headers['sec-fetch-site'];
   const expectedHost = new URL(APP_ORIGIN).host;
   const originOk = !req.headers.origin || req.headers.origin === APP_ORIGIN;
-  const siteOk = site === 'same-origin' || site === 'same-site';
+  const siteOk = !site || site === 'same-origin' || site === 'same-site';
   return req.headers.host === expectedHost && originOk && siteOk;
 }
 async function bodyJson(req, limit = MAX_BODY) {
@@ -373,7 +372,52 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, APP_ORIGIN);
     if (!url.pathname.startsWith('/api/')) return send(res, 404, { error: 'Não encontrado.' });
-    if (!sameOrigin(req)) return send(res, 403, { error: 'Origem não autorizada.' });
+    const isGoogleCallback = url.pathname === '/api/auth/google/callback' && req.method === 'GET';
+    if (!isGoogleCallback && !sameOrigin(req)) return send(res, 403, { error: 'Origem não autorizada. Acesse o sistema por http://localhost:3000.' });
+
+    if (url.pathname === '/api/auth/google/start' && req.method === 'GET') {
+      const vault = await readVault();
+      if (!vault.googleOAuth) return send(res, 400, { error: 'O login Google ainda não foi configurado em Configurações.' });
+      const config = JSON.parse(decrypt(vault.googleOAuth));
+      const state = randomBytes(32).toString('base64url');
+      const redirectUri = APP_ORIGIN + '/api/auth/google/callback';
+      const authorize = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+      authorize.search = new URLSearchParams({ client_id: config.clientId, redirect_uri: redirectUri, response_type: 'code', scope: 'openid email profile', state, prompt: 'select_account' }).toString();
+      return send(res, 200, { url: authorize.toString() }, { 'set-cookie': 'multiai_google_state=' + state + '; Path=/api/auth/google/callback; HttpOnly; SameSite=Lax; Max-Age=600' });
+    }
+    if (url.pathname === '/api/auth/google/callback' && req.method === 'GET') {
+      const stateCookie = (req.headers.cookie || '').split(';').map(v => v.trim()).find(v => v.startsWith('multiai_google_state='));
+      const state = stateCookie?.slice('multiai_google_state='.length) || '';
+      const suppliedState = url.searchParams.get('state') || '';
+      const code = url.searchParams.get('code') || '';
+      if (!state || !suppliedState || !equal(state, suppliedState) || !code) return send(res, 400, { error: 'Não foi possível validar o retorno do Google. Inicie o login novamente.' });
+      const vault = await readVault();
+      if (!vault.googleOAuth) return send(res, 400, { error: 'O login Google não está configurado.' });
+      const config = JSON.parse(decrypt(vault.googleOAuth));
+      const redirectUri = APP_ORIGIN + '/api/auth/google/callback';
+      const tokenResponse = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ code, client_id: config.clientId, client_secret: config.clientSecret, redirect_uri: redirectUri, grant_type: 'authorization_code' }) });
+      const tokens = await tokenResponse.json().catch(() => ({}));
+      if (!tokenResponse.ok || !tokens.access_token) throw Object.assign(new Error('O Google não autorizou o login. Confira as credenciais e a URL de redirecionamento.'), { status: 401 });
+      const profileResponse = await fetch('https://openidconnect.googleapis.com/v1/userinfo', { headers: { authorization: 'Bearer ' + tokens.access_token } });
+      const profile = await profileResponse.json().catch(() => ({}));
+      if (!profileResponse.ok || !profile.sub || profile.email_verified !== true) throw Object.assign(new Error('O Google não retornou um perfil com e-mail verificado.'), { status: 401 });
+      const expiry = Math.floor(Date.now() / 1000) + TTL;
+      res.writeHead(302, { location: APP_ORIGIN + '/?google_login=success', 'cache-control': 'no-store', 'set-cookie': [cookie(sessionToken(expiry), TTL), 'multiai_google_state=; Path=/api/auth/google/callback; HttpOnly; SameSite=Lax; Max-Age=0'] });
+      return res.end();
+    }
+    if (url.pathname === '/api/auth/google/config' && ['GET', 'PUT', 'DELETE'].includes(req.method)) {
+      if (!authenticated(req)) return send(res, 401, { error: 'Autentique-se para configurar o login Google.' });
+      const vault = await readVault();
+      if (req.method === 'GET') return send(res, 200, { configured: Boolean(vault.googleOAuth) });
+      if (req.method === 'DELETE') { delete vault.googleOAuth; await writeVault(vault); return send(res, 200, { configured: false }); }
+      const input = await bodyJson(req, 32768);
+      const clientId = String(input.clientId || '').trim();
+      const clientSecret = String(input.clientSecret || '').trim();
+      if (!clientId.endsWith('.apps.googleusercontent.com') || clientSecret.length < 8) return send(res, 400, { error: 'Informe um Client ID OAuth válido do Google e o Client Secret correspondente.' });
+      vault.googleOAuth = encrypt(JSON.stringify({ clientId, clientSecret }));
+      await writeVault(vault);
+      return send(res, 200, { configured: true });
+    }
     if (url.pathname === '/api/health' && req.method === 'GET') return send(res, 200, { ok: true });
     if (url.pathname === '/api/session/status' && req.method === 'GET') {
       const configured = await loginPasswordConfigured();
