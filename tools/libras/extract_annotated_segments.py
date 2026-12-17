@@ -40,7 +40,7 @@ def main():
             if reviewer != "approved" and not args.allow_unreviewed_gloss:
                 raise SystemExit(f"Linha {line_no}: glosa não revisada. Use --allow-unreviewed-gloss para manter como rascunho.")
             segment_id = (row.get("segment_id") or f'{video["video_id"]}_seg_{line_no:04d}').strip()
-            input_file = input_root / Path(video["relative_path"]).name
+            input_file = input_root / video.get("filename") or Path(video["relative_path"]).name
             if not input_file.is_file():
                 raise SystemExit(f"Vídeo ausente: {input_file}")
             clip_path = clips_dir / f"{segment_id}.mp4"
