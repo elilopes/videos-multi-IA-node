@@ -61,6 +61,12 @@ Cada vídeo pode ter uma configuração própria salva no projeto, com resoluç�
 - A geração real de texto‑para‑vídeo e imagem‑para‑vídeo está disponível por workflows API conectados ao ComfyUI (consulte `docs/COMFYUI.md`). O formulário de configuração de vídeo ainda cria rascunhos; para executar, use **Sistema → ComfyUI → Gerar**, selecione o projeto/cena e importe/mapeie um workflow compatível com o modelo. O histórico ComfyUI acompanha o job e permite baixar/salvar os arquivos reais no projeto. Nenhuma variante fictícia será exibida.
 
 
+## Avatar superior, legendas automáticas e LIBRAS
+- A seção **Avatar & Lip Sync** orienta a composição do apresentador em plano médio da cintura para cima, com cabeça e mãos visíveis. O recorte dinâmico do modo vídeo foi ampliado para incluir mais tronco.
+- A geração opcional de legendas usa faster-whisper local, com seleção entre Tiny, Base, Small, Medium, Large v3 e Large v3 Turbo; exporta SRT, VTT, ASS e JSON com timestamps e salva os arquivos na biblioteca de mídia do projeto.
+- A instalação do runtime de legendas requer Python 3.10–3.12 e FFmpeg. Os pesos do modelo selecionado são baixados sob demanda no primeiro uso.
+- A opção LIBRAS está separada de lip-sync e legendas. O backend mantém um contrato de adaptador, mas bloqueia a tradução até haver tradutor, dicionário/animações com direitos comerciais verificados e rig superior validado. Consulte [docs/AVATAR-SUBTITLES-LIBRAS.md](docs/AVATAR-SUBTITLES-LIBRAS.md).
+
 ## Cofre de APIs e modelos locais
 - O modal de provedores permite configurar Base URL, ID de modelo e API Key. No desktop, a API Key, Base URL e ID do modelo são gravados em conjunto no cofre nativo do sistema operacional via Rust/keyring; nenhum segredo é persistido em IndexedDB ou localStorage. Na Web, credenciais, Base URL e modelo ficam no cofre criptografado do Node. Para provedores com domínio oficial fixo, o backend aceita somente HTTPS no domínio cadastrado e permite personalizar o caminho-base; OpenAI-compatible mantém a exceção para HTTP em localhost.
 - Na versão web, o backend Node.js aceita credenciais e as guarda no cofre criptografado server-side; no desktop, as credenciais compatíveis usam o cofre nativo Tauri.
