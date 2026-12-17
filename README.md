@@ -569,3 +569,10 @@ O download de MiniMax H3, SkyReels, HunyuanVideo e outros pesos grandes pode exi
 ## AI Workbench — Personas, Crew Mode, Split Chat e Agent Studio
 
 Cada projeto pode manter personas especializadas, equipes Crew, comparações paralelas de modelos e planos de agentes com aprovação humana. No editor de Personas, o usuário define permissões individuais para consultar o projeto, pesquisar o histórico, analisar/importar roteiros, criar cenas no storyboard, adicionar ativos à biblioteca, enviar geração de vídeo ao orquestrador Kling/Runway e executar workflows API salvos no ComfyUI. Operações que persistem dados ou iniciam jobs exigem aprovação individual antes da execução. Os resultados são registrados no projeto e sincronizados pelo backend Node. O roteador de texto respeita provedores habilitados e usa histórico local de latência/falhas para fallback. Veja [docs/AI-WORKBENCH.md](docs/AI-WORKBENCH.md) para fluxo, permissões, limites e configuração.
+
+## Tradução textual para LIBRAS
+
+O painel **Avatar & Lip Sync Studio → Legendas automáticas → Tradução e sinalização em LIBRAS** permite importar o corpus pt-br2libras-gloss (Mendeley Data, versão 1, CC BY-SA 4.0) e consultar correspondências exatas Português Brasileiro → glosa LIBRAS. Frases sem correspondência são sinalizadas como não traduzidas; sugestões aproximadas nunca são promovidas automaticamente a traduções.
+
+Atribuição do corpus: Manuella Lima, Daniel França, Diego Silva, Dilainne Albuquerque, Daniel Lacerda, Rostand Costa, Guido Souza Filho e Tiago Maritan de Araújo (UFPB), DOI [10.17632/ryj88ckjww.1](https://doi.org/10.17632/ryj88ckjww.1). Adaptações do corpus devem respeitar a licença ShareAlike. O corpus é textual e não contém animações; a geração de avatar LIBRAS permanece desativada até existir dicionário de clipes e rig com direitos comerciais verificados e validação linguística. Consulte [a documentação de licenças e integração](docs/AVATAR-SUBTITLES-LIBRAS.md).
+
