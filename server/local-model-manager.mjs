@@ -63,6 +63,16 @@ const hashFile = async file => {
 const shouldDownload = name => !/(^|\/)(README\.md|LICENSE|NOTICE|\.gitattributes|\.gitignore)$/i.test(name)
   && !/\.(md|markdown|png|jpe?g|webp|gif|svg)$/i.test(name);
 
+async function readHuggingFaceJson(response, repository) {
+  const body = await response.text();
+  if (!body.trim()) throw Object.assign(new Error('A Hugging Face retornou uma resposta vazia ao consultar ' + repository + ' (HTTP ' + response.status + '). Tente novamente; se persistir, verifique conexão, limite de requisições ou HF_TOKEN.'), { status: 502 });
+  try { return JSON.parse(body); }
+  catch {
+    const contentType = response.headers.get('content-type') || 'desconhecido';
+    throw Object.assign(new Error('A Hugging Face retornou conteúdo inválido ao consultar ' + repository + ' (HTTP ' + response.status + ', tipo ' + contentType + '). A resposta não foi JSON; verifique disponibilidade do serviço, proxy ou autenticação.'), { status: 502 });
+  }
+}
+
 async function downloadFile(url, destination, expectedSize) {
   await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
   const partial = destination + '.partial';
@@ -100,7 +110,8 @@ export function createLocalModelManager() {
     if (!SAFE_ID.test(String(modelId || ''))) throw Object.assign(new Error('ID de modelo inválido.'), { status: 400 });
     const source = SOURCES[modelId];
     if (!source) throw Object.assign(new Error('Este modelo ainda não possui um repositório oficial único validado para download automático. Use os links oficiais ou importe os pesos manualmente.'), { status: 409 });
-    const selectedSource = source.variants?.[variant] || (variant === 'default' ? source : null);
+    const matchingDefault = source.variants ? Object.values(source.variants).find(item => item.repo === source.repo) : null;
+    const selectedSource = source.variants?.[variant] || (variant === 'default' ? (matchingDefault || Object.values(source.variants || {})[0] || source) : null);
     if (!selectedSource) throw Object.assign(new Error('Variante não mapeada para este modelo: ' + variant), { status: 400 });
     const repository = selectedSource.repo;
     const modelVersion = selectedSource.version || source.version;
@@ -109,7 +120,7 @@ export function createLocalModelManager() {
     api.searchParams.set('blobs', 'true');
     const metadataResponse = await fetch(api, { headers: authHeaders(), signal: AbortSignal.timeout(30000) });
     if (!metadataResponse.ok) throw Object.assign(new Error('Não foi possível consultar o repositório oficial ' + repository + ' (HTTP ' + metadataResponse.status + '). Modelos gated/privados exigem HF_TOKEN e aceite da licença na Hugging Face.'), { status: metadataResponse.status === 401 || metadataResponse.status === 403 ? 403 : 502 });
-    const metadata = await metadataResponse.json();
+    const metadata = await readHuggingFaceJson(metadataResponse, repository);
     const resolvedRevision = metadata.sha;
     if (!/^[a-f0-9]{40}$/i.test(String(resolvedRevision || ''))) throw new Error('A Hugging Face não retornou um commit imutável válido.');
     const siblings = Array.isArray(metadata.siblings) ? metadata.siblings : [];
@@ -128,7 +139,7 @@ export function createLocalModelManager() {
       extraApi.searchParams.set('blobs', 'true');
       const extraResponse = await fetch(extraApi, { headers: authHeaders(), signal: AbortSignal.timeout(30000) });
       if (!extraResponse.ok) throw Object.assign(new Error('O modelo auxiliar ' + extra.repo + ' exige acesso/aceite de licença na Hugging Face (HTTP ' + extraResponse.status + ').'), { status: extraResponse.status === 401 || extraResponse.status === 403 ? 403 : 502 });
-      const extraMetadata = await extraResponse.json();
+      const extraMetadata = await readHuggingFaceJson(extraResponse, extra.repo);
       if (!/^[a-f0-9]{40}$/i.test(String(extraMetadata.sha || ''))) throw new Error('A Hugging Face não retornou um commit imutável para ' + extra.repo + '.');
       for (const item of (extraMetadata.siblings || [])) {
         if (!safeRelative(item.rfilename) || !shouldDownload(item.rfilename) || (extra.filter && !extra.filter(item.rfilename))) continue;
