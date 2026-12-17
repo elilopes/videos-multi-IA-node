@@ -38,6 +38,7 @@ jobs:
           $tokens = $null
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path .\\Instalar-MultiAI-Windows.ps1), [ref]$tokens, [ref]$errors) | Out-Null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path .\\scripts\\setup-libras-environment.ps1), [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
       - name: Check local runtime JavaScript syntax
         run: node --check server/local-video-runtime.mjs && node --check server/ollama-runtime.mjs && node --check server/subtitle-runtime.mjs && node --check server/libras-runtime.mjs && node --check server/avatar-lipsync.mjs && node --check server/index.mjs
