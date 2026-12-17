@@ -52,7 +52,37 @@ async function loadOrCreateSessionSecret() {
   }
 }
 const SESSION_SECRET = process.env.MULTIAI_API_SESSION || await loadOrCreateSessionSecret();
-const MASTER_HEX = process.env.MULTIAI_MASTER_KEY || '';
+const MASTER_KEY_PATH = path.join(ROOT, 'data', 'master-key');
+async function loadOrCreateMasterKey() {
+  const configured = String(process.env.MULTIAI_MASTER_KEY || '').trim();
+  if (/^[a-fA-F0-9]{64}$/.test(configured)) return configured;
+  if (configured) process.stderr.write('MULTIAI_MASTER_KEY no .env não é uma chave hexadecimal válida; verificando chave local persistente.\\n');
+  try {
+    const existing = (await fs.readFile(MASTER_KEY_PATH, 'utf8')).trim();
+    if (!/^[a-fA-F0-9]{64}$/.test(existing)) throw new Error('Arquivo data/master-key inválido; arquivo preservado.');
+    return existing;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  try {
+    await fs.access(VAULT_PATH);
+    throw new Error('Existe um cofre de credenciais, mas nenhuma MULTIAI_MASTER_KEY válida foi encontrada. Para preservar as credenciais, restaure a chave original no .env. Nenhuma chave nova foi criada.');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  await fs.mkdir(path.dirname(MASTER_KEY_PATH), { recursive: true, mode: 0o700 });
+  const generated = randomBytes(32).toString('hex');
+  try {
+    await fs.writeFile(MASTER_KEY_PATH, generated, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    await fs.chmod(MASTER_KEY_PATH, 0o600).catch(() => {});
+    return generated;
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    const existing = (await fs.readFile(MASTER_KEY_PATH, 'utf8')).trim();
+    if (!/^[a-fA-F0-9]{64}$/.test(existing)) throw new Error('Arquivo data/master-key inválido; arquivo preservado.');
+    return existing;
+  }
+}
 const VAULT_PATH = path.resolve(process.env.MULTIAI_SECRET_STORE_PATH || path.join(ROOT, 'data', 'provider-secrets.enc.json'));
 const COOKIE = 'multiai_session';
 const TTL = 12 * 60 * 60;
@@ -87,9 +117,8 @@ const PROVIDERS = Object.freeze({
   veo: { origin: 'https://aiplatform.googleapis.com', auth: 'google-service-account' },
 });
 if (SESSION_SECRET.length < 32) throw new Error('MULTIAI_API_SESSION precisa ter pelo menos 32 caracteres.');
-if (!/^[a-fA-F0-9]{64}$/.test(MASTER_HEX)) throw new Error('MULTIAI_MASTER_KEY precisa ter 64 caracteres hexadecimais.');
 if (new URL(APP_ORIGIN).protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(new URL(APP_ORIGIN).hostname)) throw new Error('APP_ORIGIN deve usar HTTPS fora de localhost.');
-const MASTER_KEY = Buffer.from(MASTER_HEX, 'hex');
+const MASTER_KEY = Buffer.from(await loadOrCreateMasterKey(), 'hex');
 
 function send(res, status, data, headers = {}) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...headers });
