@@ -62,8 +62,8 @@ export default function SubtitleStudioPanel({projectId,onNotice}:{projectId:stri
   try{const raw=await file.text();const r=await fetch('/api/libras/animation-manifest',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:raw});const data=await r.json();if(!r.ok)throw new Error(data.error||'Falha ao importar manifesto.');setLibrasAnimation(data.animation);onNotice('Manifesto de animação importado. Verifique se o dicionário MMS correspondente está instalado.');}
   catch(e){onNotice(e instanceof Error?e.message:'Falha ao importar manifesto de animação.');}finally{setLibrasBusy('');}
  };
- const exportMmsSequence=async()=>{
-  if(!librasResult?.segments?.length){onNotice('Faça primeiro a consulta ao corpus LIBRAS.');return;}
+ const exportMmsSequence=async(source:any=librasResult)=>{
+  if(!source?.segments?.length){onNotice('Gere primeiro uma sequência de glosas LIBRAS.');return;}
   setLibrasBusy('mms');
   try{const r=await fetch('/api/libras/mms',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({segments:source.segments})});if(!r.ok){const data=await r.json();throw new Error(data.error||'Falha ao preparar sequência MMS.');}const blob=await r.blob();const assetId=crypto.randomUUID().replace(/-/g,'');const stored=await fetch('/api/storage/objects/'+assetId+'?projectId='+encodeURIComponent(projectId)+'&filename=multiai-libras-sequence.mms.csv',{method:'PUT',credentials:'same-origin',headers:{'content-type':'text/csv'},body:blob});const storedData=await stored.json();if(!stored.ok)throw new Error(storedData.error||'Falha ao salvar sequência MMS no projeto.');setMmsAssetId(assetId);const href=URL.createObjectURL(blob);const link=document.createElement('a');link.href=href;link.download='multiai-libras-sequence.mms.csv';link.click();URL.revokeObjectURL(href);onNotice('Sequência MMS salva nos assets do projeto e exportada.');}
   catch(e){onNotice(e instanceof Error?e.message:'Falha ao exportar sequência MMS.');}finally{setLibrasBusy('');}
