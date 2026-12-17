@@ -438,6 +438,34 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/local-ai/')) { const handled = await localVideoRuntime.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
     const localVideoMatch=url.pathname.match(/^\/api\/local\/videos\/([a-zA-Z0-9._-]+)$/);
     if(localVideoMatch&&req.method==='GET'){const outputRoot=path.resolve(process.env.MULTIAI_LOCAL_AI_PATH||path.join(ROOT,'data','local-ai'),'outputs');const file=path.resolve(outputRoot,localVideoMatch[1]);if(!file.startsWith(outputRoot+path.sep))return send(res,400,{error:'Caminho inválido.'});try{const stat=await fs.stat(file);res.writeHead(200,{'content-type':'video/mp4','content-length':stat.size,'cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(file).pipe(res);}catch{return send(res,404,{error:'Vídeo local não encontrado.'});}}
+    if (url.pathname === '/api/comfyui/credential' && ['GET', 'PUT', 'DELETE'].includes(req.method)) {
+      const vault = await readVault();
+      if (req.method === 'GET') {
+        if (!vault.comfyui) return send(res, 200, { configured: false, apiKey: '' });
+        try {
+          const saved = JSON.parse(decrypt(vault.comfyui));
+          return send(res, 200, { configured: typeof saved.apiKey === 'string' && Boolean(saved.apiKey), apiKey: typeof saved.apiKey === 'string' ? saved.apiKey : '' });
+        } catch {
+          throw Object.assign(new Error('A credencial ComfyUI criptografada não pôde ser lida.'), { status: 500 });
+        }
+      }
+      if (req.method === 'DELETE') {
+        delete vault.comfyui;
+        await writeVault(vault);
+        return send(res, 200, { configured: false });
+      }
+      const input = await bodyJson(req, 32768);
+      const apiKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
+      if (apiKey.length > 16384) return send(res, 400, { error: 'A API Key ComfyUI excede o limite permitido.' });
+      if (!apiKey) {
+        delete vault.comfyui;
+        await writeVault(vault);
+        return send(res, 200, { configured: false });
+      }
+      vault.comfyui = encrypt(JSON.stringify({ apiKey }));
+      await writeVault(vault);
+      return send(res, 200, { configured: true });
+    }
     const credentialPrefix = '/api/provider-credentials/';
     const credentialId = url.pathname.startsWith(credentialPrefix) ? url.pathname.slice(credentialPrefix.length) : '';
     if (credentialId && /^[a-z0-9-]+$/.test(credentialId) && ['GET', 'PUT', 'DELETE'].includes(req.method)) {
