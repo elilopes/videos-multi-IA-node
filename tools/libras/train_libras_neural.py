@@ -43,14 +43,19 @@ def main():
     rows=list(csv.DictReader(raw.decode("utf-8-sig").splitlines()))
     required={"pt-br","libras-gloss","split","signer_id"}
     if not rows or not required.issubset(set(rows[0].keys())):
-        raise SystemExit("CSV deve conter as colunas pt-br,libras-gloss,split.")
+        raise SystemExit("CSV deve conter as colunas pt-br,libras-gloss,split,signer_id.")
     splits={name:[] for name in ("train","validation","test")}
+    signer_splits={}
     for i,row in enumerate(rows,2):
         split=(row.get("split") or "").strip().lower()
         if split not in splits: raise SystemExit(f"Linha {i}: split deve ser train, validation ou test.")
-        if not (row.get("pt-br") or "").strip() or not (row.get("libras-gloss") or "").strip():
-            raise SystemExit(f"Linha {i}: texto e glosa são obrigatórios.")
+        if not (row.get("pt-br") or "").strip() or not (row.get("libras-gloss") or "").strip() or not (row.get("signer_id") or "").strip():
+            raise SystemExit(f"Linha {i}: texto, glosa e signer_id pseudônimo são obrigatórios.")
+        signer=row["signer_id"].strip()
+        signer_splits.setdefault(signer,set()).add(split)
         splits[split].append(row)
+    leaked=[signer for signer,partitions in signer_splits.items() if len(partitions)>1]
+    if leaked: raise SystemExit("Vazamento de identidade: signer_id aparece em mais de um split: "+", ".join(leaked[:10]))
     if any(not splits[s] for s in splits):
         raise SystemExit("Forneça exemplos separados nos três conjuntos: train, validation e test.")
     if len(splits["train"])<10: raise SystemExit("O treino requer ao menos 10 pares para iniciar o ajuste.")
@@ -82,7 +87,7 @@ def main():
     manifest={
       "schemaVersion":1,"task":"pt-BR-to-LIBRAS-gloss","checkpointPath":"checkpoint",
       "modelId":"multiai-mt5-small-ptbr-libras-gloss","baseModel":args.base_model,
-      "baseModelLicense":"Apache-2.0","dataset":{"id":"user-reviewed-ptbr-libras-parallel-corpus","source":"user-provided and linguistically reviewed parallel corpus","sha256":hashlib.sha256(raw).hexdigest(),"counts":{k:len(v) for k,v in splits.items()},"uniqueSigners":{k:len({row["signer_id"].strip() for row in v}) for k,v in splits.items()}},
+      "baseModelLicense":"Apache-2.0","dataset":{"id":"user-reviewed-ptbr-libras-parallel-corpus","source":"user-provided and linguistically reviewed parallel corpus","sha256":hashlib.sha256(raw).hexdigest(),"counts":{k:len(v) for k,v in splits.items()},"uniqueSigners":{k:len({row["signer_id"].strip() for row in v}) for k,v in splits.items()},"uniqueSigners":{k:len({row["signer_id"].strip() for row in v}) for k,v in splits.items()}},
       "training":{"epochs":args.epochs,"batchSize":args.batch_size,"learningRate":args.learning_rate,"seed":args.seed},
       "evaluation":{"testLoss":metrics.get("testLoss"),"automaticMetrics":{"status":"reported","sacreBLEU":metrics.get("sacreBLEU"),"chrF":metrics.get("chrF"),"testSamples":len(splits["test"])},"humanReview":{"status":"not_evaluated","approved":False,"note":"A avaliação automática não substitui validação linguística por pessoas surdas nativas e profissionais fluentes em Libras."}},
       "inference":{"prefix":PREFIX,"maxInputTokens":512,"maxNewTokens":256},
