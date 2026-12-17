@@ -6,10 +6,10 @@ const MAX_TEXT=30000;
 const MAX_CORPUS_BYTES=80*1024*1024;
 const DATASET={
  id:'pt-br2libras-gloss',
- version:'2',
- doi:'10.17632/ryj88ckjww.2',
+ version:'1',
+ doi:'10.17632/ryj88ckjww.1',
  license:'CC BY-SA 4.0',
- url:'https://data.mendeley.com/datasets/ryj88ckjww/2',
+ url:'https://data.mendeley.com/datasets/ryj88ckjww/1',
  authors:['Manuella Lima','Daniel França','Diego Silva','Dilainne Albuquerque','Daniel Lacerda','Rostand Costa','Guido Souza Filho','Tiago Araújo']
 };
 
