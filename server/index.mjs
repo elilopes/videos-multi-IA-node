@@ -314,6 +314,8 @@ await avatarLipSync.recover().catch(error => process.stderr.write('Avatar/Lip Sy
 const { createSubtitleRuntime } = await import('./subtitle-runtime.mjs');
 const subtitleRuntime = createSubtitleRuntime({ runtimeRoot: path.resolve(process.env.MULTIAI_SUBTITLE_RUNTIME_PATH || path.join(ROOT, 'data', 'subtitle-runtime')), outputRoot: path.resolve(process.env.MULTIAI_SUBTITLE_OUTPUT_PATH || path.join(ROOT, 'data', 'subtitle-output')), jobsPath: path.resolve(process.env.MULTIAI_SUBTITLE_JOBS_PATH || path.join(ROOT, 'data', 'subtitle-jobs.json')), objectStorage, projectData });
 await subtitleRuntime.recover().catch(error => process.stderr.write('Subtitle runtime recovery failed: ' + error.message + '\\n'));
+const { createLibrasRuntime } = await import('./libras-runtime.mjs');
+const librasRuntime = createLibrasRuntime();
 const vectorVaultState=await readVault().catch(()=>({}));
 if(vectorVaultState.openai){
   for(const projectId of projectData.projectIds()){
@@ -490,6 +492,8 @@ const server = http.createServer(async (req, res) => {
     if(objectMatch&&req.method==='PUT'){const metadata=await objectStorage.put(req,{projectId:url.searchParams.get('projectId')||'',objectId:objectMatch[1],filename:url.searchParams.get('filename')||'arquivo',mimeType:req.headers['content-type']||'application/octet-stream'});return send(res,201,{object:metadata});}
     if(objectMatch&&req.method==='GET'){const item=await objectStorage.get(url.searchParams.get('projectId')||'',objectMatch[1]);res.writeHead(200,{'content-type':item.metadata.mimeType,'content-length':item.metadata.size,'content-disposition':'inline; filename="'+item.metadata.filename.replace(/"/g,'')+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
     if(objectMatch&&req.method==='DELETE')return send(res,200,await objectStorage.remove(url.searchParams.get('projectId')||'',objectMatch[1]));
+    if(url.pathname==='/api/libras/status'&&req.method==='GET')return send(res,200,librasRuntime.status());
+    if(url.pathname==='/api/libras/translate'&&req.method==='POST'){try{const input=await bodyJson(req,128*1024);return send(res,200,await librasRuntime.translate({projectId:String(input.projectId||''),text:String(input.text||''),language:String(input.language||'pt-BR')}));}catch(error){return send(res,error.status||500,{error:error.message||'Falha na tradução para LIBRAS.'});}}
     if(url.pathname==='/api/subtitles/catalog'&&req.method==='GET')return send(res,200,{models:subtitleRuntime.catalog(),formats:['srt','vtt','ass','json']});
     if(url.pathname==='/api/subtitles/status'&&req.method==='GET')return send(res,200,await subtitleRuntime.inspect());
     if(url.pathname==='/api/subtitles/install'&&req.method==='POST')return send(res,202,{job:subtitleRuntime.installJob()});
