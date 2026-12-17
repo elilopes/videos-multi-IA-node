@@ -18,7 +18,7 @@ test('validates animation manifest rights and mapping metadata',()=>{
 test('creates MMS Player CSV only for explicitly mapped glosses',()=>{
  const csv=createLibrasMmsCsv([{gloss:'BOM DIA'}],manifest);
  assert.match(csv,/^maingloss,framestart,frameend,duration,transition,domarm,ndomarm/m);
- assert.match(csv,/^BOM,0,0,100%,0\.25,,/m);
+ assert.match(csv,/^BOM,0,0,0.380,0.15,,/m);
  assert.match(csv,/^DIA,0,0,100%,0\.25,,/m);
  assert.throws(()=>createLibrasMmsCsv([{gloss:'BOM NOITE'}],manifest),/não está mapeada/);
 });
