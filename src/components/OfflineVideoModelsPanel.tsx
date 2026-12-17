@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { Cpu, Download, ExternalLink, LoaderCircle, X, Monitor, HardDrive, Zap, CheckCircle2, AlertTriangle, Settings2 } from 'lucide-react';
+import { Cpu, Download, ExternalLink, LoaderCircle, X, Monitor, HardDrive, Zap, CheckCircle2, AlertTriangle, Settings2, RefreshCw } from 'lucide-react';
 import { isProviderEnabled, setProviderEnabled, subscribeProviderPreferences } from '../lib/provider-preferences';
 import { db } from '../lib/db';
 
