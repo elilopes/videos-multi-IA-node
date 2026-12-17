@@ -503,7 +503,7 @@ const server = http.createServer(async (req, res) => {
         return send(res,202,{job:subtitleRuntime.submit({projectId,mediaId,model:String(input.model||'small'),language:String(input.language||'auto'),formats:Array.isArray(input.formats)?input.formats:['srt','vtt'],wordTimestamps:input.wordTimestamps!==false})});
       }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao iniciar a transcrição.'});}
     }
-    const subtitleJobMatch=url.pathname.match(/^\\/api\\/subtitles\\/jobs\\/([a-f0-9-]{36})$/);
+    const subtitleJobMatch=url.pathname.match(new RegExp('^/api/subtitles/jobs/([a-f0-9-]{36})$'));
     if(subtitleJobMatch&&req.method==='GET'){try{return send(res,200,{job:subtitleRuntime.get(subtitleJobMatch[1])});}catch(error){return send(res,error.status||404,{error:error.message});}}
     if(subtitleJobMatch&&req.method==='DELETE'){try{return send(res,200,{job:await subtitleRuntime.cancel(subtitleJobMatch[1])});}catch(error){return send(res,error.status||404,{error:error.message});}}
     if(url.pathname==='/api/avatar-lipsync/catalog'&&req.method==='GET')return send(res,200,{engines:avatarLipSync.catalog()});
