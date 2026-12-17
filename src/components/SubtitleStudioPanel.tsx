@@ -17,10 +17,15 @@ export default function SubtitleStudioPanel({projectId,onNotice}:{projectId:stri
  const [installed,setInstalled]=useState(false);
  const [status,setStatus]=useState<any>(null);
  const [job,setJob]=useState<Job|null>(null);
- const [libras,setLibras]=useState(false);\n const [librasStatus,setLibrasStatus]=useState<any>(null);\n const [librasText,setLibrasText]=useState('');\n const [librasResult,setLibrasResult]=useState<any>(null);\n const [librasBusy,setLibrasBusy]=useState('');
+ const [libras,setLibras]=useState(false);
+ const [librasStatus,setLibrasStatus]=useState<any>(null);
+ const [librasText,setLibrasText]=useState('');
+ const [librasResult,setLibrasResult]=useState<any>(null);
+ const [librasBusy,setLibrasBusy]=useState('');
 
  const refreshStatus=async()=>{const r=await fetch('/api/subtitles/status',{credentials:'same-origin'});if(r.ok){const data=await r.json();setStatus(data);setInstalled(Boolean(data.installed));}};
- useEffect(()=>{let alive=true;void fetch('/api/libras/status',{credentials:'same-origin'}).then(r=>r.json()).then(v=>{if(alive)setLibrasStatus(v);}).catch(()=>{});return()=>{alive=false;};},[]);\n useEffect(()=>{let alive=true;void Promise.all([fetch('/api/subtitles/catalog',{credentials:'same-origin'}).then(r=>r.json()),fetch('/api/subtitles/status',{credentials:'same-origin'}).then(r=>r.json())]).then(([catalog,state])=>{if(!alive)return;setModels(catalog.models||[]);setStatus(state);setInstalled(Boolean(state.installed));}).catch(e=>onNotice(e instanceof Error?e.message:'Falha ao carregar modelos de legendas.'));return()=>{alive=false;};},[]);
+ useEffect(()=>{let alive=true;void fetch('/api/libras/status',{credentials:'same-origin'}).then(r=>r.json()).then(v=>{if(alive)setLibrasStatus(v);}).catch(()=>{});return()=>{alive=false;};},[]);
+ useEffect(()=>{let alive=true;void Promise.all([fetch('/api/subtitles/catalog',{credentials:'same-origin'}).then(r=>r.json()),fetch('/api/subtitles/status',{credentials:'same-origin'}).then(r=>r.json())]).then(([catalog,state])=>{if(!alive)return;setModels(catalog.models||[]);setStatus(state);setInstalled(Boolean(state.installed));}).catch(e=>onNotice(e instanceof Error?e.message:'Falha ao carregar modelos de legendas.'));return()=>{alive=false;};},[]);
  useEffect(()=>{if(!job||['succeeded','failed','cancelled'].includes(job.status))return;let alive=true;const timer=window.setInterval(()=>{void fetch('/api/subtitles/jobs/'+job.id,{credentials:'same-origin'}).then(r=>r.json()).then(v=>{if(alive&&v.job)setJob(v.job);}).catch(()=>{});},1800);return()=>{alive=false;window.clearInterval(timer);};},[job?.id,job?.status]);
  useEffect(()=>{if(job?.status==='succeeded'){onNotice('Legendas geradas e salvas na biblioteca de mídia do projeto.');void refreshStatus();}},[job?.id,job?.status]);
 
