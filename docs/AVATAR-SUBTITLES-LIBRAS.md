@@ -39,7 +39,7 @@
 
 ## Referências de pesquisa
 
-- [pt-br2libras-gloss v2 — Mendeley Data](https://data.mendeley.com/datasets/ryj88ckjww/1): corpus textual de 127.349 pares, CC BY-SA 4.0.
+- [pt-br2libras-gloss v1 — Mendeley Data](https://data.mendeley.com/datasets/ryj88ckjww/1): corpus textual de 127.349 pares, CC BY-SA 4.0.
 - [Artigo de descrição do VLibrasBD](https://doi.org/10.1016/j.dib.2025.111911): documentação científica da construção do corpus e de sua anotação por intérpretes. O artigo tem licença própria, distinta da licença do dataset.
 - [VLibras Player WebJS](https://github.com/spbgovbr-vlibras/vlibras-player-webjs): referência de player, licença LGPL-3.0; não integrado devido às restrições de uso audiovisual do serviço VLibras.
 - [Poli-Libras](https://github.com/poli-libras/poli-libras): pesquisa de arquitetura, GPL-3.0; código não incorporado.
