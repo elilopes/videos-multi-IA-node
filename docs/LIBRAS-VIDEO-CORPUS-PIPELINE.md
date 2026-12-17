@@ -40,7 +40,7 @@ python tools/libras/extract_annotated_segments.py \
   --output-dir data/libras/segments
 ```
 
-Por padrão, o script só extrai linhas com texto e glosa e exige **reviewer_status=approved**. Para manter rascunhos não revisados, use **--allow-unreviewed-gloss**; eles permanecem **not_evaluated**. A revisão humana é opcional, mas o estado não revisado nunca é convertido automaticamente em aprovado.
+Por padrão, a revisão da glosa é opcional: **reviewer_status** pode permanecer **not_evaluated**. Para exigir aprovação humana, acrescente **--require-human-approval**. Em todos os casos, é obrigatório corrigir os limites e definir **boundary_status=human_checked** (ou **approved**) antes da extração.
 
 ## 4. Preparar splits fixos por sinalizante
 
