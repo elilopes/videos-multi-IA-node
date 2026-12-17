@@ -6,7 +6,7 @@ import { Activity, BrainCircuit, Play, Pause, ScanSearch, Sparkles, Box } from '
 
 type VideoRef={id:string;name:string;objectId:string};
 type RigKey={id:string;frame:number;bone:string;x:number;y:number;z:number;rx:number;ry:number;rz:number};
-type RigRef={objectId:string;boneMap:Record<string,string>;keys:RigKey[]};
+type RigRef={projectId:string;objectId:string;boneMap:Record<string,string>;keys:RigKey[]};
 type Props={projectId:string;video?:VideoRef;rig?:RigRef|null;onApplyCandidate:(start:number,end:number)=>void;};
 
 export default function LibrasAIWorkbench({projectId,video,rig,onApplyCandidate}:Props){
@@ -30,7 +30,7 @@ export default function LibrasAIWorkbench({projectId,video,rig,onApplyCandidate}
   scene.add(new THREE.HemisphereLight(0xffffff,0x334155,2));const key=new THREE.DirectionalLight(0xffffff,2);key.position.set(3,5,4);scene.add(key);
   const grid=new THREE.GridHelper(4,20,0x64748b,0x334155);scene.add(grid);
   let model:THREE.Object3D|null=null,frameId=0,disposed=false;
-  new GLTFLoader().load('/api/storage/objects/'+rig.objectId+'?projectId='+encodeURIComponent(projectId),gltf=>{if(disposed)return;model=gltf.scene;scene.add(model);const box=new THREE.Box3().setFromObject(model);const size=box.getSize(new THREE.Vector3());const center=box.getCenter(new THREE.Vector3());model.position.sub(center);const max=Math.max(size.x,size.y,size.z)||1;model.scale.setScalar(2.2/max);controls.target.set(0,0,0);controls.update();},undefined,()=>{if(!disposed)host.dataset.error='Não foi possível carregar o GLB/GLTF.';});
+  new GLTFLoader().load('/api/storage/objects/'+rig.objectId+'?projectId='+encodeURIComponent(rig.projectId||projectId),gltf=>{if(disposed)return;model=gltf.scene;scene.add(model);const box=new THREE.Box3().setFromObject(model);const size=box.getSize(new THREE.Vector3());const center=box.getCenter(new THREE.Vector3());model.position.sub(center);const max=Math.max(size.x,size.y,size.z)||1;model.scale.setScalar(2.2/max);controls.target.set(0,0,0);controls.update();},undefined,()=>{if(!disposed)host.dataset.error='Não foi possível carregar o GLB/GLTF.';});
   const started=performance.now();
   const animate=()=>{frameId=requestAnimationFrame(animate);if(previewing&&model&&rig?.keys?.length){const frame=((performance.now()-started)/1000*30)%Math.max(1,Math.max(...rig.keys.map(k=>k.frame)));const grouped=new Map<string,RigKey[]>();for(const k of rig.keys){const list=grouped.get(k.bone)||[];list.push(k);grouped.set(k.bone,list);}for(const [semantic,items] of grouped){const boneName=rig.boneMap?.[semantic];const bone=boneName?model.getObjectByName(boneName):null;if(!bone)continue;items.sort((a,b)=>a.frame-b.frame);let left=items[0],right=items[items.length-1];for(let i=0;i<items.length-1;i++){if(frame>=items[i].frame&&frame<=items[i+1].frame){left=items[i];right=items[i+1];break;}}const t=right.frame===left.frame?0:THREE.MathUtils.clamp((frame-left.frame)/(right.frame-left.frame),0,1);bone.position.set(THREE.MathUtils.lerp(left.x,right.x,t),THREE.MathUtils.lerp(left.y,right.y,t),THREE.MathUtils.lerp(left.z,right.z,t));bone.rotation.set(THREE.MathUtils.degToRad(THREE.MathUtils.lerp(left.rx,right.rx,t)),THREE.MathUtils.degToRad(THREE.MathUtils.lerp(left.ry,right.ry,t)),THREE.MathUtils.degToRad(THREE.MathUtils.lerp(left.rz,right.rz,t)));}}renderer.render(scene,camera);};animate();
   const resize=()=>{const w=host.clientWidth||640,h=host.clientHeight||360;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);};const observer=new ResizeObserver(resize);observer.observe(host);
