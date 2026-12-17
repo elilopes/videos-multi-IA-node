@@ -9,6 +9,7 @@ import argparse, csv, hashlib, json, os, random
 from pathlib import Path
 import torch
 from torch.utils.data import Dataset
+from sacrebleu.metrics import BLEU, CHRF
 from transformers import (AutoTokenizer, AutoModelForSeq2SeqLM,
                           DataCollatorForSeq2Seq, Seq2SeqTrainer,
                           Seq2SeqTrainingArguments)
@@ -64,7 +65,7 @@ def main():
         learning_rate=args.learning_rate,weight_decay=0.01,
         evaluation_strategy="epoch",save_strategy="epoch",logging_strategy="steps",
         logging_steps=10,load_best_model_at_end=True,metric_for_best_model="eval_loss",
-        greater_is_better=False,predict_with_generate=False,fp16=torch.cuda.is_available(),
+        greater_is_better=False,predict_with_generate=True,generation_max_length=256,fp16=torch.cuda.is_available(),
         report_to=[],save_total_limit=2,seed=args.seed)
     trainer=Seq2SeqTrainer(model=model,args=training_args,train_dataset=datasets["train"],
         eval_dataset=datasets["validation"],data_collator=collator,tokenizer=tokenizer)
@@ -76,7 +77,7 @@ def main():
       "modelId":"multiai-mt5-small-ptbr-libras-gloss","baseModel":args.base_model,
       "baseModelLicense":"Apache-2.0","dataset":{"id":"user-reviewed-ptbr-libras-parallel-corpus","source":"user-provided and linguistically reviewed parallel corpus","sha256":hashlib.sha256(raw).hexdigest(),"counts":{k:len(v) for k,v in splits.items()}},
       "training":{"epochs":args.epochs,"batchSize":args.batch_size,"learningRate":args.learning_rate,"seed":args.seed},
-      "evaluation":{"testLoss":metrics.get("test_loss"),"testSamples":len(splits["test"]),"humanReview":{"status":"not_evaluated","approved":False,"note":"A avaliação automática não substitui validação linguística por pessoas surdas nativas e profissionais fluentes em Libras."}},
+      "evaluation":{"testLoss":metrics.get("testLoss"),"automaticMetrics":{"status":"reported","sacreBLEU":metrics.get("sacreBLEU"),"chrF":metrics.get("chrF"),"testSamples":len(splits["test"])},"humanReview":{"status":"not_evaluated","approved":False,"note":"A avaliação automática não substitui validação linguística por pessoas surdas nativas e profissionais fluentes em Libras."}},
       "inference":{"prefix":PREFIX,"maxInputTokens":512,"maxNewTokens":256},
       "limitations":["Gera glosas textuais, não parâmetros MMS nem animações.","Requer corpus paralelo de português brasileiro e glosa Libras.","Não usar em produção antes de avaliação com conjunto de teste reservado e revisão linguística independente."]
     }
