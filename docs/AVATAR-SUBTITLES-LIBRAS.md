@@ -48,8 +48,8 @@
 
 ## Próximas etapas
 
-1. Validar o enquadramento cintura-para-cima com imagens e vídeos reais de proporções diferentes; adicionar landmarks de ombros/quadril e mãos para enquadramento automático robusto.
-2. Validar faster-whisper em Windows, Linux e GPU/CPU, incluindo arquivos longos e retomada de jobs.
-3. Criar editor de legendas com revisão textual e ajuste de timestamps na timeline.
-4. Selecionar um tradutor LIBRAS comercialmente autorizado e um banco de sinais/rig licenciados; implementar retargeting de animações e validação linguística.
-5. Sincronizar animações LIBRAS, expressões faciais, lip-sync e legendas no renderizador final.
+1. Treinar/selecionar um modelo de tradução neural Português–LIBRAS com avaliação publicada, usando o corpus apenas dentro dos termos CC BY-SA 4.0 e com revisão de especialistas surdos/fluentes.
+2. Adicionar importação de dicionário de animações por manifesto, com licença, autores, fonte, hash dos arquivos, rig e mapeamento gloss → clip.
+3. Criar o retargeting dos clipes para o rig superior do MultiAI, incluindo mãos/dedos, face, expressões não manuais, transições e sincronização temporal.
+4. Validar qualidade linguística por avaliadores fluentes em LIBRAS; glosas recuperadas e sugestões aproximadas continuam exigindo revisão humana.
+5. Integrar os clipes aprovados à composição final, com opção de revisão, substituição e exportação da faixa LIBRAS separada.
