@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { invoke, isTauri } from '@tauri-apps/api/core';
 import { Cpu, Download, ExternalLink, LoaderCircle, X, Monitor, HardDrive, Zap, CheckCircle2, AlertTriangle, Settings2, RefreshCw } from 'lucide-react';
 import { isProviderEnabled, setProviderEnabled, subscribeProviderPreferences } from '../lib/provider-preferences';
 import { db } from '../lib/db';
@@ -36,6 +35,30 @@ common('onlyflow','OnlyFlow · Obvious Research','Condicionamento por fluxo ópt
 ];
 type Hardware={platform?:string;arch?:string;cpuCount?:number;ramTotalGB?:number;ramFreeGB?:number;gpu?:{name:string;memoryTotalMB?:number;memoryFreeMB?:number;driver?:string}[];cuda?:{available:boolean;version?:string;detail?:string};detection?:string};
 const runtimeLabels:Record<Runtime,string>={comfyui:'ComfyUI',diffusers:'Diffusers',native:'Pipeline oficial nativo'};
+type DownloadTarget={modelId:string;variant?:string};
+const DOWNLOAD_TARGETS:Record<string,DownloadTarget>={
+ 'wan-ai/wan2.1-t2v-1.3b':{modelId:'wan21'},
+ 'wan-ai/wan2.1-t2v-14b':{modelId:'wan21-14b',variant:'t2v'},
+ 'wan-ai/wan2.1-i2v-14b-480p':{modelId:'wan21-14b',variant:'i2v480'},
+ 'wan-ai/wan2.2-ti2v-5b':{modelId:'wan22'},
+ 'wan-ai/wan2.2-t2v-a14b':{modelId:'wan22-14b',variant:'t2v'},
+ 'wan-ai/wan2.2-i2v-a14b':{modelId:'wan22-14b',variant:'i2v'},
+ 'lightricks/ltx-2.5':{modelId:'ltx2'},
+ 'lightricks/ltx-2.3':{modelId:'ltx23',variant:'distilled'},
+ 'minimaxai/minimax-h3':{modelId:'minimax-h3',variant:'t2va'},
+ 'tencent/hunyuanvideo':{modelId:'hunyuan13'},
+ 'genmo/mochi-1-preview':{modelId:'mochi'},
+ 'skywork/skyreels-v1-hunyuan-t2v':{modelId:'skyv1',variant:'t2v'},
+ 'skywork/skyreels-v1-hunyuan-i2v':{modelId:'skyv1',variant:'i2v'},
+ 'skywork/skyreels-v3-reference2video':{modelId:'skyv3',variant:'r2v'},
+ 'skywork/skyreels-a2':{modelId:'skya'},
+ 'skywork/skyreels-a1':{modelId:'skya1'},
+ 'rain1011/pyramid-flow-miniflux':{modelId:'pyramid-mini'},
+ 'hpcai-tech/open-sora':{modelId:'opensora',variant:'v1'},
+ 'hpcai-tech/open-sora-v2':{modelId:'opensora',variant:'v2'},
+ 'obvious-research/onlyflow':{modelId:'onlyflow'}
+};
+const downloadTarget=(repository:string)=>DOWNLOAD_TARGETS[repository.trim().toLowerCase()];
 const STORAGE='multiai-offline-runtime-v1';
 async function readApiJson(response:Response){const body=await response.text();let data:any;try{data=body?JSON.parse(body):null;}catch{throw new Error('O backend retornou uma resposta inválida (HTTP '+response.status+'). Verifique se o servidor Node está atualizado e consulte os logs.');}if(!data||typeof data!=='object')throw new Error('O backend retornou uma resposta vazia (HTTP '+response.status+'). Verifique se o servidor Node está atualizado.');if(!response.ok)throw new Error(data.error||'Falha na operação local (HTTP '+response.status+').');return data;}
 export default function OfflineVideoModelsPanel({onNotice}:{onNotice:(message:string)=>void}){
