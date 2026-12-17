@@ -1,0 +1,6 @@
+# Neural Portuguese -> LIBRAS gloss fine-tuning environment
+torch>=2.4,<3
+transformers==4.46.3
+sentencepiece>=0.2
+accelerate>=1.1
+safetensors>=0.4
