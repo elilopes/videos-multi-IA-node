@@ -139,13 +139,13 @@ A versão Web usa um backend Node.js independente; ela não acessa o cofre Tauri
 ### Desenvolvimento local
 
 1. Execute `npm run start` ou use o inicializador de duplo clique. Na primeira execução, o sistema cria `.env` com senha de workspace e segredos aleatórios e exibe a senha inicial no terminal; guarde-a em local seguro.
-2. Abra http://localhost:3000 e, na tela de credenciais, informe a senha exibida e a API Key do provedor. A senha de acesso não é armazenada no navegador.
+2. Abra http://localhost:3000, acesse Configurações → Segurança e cadastre a senha inicial de acesso (mínimo de 4 caracteres). Em seguida, abra a tela de credenciais e informe a API Key do provedor. A senha de acesso é armazenada no backend como hash scrypt, nunca no código-fonte nem no navegador.
 3. Para configuração manual, copie `.env.example` para `.env`, gere `MULTIAI_API_SESSION` e `MULTIAI_MASTER_KEY` com `crypto.randomBytes`, defina uma senha de pelo menos 12 caracteres e mantenha `APP_ORIGIN=http://localhost:3000`.
 4. Se preferir iniciar os processos separadamente, execute `npm run server` e `npm run dev` em terminais distintos.
 
 ### Produção
 
-Configure NODE_ENV=production, APP_ORIGIN com a origem HTTPS pública, HOST=127.0.0.1 (ou a interface privada da infraestrutura), PORT, MULTIAI_LOGIN_PASSWORD, MULTIAI_API_SESSION e MULTIAI_MASTER_KEY. Execute `npm run build` e depois `npm run server:prod`. Coloque o serviço atrás de um proxy TLS e não exponha a porta Node diretamente à Internet. Faça backup seguro do arquivo do cofre e da chave mestra; perder a chave mestra torna os segredos criptografados irrecuperáveis.
+Configure NODE_ENV=production, APP_ORIGIN com a origem HTTPS pública, HOST=127.0.0.1 (ou a interface privada da infraestrutura), PORT, MULTIAI_API_SESSION e MULTIAI_MASTER_KEY. A senha de acesso é cadastrada em Configurações → Segurança; MULTIAI_LOGIN_PASSWORD permanece opcional apenas para compatibilidade com instalações antigas. Execute `npm run build` e depois `npm run server:prod`. Coloque o serviço atrás de um proxy TLS e não exponha a porta Node diretamente à Internet. Faça backup seguro do arquivo do cofre e da chave mestra; perder a chave mestra torna os segredos criptografados irrecuperáveis.
 
 ### Segurança e escopo
 
