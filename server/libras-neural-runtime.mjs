@@ -17,6 +17,21 @@ export function createLibrasNeuralRuntime({root=path.resolve('models/libras-neur
   let checkpointExists=false;try{checkpointExists=(await fs.stat(checkpoint)).isDirectory();}catch{}
   return {available:exists&&checkpointExists,installed:checkpointExists,linguisticallyReviewed:manifest?.evaluation?.humanReview?.approved===true,provider:'local-transformers',task:'pt-BR-to-LIBRAS-gloss',modelId:manifest?.modelId||null,dataset:manifest?.dataset||null,evaluation:manifest?.evaluation||null,reason:!checkpointExists?'Checkpoint local não instalado.':!exists?'Manifesto de modelo ausente ou sem aprovação linguística humana.':null};
  }
+ async function approveReview({reviewers,metrics,testSamples,protocolVersion='libras-review-v1'}){
+  if(!Array.isArray(reviewers)||reviewers.length<2)throw fail('São necessários pelo menos dois revisores independentes.',400);
+  const normalized=reviewers.map(item=>({id:String(item?.id||'').trim(),profile:String(item?.profile||'').trim(),nativeDeaf:item?.nativeDeaf===true}));
+  if(normalized.some(item=>!item.id||!['deaf-native','fluent-professional'].includes(item.profile))||new Set(normalized.map(item=>item.id)).size!==normalized.length)throw fail('Cada revisor deve ter identificador distinto e perfil deaf-native ou fluent-professional.',400);
+  if(!Number.isInteger(testSamples)||testSamples<100)throw fail('A revisão deve abranger ao menos 100 amostras do conjunto de teste.',400);
+  if(!metrics||!Number.isFinite(Number(metrics.sacreBLEU))||!Number.isFinite(Number(metrics.chrF)))throw fail('Informe sacreBLEU e chrF calculados no conjunto de teste reservado.',400);
+  const current=await inspect();
+  if(!current.installed)throw fail('Checkpoint local ausente.',409);
+  const next={...(manifest||{}),schemaVersion:1,task:'pt-BR-to-LIBRAS-gloss',checkpointPath:'checkpoint',evaluation:{...(manifest?.evaluation||{}),automaticMetrics:{status:'reported',sacreBLEU:Number(metrics.sacreBLEU),chrF:Number(metrics.chrF),testSamples},humanReview:{approved:true,approvedAt:new Date().toISOString(),protocolVersion,testSamples,reviewers:normalized}}};
+  await fs.mkdir(root,{recursive:true});
+  const temp=manifestPath+'.'+process.pid+'.tmp';
+  await fs.writeFile(temp,JSON.stringify(next,null,2),{flag:'w'});
+  await fs.rename(temp,manifestPath);manifest=next;
+  return inspect();
+ }
  async function translate({projectId,text,language='pt-BR'}){
   if(!safeId(projectId))throw fail('Projeto inválido.',400);
   if(typeof text!=='string'||!text.trim()||text.length>MAX_TEXT)throw fail('Texto vazio ou acima de 30.000 caracteres.',400);
@@ -42,5 +57,5 @@ export function createLibrasNeuralRuntime({root=path.resolve('models/libras-neur
   });
   return {id:randomUUID(),provider:'local-transformers',modelId:status.modelId,language:'pt-BR-LIBRAS',translationMode:'neural',segments,reviewRequired:true,reviewStatus:'pending',animationReady:false,linguisticValidation:status.evaluation.humanReview,notice:'Tradução neural experimental. Não exporte para composição final até revisão e aprovação por revisores surdos nativos e profissionais fluentes em LIBRAS.'};
  }
- return {inspect,translate};
+ return {inspect,translate,approveReview};
 }
