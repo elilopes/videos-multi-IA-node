@@ -41,7 +41,7 @@ def main():
     random.seed(args.seed);torch.manual_seed(args.seed)
     source=Path(args.dataset);raw=source.read_bytes()
     rows=list(csv.DictReader(raw.decode("utf-8-sig").splitlines()))
-    required={"pt-br","libras-gloss","split"}
+    required={"pt-br","libras-gloss","split","signer_id"}
     if not rows or not required.issubset(set(rows[0].keys())):
         raise SystemExit("CSV deve conter as colunas pt-br,libras-gloss,split.")
     splits={name:[] for name in ("train","validation","test")}
@@ -82,7 +82,7 @@ def main():
     manifest={
       "schemaVersion":1,"task":"pt-BR-to-LIBRAS-gloss","checkpointPath":"checkpoint",
       "modelId":"multiai-mt5-small-ptbr-libras-gloss","baseModel":args.base_model,
-      "baseModelLicense":"Apache-2.0","dataset":{"id":"user-reviewed-ptbr-libras-parallel-corpus","source":"user-provided and linguistically reviewed parallel corpus","sha256":hashlib.sha256(raw).hexdigest(),"counts":{k:len(v) for k,v in splits.items()}},
+      "baseModelLicense":"Apache-2.0","dataset":{"id":"user-reviewed-ptbr-libras-parallel-corpus","source":"user-provided and linguistically reviewed parallel corpus","sha256":hashlib.sha256(raw).hexdigest(),"counts":{k:len(v) for k,v in splits.items()},"uniqueSigners":{k:len({row["signer_id"].strip() for row in v}) for k,v in splits.items()}},
       "training":{"epochs":args.epochs,"batchSize":args.batch_size,"learningRate":args.learning_rate,"seed":args.seed},
       "evaluation":{"testLoss":metrics.get("testLoss"),"automaticMetrics":{"status":"reported","sacreBLEU":metrics.get("sacreBLEU"),"chrF":metrics.get("chrF"),"testSamples":len(splits["test"])},"humanReview":{"status":"not_evaluated","approved":False,"note":"A avaliação automática não substitui validação linguística por pessoas surdas nativas e profissionais fluentes em Libras."}},
       "inference":{"prefix":PREFIX,"maxInputTokens":512,"maxNewTokens":256},
