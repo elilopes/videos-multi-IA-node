@@ -1,6 +1,5 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { randomUUID } from 'node:crypto';
