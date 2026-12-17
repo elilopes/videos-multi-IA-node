@@ -369,6 +369,8 @@ const { createEditDirectorService } = await import('./edit-director.mjs');
 const editDirector = createEditDirectorService({ callProvider: providerCall });
 const attempts = new Map();
 const server = http.createServer(async (req, res) => {
+server.requestTimeout = 30 * 60 * 1000;
+server.headersTimeout = 60 * 1000;
   try {
     const url = new URL(req.url, APP_ORIGIN);
     if (!url.pathname.startsWith('/api/')) return send(res, 404, { error: 'Não encontrado.' });
