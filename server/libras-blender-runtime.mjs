@@ -23,7 +23,7 @@ export function createLibrasBlenderRuntime({blender=process.env.BLENDER_BIN||'bl
   try{dictOk=(await fs.stat(dictionaryDir)).isDirectory();}catch{}
   return {available:mainOk&&dictOk,blender,version,mmsPlayerMain:mainOk?mainScript:null,dictionaryDir:dictOk?dictionaryDir:null,reason:!mainOk?'Configure MMS_PLAYER_MAIN apontando para main.py do MMS-Player.':!dictOk?'Configure MMS_DICTIONARY_DIR com um dicionário de sinais autorizado.':null,renderMode:'MMS-Player CLI / Blender background'};
  }
- async function render({projectId,csvPath,outputPath,approvedReview}){
+ async function render({projectId,csvPath,outputPath,previewPath,approvedReview}){
   if(!safeId(projectId))throw fail('Projeto inválido.',400);
   if(approvedReview!==true)throw fail('A composição está bloqueada até a revisão linguística humana ser aprovada.',403);
   for(const [name,value] of Object.entries({csvPath,outputPath}))if(typeof value!=='string'||!path.isAbsolute(value))throw fail('Caminho absoluto inválido: '+name,400);
@@ -32,7 +32,7 @@ export function createLibrasBlenderRuntime({blender=process.env.BLENDER_BIN||'bl
   const status=await inspect();if(!status.available)throw fail(status.reason,503);
   await fs.mkdir(path.dirname(outputPath),{recursive:true});
   const jobId=randomUUID();
-  const args=['--background','--python-exit-code','1','--python',mainScript,'--','--source-mms-file',csvPath,'--dictionary-dir',dictionaryDir,'--use-relative-time','--export-mp4',outputPath];
+  const args=['--background','--python-exit-code','1','--python',mainScript,'--','--source-mms-file',csvPath,'--dictionary-dir',dictionaryDir,'--use-relative-time','--export-mp4',outputPath,'--export-preview-json',previewPath];
   const result=await new Promise((resolve,reject)=>{
    const child=spawn(blender,args,{stdio:['ignore','pipe','pipe'],windowsHide:true});
    let stdout='',stderr='';child.stdout.on('data',x=>stdout+=x.toString());child.stderr.on('data',x=>stderr+=x.toString());
@@ -42,7 +42,7 @@ export function createLibrasBlenderRuntime({blender=process.env.BLENDER_BIN||'bl
   });
   const output=await fs.stat(outputPath).catch(()=>null);
   if(!output||!output.isFile()||output.size===0)throw fail('MMS-Player terminou sem produzir o MP4 esperado.',502);
-  return {...result,outputPath,size:output.size,renderer:'MMS-Player + Blender'};
+  const preview=await fs.stat(previewPath).catch(()=>null);\n  if(!preview||!preview.isFile()||preview.size===0)throw fail('MMS-Player terminou sem produzir o JSON de animação esperado.',502);\n  return {...result,outputPath,previewPath,size:output.size,previewSize:preview.size,renderer:'MMS-Player + Blender'};
  }
  return {inspect,render};
 }
