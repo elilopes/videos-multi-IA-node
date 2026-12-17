@@ -123,7 +123,9 @@ def scan(video, model, interval, max_samples, max_gap_seconds=8.0):
             gap = frame_index - track["last_frame"]
             if gap > fps * max_gap_seconds:
                 continue
-            camera_prediction = transform_bbox(track["last_bbox"], camera, width, height) if camera is not None else track["last_bbox"]
+            camera_bbox = track.get("camera_bbox", track["last_bbox"])
+            camera_prediction = transform_bbox(camera_bbox, camera, width, height) if camera is not None else camera_bbox
+            track["camera_bbox"] = camera_prediction
             elapsed = max(1, gap) / fps
             vx, vy = track["velocity"]
             predicted = (int(round(camera_prediction[0] + vx * elapsed)), int(round(camera_prediction[1] + vy * elapsed)), camera_prediction[2], camera_prediction[3])
@@ -158,7 +160,7 @@ def scan(video, model, interval, max_samples, max_gap_seconds=8.0):
             camera_center = (camera_prediction[0] + camera_prediction[2] / 2, camera_prediction[1] + camera_prediction[3] / 2)
             measured = ((new_center[0] - camera_center[0]) / elapsed, (new_center[1] - camera_center[1]) / elapsed)
             track["velocity"] = (.55 * track["velocity"][0] + .45 * measured[0], .55 * track["velocity"][1] + .45 * measured[1])
-            track["last_bbox"], track["last_frame"] = bbox, frame_index
+            track["last_bbox"], track["camera_bbox"], track["last_frame"] = bbox, bbox, frame_index
             track["samples"].append({"t": round(frame_index / fps, 3), "bbox": list(bbox)})
             track["scores"].append(detection["score"])
             track["appearance"] = detection["appearance"]
@@ -185,7 +187,7 @@ def scan(video, model, interval, max_samples, max_gap_seconds=8.0):
                 ok, encoded = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 84])
                 if ok:
                     thumbnail = "data:image/jpeg;base64," + base64.b64encode(encoded).decode("ascii")
-            tracks.append({"id": "face-" + str(len(tracks) + 1), "last_bbox": bbox, "last_frame": frame_index, "samples": [{"t": round(frame_index / fps, 3), "bbox": list(bbox)}], "scores": [score], "union": [bbox[0], bbox[1], bbox[0] + bbox[2], bbox[1] + bbox[3]], "best_score": score, "thumbnail": thumbnail, "velocity": (0.0, 0.0), "appearance": detection["appearance"]})
+            tracks.append({"id": "face-" + str(len(tracks) + 1), "last_bbox": bbox, "last_frame": frame_index, "samples": [{"t": round(frame_index / fps, 3), "bbox": list(bbox)}], "scores": [score], "union": [bbox[0], bbox[1], bbox[0] + bbox[2], bbox[1] + bbox[3]], "best_score": score, "thumbnail": thumbnail, "velocity": (0.0, 0.0), "camera_bbox": bbox, "appearance": detection["appearance"]})
         previous_gray = gray
         sample_number += 1
         frame_index += step
