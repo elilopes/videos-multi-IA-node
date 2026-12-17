@@ -18,7 +18,7 @@ def main():
         raise RuntimeError("Instale transformers, torch e sentencepiece no ambiente Python do runtime LIBRAS.") from exc
     tokenizer = AutoTokenizer.from_pretrained(args.checkpoint, local_files_only=True)
     model = AutoModelForSeq2SeqLM.from_pretrained(args.checkpoint, local_files_only=True)
-    inputs = tokenizer(text, return_tensors="pt", truncation=True, max_length=512)
+    inputs = tokenizer("translate Portuguese to LIBRAS gloss: " + text, return_tensors="pt", truncation=True, max_length=512)
     output = model.generate(**inputs, num_beams=4, max_new_tokens=256)
     gloss = tokenizer.decode(output[0], skip_special_tokens=True).strip()
     if not gloss:
