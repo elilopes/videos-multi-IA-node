@@ -1,0 +1,3 @@
+# Optional local video segmentation/extraction dependencies.
+opencv-python-headless>=4.9,<5
+numpy>=1.26
