@@ -39,6 +39,10 @@ Todas as famílias anteriormente listadas como exclusivas do ComfyUI receberam a
 
 Os adaptadores especializados não devem ser apresentados como substitutos de tarefas que seus modelos não suportam. A seleção de runtime e variante é validada antes da inferência.
 
+## Compatibilidade Windows / Linux
+
+O inicializador Windows usa PowerShell e WinGet para preparar Node.js LTS, Python 3.10–3.12, Git e FFmpeg. O gerenciador Python cria venvs nativos em `Scripts\\python.exe` no Windows e em `bin/python` em Unix. Adaptadores sem a marca `nativeLinuxOnly` podem ser instalados diretamente no Windows, sujeitos às wheels e dependências oficiais; modelos explicitamente Linux-only permanecem restritos a Linux/WSL2. Consulte [Instalação nativa no Windows](WINDOWS-INSTALL.md) para pré-requisitos e detalhes.
+
 ## Instalação e validação
 
 1. Abra Modelos Offline e selecione o modelo e a variante correta (T2V/I2V quando disponível).
@@ -48,4 +52,4 @@ Os adaptadores especializados não devem ser apresentados como substitutos de ta
 5. Para CogVideoX e Stable Video Diffusion, execute o teste real de geração com uma imagem de referência quando estiver testando I2V.
 6. O teste real valida o arquivo produzido com ffprobe; CI não baixa checkpoints nem simula uma inferência GPU real.
 
-A compatibilidade final depende de driver, CUDA, VRAM, versão de PyTorch, licença/acesso do repositório e variante dos pesos. A lista de modelos disponíveis no catálogo não implica que todos tenham execução nativa independente.
+A compatibilidade final depende de driver, CUDA, VRAM, versão de PyTorch, licença/acesso do repositório e variante dos pesos. O detector Ollama lista runtimes e modelos de linguagem locais; ele não converte modelos Ollama em geradores de vídeo. A lista de modelos disponíveis no catálogo não implica que todos tenham execução nativa independente.
