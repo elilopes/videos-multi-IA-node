@@ -25,7 +25,7 @@ def main():
         from transformers import AutoTokenizer, AutoModelForSeq2SeqLM, Seq2SeqTrainer, Seq2SeqTrainingArguments, DataCollatorForSeq2Seq
     except ImportError as exc:
         raise SystemExit("Dependências ausentes: pip install torch transformers datasets sentencepiece accelerate") from exc
-    random.seed(args.seed)
+    rng=random.Random(args.seed)
     rows=[]
     with open(args.csv, newline="", encoding="utf-8-sig") as handle:
         reader=csv.DictReader(handle)
@@ -36,9 +36,23 @@ def main():
                 rows.append({"source":source,"target":target})
     if len(rows)<100:
         raise SystemExit("Corpus insuficiente para treinamento: mínimo operacional de 100 pares.")
-    random.shuffle(rows)
-    n=len(rows); n_test=max(1,round(n*.10)); n_val=max(1,round(n*.10))
-    test=rows[:n_test]; validation=rows[n_test:n_test+n_val]; train=rows[n_test+n_val:]
+    # Keep every occurrence of the same normalized Portuguese source in one split.
+    # This prevents exact-source leakage between train, validation and held-out test.
+    import unicodedata, re
+    def source_key(value):
+        value=unicodedata.normalize('NFD',value.lower())
+        value=''.join(ch for ch in value if unicodedata.category(ch)!='Mn')
+        return re.sub(r'\\s+',' ',re.sub(r'[^\\w\\s]',' ',value,flags=re.UNICODE)).strip()
+    groups={}
+    for item in rows: groups.setdefault(source_key(item['source']),[]).append(item)
+    keys=list(groups); rng.shuffle(keys)
+    n_groups=len(keys)
+    if n_groups<20: raise SystemExit('Corpus insuficiente: são necessários ao menos 20 textos-fonte distintos.')
+    n_test=max(1,round(n_groups*.10)); n_val=max(1,round(n_groups*.10))
+    test_keys=set(keys[:n_test]); val_keys=set(keys[n_test:n_test+n_val])
+    test=[item for key in test_keys for item in groups[key]]
+    validation=[item for key in val_keys for item in groups[key]]
+    train=[item for key in keys[n_test+n_val:] for item in groups[key]]
     tokenizer=AutoTokenizer.from_pretrained(args.base_model)
     model=AutoModelForSeq2SeqLM.from_pretrained(args.base_model)
     def encode(batch):
@@ -56,7 +70,7 @@ def main():
     # A held-out test split is saved for a separate, auditable evaluation pass.
     with open(output/"heldout-test.jsonl","w",encoding="utf-8") as out:
         for item in test: out.write(json.dumps(item,ensure_ascii=False)+"\n")
-    manifest={"schemaVersion":1,"task":"pt-BR-to-LIBRAS-gloss","modelId":args.base_model+"-finetuned","checkpointPath":"checkpoint","dataset":{"id":args.dataset_id,"license":args.license,"rows":n,"split":{"train":len(train),"validation":len(validation),"test":len(test)},"seed":args.seed},"training":{"epochs":args.epochs,"baseModel":args.base_model},"evaluation":{"automaticMetrics":{"status":"pending","metrics":["sacreBLEU","chrF"]},"humanReview":{"approved":False,"reviewers":[],"protocol":"tools/libras/human-review-template.csv"}}}
+    manifest={"schemaVersion":1,"task":"pt-BR-to-LIBRAS-gloss","modelId":args.base_model+"-finetuned","checkpointPath":"checkpoint","dataset":{"id":args.dataset_id,"license":args.license,"rows":n,"split":{"train":len(train),"validation":len(validation),"test":len(test),"distinctSourceGroups":{"train":len(keys)-n_test-n_val,"validation":n_val,"test":n_test},"grouping":"normalized-portuguese-source-no-source-overlap"},"seed":args.seed},"training":{"epochs":args.epochs,"baseModel":args.base_model},"evaluation":{"automaticMetrics":{"status":"pending","metrics":["sacreBLEU","chrF"]},"humanReview":{"approved":False,"reviewers":[],"protocol":"tools/libras/human-review-template.csv"}}}
     (output/"model-manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding="utf-8")
     print(json.dumps({"checkpoint":str(model_dir),"manifest":str(output/"model-manifest.json"),"testSet":str(output/"heldout-test.jsonl"),"status":"trained-not-linguistically-validated"},ensure_ascii=False))
 
