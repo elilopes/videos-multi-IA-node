@@ -30,6 +30,7 @@ class PrepareDatasetTests(unittest.TestCase):
                         "source_title": f"Fonte {group}",
                         "source_owner": "Titular autorizado",
                         "license": "CC0-1.0",
+                        "rights_evidence_url": f"https://example.org/rights/{group}",
                         "permission_status": "authorized",
                         "region": "Sudeste",
                         "variant": "variante local",
