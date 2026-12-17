@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 
 const bad=(message,status=409)=>Object.assign(new Error(message),{status});
 const MAX_TEXT=30000;
@@ -64,6 +65,7 @@ export function createLibrasRuntime({adapter=null,corpusPath=path.resolve('data/
   targetLanguage:'pt-BR-LIBRAS',
   rigProfile:'multiai-upper-body-v1',
   corpus:{installed:loaded,entries:entries.length,source:DATASET.id,version:DATASET.version,license:DATASET.license,doi:DATASET.doi,authors:DATASET.authors},
+  error:loadError,
   animation:{available:Boolean(adapter?.license?.animationAssetsCleared),state:adapter?.license?.animationAssetsCleared?'adapter-assets-authorized':'awaiting-authorized-libras-animation-dictionary'},
   translationMode:loaded?'exact-corpus-lookup':'unavailable',
   warning:loaded?'Apenas correspondências exatas do corpus são apresentadas como glosa. Frases sem correspondência não recebem tradução inventada.':'Importe o CSV oficial do corpus pt-br2libras-gloss (CC BY-SA 4.0) para habilitar a busca de correspondências.'
@@ -74,8 +76,8 @@ export function createLibrasRuntime({adapter=null,corpusPath=path.resolve('data/
   const source=Buffer.concat(chunks).toString('utf8');
   const parsed=parseCsv(source);
   await fs.mkdir(path.dirname(corpusPath),{recursive:true});
-  const temporary=corpusPath+'.'+process.pid+'.tmp';
-  await fs.writeFile(temporary,source,{encoding:'utf8',flag:'w'});
+  const temporary=corpusPath+'.'+process.pid+'.'+randomBytes(6).toString('hex')+'.tmp';
+  await fs.writeFile(temporary,source,{encoding:'utf8',flag:'wx'});
   await fs.rename(temporary,corpusPath);
   entries=parsed;lookup=new Map();for(const entry of entries)if(!lookup.has(entry.key))lookup.set(entry.key,entry);
   loaded=true;loadError=null;
