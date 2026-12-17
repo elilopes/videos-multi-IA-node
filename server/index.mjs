@@ -409,7 +409,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/auth/google/config' && ['GET', 'PUT', 'DELETE'].includes(req.method)) {
       if (!authenticated(req)) return send(res, 401, { error: 'Autentique-se para configurar o login Google.' });
       const vault = await readVault();
-      if (req.method === 'GET') return send(res, 200, { configured: Boolean(vault.googleOAuth) });
+      if (req.method === 'GET') { if (!vault.googleOAuth) return send(res, 200, { configured: false }); const saved = JSON.parse(decrypt(vault.googleOAuth)); return send(res, 200, { configured: true, clientId: saved.clientId || '', allowedEmail: saved.allowedEmail || '' }); }
       if (req.method === 'DELETE') { delete vault.googleOAuth; await writeVault(vault); return send(res, 200, { configured: false }); }
       const input = await bodyJson(req, 32768);
       const clientId = String(input.clientId || '').trim();
