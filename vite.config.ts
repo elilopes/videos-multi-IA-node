@@ -1,5 +1,12 @@
+import { cpSync, mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+
+const dracoSource = resolve(process.cwd(), 'node_modules/three/examples/jsm/libs/draco');
+const dracoDestination = resolve(process.cwd(), 'public/draco');
+mkdirSync(dracoDestination, { recursive: true });
+cpSync(dracoSource, dracoDestination, { recursive: true });
 
 export default defineConfig({
   plugins: [react()],
