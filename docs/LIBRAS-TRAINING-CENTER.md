@@ -10,6 +10,9 @@ A Central fica dentro de cada projeto, na aba **Treinamento e Biblioteca Libras*
 5. Um revisor informa identificador e perfil (pessoa surda nativa de Libras ou profissional fluente) e aprova ou devolve o sinal.
 6. Após aprovação, **Extrair clipe individual** chama o FFmpeg no backend e guarda um MP4 separado no armazenamento do projeto.
 
+## Publicar dicionário para o avatar
+O botão **Publicar para avatar 3D** sincroniza somente sinais aprovados para `data/libras/project-libraries/<projectId>.json`. O runtime pode consultar `GET /api/libras/library?projectId=<id>&q=<palavra-ou-glosa>`; a resposta inclui URL do clipe extraído (quando houver) ou do vídeo de origem, além dos limites temporais. `POST /api/libras/library` substitui atomicamente o manifesto do projeto. Essa biblioteca fornece busca e vídeo de referência; a geração de movimento 3D exige animações/keyframes retargetados para o rig e aprovação independente.
+
 ## Exportar dataset
 - **CSV de anotações**: exporta todos os registros para conferência/extração.
 - **Corpus aprovado JSONL**: exporta somente sinais aprovados, com proveniência e permissão declarada pelo responsável pelo upload.
