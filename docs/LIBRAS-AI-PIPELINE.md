@@ -48,7 +48,7 @@ A aba **Texto → Libras 3D** consulta o runtime neural texto→glosa já existe
 Pré-requisitos do backend:
 - checkpoint mT5 ajustado com corpus pt-br/glosa;
 - avaliação automática e revisão linguística independente;
-- manifesto `data/libras/animation-manifest.json` com mapeamentos de glosas e direitos de uso, adaptação e redistribuição confirmados;
+- manifesto `data/libras/animation-manifest.json` com mapeamentos de glosas e direitos de uso e adaptação confirmados; comercialização/redistribuição somente quando expressamente autorizadas;
 - Blender 4.2.23, MMS-Player e dicionário de animações Libras configurados por `BLENDER_BIN`, `MMS_PLAYER_MAIN` e `MMS_DICTIONARY_DIR`.
 
 A saída MMS é uma animação renderizada pelo motor configurado; não é retargeting automático para qualquer GLB enviado pelo usuário. Glosas ausentes no manifesto são bloqueadas, não inventadas. O preflight não habilita o render até detectar um diretório de dicionário preenchido e um manifesto Libras com direitos confirmados. O pacote de dicionário disponibilizado pelo MMS-Player deve ter língua e direitos verificados; não se presume que ele seja Libras.
