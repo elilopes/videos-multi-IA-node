@@ -502,6 +502,24 @@ const server = http.createServer(async (req, res) => {
     if(objectMatch&&req.method==='PUT'){const metadata=await objectStorage.put(req,{projectId:url.searchParams.get('projectId')||'',objectId:objectMatch[1],filename:url.searchParams.get('filename')||'arquivo',mimeType:req.headers['content-type']||'application/octet-stream'});return send(res,201,{object:metadata});}
     if(objectMatch&&req.method==='GET'){const item=await objectStorage.get(url.searchParams.get('projectId')||'',objectMatch[1]);res.writeHead(200,{'content-type':item.metadata.mimeType,'content-length':item.metadata.size,'content-disposition':'inline; filename="'+item.metadata.filename.replace(/"/g,'')+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
     if(objectMatch&&req.method==='DELETE')return send(res,200,await objectStorage.remove(url.searchParams.get('projectId')||'',objectMatch[1]));
+    if(url.pathname==='/api/libras/segments/extract'&&req.method==='POST'){
+      let workDir='';
+      try{
+        const input=await bodyJson(req,64*1024),projectId=String(input.projectId||''),videoObjectId=String(input.videoObjectId||'');
+        const start=Number(input.startSeconds),end=Number(input.endSeconds);
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(videoObjectId))throw Object.assign(new Error('Projeto ou vídeo inválido.'),{status:400});
+        if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start||end-start>120)throw Object.assign(new Error('Intervalo inválido. Cada clipe deve ter até 120 segundos.'),{status:400});
+        const source=await objectStorage.get(projectId,videoObjectId);
+        if(!String(source.metadata?.mimeType||'').startsWith('video/'))throw Object.assign(new Error('O arquivo de origem não é um vídeo.'),{status:415});
+        workDir=await fs.mkdtemp(path.join(os.tmpdir(),'multiai-libras-'));
+        const outputPath=path.join(workDir,'segment.mp4');
+        execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-y','-ss',String(start),'-i',source.path,'-t',String(end-start),'-map','0:v:0','-an','-c:v','libx264','-preset','veryfast','-crf','18',outputPath],{timeout:120000,stdio:'pipe'});
+        const object=await objectStorage.put(createReadStream(outputPath),{projectId,filename:'libras-segment-'+randomBytes(8).toString('hex')+'.mp4',mimeType:'video/mp4'});
+        return send(res,201,{clip:object,sourceVideoId:videoObjectId,startSeconds:start,endSeconds:end});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao extrair o segmento LIBRAS. Verifique se FFmpeg está instalado.'});}
+      finally{if(workDir)await fs.rm(workDir,{recursive:true,force:true}).catch(()=>{});}
+    }
+
     if(url.pathname==='/api/libras/status'&&req.method==='GET')return send(res,200,{...librasRuntime.status(),neural:await librasNeuralRuntime.inspect(),blender:await librasBlenderRuntime.inspect(),animation:{available:Boolean(librasAnimationManifest),state:librasAnimationManifest?'manifest-ready-mms-export':'awaiting-authorized-animation-dictionary',mappedSigns:librasAnimationManifest?.clips.length||0,license:librasAnimationManifest?.license||null}});
     if(url.pathname==='/api/libras/animation-manifest'&&req.method==='POST'){try{const input=await bodyJson(req,5*1024*1024);const manifest=validateLibrasAnimationManifest(input);await fs.mkdir(path.dirname(librasAnimationManifestPath),{recursive:true});const temp=librasAnimationManifestPath+'.'+process.pid+'.'+randomBytes(6).toString('hex')+'.tmp';await fs.writeFile(temp,JSON.stringify(manifest,null,2),{encoding:'utf8',flag:'wx'});await fs.rename(temp,librasAnimationManifestPath);librasAnimationManifest=manifest;return send(res,200,{ok:true,animation:{available:true,mappedSigns:manifest.clips.length,license:manifest.license}});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao importar manifesto de animação LIBRAS.'});}}
     if(url.pathname==='/api/libras/mms'&&req.method==='POST'){try{if(!librasAnimationManifest)throw Object.assign(new Error('Importe primeiro um manifesto de clipes LIBRAS com direitos de uso confirmados.'),{status:409});const input=await bodyJson(req,2*1024*1024);const csv=createLibrasMmsCsv(input.segments,librasAnimationManifest);res.writeHead(200,{'content-type':'text/csv; charset=utf-8','content-disposition':'attachment; filename="multiai-libras-sequence.mms.csv"','cache-control':'no-store','x-content-type-options':'nosniff'});return res.end(csv);}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao gerar sequência MMS.'});}}
