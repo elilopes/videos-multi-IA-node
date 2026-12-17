@@ -550,6 +550,26 @@ const server = http.createServer(async (req, res) => {
       }catch(error){return send(res,error.status||503,{error:error.message||'Falha ao inspecionar o rig. Verifique a instalação do Blender e o suporte a GLB/GLTF.'});}
       finally{if(workDir)await fs.rm(workDir,{recursive:true,force:true}).catch(()=>{});}
     }
+    if(url.pathname==='/api/libras/visual/recognize'&&req.method==='POST'){
+      let workDir='';
+      try{
+        const input=await bodyJson(req,64*1024),projectId=String(input.projectId||''),videoObjectId=String(input.videoObjectId||'');
+        const start=Number(input.startSeconds),end=Number(input.endSeconds);
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(videoObjectId))throw Object.assign(new Error('Projeto ou vídeo inválido.'),{status:400});
+        if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start||end-start>120)throw Object.assign(new Error('Informe um intervalo válido de até 120 segundos.'),{status:400});
+        const source=await objectStorage.get(projectId,videoObjectId);
+        const modelRoot=path.resolve(process.env.MULTIAI_LIBRAS_VISUAL_MODEL_PATH||path.join(ROOT,'models','libras-visual'));
+        const modelPath=path.join(modelRoot,'model.pt');
+        try{await fs.access(modelPath);}catch{throw Object.assign(new Error('Modelo visual ainda não treinado. Execute tools/libras/train_visual_model.py e instale o checkpoint em models/libras-visual/model.pt.'),{status:409});}
+        workDir=await fs.mkdtemp(path.join(os.tmpdir(),'multiai-libras-recognition-'));
+        const clipPath=path.join(workDir,'clip.mp4');
+        execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-y','-ss',String(start),'-i',source.path,'-t',String(end-start),'-map','0:v:0','-an','-c:v','libx264','-preset','ultrafast','-crf','24',clipPath],{timeout:120000,stdio:'pipe'});
+        const script=path.join(ROOT,'tools','libras','predict_visual_model.py');
+        const output=execFileSync(process.env.PYTHON||'python',[script,'--input',clipPath,'--model',modelPath],{timeout:180000,encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true});
+        return send(res,200,{...JSON.parse(output),startSeconds:start,endSeconds:end,reviewRequired:true});
+      }catch(error){const detail=String(error.stderr||'').slice(-1200);return send(res,error.status||503,{error:(error.message||'Falha na classificação visual.')+(detail?' · '+detail:''),reviewRequired:true});}
+      finally{if(workDir)await fs.rm(workDir,{recursive:true,force:true}).catch(()=>{});}
+    }
     if(url.pathname==='/api/libras/segments/propose'&&req.method==='POST'){
       let workDir='';
       try{
