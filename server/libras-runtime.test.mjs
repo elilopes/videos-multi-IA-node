@@ -72,3 +72,9 @@ test('rejects invalid corpus headers and malformed CSV',async()=>{
   await assert.rejects(()=>service.importCorpus([Buffer.from('pt-br,libras-gloss\n"broken,OPEN')]),/aspas não foi fechado/);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('authorized adapter output still requires valid animation clip IDs',async()=>{
+ const adapter={id:'approved-test',license:{commercialUse:true,animationAssetsCleared:true},rigProfile:'multiai-upper-body-v1',translate:async()=>({segments:[{start:0,end:1,gloss:'BOM DIA'}]})};
+ const service=createLibrasRuntime({adapter,corpusPath:path.join(os.tmpdir(),'missing-libras-corpus.csv')});
+ await assert.rejects(()=>service.translate({projectId:'project1',text:'Bom dia'}),/Segmento LIBRAS inválido/);
+});
