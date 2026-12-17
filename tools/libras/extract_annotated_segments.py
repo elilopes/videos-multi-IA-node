@@ -10,8 +10,8 @@ def main():
     ap.add_argument("--annotations", required=True, help="CSV after checking boundaries and entering Portuguese/gloss")
     ap.add_argument("--input-dir", required=True)
     ap.add_argument("--output-dir", required=True)
-    ap.add_argument("--allow-unreviewed-gloss", action="store_true",
-                    help="Permit gloss drafts marked not_evaluated; never mark them approved")
+    ap.add_argument("--require-human-approval", action="store_true",
+                    help="Require reviewer_status=approved for every extracted segment")
     args = ap.parse_args()
     catalog = json.loads(Path(args.catalog).read_text(encoding="utf-8"))
     videos = {v["video_id"]: v for v in catalog["videos"]}
@@ -37,10 +37,13 @@ def main():
             reviewer = (row.get("reviewer_status") or "not_evaluated").strip()
             if reviewer not in {"approved", "not_evaluated"}:
                 raise SystemExit(f"Linha {line_no}: reviewer_status inválido.")
-            if reviewer != "approved" and not args.allow_unreviewed_gloss:
-                raise SystemExit(f"Linha {line_no}: glosa não revisada. Use --allow-unreviewed-gloss para manter como rascunho.")
+            if args.require_human_approval and reviewer != "approved":
+                raise SystemExit(f"Linha {line_no}: revisão humana obrigatória nesta execução.")
+            boundary_status = (row.get("boundary_status") or "").strip()
+            if boundary_status not in {"human_checked", "approved"}:
+                raise SystemExit(f"Linha {line_no}: confira os limites e defina boundary_status=human_checked antes de extrair.")
             segment_id = (row.get("segment_id") or f'{video["video_id"]}_seg_{line_no:04d}').strip()
-            input_file = input_root / video.get("filename") or Path(video["relative_path"]).name
+            input_file = input_root / (video.get("filename") or Path(video["relative_path"]).name)
             if not input_file.is_file():
                 raise SystemExit(f"Vídeo ausente: {input_file}")
             clip_path = clips_dir / f"{segment_id}.mp4"
@@ -63,7 +66,7 @@ def main():
                 "clip_path": str(clip_path), "capture_method": "source_video",
                 "region": row.get("region") or "unspecified",
                 "variant": row.get("variant") or "unspecified",
-                "boundary_status": row.get("boundary_status") or "human_checked",
+                "boundary_status": boundary_status,
                 "reviewer_status": reviewer
             })
     if not records:
