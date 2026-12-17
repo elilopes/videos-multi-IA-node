@@ -13,9 +13,9 @@ export function createLibrasNeuralRuntime({root=path.resolve('models/libras-neur
  let manifest=null;
  async function inspect(){
   try{manifest=JSON.parse(await fs.readFile(manifestPath,'utf8'));}catch{manifest=null;}
-  const exists=Boolean(manifest&&manifest.schemaVersion===1&&manifest.task==='pt-BR-to-LIBRAS-gloss'&&manifest.checkpointPath==='checkpoint'&&manifest.modelId&&manifest.dataset?.id&&manifest.evaluation?.humanReview?.approved===true);
+  const reviewStatus=manifest?.evaluation?.humanReview?.status||(manifest?.evaluation?.humanReview?.approved===true?'approved':null);\n  const supportedSchema=[1,2].includes(manifest?.schemaVersion);\n  const exists=Boolean(manifest&&supportedSchema&&manifest.task==='pt-BR-to-LIBRAS-gloss'&&manifest.checkpointPath==='checkpoint'&&manifest.modelId&&manifest.dataset?.id&&['approved','not_evaluated'].includes(reviewStatus));
   let checkpointExists=false;try{checkpointExists=(await fs.stat(checkpoint)).isDirectory();}catch{}
-  return {available:exists&&checkpointExists,installed:checkpointExists,linguisticallyReviewed:manifest?.evaluation?.humanReview?.approved===true,provider:'local-transformers',task:'pt-BR-to-LIBRAS-gloss',modelId:manifest?.modelId||null,dataset:manifest?.dataset||null,evaluation:manifest?.evaluation||null,reason:!checkpointExists?'Checkpoint local não instalado.':!exists?'Manifesto de modelo ausente ou sem aprovação linguística humana.':null};
+  return {available:exists&&checkpointExists,installed:checkpointExists,linguisticallyReviewed:reviewStatus==='approved',reviewStatus:reviewStatus||'not_evaluated',provider:'local-transformers',task:'pt-BR-to-LIBRAS-gloss',modelId:manifest?.modelId||null,dataset:manifest?.dataset||null,evaluation:manifest?.evaluation||null,reason:!checkpointExists?'Checkpoint local não instalado.':!exists?'Manifesto de modelo ausente ou sem aprovação linguística humana.':null};
  }
  async function approveReview({reviewers,metrics,testSamples,protocolVersion='libras-review-v1'}){
   if(!Array.isArray(reviewers)||reviewers.length<2)throw fail('São necessários pelo menos dois revisores independentes.',400);
@@ -25,7 +25,7 @@ export function createLibrasNeuralRuntime({root=path.resolve('models/libras-neur
   if(!metrics||!Number.isFinite(Number(metrics.sacreBLEU))||!Number.isFinite(Number(metrics.chrF)))throw fail('Informe sacreBLEU e chrF calculados no conjunto de teste reservado.',400);
   const current=await inspect();
   if(!current.installed)throw fail('Checkpoint local ausente.',409);
-  const next={...(manifest||{}),schemaVersion:1,task:'pt-BR-to-LIBRAS-gloss',checkpointPath:'checkpoint',evaluation:{...(manifest?.evaluation||{}),automaticMetrics:{status:'reported',sacreBLEU:Number(metrics.sacreBLEU),chrF:Number(metrics.chrF),testSamples},humanReview:{approved:true,approvedAt:new Date().toISOString(),protocolVersion,testSamples,reviewers:normalized}}};
+  const next={...(manifest||{}),schemaVersion:Math.max(Number(manifest?.schemaVersion)||1,2),task:'pt-BR-to-LIBRAS-gloss',checkpointPath:'checkpoint',evaluation:{...(manifest?.evaluation||{}),automaticMetrics:{status:'reported',sacreBLEU:Number(metrics.sacreBLEU),chrF:Number(metrics.chrF),testSamples},humanReview:{approved:true,approvedAt:new Date().toISOString(),protocolVersion,testSamples,reviewers:normalized}}};
   await fs.mkdir(root,{recursive:true});
   const temp=manifestPath+'.'+process.pid+'.tmp';
   await fs.writeFile(temp,JSON.stringify(next,null,2),{flag:'w'});
@@ -55,7 +55,7 @@ export function createLibrasNeuralRuntime({root=path.resolve('models/libras-neur
    if(typeof item.gloss!=='string'||!item.gloss.trim()||item.gloss.length>4000)throw fail('Glosa inválida na posição '+index+'.',502);
    return {index,sourceText:String(item.sourceText||''),gloss:item.gloss.trim(),start:Number(item.start)||0,end:Number(item.end)||0,match:'neural-pending-review',animationClipId:null,nonManualMarkers:Array.isArray(item.nonManualMarkers)?item.nonManualMarkers:[]};
   });
-  return {id:randomUUID(),provider:'local-transformers',modelId:status.modelId,language:'pt-BR-LIBRAS',translationMode:'neural',segments,reviewRequired:true,reviewStatus:'pending',animationReady:false,linguisticValidation:status.evaluation.humanReview,notice:'Tradução neural experimental. Não exporte para composição final até revisão e aprovação por revisores surdos nativos e profissionais fluentes em LIBRAS.'};
+  return {id:randomUUID(),provider:'local-transformers',modelId:status.modelId,language:'pt-BR-LIBRAS',translationMode:'neural',segments,reviewRequired:true,reviewStatus:'pending',datasetReviewStatus:status.reviewStatus,linguisticValidation:status.evaluation.humanReview,animationReady:false,notice:'Tradução neural experimental. Não exporte para composição final até revisão e aprovação por revisores surdos nativos e profissionais fluentes em LIBRAS.'};
  }
  return {inspect,translate,approveReview};
 }
