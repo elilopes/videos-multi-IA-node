@@ -18,10 +18,14 @@ export function createLibrasBlenderRuntime({blender=process.env.BLENDER_BIN||'bl
   });
   if(!executable.ok)return {available:false,blender,reason:executable.reason};
   version=executable.version;
-  let mainOk=false,dictOk=false;
+  const versionOk=/4\\.2\\.23/.test(version||'');
+  let mainOk=false,dictOk=false,dictionaryFiles=0,manifest=null,manifestOk=false;
   try{mainOk=(await fs.stat(mainScript)).isFile();}catch{}
-  try{dictOk=(await fs.stat(dictionaryDir)).isDirectory();}catch{}
-  return {available:mainOk&&dictOk,blender,version,mmsPlayerMain:mainOk?mainScript:null,dictionaryDir:dictOk?dictionaryDir:null,reason:!mainOk?'Configure MMS_PLAYER_MAIN apontando para main.py do MMS-Player.':!dictOk?'Configure MMS_DICTIONARY_DIR com um dicionário de sinais autorizado.':null,renderMode:'MMS-Player CLI / Blender background'};
+  try{dictOk=(await fs.stat(dictionaryDir)).isDirectory();if(dictOk)dictionaryFiles=(await fs.readdir(dictionaryDir)).length;}catch{}
+  try{manifest=JSON.parse(await fs.readFile(dictionaryManifestPath,'utf8'));manifestOk=manifest?.schemaVersion===1&&manifest?.language==='pt-BR-LIBRAS'&&manifest?.rigProfile==='multiai-upper-body-v1'&&manifest?.license?.rightsConfirmed===true&&manifest?.license?.commercialUse===true&&manifest?.license?.redistribution===true&&Array.isArray(manifest?.clips)&&manifest.clips.length>0;}catch{}
+  const available=versionOk&&mainOk&&dictOk&&dictionaryFiles>0&&manifestOk;
+  const reason=!versionOk?'O MMS-Player está documentado para Blender 4.2.23 LTS; versão encontrada: '+(version||'desconhecida')+'.':!mainOk?'Configure MMS_PLAYER_MAIN apontando para main.py do MMS-Player.':!dictOk||dictionaryFiles===0?'MMS_DICTIONARY_DIR precisa apontar para o dicionário de animações extraído, não uma pasta vazia.':!manifestOk?'Importe um manifesto pt-BR-LIBRAS com glosas mapeadas e direitos de uso/adaptação/redistribuição confirmados.':null;
+  return {available,blender,version,mmsPlayerMain:mainOk?mainScript:null,dictionaryDir:dictOk?dictionaryDir:null,dictionaryFiles,animationManifest:manifestOk?{mappedSigns:manifest.clips.length,language:manifest.language}:null,reason,renderMode:'MMS-Player CLI / Blender background'};
  }
  async function render({projectId,csvPath,outputPath,previewPath,approvedReview,diagnosticOnly=false}){
   if(!safeId(projectId))throw fail('Projeto inválido.',400);
