@@ -502,6 +502,37 @@ const server = http.createServer(async (req, res) => {
     if(objectMatch&&req.method==='PUT'){const metadata=await objectStorage.put(req,{projectId:url.searchParams.get('projectId')||'',objectId:objectMatch[1],filename:url.searchParams.get('filename')||'arquivo',mimeType:req.headers['content-type']||'application/octet-stream'});return send(res,201,{object:metadata});}
     if(objectMatch&&req.method==='GET'){const item=await objectStorage.get(url.searchParams.get('projectId')||'',objectMatch[1]);res.writeHead(200,{'content-type':item.metadata.mimeType,'content-length':item.metadata.size,'content-disposition':'inline; filename="'+item.metadata.filename.replace(/"/g,'')+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
     if(objectMatch&&req.method==='DELETE')return send(res,200,await objectStorage.remove(url.searchParams.get('projectId')||'',objectMatch[1]));
+    if(url.pathname==='/api/libras/central'&&req.method==='GET'){
+      try{
+        const file=path.join(ROOT,'data','libras','central-library.json');
+        let library;
+        try{library=JSON.parse(await fs.readFile(file,'utf8'));}catch(error){if(error.code==='ENOENT')library={schemaVersion:1,updatedAt:null,videos:[],signs:[],rigs:[]};else throw error;}
+        return send(res,200,library);
+      }catch(error){return send(res,500,{error:error.message||'Falha ao consultar a Central de Libras.'});}
+    }
+    if(url.pathname==='/api/libras/central'&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,2*1024*1024),collection=String(input.collection||''),action=String(input.action||'upsert');
+        if(!['videos','signs','rigs'].includes(collection)||!['upsert','delete'].includes(action))throw Object.assign(new Error('Operação inválida para a Central de Libras.'),{status:400});
+        const item=input.item&&typeof input.item==='object'&&!Array.isArray(input.item)?input.item:null;
+        const itemId=String(input.itemId||item?.id||'');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(itemId))throw Object.assign(new Error('Identificador inválido.'),{status:400});
+        if(action==='upsert'&&(!item||String(item.id||'')!==itemId))throw Object.assign(new Error('Registro inválido.'),{status:400});
+        if(action==='upsert'&&collection==='videos'&&(!/^[a-zA-Z0-9_-]{1,128}$/.test(String(item.objectId||''))||!String(item.name||'').trim()))throw Object.assign(new Error('Vídeo sem arquivo ou nome válido.'),{status:422});
+        if(action==='upsert'&&collection==='signs'&&(!String(item.word||'').trim()||!String(item.gloss||'').trim()||!Number.isFinite(Number(item.startSeconds))||!Number.isFinite(Number(item.endSeconds))||Number(item.startSeconds)<0||Number(item.endSeconds)<=Number(item.startSeconds)))throw Object.assign(new Error('Registro de sinal inválido.'),{status:422});
+        if(action==='upsert'&&collection==='rigs'&&(!String(item.name||'').trim()))throw Object.assign(new Error('Perfil de avatar sem nome.'),{status:422});
+        const directory=path.join(ROOT,'data','libras');await fs.mkdir(directory,{recursive:true,mode:0o700});
+        const file=path.join(directory,'central-library.json');let library;
+        try{library=JSON.parse(await fs.readFile(file,'utf8'));}catch(error){if(error.code==='ENOENT')library={schemaVersion:1,videos:[],signs:[],rigs:[]};else throw error;}
+        if(!Array.isArray(library[collection]))library[collection]=[];
+        if(action==='delete')library[collection]=library[collection].filter(entry=>String(entry.id)!==itemId);
+        else{const index=library[collection].findIndex(entry=>String(entry.id)===itemId);if(index>=0)library[collection][index]={...library[collection][index],...item};else library[collection].push(item);}
+        library.schemaVersion=1;library.updatedAt=new Date().toISOString();
+        const temp=file+'.'+process.pid+'.'+randomBytes(6).toString('hex')+'.tmp';
+        await fs.writeFile(temp,JSON.stringify(library,null,2),{encoding:'utf8',flag:'wx',mode:0o600});await fs.rename(temp,file);
+        return send(res,200,{ok:true,collection,action,count:library[collection].length,updatedAt:library.updatedAt});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao salvar dados na Central de Libras.'});}
+    }
     if(url.pathname==='/api/libras/library'&&req.method==='POST'){
       try{
         const input=await bodyJson(req,5*1024*1024),projectId=String(input.projectId||'');
