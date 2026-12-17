@@ -405,6 +405,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(302, { location: APP_ORIGIN + '/?google_login=success', 'cache-control': 'no-store', 'set-cookie': [cookie(sessionToken(expiry), TTL), 'multiai_google_state=; Path=/api/auth/google/callback; HttpOnly; SameSite=Lax; Max-Age=0'] });
       return res.end();
     }
+    if (url.pathname === '/api/auth/google/status' && req.method === 'GET') { const vault = await readVault(); return send(res, 200, { configured: Boolean(vault.googleOAuth) }); }
     if (url.pathname === '/api/auth/google/config' && ['GET', 'PUT', 'DELETE'].includes(req.method)) {
       if (!authenticated(req)) return send(res, 401, { error: 'Autentique-se para configurar o login Google.' });
       const vault = await readVault();
