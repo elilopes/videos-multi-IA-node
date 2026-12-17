@@ -23,9 +23,9 @@ export function createLibrasBlenderRuntime({blender=process.env.BLENDER_BIN||'bl
   try{dictOk=(await fs.stat(dictionaryDir)).isDirectory();}catch{}
   return {available:mainOk&&dictOk,blender,version,mmsPlayerMain:mainOk?mainScript:null,dictionaryDir:dictOk?dictionaryDir:null,reason:!mainOk?'Configure MMS_PLAYER_MAIN apontando para main.py do MMS-Player.':!dictOk?'Configure MMS_DICTIONARY_DIR com um dicionário de sinais autorizado.':null,renderMode:'MMS-Player CLI / Blender background'};
  }
- async function render({projectId,csvPath,outputPath,previewPath,approvedReview}){
+ async function render({projectId,csvPath,outputPath,previewPath,approvedReview,diagnosticOnly=false}){
   if(!safeId(projectId))throw fail('Projeto inválido.',400);
-  if(approvedReview!==true)throw fail('A composição está bloqueada até a revisão linguística humana ser aprovada.',403);
+  if(approvedReview!==true&&diagnosticOnly!==true)throw fail('A composição está bloqueada até a revisão linguística humana ser aprovada.',403);
   for(const [name,value] of Object.entries({csvPath,outputPath}))if(typeof value!=='string'||!path.isAbsolute(value))throw fail('Caminho absoluto inválido: '+name,400);
   for(const file of [csvPath,mainScript])try{await fs.access(file);}catch{throw fail('Arquivo não encontrado: '+path.basename(file),404);}
   try{await fs.access(dictionaryDir);}catch{throw fail('Diretório de dicionário MMS não encontrado.',404);}
