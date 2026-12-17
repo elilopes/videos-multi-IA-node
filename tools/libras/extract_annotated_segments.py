@@ -53,6 +53,8 @@ def main():
             subprocess.run(cmd, check=True)
             records.append({
                 "source": source, "target": gloss, "segment_id": segment_id,
+                "category": (row.get("category") or "não_classificada").strip(),
+                "description": (row.get("description") or "").strip(),
                 "recording_id": video["recording_id"], "video_id": video["video_id"],
                 "signer_id": video["signer_id"], "interpreter_id": video.get("interpreter_id", "not_recorded"),
                 "source_url": video.get("source_url", "not_recorded"),
