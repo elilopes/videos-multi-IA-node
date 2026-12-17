@@ -517,13 +517,11 @@ const server = http.createServer(async (req, res) => {
         const reviewers=Array.isArray(input.reviewers)?input.reviewers:[];
         if(input.humanReviewApproved!==true||reviewers.length<2||new Set(reviewers.map(item=>String(item?.id||''))).size!==reviewers.length||reviewers.some(item=>!String(item?.id||'').trim()||!['deaf-native','fluent-professional'].includes(item?.profile)))throw Object.assign(new Error('A renderização exige aprovação humana explícita e dois revisores independentes identificados.'),{status:403});
         const sequence=await objectStorage.get(projectId,String(input.sequenceAssetId||''));
-        const rig=await objectStorage.get(projectId,String(input.rigAssetId||''));
         if(!String(sequence.metadata?.mimeType||'').toLowerCase().includes('csv'))throw Object.assign(new Error('O asset da sequência deve ser CSV MMS.'),{status:415});
-        if(!['application/octet-stream','application/x-blender','model/blend'].includes(String(rig.metadata?.mimeType||'').toLowerCase())&&!String(rig.metadata?.filename||'').toLowerCase().endsWith('.blend'))throw Object.assign(new Error('O rig deve ser um arquivo Blender .blend.'),{status:415});
         const outputDir=path.resolve(process.env.MULTIAI_LIBRAS_BLENDER_OUTPUT_PATH||path.join(ROOT,'data','libras','blender-output'));
         await fs.mkdir(outputDir,{recursive:true});
         const outputPath=path.join(outputDir,randomBytes(16).toString('hex')+'.mp4');
-        const rendered=await librasBlenderRuntime.render({projectId,csvPath:sequence.path,rigPath:rig.path,outputPath,approvedReview:true,adapterCommand:process.env.MULTIAI_MMS_BLENDER_ADAPTER||''});
+        const rendered=await librasBlenderRuntime.render({projectId,csvPath:sequence.path,outputPath,approvedReview:true});
         const asset=await objectStorage.put(createReadStream(outputPath),{projectId,filename:'libras-avatar-'+rendered.jobId+'.mp4',mimeType:'video/mp4'});
         return send(res,201,{render:rendered,asset,review:{approved:true,reviewers:reviewers.map(item=>({id:String(item.id),profile:item.profile})),approvedAt:new Date().toISOString()}});
       }catch(error){return send(res,error.status||500,{error:error.message||'Falha no render MMS/Blender.'});}
