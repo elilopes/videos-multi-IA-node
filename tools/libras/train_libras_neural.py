@@ -70,7 +70,14 @@ def main():
     trainer=Seq2SeqTrainer(model=model,args=training_args,train_dataset=datasets["train"],
         eval_dataset=datasets["validation"],data_collator=collator,tokenizer=tokenizer)
     trainer.train()
-    metrics=trainer.evaluate(datasets["test"],metric_key_prefix="test")
+    prediction=trainer.predict(datasets["test"],metric_key_prefix="test")
+    generated=prediction.predictions[0] if isinstance(prediction.predictions,tuple) else prediction.predictions
+    generated=generated.tolist()
+    labels=prediction.label_ids.tolist()
+    labels=[[token if token!=-100 else tokenizer.pad_token_id for token in row] for row in labels]
+    hypotheses=tokenizer.batch_decode(generated,skip_special_tokens=True)
+    references=tokenizer.batch_decode(labels,skip_special_tokens=True)
+    metrics={"testLoss":prediction.metrics.get("test_loss"),"sacreBLEU":BLEU().corpus_score(hypotheses,[references]).score,"chrF":CHRF().corpus_score(hypotheses,[references]).score}
     trainer.save_model(str(checkpoint));tokenizer.save_pretrained(str(checkpoint))
     manifest={
       "schemaVersion":1,"task":"pt-BR-to-LIBRAS-gloss","checkpointPath":"checkpoint",
