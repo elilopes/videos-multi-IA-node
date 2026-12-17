@@ -30,6 +30,7 @@ if ($BlenderVersion -notmatch "4\.2\.23") {
 if (-not (Test-Path (Join-Path $MmsRoot "main.py"))) {
   if (Test-Path $MmsRoot) { Remove-Item -Recurse -Force $MmsRoot }
   git clone --depth 1 https://github.com/DFKI-SignLanguage/MMS-Player.git $MmsRoot
+  if ($LASTEXITCODE -ne 0) { throw "Falha ao clonar MMS-Player." }
 }
 $MmsMain = Join-Path $MmsRoot "main.py"
 if (-not (Test-Path $MmsMain)) { throw "Clone do MMS-Player não contém main.py." }
@@ -46,6 +47,12 @@ if (-not $SkipNeuralPackages) {
   $VenvPython = Join-Path $Venv "Scripts\python.exe"
   & $VenvPython -m pip install --upgrade pip
   & $VenvPython -m pip install -r (Join-Path $Root "requirements-libras-neural.txt")
+  if ($LASTEXITCODE -ne 0) { throw "Falha ao instalar dependências neurais." }
+  $BaseModelPath = Join-Path $ModelRoot "base-model"
+  if (-not (Test-Path (Join-Path $BaseModelPath "config.json"))) {
+    & $VenvPython -c "from transformers import AutoTokenizer, AutoModelForSeq2SeqLM; p=r'$BaseModelPath'; AutoTokenizer.from_pretrained('google/mt5-small').save_pretrained(p); AutoModelForSeq2SeqLM.from_pretrained('google/mt5-small').save_pretrained(p)"
+    if ($LASTEXITCODE -ne 0) { throw "Falha ao baixar o checkpoint-base mT5-small." }
+  }
 }
 
 $EnvFile = Join-Path $Root ".env"
@@ -64,7 +71,7 @@ foreach ($Key in $Settings.Keys) {
   $Lines = @($Lines | Where-Object { $_ -notmatch $Pattern })
   $Lines += "$Key=$Value"
 }
-Set-Content -Path $EnvFile -Value $Lines -Encoding UTF8
+[System.IO.File]::WriteAllLines($EnvFile, [string[]]$Lines, (New-Object System.Text.UTF8Encoding($false)))
 Write-Host ""
 Write-Host "Infraestrutura base configurada:"
 Write-Host "Blender: $BlenderVersion"
