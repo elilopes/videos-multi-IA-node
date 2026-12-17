@@ -42,7 +42,7 @@ def main():
     def source_key(value):
         value=unicodedata.normalize('NFD',value.lower())
         value=''.join(ch for ch in value if unicodedata.category(ch)!='Mn')
-        return re.sub(r'\\s+',' ',re.sub(r'[^\\w\\s]',' ',value,flags=re.UNICODE)).strip()
+        return re.sub(r'\s+',' ',re.sub(r'[^\w\s]',' ',value,flags=re.UNICODE)).strip()
     groups={}
     for item in rows: groups.setdefault(source_key(item['source']),[]).append(item)
     keys=list(groups); rng.shuffle(keys)
