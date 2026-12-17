@@ -76,6 +76,7 @@ async function inspect(runtime,modelId){
  return {installed:true,runtime,pythonPath:py,...JSON.parse(stdout)};
 }
 export function createLocalVideoRuntime({onGenerate}={}){
+ const publishGenerated=async(result,input,outputPath)=>typeof onGenerate==='function'&&input.projectId&&!input.validationTest?await onGenerate(result,input,outputPath):result;
  const install=async(runtime,modelId)=>{
   if(!['diffusers','native'].includes(runtime))throw Object.assign(new Error('Somente Diffusers e pipelines nativos possuem ambiente Python gerenciado.'),{status:400});
   if(runtime==='native'&&(!modelId||!registry[modelId]?.native||!registry[modelId]?.nativeSource))throw Object.assign(new Error('Este modelo ainda não possui adaptador nativo oficial integrado.'),{status:409});
@@ -279,7 +280,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
    try{await run(pythonFor('native',modelId),[path.join(ROOT,'server','local_runtime_worker.py'),'native','--adapter',adapter,'--payload-file',payloadFile]);}
    finally{await fs.unlink(payloadFile).catch(()=>{});}
    await fs.access(output);
-   return {id:'local-'+Date.now(),status:'succeeded',resultUrl:'/api/local/videos/'+path.basename(output),resultStorageUri:output,providerId:'local',model:modelId};
+   return publishGenerated({id:'local-'+Date.now(),status:'succeeded',resultUrl:'/api/local/videos/'+path.basename(output),resultStorageUri:output,providerId:'local',model:modelId},input,output);
   }
   const outputDir=path.join(DATA,'outputs');await fs.mkdir(outputDir,{recursive:true});
   const output=path.join(outputDir,(input.validationTest?'validation-':'')+modelId+'-'+Date.now()+'.mp4');
@@ -300,7 +301,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
    await fs.writeFile(tempImage,Buffer.from(match[2],'base64'),{mode:0o600});args.push('--image-path',tempImage);
   }
   try{await run(py,args,{timeout:0});}finally{if(tempImage)await fs.unlink(tempImage).catch(()=>{});if(input._diffusersOptionsFile)await fs.unlink(input._diffusersOptionsFile).catch(()=>{});}
-  return {id:'local-'+Date.now(),status:'succeeded',resultUrl:'/api/local/videos/'+path.basename(output),resultStorageUri:output,providerId:'local',model:modelId};
+  return publishGenerated({id:'local-'+Date.now(),status:'succeeded',resultUrl:'/api/local/videos/'+path.basename(output),resultStorageUri:output,providerId:'local',model:modelId},input,output);
  };
  const testGeneration=async({modelId,runtime,sourceImage,sourceVideo,sourceAudio,referenceImages,comfySettings,modelVariant})=>{
   if(!SAFE_ID.test(String(modelId||''))||!registry[modelId])throw Object.assign(new Error('Modelo offline desconhecido.'),{status:400});
