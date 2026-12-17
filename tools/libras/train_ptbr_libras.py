@@ -126,7 +126,7 @@ def main():
         for item in test:
             handle.write(json.dumps({"source": item["source"], "target": item["target"]}, ensure_ascii=False) + "\n")
 
-    provenance = sorted({(x.get("source_url", ""), x.get("license", ""), x.get("source_owner", ""))
+    provenance = sorted({(x.get("source_url", ""), x.get("license", ""), x.get("source_owner", ""), x.get("rights_evidence_url", ""))
                          for x in train + validation + test})
     manifest = {
         "schemaVersion": 2, "task": "pt-BR-to-LIBRAS-gloss",
@@ -136,7 +136,7 @@ def main():
             "split": {"train": len(train), "validation": len(validation), "test": len(test),
                       "grouping": grouping,
                       "sourceManifest": split_metadata.get("rows") if split_metadata else None},
-            "provenance": [{"url": u, "license": lic, "owner": owner} for u, lic, owner in provenance]
+            "provenance": [{"url": u, "license": lic, "owner": owner, "rightsEvidenceUrl": evidence} for u, lic, owner, evidence in provenance]
         },
         "training": {"epochs": args.epochs, "baseModel": args.base_model},
         "evaluation": {
