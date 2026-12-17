@@ -4,11 +4,11 @@ import {validateLibrasAnimationManifest,createLibrasMmsCsv} from './libras-mms.m
 
 const manifest={
  schemaVersion:1,language:'pt-BR-LIBRAS',rigProfile:'multiai-upper-body-v1',
- license:{name:'CC BY-SA 4.0',sourceUrl:'https://example.org/license',attribution:'Autor do dicionário',commercialUse:true,redistribution:true,rightsConfirmed:true},
+ license:{name:'CC BY-SA 4.0',sourceUrl:'https://example.org/license',attribution:'Autor do dicionário',useAllowed:true,adaptationAllowed:true,commercialUse:false,redistribution:false,rightsConfirmed:true},
  clips:[{gloss:'BOM',mmsGloss:'BOM'},{gloss:'DIA',mmsGloss:'DIA'}]
 };
 
-test('validates animation manifest rights and mapping metadata',()=>{
+test('validates animation manifest rights and mapping metadata without assuming commercial redistribution',()=>{
  const result=validateLibrasAnimationManifest(manifest);
  assert.equal(result.clips.length,2);
  assert.throws(()=>validateLibrasAnimationManifest({...manifest,license:{...manifest.license,rightsConfirmed:false}}),/Confirme os direitos/);
