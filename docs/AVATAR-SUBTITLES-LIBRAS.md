@@ -19,21 +19,32 @@
 - Não há inferência simulada. A UI habilita a transcrição somente após confirmar runtime e FFmpeg instalados.
 
 ### LIBRAS
-A opção LIBRAS é separada do lip-sync e das legendas. O backend possui contrato de integração e validação dos segmentos, mas não habilita um tradutor por padrão. A rota de tradução responde HTTP 409 até que sejam fornecidos:
-1. Tradutor Português–LIBRAS com autorização comercial e de redistribuição adequada.
-2. Dicionário e animações de sinais com direitos de uso comercial comprovados.
-3. Rig superior do MultiAI compatível com mãos, dedos, face e marcadores não manuais.
-4. Revisão por pessoas fluentes em LIBRAS e aprovação dos segmentos antes da renderização final.
 
-Não se deve apresentar glosas ou gestos genéricos como tradução completa de LIBRAS.
+- A opção é independente das legendas e do lip-sync.
+- Foi implementada a importação local do corpus **pt-br2libras-gloss**, com 127.349 pares Português Brasileiro–glosa LIBRAS, publicado no Mendeley Data sob CC BY-SA 4.0.
+- O runtime faz correspondência exata normalizada (caixa, acentos e pontuação) e divide textos em frases. Frases não encontradas são marcadas como não traduzidas; sugestões aproximadas são exibidas separadamente e nunca são tratadas como tradução confirmada.
+- A saída inclui glosas, origem do corpus, atribuição, licença e tempos estimados para revisão. Os tempos não são alinhamento linguístico anotado.
+- O corpus não contém clipes de animação 3D. Portanto, esta etapa entrega consulta/tradução textual por correspondência exata, mas **não anima o avatar** e não deve ser apresentada como tradução livre de qualquer frase.
+- A animação só poderá ser habilitada quando houver dicionário de sinais/clipes com direitos comerciais e de redistribuição verificados, rig compatível e validação de profissionais fluentes em LIBRAS.
+- Não foi copiado código do VLibras, Poli-Libras ou MMS-Player. O código GPL-3.0 dos dois últimos não foi incorporado. A suíte/serviço VLibras não foi integrado porque seus termos atuais excluem expressamente produções audiovisuais.
+
+#### Atribuição obrigatória do corpus
+
+**Dataset:** pt-br2libras-gloss, versão 2, DOI [10.17632/ryj88ckjww.2](https://doi.org/10.17632/ryj88ckjww.2), Mendeley Data.
+
+**Autores:** Manuella Lima; Daniel França; Diego Silva; Dilainne Albuquerque; Daniel Lacerda; Rostand Costa; Guido Souza Filho; Tiago Araújo. Universidade Federal da Paraíba (UFPB).
+
+**Licença declarada para o conjunto de dados:** Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0). Manter esta atribuição e disponibilizar adaptações do material sob a mesma licença, nos termos aplicáveis. A licença do dataset não concede direitos sobre outros modelos, avatares, vídeos ou animações.
+
 
 ## Referências de pesquisa
 
-- [VLibras Player WebJS](https://github.com/spbgovbr-vlibras/vlibras-player-webjs): referência para player web e execução de sinais. Verificar termos e escopo permitido antes de qualquer uso em produção.
-- [VoxLibras](https://github.com/Rodriguou/VoxLibras): referência de arquitetura de fala → texto → glosas → avatar. Não copiar código/ativos sem confirmar licença e direitos.
-- [LibrasLiveEdu](https://github.com/RenatoBoranga1/LibrasLiveEdu): referência de segmentos, fila de tradução e fallback.
-- [The Inclusionist Engine](https://github.com/the-inclusionist/the-inclusionist-engine): estudo técnico sobre exportação de ações de sinais para clips compatíveis com Three.js. Seu código declara AGPL-3.0-or-later, enquanto arte e conteúdo de terceiros têm regimes separados. Não incorporar sem revisão jurídica e de licença.
-- [Whisper](https://github.com/openai/whisper) e [faster-whisper](https://github.com/SYSTRAN/faster-whisper): referências para reconhecimento de fala e timestamps.
+- [pt-br2libras-gloss v2 — Mendeley Data](https://data.mendeley.com/datasets/ryj88ckjww/2): corpus textual de 127.349 pares, CC BY-SA 4.0.
+- [Artigo de descrição do VLibrasBD](https://doi.org/10.1016/j.dib.2025.111911): documentação científica da construção do corpus e de sua anotação por intérpretes. O artigo tem licença própria, distinta da licença do dataset.
+- [VLibras Player WebJS](https://github.com/spbgovbr-vlibras/vlibras-player-webjs): referência de player, licença LGPL-3.0; não integrado devido às restrições de uso audiovisual do serviço VLibras.
+- [Poli-Libras](https://github.com/poli-libras/poli-libras): pesquisa de arquitetura, GPL-3.0; código não incorporado.
+- [MMS-Player](https://github.com/DFKI-SignLanguage/MMS-Player): referência para representação temporal e inflexões de sinais; GPL-3.0 e protótipo de pesquisa, não integrado.
+- [Tradutor de Português para Libras — Fernando Fernandes](https://github.com/FernandesFernandes/libras): projeto MIT consultado como referência de arquitetura. A implementação usa integração com VLibras, portanto não foi reutilizada para geração audiovisual.
 
 ## Próximas etapas
 
