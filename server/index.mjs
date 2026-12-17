@@ -400,7 +400,7 @@ const server = http.createServer(async (req, res) => {
       if (!tokenResponse.ok || !tokens.access_token) throw Object.assign(new Error('O Google não autorizou o login. Confira as credenciais e a URL de redirecionamento.'), { status: 401 });
       const profileResponse = await fetch('https://openidconnect.googleapis.com/v1/userinfo', { headers: { authorization: 'Bearer ' + tokens.access_token } });
       const profile = await profileResponse.json().catch(() => ({}));
-      if (!profileResponse.ok || !profile.sub || profile.email_verified !== true) throw Object.assign(new Error('O Google não retornou um perfil com e-mail verificado.'), { status: 401 });
+      if (!profileResponse.ok || !profile.sub || profile.email_verified !== true || String(profile.email || '').toLowerCase() !== String(config.allowedEmail || '').toLowerCase()) throw Object.assign(new Error('Esta conta Google não está autorizada. Use o e-mail cadastrado nas configurações.'), { status: 403 });
       const expiry = Math.floor(Date.now() / 1000) + TTL;
       res.writeHead(302, { location: APP_ORIGIN + '/?google_login=success', 'cache-control': 'no-store', 'set-cookie': [cookie(sessionToken(expiry), TTL), 'multiai_google_state=; Path=/api/auth/google/callback; HttpOnly; SameSite=Lax; Max-Age=0'] });
       return res.end();
@@ -413,8 +413,9 @@ const server = http.createServer(async (req, res) => {
       const input = await bodyJson(req, 32768);
       const clientId = String(input.clientId || '').trim();
       const clientSecret = String(input.clientSecret || '').trim();
-      if (!clientId.endsWith('.apps.googleusercontent.com') || clientSecret.length < 8) return send(res, 400, { error: 'Informe um Client ID OAuth válido do Google e o Client Secret correspondente.' });
-      vault.googleOAuth = encrypt(JSON.stringify({ clientId, clientSecret }));
+      const allowedEmail = String(input.allowedEmail || '').trim().toLowerCase();
+      if (!clientId.endsWith('.apps.googleusercontent.com') || clientSecret.length < 8 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(allowedEmail)) return send(res, 400, { error: 'Informe Client ID, Client Secret e o e-mail Google autorizado.' });
+      vault.googleOAuth = encrypt(JSON.stringify({ clientId, clientSecret, allowedEmail }));
       await writeVault(vault);
       return send(res, 200, { configured: true });
     }
