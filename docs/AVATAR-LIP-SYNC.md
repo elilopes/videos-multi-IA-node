@@ -52,10 +52,10 @@ A detecção de hardware usa `nvidia-smi` e consulta PyTorch dentro do ambiente 
 ## Seleção de pessoas em vídeos
 
 - MuseTalk e LatentSync (adaptadores com operação vídeo+áudio) usam o detector YuNet do OpenCV Zoo, instalado no ambiente Python isolado de cada motor.
-- A análise amostra o vídeo em intervalos de 0,5 s, associa detecções em tracks temporais e apresenta miniaturas, confiança e intervalo observado.
+- A análise amostra o vídeo em intervalos de aproximadamente 0,25 s (limite de 2.400 amostras), associa detecções em tracks temporais e apresenta miniaturas, confiança e intervalo observado. A associação combina IoU, distância do centro previsto, escala e histograma HSV local; o histograma é uma pista visual transitória, não reconhecimento biométrico de identidade.
 - O usuário escolhe explicitamente o track da pessoa. O backend mantém o resultado da análise e exige o par `faceScanId` + `faceTrackId` ao enfileirar a inferência; IDs de análise expiram com a reinicialização do serviço.
-- O vídeo é recortado com coordenadas interpoladas ao longo do track, a inferência atua nesse recorte e FFmpeg recompõe o resultado sobre o vídeo original usando máscara elíptica suavizada.
-- Se o recorte necessário também contiver o centro de outro rosto rastreado, o job é bloqueado para evitar aplicar a fala à pessoa errada. Movimentos muito rápidos, oclusões, cruzamentos e rostos muito próximos podem exigir outro trecho ou nova análise.
+- O rastreador estima o movimento global da câmera com Lucas–Kanade + `estimateAffinePartial2D` (RANSAC), compensa pan/tilt/zoom moderado e mantém uma velocidade residual do rosto para prever a posição durante oclusões de até 8 s. Ao reaparecer, a detecção é associada usando movimento, sobreposição, escala e aparência local. O vídeo é recortado com trajetória temporal suavizada (smoothstep), a inferência atua nesse recorte e FFmpeg recompõe o resultado sobre o vídeo original usando máscara elíptica com feather.
+- Se o recorte necessário também contiver o centro de outro rosto rastreado, o job é bloqueado para evitar aplicar a fala à pessoa errada. A compensação de câmera depende de textura de fundo suficiente; cortes de cena, motion blur extremo, oclusões acima de 8 s, cruzamentos longos e rostos visualmente semelhantes ainda podem quebrar um track. O sistema não faz reconhecimento facial de identidade. Em movimentos rápidos ou zooms agressivos, revise a seleção e a prévia antes de publicar.
 - EchoMimicV3 permanece imagem+áudio; não é apresentado como motor vídeo+áudio.
 
 ## Muxagem e biblioteca de mídia
