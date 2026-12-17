@@ -140,8 +140,9 @@ def main():
         },
         "training": {"epochs": args.epochs, "baseModel": args.base_model},
         "evaluation": {
-            "automaticMetrics": {"status": "pending", "metrics": ["sacreBLEU", "chrF"]},
-            "humanReview": {"status": "not_evaluated", "reviewers": [],
+            "automaticMetrics": {"status": "not_computed_by_policy", "metrics": []},
+            "baseModelCaveat": "Helsinki-NLP/opus-mt-pt-gl is Portuguese-to-Galician, not a pretrained LIBRAS model; this fine-tuning is experimental and cannot establish linguistic correctness.",
+            "humanReview": {"status": "optional_not_evaluated", "reviewers": [],
                             "statuses": ["approved", "not_evaluated"],
                             "protocol": "tools/libras/human-review-template.csv"}
         }
