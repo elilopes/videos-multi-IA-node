@@ -37,14 +37,19 @@ O treino exige pelo menos duas classes e dados em cada split. **Separe os splits
 
 O checkpoint visual é independente do runtime texto→glosa. Depois de copiar `model.pt` e `model-manifest.json` para `models/libras-visual/`, o endpoint `POST /api/libras/visual/recognize` classifica intervalos já recortados e retorna as principais glosas com confiança. A Central oferece essa ação ao lado de cada intervalo candidato. A inferência é por clipe isolado; não reconhece uma sequência contínua em vídeo longo.
 
-## Configuração do modelo neural e do ambiente\n\nA configuração local do ambiente está em [LIBRAS-ENVIRONMENT-SETUP.md](./LIBRAS-ENVIRONMENT-SETUP.md). O instalador Windows clona MMS-Player, valida Blender 4.2.23, cria um ambiente Python 3.11, instala as dependências e baixa mT5-small como checkpoint-base. mT5-small não é um tradutor Libras pronto: o ajuste fino requer corpus paralelo pt-br/glosa e o script `tools/libras/train_libras_neural.py`. O checkpoint gerado fica pendente de avaliação linguística humana.\n\n## 3. Texto para animação 3D
+## Configuração do modelo neural e do ambiente
+
+A configuração local do ambiente está em [LIBRAS-ENVIRONMENT-SETUP.md](./LIBRAS-ENVIRONMENT-SETUP.md). O instalador Windows clona MMS-Player, valida Blender 4.2.23, cria um ambiente Python 3.11, instala as dependências e baixa mT5-small como checkpoint-base. mT5-small não é um tradutor Libras pronto: o ajuste fino requer corpus paralelo pt-br/glosa e o script `tools/libras/train_libras_neural.py`. O checkpoint gerado fica pendente de avaliação linguística humana.
+
+## 3. Texto para animação 3D
 
 A aba **Texto → Libras 3D** consulta o runtime neural texto→glosa já existente e apresenta os segmentos com revisão obrigatória. A ação de preparar sequência usa o manifesto MMS de animações com licença e direitos confirmados. A renderização usa o endpoint Blender/MMS-Player e só é solicitada após a confirmação de revisão por dois identificadores de revisores independentes.
 
 Pré-requisitos do backend:
-- checkpoint texto→glosa instalado e aprovado no runtime neural;
+- checkpoint mT5 ajustado com corpus pt-br/glosa;
+- avaliação automática e revisão linguística independente;
 - manifesto `data/libras/animation-manifest.json` com mapeamentos de glosas e direitos de uso, adaptação e redistribuição confirmados;
-- Blender, MMS-Player e dicionário configurados por `BLENDER_BIN`, `MMS_PLAYER_MAIN` e `MMS_DICTIONARY_DIR`.
+- Blender 4.2.23, MMS-Player e dicionário de animações Libras configurados por `BLENDER_BIN`, `MMS_PLAYER_MAIN` e `MMS_DICTIONARY_DIR`.
 
 A saída MMS é uma animação renderizada pelo motor configurado; não é retargeting automático para qualquer GLB enviado pelo usuário. Glosas ausentes no manifesto são bloqueadas, não inventadas. O preflight não habilita o render até detectar um diretório de dicionário preenchido e um manifesto Libras com direitos confirmados. O pacote de dicionário disponibilizado pelo MMS-Player deve ter língua e direitos verificados; não se presume que ele seja Libras.
 
