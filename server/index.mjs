@@ -550,6 +550,23 @@ const server = http.createServer(async (req, res) => {
       }catch(error){return send(res,error.status||503,{error:error.message||'Falha ao inspecionar o rig. Verifique a instalação do Blender e o suporte a GLB/GLTF.'});}
       finally{if(workDir)await fs.rm(workDir,{recursive:true,force:true}).catch(()=>{});}
     }
+    if(url.pathname==='/api/libras/segments/propose'&&req.method==='POST'){
+      let workDir='';
+      try{
+        const input=await bodyJson(req,64*1024),projectId=String(input.projectId||''),videoObjectId=String(input.videoObjectId||'');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(videoObjectId))throw Object.assign(new Error('Projeto ou vídeo inválido.'),{status:400});
+        const source=await objectStorage.get(projectId,videoObjectId);
+        if(!String(source.metadata?.mimeType||'').startsWith('video/'))throw Object.assign(new Error('O arquivo de origem não é um vídeo.'),{status:415});
+        workDir=await fs.mkdtemp(path.join(os.tmpdir(),'multiai-libras-proposals-'));
+        const inputPath=path.join(workDir,'source-video'),outputPath=path.join(workDir,'proposals.json');
+        await fs.copyFile(source.path,inputPath);
+        const script=path.join(ROOT,'tools','libras','propose_motion_segments.py');
+        execFileSync(process.env.PYTHON||'python',['-W','ignore',script,'--input',inputPath,'--output',outputPath],{timeout:20*60*1000,stdio:'pipe',windowsHide:true});
+        const result=JSON.parse(await fs.readFile(outputPath,'utf8'));
+        return send(res,200,{...result,videoObjectId,projectId,semanticRecognition:false,reviewRequired:true});
+      }catch(error){const detail=String(error.stderr||'').slice(-1200);return send(res,error.status||503,{error:(error.message||'Falha ao propor intervalos de movimento.')+(detail?' · '+detail:''),hint:'O detector requer Python, opencv-python-headless e numpy. As propostas indicam pausas/movimento, não o significado do sinal.'});}
+      finally{if(workDir)await fs.rm(workDir,{recursive:true,force:true}).catch(()=>{});}
+    }
     if(url.pathname==='/api/libras/segments/extract'&&req.method==='POST'){
       let workDir='';
       try{
