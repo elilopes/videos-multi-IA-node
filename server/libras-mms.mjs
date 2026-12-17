@@ -5,7 +5,7 @@ export function validateLibrasAnimationManifest(value){
   if(!value||value.schemaVersion!==1||value.language!=='pt-BR-LIBRAS'||value.rigProfile!=='multiai-upper-body-v1')throw fail('Manifesto incompatível: esperado schemaVersion 1, pt-BR-LIBRAS e multiai-upper-body-v1.');
   const license=value.license||{};
   if(typeof license.name!=='string'||!license.name.trim()||typeof license.sourceUrl!=='string'||!/^https:\/\//i.test(license.sourceUrl)||typeof license.attribution!=='string'||!license.attribution.trim())throw fail('Declare nome da licença, URL da fonte e atribuição.');
-  if(license.commercialUse!==true||license.redistribution!==true||license.rightsConfirmed!==true)throw fail('Confirme os direitos de uso comercial, redistribuição e adaptação dos clipes.',403);
+  if(license.useAllowed!==true||license.adaptationAllowed!==true||license.rightsConfirmed!==true)throw fail('Confirme os direitos de uso e adaptação dos clipes para a finalidade Libras declarada.',403);\n  if(license.commercialUse!==undefined&&typeof license.commercialUse!=='boolean')throw fail('commercialUse deve ser true ou false.');\n  if(license.redistribution!==undefined&&typeof license.redistribution!=='boolean')throw fail('redistribution deve ser true ou false.');
   if(!Array.isArray(value.clips)||!value.clips.length||value.clips.length>50000)throw fail('O manifesto deve conter de 1 a 50.000 mapeamentos.');
   const seen=new Set();
   const clips=value.clips.map((item,index)=>{
@@ -17,7 +17,7 @@ export function validateLibrasAnimationManifest(value){
     seen.add(key);
     return {gloss,mmsGloss};
   });
-  return {schemaVersion:1,language:'pt-BR-LIBRAS',rigProfile:'multiai-upper-body-v1',license:{name:license.name.trim(),sourceUrl:license.sourceUrl,attribution:license.attribution.trim(),commercialUse:true,redistribution:true,rightsConfirmed:true},clips};
+  return {schemaVersion:1,language:'pt-BR-LIBRAS',rigProfile:'multiai-upper-body-v1',license:{name:license.name.trim(),sourceUrl:license.sourceUrl,attribution:license.attribution.trim(),useAllowed:true,adaptationAllowed:true,commercialUse:license.commercialUse===true,redistribution:license.redistribution===true,rightsConfirmed:true},clips};
 }
 const cell=value=>{const text=String(value??'');return /[",\r\n]/.test(text)?'"'+text.replace(/"/g,'""')+'"':text;};
 
