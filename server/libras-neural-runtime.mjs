@@ -14,7 +14,8 @@ export function createLibrasNeuralRuntime({root=path.resolve('models/libras-neur
  async function inspect(){
   try{manifest=JSON.parse(await fs.readFile(manifestPath,'utf8'));}catch{manifest=null;}
   const reviewStatus=manifest?.evaluation?.humanReview?.status||(manifest?.evaluation?.humanReview?.approved===true?'approved':null);
-  const supportedSchema=[1,2].includes(manifest?.schemaVersion);\n  const exists=Boolean(manifest&&supportedSchema&&manifest.task==='pt-BR-to-LIBRAS-gloss'&&manifest.checkpointPath==='checkpoint'&&manifest.modelId&&manifest.dataset?.id&&['approved','not_evaluated'].includes(reviewStatus));
+  const supportedSchema=[1,2].includes(manifest?.schemaVersion);
+  const exists=Boolean(manifest&&supportedSchema&&manifest.task==='pt-BR-to-LIBRAS-gloss'&&manifest.checkpointPath==='checkpoint'&&manifest.modelId&&manifest.dataset?.id&&['approved','not_evaluated'].includes(reviewStatus));
   let checkpointExists=false;try{checkpointExists=(await fs.stat(checkpoint)).isDirectory();}catch{}
   return {available:exists&&checkpointExists,installed:checkpointExists,linguisticallyReviewed:reviewStatus==='approved',reviewStatus:reviewStatus||'not_evaluated',provider:'local-transformers',task:'pt-BR-to-LIBRAS-gloss',modelId:manifest?.modelId||null,dataset:manifest?.dataset||null,evaluation:manifest?.evaluation||null,reason:!checkpointExists?'Checkpoint local não instalado.':!exists?'Manifesto de modelo ausente ou com estado de revisão inválido.':null};
  }
