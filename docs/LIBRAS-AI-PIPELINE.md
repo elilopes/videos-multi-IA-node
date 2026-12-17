@@ -35,7 +35,7 @@ python tools/libras/train_visual_model.py --dataset ./dataset --output ./models/
 
 O treino exige pelo menos duas classes e dados em cada split. **Separe os splits por pessoa sinalizante** para evitar vazamento de identidade. O classificador é para sinais isolados já segmentados; não reconhece frases contínuas, não localiza automaticamente limites e não é o mesmo modelo do tradutor texto→glosa. O manifesto registra contagens, acurácia top-1 no teste e limitações.
 
-O checkpoint visual não é instalado automaticamente no runtime texto→glosa. A integração de inferência visual em tempo real é uma etapa posterior, que deve consumir este checkpoint e receber clipes já recortados.
+O checkpoint visual é independente do runtime texto→glosa. Depois de copiar `model.pt` e `model-manifest.json` para `models/libras-visual/`, o endpoint `POST /api/libras/visual/recognize` classifica intervalos já recortados e retorna as principais glosas com confiança. A Central oferece essa ação ao lado de cada intervalo candidato. A inferência é por clipe isolado; não reconhece uma sequência contínua em vídeo longo.
 
 ## 3. Texto para animação 3D
 
@@ -50,7 +50,7 @@ A saída MMS é uma animação renderizada pelo motor configurado; não é retar
 
 ## 4. Visualizador 3D no editor
 
-A aba **Visualizador 3D** usa Three.js, GLTFLoader e OrbitControls para abrir o avatar GLB/GLTF armazenado no projeto, orbitar, aproximar e inspecionar o modelo dentro do editor. O visualizador é uma prévia geométrica; a aplicação automática de keyframes ao esqueleto GLB ainda depende de um retargeter compatível e de validação do mapa de ossos.
+A aba **Visualizador 3D** usa Three.js, GLTFLoader e OrbitControls para abrir o avatar GLB/GLTF armazenado no projeto, orbitar, aproximar e inspecionar o modelo dentro do editor. O visualizador é uma prévia geométrica e pode reproduzir keyframes cadastrados no editor quando o mapeamento dos ossos corresponde ao esqueleto do GLB. O retargeting automático de animações MMS para qualquer rig GLB ainda depende de um adaptador compatível e de validação do esqueleto.
 
 ## Verificação e limites
 
