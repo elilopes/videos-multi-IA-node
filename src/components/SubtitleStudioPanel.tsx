@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Captions, CheckCircle2, CircleAlert, FileAudio, LoaderCircle, Upload, X } from 'lucide-react';
+import { Captions, CircleAlert, FileAudio } from 'lucide-react';
 
 type Model={id:string;name:string;description:string;size:string};
 type Asset={id:string;filename:string;sourceUrl:string;mimeType:string;size:number};
