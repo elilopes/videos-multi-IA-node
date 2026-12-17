@@ -18,7 +18,7 @@ export function createLibrasBlenderRuntime({blender=process.env.BLENDER_BIN||'bl
   });
   if(!executable.ok)return {available:false,blender,reason:executable.reason};
   version=executable.version;
-  const versionOk=/4\\.2\\.23/.test(version||'');
+  const versionOk=/4\.2\.23/.test(version||'');
   let mainOk=false,dictOk=false,dictionaryFiles=0,manifest=null,manifestOk=false;
   try{mainOk=(await fs.stat(mainScript)).isFile();}catch{}
   try{dictOk=(await fs.stat(dictionaryDir)).isDirectory();if(dictOk)dictionaryFiles=(await fs.readdir(dictionaryDir)).length;}catch{}
