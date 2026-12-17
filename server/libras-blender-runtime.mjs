@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 const fail=(message,status=409)=>Object.assign(new Error(message),{status});
 const safeId=value=>typeof value==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(value);
 
-export function createLibrasBlenderRuntime({blender=process.env.BLENDER_BIN||'blender',mainScript=process.env.MMS_PLAYER_MAIN||'',dictionaryDir=process.env.MMS_DICTIONARY_DIR||'',workRoot=path.resolve('data/libras/blender')}={}){
+export function createLibrasBlenderRuntime({blender=process.env.BLENDER_BIN||'blender',mainScript=process.env.MMS_PLAYER_MAIN||'',dictionaryDir=process.env.MMS_DICTIONARY_DIR||'',dictionaryManifestPath=path.resolve(process.env.MULTIAI_LIBRAS_ANIMATION_MANIFEST_PATH||'data/libras/animation-manifest.json'),workRoot=path.resolve('data/libras/blender')}={}){
  async function inspect(){
   let version=null;
   const executable=await new Promise(resolve=>{
