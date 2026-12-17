@@ -65,8 +65,8 @@ O repositório [poli-libras/poli-libras](https://github.com/poli-libras/poli-lib
 
 ## Próximas etapas
 
-1. Treinar/selecionar um modelo de tradução neural Português–LIBRAS com avaliação publicada, usando o corpus apenas dentro dos termos CC BY-SA 4.0 e com revisão de especialistas surdos/fluentes.
-2. Adicionar importação de dicionário de animações por manifesto, com licença, autores, fonte, hash dos arquivos, rig e mapeamento gloss → clip.
-3. Criar o retargeting dos clipes para o rig superior do MultiAI, incluindo mãos/dedos, face, expressões não manuais, transições e sincronização temporal.
-4. Validar qualidade linguística por avaliadores fluentes em LIBRAS; glosas recuperadas e sugestões aproximadas continuam exigindo revisão humana.
-5. Integrar os clipes aprovados à composição final, com opção de revisão, substituição e exportação da faixa LIBRAS separada.
+1. Treinar e avaliar um tradutor neural Português–LIBRAS com o corpus autorizado, usando divisão de treino/validação/teste sem vazamento, métricas BLEU/chrF e avaliação humana por pessoas surdas e profissionais fluentes. Até que um checkpoint seja treinado e aprovado, a interface deve continuar rotulando a saída atual como correspondência exata de corpus.
+2. Instalar e testar o MMS-Player como processo externo (Blender 4.2.23 LTS), com um dicionário LIBRAS real. A exportação CSV já está implementada, mas a renderização ainda não está conectada.
+3. Desenvolver ou obter clipes de LIBRAS licenciados para uso comercial e redistribuição; validar que cada sinal do corpus tem uma animação compatível. O dicionário deve incluir variações, datilologia, classificadores e sinais não manuais, não apenas palavras isoladas.
+4. Implementar retargeting do resultado para o rig superior do MultiAI, incluindo mãos/dedos, face, olhar, cabeça, ombros e tronco, com transições e sincronização temporal com áudio/legendas.
+5. Executar avaliação linguística com intérpretes e pessoas surdas, incluindo negação, perguntas, referências espaciais, classificadores, expressões não manuais, números e nomes próprios. Não publicar como intérprete automático certificado sem essa validação.
