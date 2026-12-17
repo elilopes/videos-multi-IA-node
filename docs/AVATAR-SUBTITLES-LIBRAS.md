@@ -46,6 +46,19 @@
 - [MMS-Player](https://github.com/DFKI-SignLanguage/MMS-Player): referência para representação temporal e inflexões de sinais; GPL-3.0 e protótipo de pesquisa, não integrado.
 - [Tradutor de Português para Libras — Fernando Fernandes](https://github.com/FernandesFernandes/libras): projeto MIT consultado como referência de arquitetura. A implementação usa integração com VLibras, portanto não foi reutilizada para geração audiovisual.
 
+### Preparação de animação com MMS-Player
+
+- Foi criado um exportador de sequência no formato CSV MMS do projeto [DFKI-SignLanguage/MMS-Player](https://github.com/DFKI-SignLanguage/MMS-Player). O MultiAI não incorpora nem copia o código GPL-3.0 do MMS-Player; ele produz um arquivo de entrada para uma instalação separada.
+- A interface aceita um manifesto JSON com mapeamento `gloss` → `mmsGloss` para nomes de sinais presentes no dicionário local do MMS-Player.
+- O manifesto exige metadados de licença, URL da fonte, atribuição e confirmação explícita de uso comercial, redistribuição e adaptação. Essas declarações são fornecidas pelo operador e **não constituem verificação jurídica automática** dos direitos dos arquivos.
+- O exportador recusa glosas sem mapeamento e não cria sinais substitutos. O CSV é um arquivo intermediário; ele ainda não chama Blender, não renderiza vídeo e não retargeta automaticamente a animação para o rig do MultiAI.
+- O MMS-Player é um protótipo de pesquisa. Os próprios autores alertam que o sistema não está pronto para produzir vídeos de língua de sinais com inteligibilidade e qualidade validadas; sua animação facial ainda está em desenvolvimento.
+- Requisitos documentados pelo projeto MMS-Player: Blender 4.2.23 LTS, diretório de dicionário de sinais e instalação separada do repositório. O dicionário disponibilizado pelo MMS-Player não deve ser presumido como LIBRAS; é necessário um dicionário de sinais LIBRAS compatível e com licença apropriada.
+
+**Atribuição do MMS-Player (referência; código não incorporado):** Shailesh Mishra (autor principal), Fabrizio Nunnari (conceito original do MMS, manutenção e coordenação) e Patrick Gebhard. Projeto DFKI-SignLanguage, licença GPL-3.0. Referência acadêmica: Nunnari, Fabrizio; Mishra, Shailesh; Gebhard, Patrick. *MMS Player: an open source software for parametric data-driven animation of Sign Language avatars*. SLTAT 2025, DOI [10.1145/3742886.3756710](https://doi.org/10.1145/3742886.3756710).
+
+**Licença do MultiAI Film Studio:** o repositório contém `LICENSE` com GNU GPL-3.0. Não existe GNU GPL-4 publicada; portanto, não se deve identificar este sistema como GPL-4. O código novo do exportador é original e permanece sob a licença do repositório. A licença dos corpora, dos clipes, do avatar e dos modelos continua sendo independente e deve ser verificada individualmente.
+
 ## Próximas etapas
 
 1. Treinar/selecionar um modelo de tradução neural Português–LIBRAS com avaliação publicada, usando o corpus apenas dentro dos termos CC BY-SA 4.0 e com revisão de especialistas surdos/fluentes.
