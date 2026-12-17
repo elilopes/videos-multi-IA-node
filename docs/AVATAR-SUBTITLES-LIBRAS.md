@@ -63,7 +63,7 @@ O repositório [poli-libras/poli-libras](https://github.com/poli-libras/poli-lib
 - Foi criado um exportador de sequência no formato CSV MMS do projeto [DFKI-SignLanguage/MMS-Player](https://github.com/DFKI-SignLanguage/MMS-Player). O MultiAI não incorpora nem copia o código GPL-3.0 do MMS-Player; ele produz um arquivo de entrada para uma instalação separada.
 - A interface aceita um manifesto JSON com mapeamento `gloss` → `mmsGloss` para nomes de sinais presentes no dicionário local do MMS-Player.
 - O manifesto exige metadados de licença, URL da fonte, atribuição e confirmação explícita de uso comercial, redistribuição e adaptação. Essas declarações são fornecidas pelo operador e **não constituem verificação jurídica automática** dos direitos dos arquivos.
-- O exportador recusa glosas sem mapeamento e não cria sinais substitutos. O CSV é um arquivo intermediário; ele ainda não chama Blender, não renderiza vídeo e não retargeta automaticamente a animação para o rig do MultiAI.
+- O exportador recusa glosas sem mapeamento e não cria sinais substitutos. O CSV continua sendo o formato intermediário. O backend agora pode chamar a CLI oficial do MMS-Player/Blender quando `BLENDER_BIN`, `MMS_PLAYER_MAIN` e `MMS_DICTIONARY_DIR` estiverem configurados; gera MP4 e JSON de preview e salva ambos como assets do projeto. O preview contém o esqueleto e os blendshapes do personagem do MMS-Player e **não é retargetado automaticamente** para o rig GLB do MultiAI.
 - O MMS-Player é um protótipo de pesquisa. Os próprios autores alertam que o sistema não está pronto para produzir vídeos de língua de sinais com inteligibilidade e qualidade validadas; sua animação facial ainda está em desenvolvimento.
 - Requisitos documentados pelo projeto MMS-Player: Blender 4.2.23 LTS, diretório de dicionário de sinais e instalação separada do repositório. O dicionário disponibilizado pelo MMS-Player não deve ser presumido como LIBRAS; é necessário um dicionário de sinais LIBRAS compatível e com licença apropriada.
 
@@ -71,10 +71,17 @@ O repositório [poli-libras/poli-libras](https://github.com/poli-libras/poli-lib
 
 **Licença do MultiAI Film Studio:** o repositório contém `LICENSE` com GNU GPL-3.0. Não existe GNU GPL-4 publicada; portanto, não se deve identificar este sistema como GPL-4. O código novo do exportador é original e permanece sob a licença do repositório. A licença dos corpora, dos clipes, do avatar e dos modelos continua sendo independente e deve ser verificada individualmente.
 
+## Estado da etapa de integração
+
+1. O pipeline de treinamento foi criado em `tools/libras/train_ptbr_libras.py`, com splits treino/validação/teste, e a avaliação automática em `tools/libras/evaluate_ptbr_libras.py` calcula sacreBLEU e chrF. O runtime Transformers local só habilita inferência com checkpoint e aprovação humana registrados; nenhum peso LIBRAS foi treinado ou incluído pelo commit.
+2. A interface permite consultar o runtime neural, exportar as glosas para MMS e salvar a sequência no projeto. O backend oferece `/api/libras/neural/review` e `/api/libras/blender/render`; o segundo exige declaração de revisão por dois revisores independentes antes do render. A identificação dos revisores é declaratória, não uma verificação de identidade institucional.
+3. O backend MMS/Blender está conectado à CLI oficial e produz MP4 + JSON preview, desde que Blender 4.2.23, `main.py` e um dicionário autorizado estejam instalados e configurados. O dicionário oficial de exemplo não deve ser tratado como LIBRAS sem confirmação linguística.
+4. Foi adicionado `tools/libras/inspect_avatar_rig.py` para preflight estrutural de GLB/GLTF. O script não comprova compatibilidade sem testar pose neutra, eixos, IK, colisões, dedos e morph targets com animações reais.
+
 ## Próximas etapas
 
-1. Treinar e avaliar um tradutor neural Português–LIBRAS com o corpus autorizado, usando divisão de treino/validação/teste sem vazamento, métricas BLEU/chrF e avaliação humana por pessoas surdas e profissionais fluentes. Até que um checkpoint seja treinado e aprovado, a interface deve continuar rotulando a saída atual como correspondência exata de corpus.
-2. Instalar e testar o MMS-Player como processo externo (Blender 4.2.23 LTS), com um dicionário LIBRAS real. A exportação CSV já está implementada, mas a renderização ainda não está conectada.
-3. Desenvolver ou obter clipes de LIBRAS licenciados para uso comercial e redistribuição; validar que cada sinal do corpus tem uma animação compatível. O dicionário deve incluir variações, datilologia, classificadores e sinais não manuais, não apenas palavras isoladas.
-4. Implementar retargeting do resultado para o rig superior do MultiAI, incluindo mãos/dedos, face, olhar, cabeça, ombros e tronco, com transições e sincronização temporal com áudio/legendas.
-5. Executar avaliação linguística com intérpretes e pessoas surdas, incluindo negação, perguntas, referências espaciais, classificadores, expressões não manuais, números e nomes próprios. Não publicar como intérprete automático certificado sem essa validação.
+1. Treinar o checkpoint com o CSV autorizado e executar a avaliação automática no teste reservado; depois realizar revisão linguística cega por revisores surdos nativos e profissionais fluentes. Não há checkpoint pronto no repositório.
+2. Obter ou produzir um dicionário de clipes LIBRAS licenciado para uso comercial e redistribuição, incluindo variações, datilologia, classificadores e marcadores não manuais.
+3. Executar o preflight no GLB real do avatar superior e implementar o retargeting para o rig MultiAI (mãos/dedos, face, olhar, cabeça, ombros e tronco), com IK, transições e sincronização temporal.
+4. Integrar o motor Animics apenas após confirmar o mapeamento do rig e substituir os bancos NGT/LSF-CH por conteúdo LIBRAS validado. Estudar SignAvatars/MANO apenas como referência de movimento, não como fonte de sinais LIBRAS.
+5. Integrar a revisão aprovada ao gate de composição final de ponta a ponta. Não publicar como intérprete automático certificado sem avaliação linguística independente.
