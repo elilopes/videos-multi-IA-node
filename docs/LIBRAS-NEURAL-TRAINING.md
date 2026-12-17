@@ -27,7 +27,7 @@ Cada amostra deve ser revisada independentemente por pelo menos dois revisores s
 - marcadores não manuais (sobrancelhas, olhar, cabeça, boca e tronco);
 - naturalidade, variantes regionais e gravidade de erros.
 
-O template `tools/libras/human-review-template.csv` registra as avaliações. A aprovação deve ser feita fora do modelo por revisores identificados e autorizados. Não se deve marcar `humanReview.approved=true` apenas porque BLEU/chrF são altos.
+O script `tools/libras/evaluate_ptbr_libras.py` calcula sacreBLEU e chrF no teste reservado. O template `tools/libras/human-review-template.csv` registra as avaliações. A rota autenticada `/api/libras/neural/review` só grava a aprovação com pelo menos dois revisores identificados, métricas reportadas e no mínimo 100 amostras testadas. A aprovação é uma declaração auditável do operador, não uma verificação independente da identidade dos revisores. Não se deve marcar `humanReview.approved=true` apenas porque BLEU/chrF são altos.
 
 ## Inferência
 
