@@ -70,7 +70,7 @@ def main():
             raise SystemExit(f"JSON inválido na linha {line_no}: {exc}")
         for key in ("source", "target", "recording_id", "video_id", "signer_id",
                     "interpreter_id", "source_url", "source_title", "source_owner",
-                    "license", "permission_status"):
+                    "license", "rights_evidence_url", "permission_status"):
             if not normalize_id(row.get(key)):
                 raise SystemExit(f"Linha {line_no}: campo obrigatório ausente: {key}")
         if row["permission_status"] not in ALLOWED_PERMISSION:
@@ -83,6 +83,7 @@ def main():
         if row.get("start_seconds") is not None and row.get("end_seconds") is not None:
             if float(row["end_seconds"]) <= float(row["start_seconds"]):
                 raise SystemExit(f"Linha {line_no}: end_seconds deve ser maior que start_seconds.")
+        row.setdefault("capture_method", "source_video")
         row.setdefault("region", "unspecified")
         row.setdefault("variant", "unspecified")
         row.setdefault("reviewer_status", "not_evaluated")
