@@ -25,7 +25,6 @@ export default function LibrasTrainingCenter({projectId,onNotice}:{projectId:str
  const [keyBone,setKeyBone]=useState('mão direita'),[keyFrame,setKeyFrame]=useState(0),[keyValues,setKeyValues]=useState({x:0,y:0,z:0,rx:0,ry:0,rz:0});
  const player=useRef<HTMLVideoElement>(null);
  const selectedVideo=videos.find(v=>v.id===selectedVideoId);
- const videoSigns=useMemo(()=>signs.filter(s=>s.videoId===selectedVideoId),[signs,selectedVideoId]);
  const filteredSigns=useMemo(()=>signs.filter(s=>(categoryFilter==='all'||s.category===categoryFilter)&&(!query||[s.word,s.gloss,s.description,s.category].join(' ').toLocaleLowerCase('pt-BR').includes(query.toLocaleLowerCase('pt-BR')))),[signs,query,categoryFilter]);
  const selectedSign=signs.find(s=>s.id===selectedSignId);
  const refresh=async()=>{const [v,s,r]=await Promise.all([db.librasVideos.where('projectId').equals(projectId).toArray(),db.librasSigns.where('projectId').equals(projectId).toArray(),db.librasRigs.where('projectId').equals(projectId).first()]);setVideos(v.sort((a,b)=>b.createdAt.localeCompare(a.createdAt)));setSigns(s.sort((a,b)=>a.word.localeCompare(b.word,'pt-BR')));if(!selectedVideoId&&v[0])setSelectedVideoId(v[0].id);if(r){setRig(r);setRigName(r.name);setBoneMap({...emptyMap(),...r.boneMap});setKeys(r.keys||[]);}};
