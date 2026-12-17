@@ -510,6 +510,24 @@ const server = http.createServer(async (req, res) => {
     if(url.pathname==='/api/libras/neural/status'&&req.method==='GET')return send(res,200,await librasNeuralRuntime.inspect());
     if(url.pathname==='/api/libras/neural/translate'&&req.method==='POST'){try{const input=await bodyJson(req,128*1024);return send(res,200,await librasNeuralRuntime.translate({projectId:String(input.projectId||''),text:String(input.text||''),language:String(input.language||'pt-BR')}));}catch(error){return send(res,error.status||500,{error:error.message||'Falha na tradução neural LIBRAS.'});}}
     if(url.pathname==='/api/libras/neural/review'&&req.method==='POST'){try{const input=await bodyJson(req,64*1024);return send(res,200,{neural:await librasNeuralRuntime.approveReview({reviewers:input.reviewers,metrics:input.metrics,testSamples:Number(input.testSamples),protocolVersion:String(input.protocolVersion||'libras-review-v1')})});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao registrar revisão linguística.'});}}
+    if(url.pathname==='/api/libras/blender/diagnostic-preview'&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,64*1024),projectId=String(input.projectId||'');
+        if(input.diagnosticOnly!==true)throw Object.assign(new Error('Ative explicitamente o modo de diagnóstico.'),{status:400});
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('Projeto inválido.'),{status:400});
+        const sequence=await objectStorage.get(projectId,String(input.sequenceAssetId||''));
+        if(!String(sequence.metadata?.mimeType||'').toLowerCase().includes('csv'))throw Object.assign(new Error('Envie um arquivo CSV MMS.'),{status:415});
+        const outputDir=path.resolve(process.env.MULTIAI_LIBRAS_BLENDER_OUTPUT_PATH||path.join(ROOT,'data','libras','blender-output'));
+        await fs.mkdir(outputDir,{recursive:true});
+        const renderId=randomBytes(16).toString('hex');
+        const outputPath=path.join(outputDir,renderId+'.diagnostic.mp4');
+        const previewPath=path.join(outputDir,renderId+'.diagnostic.preview.json');
+        const rendered=await librasBlenderRuntime.render({projectId,csvPath:sequence.path,outputPath,previewPath,approvedReview:false,diagnosticOnly:true});
+        const asset=await objectStorage.put(createReadStream(outputPath),{projectId,filename:'mms-diagnostic-not-libras-validated-'+rendered.jobId+'.mp4',mimeType:'video/mp4'});
+        const animationAsset=await objectStorage.put(createReadStream(previewPath),{projectId,filename:'mms-diagnostic-not-libras-validated-'+rendered.jobId+'.preview.json',mimeType:'application/json'});
+        return send(res,201,{render:rendered,asset,animationAsset,mode:'diagnostic-only',linguisticStatus:'not-validated',notice:'Pré-visualização técnica do motor MMS. O movimento pode pertencer a outra língua de sinais ou a um glossário genérico; não constitui tradução LIBRAS nem deve entrar na composição final.'});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha na pré-visualização diagnóstica MMS.'});}
+    }
     if(url.pathname==='/api/libras/blender/render'&&req.method==='POST'){
       try{
         const input=await bodyJson(req,64*1024),projectId=String(input.projectId||'');
