@@ -14,7 +14,7 @@ export function createLibrasBlenderRuntime({blender=process.env.BLENDER_BIN||'bl
    let output='';child.stdout.on('data',chunk=>output+=chunk.toString());
    const timer=setTimeout(()=>{child.kill();resolve({ok:false,reason:'Blender não respondeu ao preflight.'});},8000);
    child.once('error',()=>{clearTimeout(timer);resolve({ok:false,reason:'Executável Blender não encontrado. Configure BLENDER_BIN.'});});
-   child.once('close',code=>{clearTimeout(timer);resolve({ok:code===0,version:output.trim().split(/\\r?\\n/)[0]||null,reason:code===0?null:'Blender não iniciou corretamente.'});});
+   child.once('close',code=>{clearTimeout(timer);resolve({ok:code===0,version:output.trim().split(/\r?\n/)[0]||null,reason:code===0?null:'Blender não iniciou corretamente.'});});
   });
   if(!executable.ok)return {available:false,blender,reason:executable.reason};
   version=executable.version;
