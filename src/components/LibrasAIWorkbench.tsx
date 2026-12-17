@@ -36,7 +36,7 @@ export default function LibrasAIWorkbench({projectId,video,rig,onApplyCandidate}
   const resize=()=>{const w=host.clientWidth||640,h=host.clientHeight||360;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);};const observer=new ResizeObserver(resize);observer.observe(host);
   return()=>{disposed=true;cancelAnimationFrame(frameId);observer.disconnect();controls.dispose();renderer.dispose();scene.traverse(o=>{const m=o as THREE.Mesh;if(m.geometry)m.geometry.dispose();if(Array.isArray(m.material))m.material.forEach(x=>x.dispose());else if(m.material)m.material.dispose();});host.replaceChildren();};
  },[projectId,rig?.objectId,rig?.boneMap,rig?.keys,previewing]);
- return <div className="settings-card" style={{display:'grid',gap:14}}>
+ return <div id="libras-ai-workbench" className="settings-card" style={{display:'grid',gap:14,scrollMarginTop:24}}>
   <div className="section-heading"><div><h3><Sparkles size={17}/> Pipeline de IA e Avatar 3D</h3><p>Detecção assistida, preparação do treinamento, tradução e visualização do avatar.</p></div></div>
   <div className="modal-actions" style={{flexWrap:'wrap'}}>
    <button className={activeTab==='detect'?'primary-button':'secondary-button'} onClick={()=>setActiveTab('detect')}><ScanSearch size={15}/> 1. Identificar sinais</button>
