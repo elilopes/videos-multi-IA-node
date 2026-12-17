@@ -47,6 +47,13 @@ export default function SubtitleStudioPanel({projectId,onNotice}:{projectId:stri
   try{const r=await fetch('/api/libras/corpus',{method:'POST',credentials:'same-origin',headers:{'content-type':'text/csv'},body:file});const data=await r.json();if(!r.ok)throw new Error(data.error||'Falha ao importar corpus.');setLibrasStatus(data.corpus);setLibrasResult(null);onNotice('Corpus LIBRAS importado: '+data.corpus.corpus.entries.toLocaleString('pt-BR')+' pares.');}
   catch(e){onNotice(e instanceof Error?e.message:'Falha ao importar corpus LIBRAS.');}finally{setLibrasBusy('');}
  };
+ const useCurrentTranscript=async()=>{
+  const asset=job?.result?.assets?.find(item=>/\.(srt|vtt)$/i.test(item.filename));
+  if(!asset){onNotice('Gere primeiro uma legenda SRT ou VTT neste painel.');return;}
+  setLibrasBusy('transcript');
+  try{const r=await fetch(asset.sourceUrl,{credentials:'same-origin'});if(!r.ok)throw new Error('Não foi possível abrir o arquivo de legenda.');const raw=await r.text();const text=raw.replace(/^\uFEFF/,'').replace(/<[^>]+>/g,'').split(/\r?\n/).filter(line=>{const v=line.trim();return v&&!/^\d+$/.test(v)&&!/^WEBVTT$/i.test(v)&&!v.includes('-->');}).join(' ').replace(/\s+/g,' ').trim();if(!text)throw new Error('A legenda não contém texto para traduzir.');setLibrasText(text.slice(0,30000));setLibrasResult(null);onNotice('Texto da transcrição carregado para consulta LIBRAS.');}
+  catch(e){onNotice(e instanceof Error?e.message:'Falha ao carregar transcrição.');}finally{setLibrasBusy('');}
+ };
  const translateLibras=async()=>{
   if(!librasText.trim()){onNotice('Digite ou cole o texto em português para consultar o corpus LIBRAS.');return;}
   setLibrasBusy('translate');
@@ -73,9 +80,10 @@ export default function SubtitleStudioPanel({projectId,onNotice}:{projectId:stri
    <strong>{librasStatus?.corpus?.installed?'Corpus de glosas LIBRAS instalado':'Instalar corpus de tradução LIBRAS'}</strong>
    <p>Importe a base pt-br2libras-gloss (CSV). O motor faz correspondência exata de frases e mostra sugestões separadas quando não encontra uma correspondência. Não inventa glosas para frases ausentes.</p>
    <label className="form-field"><span>Corpus pt-br2libras-gloss · CC BY-SA 4.0</span><input type="file" accept=".csv,text/csv" disabled={Boolean(librasBusy)} onChange={e=>{const file=e.target.files?.[0];if(file)void importLibrasCorpus(file);e.currentTarget.value='';}}/></label>
-   <p className="planner-note">Fonte: Mendeley Data · DOI 10.17632/ryj88ckjww.2 · 127.349 pares publicados pelos autores listados na documentação. A importação requer o CSV obtido na página oficial do conjunto de dados.</p>
+   <p className="planner-note">Fonte: Mendeley Data · DOI 10.17632/ryj88ckjww.2 · Autores: Manuella Lima, Daniel França, Diego Silva, Dilainne Albuquerque, Daniel Lacerda, Rostand Costa, Guido Souza Filho e Tiago Maritan de Araújo (UFPB). A importação requer o CSV obtido na página oficial do conjunto de dados.</p>
    {librasStatus?.corpus?.installed&&<p className="planner-note">Corpus pronto: {Number(librasStatus.corpus.entries).toLocaleString('pt-BR')} pares · versão {librasStatus.corpus.version} · licença {librasStatus.corpus.license}. O uso de adaptações do corpus deve respeitar a atribuição e ShareAlike.</p>}
    <label className="form-field"><span>Texto em português brasileiro</span><textarea rows={5} value={librasText} onChange={e=>setLibrasText(e.target.value)} placeholder="Digite ou cole o texto que deseja consultar no corpus LIBRAS…" maxLength={30000}/></label>
+   {job?.status==='succeeded'&&job.result?.assets?.some(asset=>/\.(srt|vtt)$/i.test(asset.filename))&&<button className="secondary-button" disabled={Boolean(librasBusy)} onClick={()=>void useCurrentTranscript()}>{librasBusy==='transcript'?'Carregando transcrição…':'Usar transcrição gerada neste projeto'}</button>}
    <button className="primary-button" disabled={!librasStatus?.corpus?.installed||Boolean(librasBusy)||!librasText.trim()} onClick={()=>void translateLibras()}>{librasBusy==='translate'?'Consultando corpus…':'Consultar tradução para glosa'}</button>
    {librasResult&&<div className="libras-results"><strong>Resultado · correspondência exata do corpus</strong>{librasResult.segments.map((segment:any,index:number)=><div className="conversation-row" key={index}><small>{segment.match==='exact'?'Correspondência exata':'Sem correspondência exata'} · {Number(segment.start).toFixed(1)}–{Number(segment.end).toFixed(1)} s (tempo estimado)</small><p><b>Português:</b> {segment.sourceText}</p>{segment.gloss?<p><b>Glosa LIBRAS:</b> {segment.gloss}</p>:<><p>Não há tradução exata para esta frase. Sugestões próximas (não são traduções confirmadas):</p>{(segment.suggestions||[]).map((suggestion:any,i:number)=><p key={i}>{suggestion.sourceText} → {suggestion.gloss} · similaridade {Math.round(suggestion.similarity*100)}%</p>)}</>}</div>)}
     <p className="planner-note">{librasResult.notice} {librasResult.animationReady?'Animação autorizada disponível.':'Esta etapa gera glosa textual; a animação do avatar ainda requer um dicionário de clipes LIBRAS licenciado e validado.'}</p>
