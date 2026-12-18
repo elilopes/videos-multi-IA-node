@@ -13,11 +13,13 @@ O modo servidor não transforma um Windows antigo em uma plataforma segura. O na
 
 | Sistema | Modo local | Acesso ao servidor central |
 | --- | --- | --- |
-| Windows 7 SP1 x64 | Não suportado | Experimental, somente se houver navegador compatível; não recomendado para dados sensíveis |
-| Windows 8/8.1 x64 | Não suportado | Experimental, somente se houver navegador compatível; não recomendado para dados sensíveis |
+| Windows 8 x64 | Experimental (opt-in) | Experimental, se o navegador suportar a aplicação |
+| Windows 8.1 x64 | Experimental (opt-in) | Experimental, se o navegador suportar a aplicação |
 | Windows 10 x64 | Compatibilidade técnica condicionada ao build e ao runtime; sistema operacional fora de suporte geral | Suportado com navegador atualizado |
 | Windows 11 x64 | Suportado | Suportado com navegador atualizado |
-| Windows 32 bits | Não suportado | Pode acessar apenas se o navegador cliente suportar a aplicação |
+| Windows 32 bits | Não suportado para hospedagem local | Pode acessar apenas se o navegador cliente suportar a aplicação |
+
+ Não suportado | Pode acessar apenas se o navegador cliente suportar a aplicação |
 
 **Importante:** Windows 7 e Windows 8/8.1 não possuem uma versão moderna do Node.js oficialmente suportada para hospedar o backend desta aplicação. Não instale runtimes antigos para contornar o bloqueio: eles estão sem correções de segurança e podem não executar dependências atuais.
 
@@ -28,7 +30,8 @@ Windows 10 encerrou o suporte geral da Microsoft em 14 de outubro de 2025. A exe
 - Arquitetura alvo: Windows x64.
 - Runtime mínimo do projeto: Node.js 22.x ou superior, em versão LTS ainda mantida.
 - O instalador verifica a versão do Windows, arquitetura e versão do Node.js antes de instalar dependências.
-- Windows 7, 8 e 8.1 são recusados no instalador local, sem tentar instalar Node.js via winget.
+- Windows 8/8.1 podem habilitar o modo local experimental com opt-in explícito; o instalador não baixa runtimes nem ferramentas automaticamente nesses sistemas.
+- Windows 7 não é suportado e é bloqueado.
 - Windows 10/11 exigem Node.js x64. Se a versão instalada for anterior à mínima, atualize o runtime antes de instalar dependências.
 - A compatibilidade dos modelos locais depende também de Python, PyTorch, CUDA, drivers, FFmpeg, memória e GPU. O diagnóstico do sistema não garante que cada modelo de IA será executado.
 
@@ -68,7 +71,7 @@ O Windows 7 e o Windows 8/8.1 estão fora de suporte. Seus navegadores disponív
 
 ## Verificações e política de segurança
 
-- Não definir `NODE_SKIP_PLATFORM_CHECK=1` como solução de compatibilidade.
+- Não tratar `NODE_SKIP_PLATFORM_CHECK=1` como correção de compatibilidade; ele só ignora uma verificação do Node.js e é usado exclusivamente junto ao opt-in experimental.
 - Não instalar Node.js EOL automaticamente.
 - Não baixar runtimes de espelhos não oficiais.
 - Não prometer que um navegador legado suporta autenticação, WebCrypto, WebGL, uploads ou streaming.
