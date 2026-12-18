@@ -146,10 +146,10 @@ export default function LibrasVideoCalibrator({projectId,video,rig}:Props) {
    if(!targetParent)throw new Error('O alvo da mão não possui objeto pai no rig.');
    const corrected:Key[]=[];
    for(const s of samples){
-    const rayPoint=intersectAt(s.x,s.y,planeZ);
+    const desiredPlaneZ=handFront&&s.occlusion?Math.max(planeZ,facePlaneZ+frontMargin):planeZ;
+    const rayPoint=intersectAt(s.x,s.y,desiredPlaneZ);
     if(!rayPoint)continue;
     const worldPoint=rayPoint.clone();
-    if(handFront&&s.occlusion)worldPoint.z=Math.max(worldPoint.z,facePlaneZ+frontMargin);
     const local=targetParent.worldToLocal(worldPoint);
     const base=(target.userData.librasRestPosition as THREE.Vector3|undefined)?.clone()||target.position.clone();
     corrected.push({frame:s.frame,bone:'RightHandIKTarget',x:local.x-base.x,y:local.y-base.y,z:local.z-base.z,rx:0,ry:0,rz:0});
