@@ -33,8 +33,8 @@ export default function LibrasVideoCalibrator({projectId,video,rig}:Props) {
  const [autoStatus,setAutoStatus]=useState('Aguardando análise automática.');
  const [autoStats,setAutoStats]=useState<{samples:number;occlusion:number;missing:number}|null>(null);
  const [notice,setNotice]=useState('Carregue o vídeo e o avatar para iniciar a comparação.');
- const manualKeys=useDifficult?DIFFICIL_DEMO_KEYS:rig?.keys||[];
- const keys=mode==='automatic'&&autoKeys.length?autoKeys:manualKeys;
+ const manualKeys:Key[]=useDifficult?(DIFFICIL_DEMO_KEYS as Key[]):(rig?.keys||[]);
+ const keys:Key[]=mode==='automatic'&&autoKeys.length?autoKeys:manualKeys;
  const videoUrl=video?'/api/storage/objects/'+video.objectId+'?projectId='+encodeURIComponent(projectId):'';
 
  useEffect(()=>{
