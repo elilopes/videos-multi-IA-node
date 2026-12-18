@@ -10,7 +10,6 @@ type Props = { projectId:string; video?:{objectId:string}; rig?:Rig|null };
 type VisionSample = { frame:number; x:number; y:number; handZ:number; foreheadX:number; foreheadY:number; occlusion:boolean };
 const FPS = 29.97003;
 const VISION_VERSION = '0.10.14';
-const clamp=(v:number,min:number,max:number)=>Math.min(max,Math.max(min,v));
 
 export default function LibrasVideoCalibrator({projectId,video,rig}:Props) {
  const videoRef=useRef<HTMLVideoElement>(null);
