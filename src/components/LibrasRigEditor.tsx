@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RefreshCw, ScanSearch, ShieldAlert } from 'lucide-react';
-import { LIBRAS_RIG_FIELDS, LIBRAS_MORPH_FIELDS, suggestRigBoneMap, suggestRigMorphMap, type RigBoneDescriptor, type RigMorphDescriptor } from '../lib/libras-rig-mapper';
+import { LIBRAS_RIG_FIELDS, LIBRAS_MORPH_FIELDS, suggestRigBoneMap, suggestRigMorphMap, type RigBoneDescriptor } from '../lib/libras-rig-mapper';
 
 export type RigMorphBinding={meshId:string;meshPath:string;target:string;index:number};
 type Props={
@@ -109,7 +109,7 @@ export default function LibrasRigEditor({url,boneMap,boneNodeMap,morphMap,onBone
   <div style={{display:'grid',gridTemplateColumns:'minmax(0,1.2fr) minmax(260px,.8fr)',gap:12,alignItems:'start'}}>
    <div>
     <div ref={host} style={{height:380,width:'100%',borderRadius:10,border:'1px solid var(--border,#444)',overflow:'hidden',background:'#111827'}}/>
-    <small className="planner-note">Arraste para orbitar · role para aproximar · esqueleto exibido sobre o avatar. O reconhecimento é executado localmente no navegador.</small>
+    <small className="planner-note">Arraste para orbitar · role para aproximar · esqueleto exibido sobre o avatar. O reconhecimento é executado localmente no navegador. GLTF com recursos externos deve ser importado junto com seus arquivos .bin e texturas; o editor os incorpora ao JSON.</small>
    </div>
    <div className="planner-panel" style={{display:'grid',gap:9}}>
     <strong>Diagnóstico automático do arquivo</strong>

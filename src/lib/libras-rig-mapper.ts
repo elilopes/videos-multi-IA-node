@@ -38,6 +38,9 @@ for (const side of [{id:'left',pt:'esquerdo',en:'left',group:'leftHand' as const
   const aliases = [
    side.en+finger.en+segment.id,
    side.en+'hand'+finger.en+segment.id,
+   finger.en+segment.id+(side.en==='left'?'l':'r'),
+   finger.en+(segment.id===1?'proximal':segment.id===2?'intermediate':'distal')+(side.en==='left'?'l':'r'),
+   'hand'+finger.en+segment.id+(side.en==='left'?'l':'r'),
    side.en+'hand'+finger.en+'0'+segment.id,
    'hand'+finger.en+segment.id+side.en,
    side.en+finger.en+'0'+segment.id,
