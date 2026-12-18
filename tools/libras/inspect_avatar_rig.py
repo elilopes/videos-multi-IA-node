@@ -49,6 +49,14 @@ def main():
     face_targets=[name for name in facial if any(token in norm(name) for token in face_tokens)]
     metacarpals=[name for name in bones if "metacarpal" in norm(name)]
     splay_controls=[name for name in bones if "abduction" in norm(name)]
+    weighted_metacarpals=set()
+    for obj in bpy.context.scene.objects:
+        if obj.type!="MESH":
+            continue
+        for name in metacarpals:
+            group=obj.vertex_groups.get(name)
+            if group and any(any(item.group==group.index and item.weight>1e-4 for item in vertex.groups) for vertex in obj.data.vertices):
+                weighted_metacarpals.add(name)
     ik_controls=[name for name in bones if "handiktarget" in norm(name) or "elbowpole" in norm(name)]
     calibration_actions=[action.name for action in bpy.data.actions if action.name.startswith("LIBRAS_RIG_")]
     checks={
@@ -59,13 +67,14 @@ def main():
       "headNeckTorso":len(torso)>=2,
       "facialBlendShapes":len(face_targets)>=4,
       "independentMetacarpals":len(metacarpals)>=10,
+      "metacarpalSkinWeights":len(weighted_metacarpals)>=10,
       "fingerSplayControls":len(splay_controls)>=10,
       "armIkTargetsAndPoles":len(ik_controls)>=4,
       "calibrationAnimationClips":len(calibration_actions)>=3
     }
     score=sum(checks.values())
     state="rig-v2-candidate" if score==len(checks) else "compatible-candidate" if score>=6 else "partial" if score>=4 else "incompatible"
-    report={"schemaVersion":1,"sourceFile":source.name,"armature":armature.name,"boneCount":len(bones),"bones":bones,"checks":checks,"score":score,"maxScore":len(checks),"fingerBones":fingers,"shoulderBones":shoulders,"elbowBones":elbows,"wristHandBones":wrists,"torsoHeadBones":torso,"facialBlendShapes":face_targets,"metacarpalBones":metacarpals,"fingerSplayControls":splay_controls,"ikControls":ik_controls,"calibrationActions":calibration_actions,"animicsRetargeting":"requires-explicit-bone-and-morph-target-mapping","mmsPreview":"requires-bone-name/axis mapping; preview JSON is not automatically retargeted","status":state}
+    report={"schemaVersion":1,"sourceFile":source.name,"armature":armature.name,"boneCount":len(bones),"bones":bones,"checks":checks,"score":score,"maxScore":len(checks),"fingerBones":fingers,"shoulderBones":shoulders,"elbowBones":elbows,"wristHandBones":wrists,"torsoHeadBones":torso,"facialBlendShapes":face_targets,"metacarpalBones":metacarpals,"weightedMetacarpals":sorted(weighted_metacarpals),"fingerSplayControls":splay_controls,"ikControls":ik_controls,"calibrationActions":calibration_actions,"animicsRetargeting":"requires-explicit-bone-and-morph-target-mapping","mmsPreview":"requires-bone-name/axis mapping; preview JSON is not automatically retargeted","status":state}
     Path(args.output).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     print(json.dumps(report,ensure_ascii=False))
 if __name__=="__main__":
