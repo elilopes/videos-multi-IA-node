@@ -1,24 +1,24 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Film, Clapperboard, Users, Images, MessageSquare, Bot, Settings, Plus, Search, Bell, Cloud, HardDrive, Sparkles, MoreHorizontal, Play, FolderOpen, ChevronRight, X, ShieldCheck, Video, Send, ArrowLeft, KeyRound, Download, ExternalLink, Cpu, LoaderCircle, Clock, AudioLines } from 'lucide-react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { db, estimateTokenCount, makeId, now } from './lib/db';
 import { hydrateProjectSnapshot, recordProjectEvent, searchProjectHistory, syncProjectSnapshot } from './lib/project-sync';
 import { providers, type ProviderDefinition } from './lib/providers';
-import ProductionPlanner from './components/ProductionPlanner';
-import ComfyUIPage from './components/ComfyUIPage';
-import ContextManagerPanel from './components/ContextManagerPanel';
-import VideoJobsPanel from './components/VideoJobsPanel';
-import MediaLibraryPanel from './components/MediaLibraryPanel';
-import ProjectTimelinePanel from './components/ProjectTimelinePanel';
-import CharacterMemoryPanel from './components/CharacterMemoryPanel';
-import AvatarLipSyncPanel from './components/AvatarLipSyncPanel';
-import LibrasTrainingCenter from './components/LibrasTrainingCenter';
-import ProductionEditorPanel from './components/ProductionEditorPanel';
-import CreativeEditingAgentPanel from './components/CreativeEditingAgentPanel';
-import ScriptStudioPanel from './components/ScriptStudioPanel';
-import ProjectAssetLibrary from './components/ProjectAssetLibrary';
-import OfflineVideoModelsPanel from './components/OfflineVideoModelsPanel';
-import AIWorkbenchPanel from './components/AIWorkbenchPanel';
+const ProductionPlanner = lazy(() => import('./components/ProductionPlanner'));
+const ComfyUIPage = lazy(() => import('./components/ComfyUIPage'));
+const ContextManagerPanel = lazy(() => import('./components/ContextManagerPanel'));
+const VideoJobsPanel = lazy(() => import('./components/VideoJobsPanel'));
+const MediaLibraryPanel = lazy(() => import('./components/MediaLibraryPanel'));
+const ProjectTimelinePanel = lazy(() => import('./components/ProjectTimelinePanel'));
+const CharacterMemoryPanel = lazy(() => import('./components/CharacterMemoryPanel'));
+const AvatarLipSyncPanel = lazy(() => import('./components/AvatarLipSyncPanel'));
+const LibrasTrainingCenter = lazy(() => import('./components/LibrasTrainingCenter'));
+const ProductionEditorPanel = lazy(() => import('./components/ProductionEditorPanel'));
+const CreativeEditingAgentPanel = lazy(() => import('./components/CreativeEditingAgentPanel'));
+const ScriptStudioPanel = lazy(() => import('./components/ScriptStudioPanel'));
+const ProjectAssetLibrary = lazy(() => import('./components/ProjectAssetLibrary'));
+const OfflineVideoModelsPanel = lazy(() => import('./components/OfflineVideoModelsPanel'));
+const AIWorkbenchPanel = lazy(() => import('./components/AIWorkbenchPanel'));
 import { isProviderEnabled, setProviderEnabled, subscribeProviderPreferences } from './lib/provider-preferences';
 import type { Character, Project, Scene, Conversation, ChatMessage, GeneratedVideo, VideoDuration, VideoQuality, VideoResolution, VideoVariants, VideoStyle, CameraStyle, LightingStyle } from './lib/types';
 import { buildStructuredVideoPrompt, transformFreeTextToStructuredPrompt } from './lib/prompt';
@@ -296,7 +296,7 @@ export default function App() {
       <header className="topbar"><div className="breadcrumbs">Estúdio <ChevronRight size={14}/><strong>{page==='projects'?(currentProject?.title||'Projetos'):page==='overview'?'Visão geral':page==='providers'?'Provedores de IA':page==='comfyui'?'ComfyUI':page==='libras'?'Central Libras':'Configurações'}</strong>{page==='projects'&&currentProject&&<><ChevronRight size={14}/><span>{projectNav.find(n=>n.id===section)?.label}</span></>}</div>
         <div className="top-actions"><label className="search"><Search size={16}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Buscar projetos..."/></label><button className="icon-button" title="Notificações"><Bell size={18}/></button><span className="top-divider"/><div className="runtime-toggle"><button className={runtime==='local'?'selected':''} onClick={()=>setRuntime('local')}><HardDrive size={14}/> Local</button><button className={runtime==='cloud'?'selected':''} onClick={()=>setRuntime('cloud')}><Cloud size={14}/> Nuvem</button></div></div>
       </header>
-      <div className="content">
+      <div className="content"><Suspense fallback={<div className="section-block" role="status">Carregando módulo...</div>}>
         {page==='overview'&&<><div className="welcome-row"><div><div className="eyebrow"><Sparkles size={14}/> ESTÚDIO DE PRODUÇÃO AUDIOVISUAL</div><h1>Transforme ideias em <em>cinema.</em></h1><p>Todos os roteiros, conversas, cenas e vídeos organizados dentro dos seus projetos.</p></div><button className="primary-button" onClick={()=>setModal('project')}><Plus size={17}/> Novo projeto</button></div>
           <section className="stats-grid"><Stat label="Projetos" value={projects.length}/><Stat label="Cenas" value={scenes.length}/><Stat label="Personagens" value={characters.length}/><Stat label="Vídeos gerados" value={videos.length}/></section>
           <section className="section-block"><div className="section-heading"><div><h2>Seus projetos de vídeo</h2><p>Cada projeto reúne conversas, cenas, personagens e resultados gerados.</p></div><button className="text-button" onClick={()=>setPage('projects')}>Ver projetos <ChevronRight size={15}/></button></div>
@@ -323,7 +323,7 @@ export default function App() {
         {page==='comfyui'&&<ComfyUIPage projects={projects} scenes={scenes} characters={characters} activeProjectId={activeProject} onProjectChange={setActiveProject} onRefresh={refresh} onNotice={setNotice}/>}
         {page==='libras'&&<LibrasTrainingCenter onNotice={setNotice}/>}
         {page==='settings'&&<><PageTitle title="Configurações" subtitle="Gerencie as preferências gerais do estúdio e as opções de segurança da conta."/><div className="settings-tabs" role="tablist" aria-label="Seções de configurações"><button type="button" role="tab" aria-selected={settingsTab==='general'} className={settingsTab==='general'?'active':''} onClick={()=>setSettingsTab('general')}><Settings size={15}/> Gerais</button><button type="button" role="tab" aria-selected={settingsTab==='security'} className={settingsTab==='security'?'active':''} onClick={()=>setSettingsTab('security')}><ShieldCheck size={15}/> Segurança</button></div>{settingsTab==='general'?<><div className="settings-grid"><Setting title="Execução" text="Execução local e em nuvem, selecionável por tarefa." value="Web e desktop · local e nuvem"/><button className="settings-card settings-action" onClick={()=>setProviderConfig('openai')}><div className="settings-icon"><KeyRound/></div><h3>API Keys e endpoints</h3><p>Cadastre chaves de provedores. No desktop, os segredos são armazenados no cofre de credenciais do sistema operacional.</p><span className="setting-value">Abrir configuração segura</span></button><Setting title="Sincronização" text="Projetos, conversas, cenas, personagens e vídeos sincronizados." value="Backend remoto pendente"/></div><ContextManagerPanel projects={projects} onNotice={setNotice}/></>:<><LoginSecuritySettings onNotice={setNotice}/><GoogleOAuthSettings onNotice={setNotice}/></>}</>}
-      </div>
+      </Suspense></div>
     </main>
     {modal&&<Modal kind={modal} characters={projectCharacters} scenes={projectScenes} onClose={()=>setModal(null)} onProject={createProject} onScene={createScene} onCharacter={createCharacter} onConversation={createConversation} onVideo={createVideoDraft}/>}
     {providerConfig&&<ProviderConfigModal providerId={providerConfig} onClose={()=>setProviderConfig(null)} onNotice={setNotice}/>}
