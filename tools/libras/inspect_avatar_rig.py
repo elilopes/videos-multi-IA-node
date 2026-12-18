@@ -70,11 +70,13 @@ def main():
       "metacarpalSkinWeights":len(weighted_metacarpals)>=10,
       "fingerSplayControls":len(splay_controls)>=10,
       "armIkTargetsAndPoles":len(ik_controls)>=4,
-      "calibrationAnimationClips":len(calibration_actions)>=3
+      "calibrationAnimationClips":len(calibration_actions)>=3,
+      "thumbOppositionStressClip":"LIBRAS_RIG_ThumbOpposition_Calibration" in calibration_actions,
+      "portableIkBakeClip":"LIBRAS_RIG_ArmIK_Bake_Calibration" in calibration_actions
     }
     score=sum(checks.values())
     state="rig-v2-candidate" if score==len(checks) else "compatible-candidate" if score>=6 else "partial" if score>=4 else "incompatible"
-    report={"schemaVersion":1,"sourceFile":source.name,"armature":armature.name,"boneCount":len(bones),"bones":bones,"checks":checks,"score":score,"maxScore":len(checks),"fingerBones":fingers,"shoulderBones":shoulders,"elbowBones":elbows,"wristHandBones":wrists,"torsoHeadBones":torso,"facialBlendShapes":face_targets,"metacarpalBones":metacarpals,"weightedMetacarpals":sorted(weighted_metacarpals),"fingerSplayControls":splay_controls,"ikControls":ik_controls,"calibrationActions":calibration_actions,"animicsRetargeting":"requires-explicit-bone-and-morph-target-mapping","mmsPreview":"requires-bone-name/axis mapping; preview JSON is not automatically retargeted","status":state}
+    report={"schemaVersion":1,"sourceFile":source.name,"armature":armature.name,"boneCount":len(bones),"bones":bones,"checks":checks,"score":score,"maxScore":len(checks),"fingerBones":fingers,"shoulderBones":shoulders,"elbowBones":elbows,"wristHandBones":wrists,"torsoHeadBones":torso,"facialBlendShapes":face_targets,"metacarpalBones":metacarpals,"weightedMetacarpals":sorted(weighted_metacarpals),"fingerSplayControls":splay_controls,"ikControls":ik_controls,"calibrationActions":calibration_actions,"axisValidation":{"thumbOppositionStressClipPresent":"LIBRAS_RIG_ThumbOpposition_Calibration" in calibration_actions,"visualInspectionRequired":True,"validatedByHuman":False},"ikExport":{"glTFStoresConstraints":False,"requiresBakedKeyframes":True,"bakeCalibrationClipPresent":"LIBRAS_RIG_ArmIK_Bake_Calibration" in calibration_actions},"animicsRetargeting":"requires-explicit-bone-and-morph-target-mapping","mmsPreview":"requires-bone-name/axis mapping; preview JSON is not automatically retargeted","status":state}
     Path(args.output).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     print(json.dumps(report,ensure_ascii=False))
 if __name__=="__main__":
