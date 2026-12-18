@@ -85,3 +85,12 @@
 @media(max-width:720px){.subtitle-studio .form-grid{grid-template-columns:1fr}.subtitle-studio .section-heading{align-items:flex-start;gap:10px;flex-wrap:wrap}}
 
 .subtitle-timeline-editor{margin-top:18px;padding:16px;background:#19191f;border:1px solid #393643;border-radius:10px}.subtitle-track{height:48px;position:relative;overflow:hidden;background:repeating-linear-gradient(90deg,#24232d 0,#24232d calc(10% - 1px),#383542 10%);border:1px solid #3b3946;border-radius:7px;margin:14px 0}.subtitle-clip{position:absolute;top:7px;height:32px;min-width:5px;overflow:hidden;background:#69518f;border:1px solid #a88cdb;border-radius:5px;color:#fff;font-size:9px;cursor:pointer}.subtitle-clip.selected{background:#9673d2;outline:2px solid #d2baff;z-index:1}.subtitle-edit-grid{display:grid;gap:10px;margin:14px 0}.subtitle-edit-grid textarea,.subtitle-edit-grid input{width:100%;background:#121218;border:1px solid #393943;border-radius:7px;color:#eee;padding:9px;font:inherit;font-size:11px}.subtitle-segment-list{display:grid;gap:5px;max-height:210px;overflow:auto}.subtitle-segment-row{display:flex;align-items:center;gap:12px;text-align:left;background:#22212a;border:1px solid #383642;border-radius:6px;padding:8px;color:#ddd;cursor:pointer}.subtitle-segment-row.active{border-color:#9272dc;background:#30283e}.subtitle-segment-row small{color:#bba4ee;white-space:nowrap;font-size:9px}.subtitle-segment-row span{font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+
+/* Settings navigation: General and Security */
+.settings-tabs{display:flex;align-items:center;gap:7px;border-bottom:1px solid #30303a;margin:0 0 22px}
+.settings-tabs button{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:transparent;border:0;border-bottom:2px solid transparent;color:#a6a3b0;padding:12px 15px;margin-bottom:-1px;font:inherit;font-size:11px;cursor:pointer}
+.settings-tabs button:hover{color:#eee;background:#22212a}
+.settings-tabs button.active{color:#d3c1ff;border-bottom-color:#a78bfa}
+.settings-tabs button:focus-visible{outline:2px solid #a78bfa;outline-offset:2px;border-radius:6px}
+@media(max-width:600px){.settings-tabs{width:100%;gap:4px}.settings-tabs button{flex:1;padding:12px 8px}}
