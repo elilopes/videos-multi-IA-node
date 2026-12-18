@@ -65,7 +65,7 @@ def make_hand_rig(arm, side, report):
         palm_normal_world = arm.matrix_world.to_3x3() @ Vector((0, 0, 1))
     palm_normal_world.normalize()
     # Edit-bone roll is armature-local; convert explicitly from world space.
-    palm_normal = (arm.matrix_world.to_3x3().inverted_safe() @ palm_normal_world).normalized()
+    palm_normal = (arm.matrix_world.to_3x3().transposed() @ palm_normal_world).normalized()
 
     bpy.ops.object.mode_set(mode="EDIT")
     edit = arm.data.edit_bones
