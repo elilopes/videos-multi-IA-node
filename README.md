@@ -605,3 +605,15 @@ O painel **Avatar & Lip Sync Studio → Legendas automáticas → Tradução e s
 A interface também aceita um manifesto JSON de mapeamento `gloss` → `mmsGloss` para um dicionário de animações LIBRAS cujos direitos de uso comercial, adaptação e redistribuição tenham sido confirmados. Com todas as glosas mapeadas, o usuário pode exportar uma sequência CSV no formato MMS para processar em uma instalação separada do [DFKI-SignLanguage/MMS-Player](https://github.com/DFKI-SignLanguage/MMS-Player). O exportador não instala o MMS-Player, não inclui clipes e não renderiza o avatar automaticamente; o dicionário precisa conter sinais LIBRAS compatíveis. O MMS-Player é um protótipo de pesquisa e não é certificado para produção linguística.
 
 Atribuição do corpus: Manuella Lima, Daniel França, Diego Silva, Dilainne Albuquerque, Daniel Lacerda, Rostand Costa, Guido Souza Filho e Tiago Maritan de Araújo (UFPB), DOI [10.17632/ryj88ckjww.1](https://doi.org/10.17632/ryj88ckjww.1). Adaptações do corpus devem respeitar a licença ShareAlike. Referência do MMS-Player: Shailesh Mishra, Fabrizio Nunnari e Patrick Gebhard, GPL-3.0; seu código não foi incorporado ao MultiAI. O repositório do MultiAI está sob GNU GPL-3.0; GNU GPL-4 não existe. Consulte [a documentação de licenças e integração](docs/AVATAR-SUBTITLES-LIBRAS.md).
+
+
+## Compatibilidade Windows (x64)
+
+O projeto oferece implantação local e implantação em servidor central. A matriz de sistemas, limitações dos navegadores antigos, requisitos de runtime e orientações de publicação HTTPS estão documentados em [docs/WINDOWS-COMPATIBILITY.md](docs/WINDOWS-COMPATIBILITY.md).
+
+- **Windows 11 x64:** modo local e acesso ao servidor central.
+- **Windows 10 x64:** modo local condicionado ao build/runtime; o Windows 10 encerrou o suporte geral em outubro de 2025.
+- **Windows 7 / 8 / 8.1 x64:** o instalador local bloqueia a execução. Use um servidor central atualizado; o acesso a partir desses sistemas é experimental porque seus navegadores não recebem suporte de segurança atual.
+- **32 bits:** não suportado para hospedagem local.
+
+O backend local exige Node.js 22 ou superior. Antes de instalar dependências, execute `npm run check:platform`. O instalador Windows faz a verificação automaticamente e não tenta instalar runtimes antigos em sistemas legados. Não use `NODE_SKIP_PLATFORM_CHECK=1` para contornar as verificações.
