@@ -26,7 +26,7 @@ export default function LibrasRigEditor({url,boneMap,boneNodeMap,morphMap,onBone
  const [scanVersion,setScanVersion]=useState(0);
  useEffect(()=>{
   if(!url)return;
-  let alive=true,renderer:THREE.WebGLRenderer|undefined,controls:OrbitControls|undefined,helper:THREE.SkeletonHelper|undefined,draco:DRACOLoader|undefined,raf=0,handlePick:((event:PointerEvent)=>void)|undefined;
+  let alive=true,renderer:THREE.WebGLRenderer|undefined,controls:OrbitControls|undefined,helper:THREE.SkeletonHelper|undefined,draco:DRACOLoader|undefined,raf=0,handlePick:((event:MouseEvent)=>void)|undefined;
   const element=host.current;if(!element)return;
   const scene=new THREE.Scene();scene.background=new THREE.Color('#111827');
   const camera=new THREE.PerspectiveCamera(35,1,.01,1000);
