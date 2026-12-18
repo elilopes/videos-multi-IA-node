@@ -20,7 +20,12 @@
     "predev": "npm run check:platform",
     "preserver": "npm run check:platform",
     "preserver:prod": "npm run check:platform",
-    "prebuild": "npm run check:platform"
+    "prebuild": "npm run check:platform",
+    "prepreview": "npm run check:platform",
+    "pretauri": "npm run check:platform",
+    "precomfyui:status": "npm run check:platform",
+    "precomfyui:install": "npm run check:platform",
+    "pretest:server": "npm run check:platform"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
