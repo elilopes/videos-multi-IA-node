@@ -86,3 +86,18 @@ O script reabre o GLB exportado e confere se os novos ossos sobreviveram à expo
 O clipe `LIBRAS_RIG_ThumbOpposition_Calibration` é exclusivamente um teste técnico de amplitude do polegar. O clipe `LIBRAS_RIG_ArmIK_Bake_Calibration` verifica o caminho de exportação por keyframes. Nenhum deles é um sinal de palavra em LIBRAS.
 
 **Estado da palavra de teste:** ainda não foi criada. Os cinco vídeos previamente catalogados (`signer_001` a `signer_005`) não têm uma palavra/glosa nem timecode associado no manifesto recuperado, e os arquivos brutos não estão no repositório. Para criar uma única animação de palavra sem validação humana, é necessário fornecer o vídeo-fonte específico e a palavra/glosa com seu intervalo temporal. O resultado será marcado explicitamente como `not_human_validated`, separado do dicionário de produção e bloqueado para composição final.O relatório JSON registra ossos adicionados, transferências de pesos, eixos estimados, ações exportadas e avisos. A presença dos controles é um preflight estrutural, não uma certificação anatômica ou linguística.
+
+
+## Sinal de referência: “Difícil” (amostra experimental)
+
+Foi adicionada ao visualizador a opção **Carregar sinal Difícil · experimental**, com keyframes em `src/lib/libras-signs.ts`. A amostra foi criada a partir do vídeo fornecido nesta conversa:
+
+- Arquivo de origem: `1000040310.mp4` (não é copiado para o repositório).
+- SHA-256: `b3153f5239314d549a527c628d9c9eb48534e9979818d32c75f686b68b034adf`.
+- Duração: 3,237 s; 1920×1080; 29,97 fps.
+- Sequência visual observada: preparação neutra; elevação da mão direita com indicador estendido; aproximação à região da sobrancelha/testa; pequeno deslocamento da mão junto à região superior do rosto; descida e retorno ao repouso.
+- O vídeo exibe o rótulo “Difícil”, usado como identificação fornecida no próprio material.
+
+O preset contém 7 poses temporais (frames 1–97 a 30 fps), deslocamento experimental do alvo IK da mão direita e flexão aproximada dos dedos. A sequência é reproduzível no viewport quando um avatar com os nomes de ossos do perfil MultiAI está carregado. A opção é isolada do dicionário e da tradução texto→glosa.
+
+**Limitações e estado de validação:** os quadros de vídeo não fornecem coordenadas 3D, orientação articular nem landmarks de profundidade. Por isso, os deslocamentos e ângulos do preset são aproximações de autoria, não uma reconstrução cinemática medida. Os eixos locais do avatar ainda precisam de calibração visual; confirme mão direita/esquerda, orientação da palma, contato/posição em relação ao rosto, flexão de cada falange, cotovelo e ausência de colisões. O preset está marcado como `not_human_validated`: não foi aprovado por pessoa surda nativa/profissional fluente, não deve ser apresentado como tradução LIBRAS validada e permanece bloqueado para composição final/produção. O rótulo no vídeo não substitui validação linguística independente.
