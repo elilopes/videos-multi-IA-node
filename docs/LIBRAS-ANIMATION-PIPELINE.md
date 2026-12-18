@@ -57,3 +57,30 @@ A validação de metadados do manifesto não substitui uma comparação geométr
 ## Composição
 
 A exportação MMS é intermediária. O backend chama a CLI documentada do MMS-Player com Blender 4.2.23 LTS, `main.py`, dicionário local, `--use-relative-time`, `--export-mp4` e `--export-preview-json`. Configure `BLENDER_BIN`, `MMS_PLAYER_MAIN` e `MMS_DICTIONARY_DIR`. O vídeo e o JSON de animação são armazenados como assets do projeto. O JSON contém transformações e blendshapes do personagem do MMS-Player; o retargeting para o avatar GLB do MultiAI ainda não está implementado. Revisão linguística humana aprovada é obrigatória antes do render e da composição audiovisual.
+
+## Upgrade do rig do avatar MultiAI (v2)
+
+O script \`tools/libras/upgrade_avatar_rig.py\` gera uma cópia atualizada do avatar sem substituir a malha original. Ele adiciona:
+- cinco ossos metacarpais independentes por mão, entre punho/palma e a base de cada dedo;
+- transferência parcial e localizada dos pesos de skinning da primeira falange para o metacarpo, mantendo a maior parte da influência original;
+- um controle não deformável de abdução/adução (splay) para cada dedo;
+- eixos locais alinhados heuristicamente ao plano da palma, com convenção longitudinal local +Y;
+- alvos e polos IK para cada braço, com constraints Blender de dois segmentos;
+- clipes técnicos de calibração: mão aberta, mão relaxada, punho fechado e indicador apontado.
+
+Execute no ambiente que possui Blender 4.x e o avatar original:
+
+\`\`\`bash
+blender --background --python tools/libras/upgrade_avatar_rig.py -- --input avatar3d.glb --output avatar3d-libras-v2.glb --report avatar3d-libras-v2-report.json
+\`\`\`
+
+O script reabre o GLB exportado e confere se os novos ossos sobreviveram à exportação. Use o arquivo de saída como novo asset do avatar; mantenha o original como backup até concluir os testes visuais.
+
+**Limitações técnicas importantes**
+- O glTF/GLB não possui suporte nativo para constraints IK do Blender. Os alvos, polos e constraints são controles de autoria no Blender; para entregar movimento IK em tempo real no visualizador Three.js, é necessário um solver IK no runtime. Ao exportar clipes, os movimentos precisam ser bakeados em keyframes.
+- Os clipes gerados são poses de calibração do rig, não um dicionário de sinais e não animações LIBRAS prontas/validadas. Não associe essas poses a palavras ou glosas.
+- O alinhamento dos eixos é uma estimativa geométrica baseada na pose atual. Confirme flexão, extensão, oposição do polegar, abertura entre dedos, colisões e deformação da palma em Blender com poses extremas.
+- A transferência de pesos é conservadora e parcial. Inspecione a malha em modo Weight Paint; ajuste manualmente regiões de transição se houver pinçamento, volume excessivo ou deformação da palma.
+- A aprovação para produção exige testes com vídeos de referência e revisão de pessoas surdas nativas e profissionais fluentes em LIBRAS.
+
+O relatório JSON registra ossos adicionados, transferências de pesos, eixos estimados, ações exportadas e avisos. A presença dos controles é um preflight estrutural, não uma certificação anatômica ou linguística.
