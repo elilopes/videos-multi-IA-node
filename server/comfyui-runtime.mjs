@@ -146,12 +146,28 @@ async function install() {
   })();
   return installPromise;
 }
+async function hasAccelerator(python, cwd) {
+  return await new Promise(resolve => {
+    let output = '';
+    let settled = false;
+    const finish = value => { if (settled) return; settled = true; resolve(value); };
+    const probe = spawn(python, ['-c', "import torch; mps = getattr(getattr(torch, 'backends', None), 'mps', None); xpu = getattr(torch, 'xpu', None); print('1' if torch.cuda.is_available() or (mps and mps.is_available()) or (xpu and xpu.is_available()) else '0')"], {
+      cwd, windowsHide: true, shell: false, env: { ...process.env, PYTHONUTF8: '1' }, stdio: ['ignore', 'pipe', 'ignore']
+    });
+    probe.stdout.on('data', chunk => { output += chunk.toString(); });
+    probe.once('error', () => finish(false));
+    probe.once('close', code => finish(code === 0 && output.trim() === '1'));
+  });
+}
 async function start() {
   const found = await detect();
   if (!found.installed) throw Object.assign(new Error('ComfyUI não está instalado. Execute a instalação primeiro.'), { status: 409 });
   if (child && child.exitCode === null) return { running: true, pid: child.pid, apiUrl: API_URL };
   const python = found.python;
-  child = spawn(python, ['main.py', '--listen', '127.0.0.1', '--port', String(new URL(API_URL).port || 8188)], {
+  const acceleratorAvailable = await hasAccelerator(python, found.root);
+  const comfyArgs = ['main.py', '--listen', '127.0.0.1', '--port', String(new URL(API_URL).port || 8188)];
+  if (!acceleratorAvailable) { comfyArgs.push('--cpu'); log('Nenhum backend CUDA/MPS/XPU disponível no ambiente Python do ComfyUI; iniciando em modo CPU.'); }
+  child = spawn(python, comfyArgs, {
     cwd: found.root, windowsHide: true, shell: false,
     env: { ...process.env, PYTHONUTF8: '1' }, stdio: ['ignore', 'pipe', 'pipe']
   });
