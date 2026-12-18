@@ -89,3 +89,7 @@ O repositório inclui `Dockerfile`, `docker-compose.yml` e uma configuração Ng
 O container web entrega o frontend e encaminha `/api/` ao backend. A variável `APP_ORIGIN` deve corresponder ao host e protocolo usados pelo navegador; quando houver porta não padrão, inclua-a na origem. O compose publica HTTP para que o proxy TLS possa terminar HTTPS. Não disponibilize o serviço publicamente em HTTP puro.
 
 O modo servidor executa os recursos locais no servidor. ComfyUI, modelos, GPUs, arquivos e runtimes do servidor pertencem ao host/container; o navegador remoto não ganha acesso automático ao hardware local do cliente.
+
+### Limitações da imagem Docker
+
+A imagem de servidor inclui o backend Node.js e o frontend web, mas não instala Python, FFmpeg, CUDA, drivers de GPU, ComfyUI nem pesos de modelos. Ela atende o fluxo central de aplicação e provedores remotos; inferência local exige preparar o host/worker com os runtimes correspondentes e conectar esse worker de forma autenticada. Não monte o socket Docker nem exponha portas de inferência diretamente à Internet como atalho de integração.
