@@ -64,9 +64,9 @@ O script \`tools/libras/upgrade_avatar_rig.py\` gera uma cópia atualizada do av
 - cinco ossos metacarpais independentes por mão, entre punho/palma e a base de cada dedo;
 - transferência parcial e localizada dos pesos de skinning da palma para o metacarpo mais próximo, mantendo a maior parte da influência original;
 - um controle não deformável de abdução/adução (splay) para cada dedo;
-- eixos locais alinhados heuristicamente ao plano da palma, com convenção longitudinal local +Y;
+- eixos locais alinhados heuristicamente ao plano da palma, com cálculo em espaço mundial e conversão explícita para o espaço local do armature (normal transformada pela transposta da matriz linear);
 - alvos e polos IK para cada braço, com constraints Blender de dois segmentos;
-- clipes técnicos de calibração: mão aberta, mão relaxada, punho fechado e indicador apontado.
+- clipes técnicos de calibração: mão aberta, mão relaxada, punho fechado, indicador apontado e teste de estresse de oposição do polegar;\n- transferência de pesos com raio adaptado à largura da palma e ao comprimento médio dos metacarpos, em vez de um limite fixo para todos os avatares;\n- amostragem forçada das animações ao exportar para glTF, para preservar keyframes avaliados, não constraints IK;\n- clipe de movimento de alvos IK para testar a exportação de keyframes do braço.
 
 Execute no ambiente que possui Blender 4.x e o avatar original:
 
@@ -77,10 +77,10 @@ blender --background --python tools/libras/upgrade_avatar_rig.py -- --input avat
 O script reabre o GLB exportado e confere se os novos ossos sobreviveram à exportação. Use o arquivo de saída como novo asset do avatar; mantenha o original como backup até concluir os testes visuais.
 
 **Limitações técnicas importantes**
-- O glTF/GLB não possui suporte nativo para constraints IK do Blender. O rig contém alvos e polos para autoria no Blender, e o visualizador Three.js usa `src/lib/libras-ik.ts` para resolver IK de dois segmentos durante o preview. Para exportar clipes portáveis, bake os resultados em keyframes; outros players glTF não executarão o solver do MultiAI.
+- O glTF/GLB não possui suporte nativo para constraints IK do Blender. O rig contém alvos e polos para autoria no Blender, e o visualizador Three.js usa `src/lib/libras-ik.ts` para resolver IK de dois segmentos durante o preview. O script solicita amostragem forçada das animações e inclui um clipe de movimento dos alvos IK para exercitar o bake em keyframes. O clipe exportado deve ser reproduzido em outro player glTF para confirmar o resultado; outros players não executarão o solver do MultiAI.
 - Os clipes gerados são poses de calibração do rig, não um dicionário de sinais e não animações LIBRAS prontas/validadas. Não associe essas poses a palavras ou glosas.
-- O alinhamento dos eixos é uma estimativa geométrica baseada na pose atual. Confirme flexão, extensão, oposição do polegar, abertura entre dedos, colisões e deformação da palma em Blender com poses extremas.
-- A transferência de pesos é conservadora e parcial. Inspecione a malha em modo Weight Paint; ajuste manualmente regiões de transição se houver pinçamento, volume excessivo ou deformação da palma.
+- O alinhamento dos eixos é uma estimativa geométrica baseada na pose atual. Foi corrigida a mistura de coordenadas mundo/local e aplicada a transformação correta de normais para o roll local. O clipe `LIBRAS_RIG_ThumbOpposition_Calibration` estressa os eixos do polegar; confirme flexão, extensão, oposição, abertura entre dedos e colisões em Blender. O clipe não certifica anatomia nem substitui inspeção visual.
+- A transferência de pesos é conservadora e parcial, agora com raio relativo à escala do avatar. O relatório registra o raio usado e a quantidade de vértices transferidos por metacarpo. Inspecione a malha em modo Weight Paint e em poses extremas; ajuste manualmente regiões de transição se houver pinçamento, volume excessivo ou deformação da palma. A inspeção visual continua necessária e não é substituída pela checagem estrutural.
 - A aprovação para produção exige testes com vídeos de referência e revisão de pessoas surdas nativas e profissionais fluentes em LIBRAS.
 
 O relatório JSON registra ossos adicionados, transferências de pesos, eixos estimados, ações exportadas e avisos. A presença dos controles é um preflight estrutural, não uma certificação anatômica ou linguística.
