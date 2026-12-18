@@ -61,6 +61,7 @@ async function detect() {
 }
 function run(command, args, options = {}) {
   return new Promise((resolve, reject) => {
+    if (cancelRequested) { reject(new Error('Instalação cancelada pelo usuário.')); return; }
     const proc = spawn(command, args, { cwd: options.cwd || ROOT, windowsHide: true, shell: false, env: { ...process.env, PYTHONUTF8: '1', ...(options.env || {}) } });
     if (options.track) installProcess = proc;
     proc.stdout.on('data', data => { const text = data.toString().trim(); if (text) log(text); });
@@ -174,9 +175,9 @@ async function stop() {
   return { running: false };
 }
 function cancel() {
-  if (!installProcess) return { cancelled: false, message: 'Nenhuma etapa de instalação está em execução.' };
+  if (state.phase !== 'installing') return { cancelled: false, message: 'Nenhuma etapa de instalação está em execução.' };
   cancelRequested = true;
-  installProcess.kill();
+  installProcess?.kill();
   state.phase = 'cancelled'; state.message = 'Cancelamento solicitado.'; log(state.message);
   return { cancelled: true };
 }
