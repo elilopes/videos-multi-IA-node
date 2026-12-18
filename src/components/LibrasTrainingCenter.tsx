@@ -64,61 +64,6 @@ async function fileToDataUri(file:File){return await new Promise<string>((resolv
 async function embedGltfResources(file:File,companions:File[]){if(!/\.gltf$/i.test(file.name))return file;let documentData:any;try{documentData=JSON.parse(await file.text());}catch{throw new Error('O arquivo GLTF não contém JSON válido.');}const byName=new Map<string,File>();for(const item of companions){byName.set(item.name.toLowerCase(),item);byName.set(item.webkitRelativePath.split('/').pop()?.toLowerCase()||item.name.toLowerCase(),item);}const missing:string[]=[];const replaceUris=async(value:any):Promise<void>=>{if(!value||typeof value!=='object')return;if(Array.isArray(value)){for(const child of value)await replaceUris(child);return;}for(const [key,child] of Object.entries(value)){if(key==='uri'&&typeof child==='string'&&!/^(data:|https?:|blob:)/i.test(child)){let decoded=child;try{decoded=decodeURIComponent(child);}catch{}const match=byName.get(decoded.split(/[\\/]/).pop()?.toLowerCase()||'');if(match){value[key]=await fileToDataUri(match);}else missing.push(child);}else if(child&&typeof child==='object')await replaceUris(child);}};await replaceUris(documentData);if(missing.length)throw new Error('O GLTF referencia recursos externos não selecionados: '+[...new Set(missing)].join(', ')+'. Selecione o .gltf e todos os arquivos .bin/texturas relacionados na mesma operação, ou exporte o modelo como GLB.');return new File([JSON.stringify(documentData)],file.name,{type:'model/gltf+json'});}
 async function uploadObject(projectId:string,file:File){const id=makeId().replace(/-/g,'');let r:Response;try{r=await fetch('/api/storage/objects/'+id+'?projectId='+encodeURIComponent(projectId)+'&filename='+encodeURIComponent(file.name),{method:'PUT',credentials:'same-origin',headers:{'content-type':file.type||'application/octet-stream'},body:file});}catch(error){throw new Error('Não foi possível manter a conexão com o backend durante o envio. Confirme que npm run server continua ativo e tente novamente. Detalhe: '+(error instanceof Error?error.message:String(error)));}const d=await readJsonResponse(r,'enviar arquivo');if(!r.ok)throw new Error(d.error||'Falha no upload (HTTP '+r.status+').');return id;}
 
-function RigAvatarPreview({url}:{url:string}){
- const host=useRef<HTMLDivElement>(null);
- const [status,setStatus]=useState('Carregando modelo 3D…');
- const [boneCount,setBoneCount]=useState(0);
- const [hasSkeleton,setHasSkeleton]=useState(false);
- useEffect(()=>{
-  const element=host.current;if(!element||!url)return;
-  let alive=true,frame=0;
-  let renderer:THREE.WebGLRenderer|undefined,controls:OrbitControls|undefined,helper:THREE.SkeletonHelper|undefined,draco:DRACOLoader|undefined;
-  const scene=new THREE.Scene();scene.background=new THREE.Color('#111827');
-  const camera=new THREE.PerspectiveCamera(35,1,.01,1000);camera.position.set(2.8,2.1,3.8);
-  scene.add(new THREE.HemisphereLight(0xffffff,0x64748b,2));
-  const key=new THREE.DirectionalLight(0xffffff,2.2);key.position.set(4,6,5);scene.add(key);
-  const fill=new THREE.DirectionalLight(0x93c5fd,1.1);fill.position.set(-4,2,-3);scene.add(fill);
-  const grid=new THREE.GridHelper(10,20,0x64748b,0x334155);grid.position.y=-.001;scene.add(grid);
-  try{
-   renderer=new THREE.WebGLRenderer({antialias:true,alpha:false});
-   renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
-   renderer.outputColorSpace=THREE.SRGBColorSpace;
-   renderer.setSize(element.clientWidth||640,420);
-   element.replaceChildren(renderer.domElement);
-   controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.target.set(0,1,0);
-  }catch(error){setStatus('Não foi possível iniciar a visualização WebGL: '+(error instanceof Error?error.message:String(error)));return;}
-  const resize=()=>{if(!renderer)return;const w=Math.max(1,element.clientWidth),h=420;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);};
-  const observer=new ResizeObserver(resize);observer.observe(element);resize();
-  draco=new DRACOLoader();draco.setDecoderPath('/draco/');
-  const loader=new GLTFLoader();loader.setDRACOLoader(draco);
-  void loader.loadAsync(url).then(gltf=>{
-   if(!alive)return;
-   const model=gltf.scene;scene.add(model);
-   const box=new THREE.Box3().setFromObject(model),size=box.getSize(new THREE.Vector3()),center=box.getCenter(new THREE.Vector3());
-   model.position.sub(center);
-   const maxDim=Math.max(size.x,size.y,size.z,0.1);
-   const distance=maxDim*2.4;
-   camera.position.set(distance*.9,distance*.65,distance*1.15);
-   camera.near=Math.max(.001,maxDim/1000);camera.far=maxDim*100;camera.updateProjectionMatrix();
-   controls!.target.set(0,0,0);controls!.update();
-   let bones=0;model.traverse(object=>{if((object as THREE.Bone).isBone)bones++;});
-   setBoneCount(bones);setHasSkeleton(bones>0);
-   if(bones>0){helper=new THREE.SkeletonHelper(model);helper.visible=true;scene.add(helper);}
-   setStatus(bones>0?'Avatar carregado · Draco compatível · esqueleto detectado':'Avatar carregado · Draco compatível · este modelo não contém ossos');
-  }).catch(error=>{if(alive)setStatus('Falha ao carregar o GLB/GLTF: '+(error instanceof Error?error.message:String(error)));});
-  const animate=()=>{if(!alive)return;frame=requestAnimationFrame(animate);controls?.update();helper?.update();renderer?.render(scene,camera);};animate();
-  return()=>{alive=false;cancelAnimationFrame(frame);observer.disconnect();controls?.dispose();draco?.dispose();helper?.geometry.dispose();renderer?.dispose();scene.traverse(object=>{const mesh=object as THREE.Mesh;if(mesh.geometry)mesh.geometry.dispose();if(mesh.material){const materials=Array.isArray(mesh.material)?mesh.material:[mesh.material];materials.forEach(material=>material.dispose());}});renderer?.domElement.remove();};
- },[url]);
- return <div style={{display:'grid',gap:8}}>
-  <div ref={host} style={{width:'100%',height:420,overflow:'hidden',borderRadius:10,border:'1px solid var(--border,#444)',background:'#111827'}}/>
-  <div style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap',alignItems:'center'}}>
-   <small>{status}</small>
-   {hasSkeleton&&<span className="status-pill">Esqueleto visível · {boneCount} ossos</span>}
-  </div>
-  <small className="planner-note">Arraste para orbitar · role para aproximar ou afastar · botão direito para deslocar a câmera. O esqueleto é exibido automaticamente quando o arquivo contém ossos.</small>
- </div>;
-}
-
 export default function LibrasTrainingCenter({onNotice}:{onNotice:(message:string)=>void}){
  const [videos,setVideos]=useState<LibrasVideo[]>([]),[signs,setSigns]=useState<LibrasSign[]>([]);
  const [selectedVideoId,setSelectedVideoId]=useState(''),[selectedSignId,setSelectedSignId]=useState('');

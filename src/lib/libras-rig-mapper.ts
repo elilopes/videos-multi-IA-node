@@ -63,7 +63,7 @@ for (const [key,label,aliases] of [
  ['olho direito','Olho direito',['righteye','eyer','eyeright']],
  ['bochecha esquerda','Bochecha esquerda',['leftcheek','cheekl','cheekleft']],
  ['bochecha direita','Bochecha direita',['rightcheek','cheekr','cheekright']]
-] as [string,string,string[]]) fields.push({key,label,group:'face',aliases});
+] as [string,string,string[]][]) fields.push({key,label,group:'face',aliases});
 
 export const LIBRAS_RIG_FIELDS = fields;
 export const LIBRAS_MORPH_FIELDS:RigMorphField[] = [
