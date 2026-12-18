@@ -1,5 +1,5 @@
 export type RigBoneDescriptor = { id:string; name:string; path:string; parentName?:string };
-export type RigMorphDescriptor = { id:string; meshName:string; meshPath:string; target:string; index:number };
+export type RigMorphDescriptor = { id:string; meshId:string; meshName:string; meshPath:string; target:string; index:number };
 export type RigSemanticField = { key:string; label:string; aliases:string[]; group:'body'|'leftHand'|'rightHand'|'face' };
 export type RigSuggestion = { key:string; nodeId:string; boneName:string; confidence:number; reason:string };
 export type RigMorphField = { key:string; label:string; aliases:string[] };

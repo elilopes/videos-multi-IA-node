@@ -15,7 +15,7 @@
 - O identificador preferido é o índice do nó no documento glTF (gltf-node:<index>). Quando indisponível, é usado o caminho hierárquico. O nome do osso continua armazenado para compatibilidade com o retargeting legado.
 
 ## Morph targets
-As expressões faciais são mapeadas separadamente dos bones. O perfil guarda o identificador do mesh, caminho, nome do target e índice do morph target. Um modelo sem morph targets não recebe expressões faciais fictícias; os campos permanecem não mapeados.
+As expressões faciais são mapeadas separadamente dos bones. O perfil guarda o identificador estável do nó do mesh, caminho, nome do target, índice do morph target e identificador exclusivo da associação. Um modelo sem morph targets não recebe expressões faciais fictícias; os campos permanecem não mapeados.
 
 ## Arquivos GLTF com dependências externas
 É possível selecionar o .gltf junto com seus arquivos .bin e texturas na mesma operação. O editor incorpora os recursos locais como data URIs antes de armazenar o documento, para que o avatar possa ser carregado a partir do armazenamento de objetos. Recursos externos remotos não são copiados. GLB continua sendo a opção recomendada para distribuição.

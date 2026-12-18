@@ -6,7 +6,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RefreshCw, ScanSearch, ShieldAlert } from 'lucide-react';
 import { LIBRAS_RIG_FIELDS, LIBRAS_MORPH_FIELDS, suggestRigBoneMap, suggestRigMorphMap, type RigBoneDescriptor, type RigMorphDescriptor } from '../lib/libras-rig-mapper';
 
-export type RigMorphBinding={meshId:string;meshPath:string;target:string;index:number};
+export type RigMorphBinding={id?:string;meshId:string;meshPath:string;target:string;index:number};
 type Props={
  url:string;
  boneMap:Record<string,string>;
@@ -88,7 +88,7 @@ export default function LibrasRigEditor({url,boneMap,boneNodeMap,morphMap,onBone
   const found=suggestRigBoneMap(catalog.bones),nextNames={...boneMap},nextIds={...boneNodeMap},meta:Record<string,{confidence:number;reason:string}>={};
   for(const s of found){if(nextIds[s.key]||nextNames[s.key])continue;nextNames[s.key]=s.boneName;nextIds[s.key]=s.nodeId;meta[s.key]={confidence:s.confidence,reason:s.reason};}
   const morphs=suggestRigMorphMap(catalog.morphs),nextMorphs={...morphMap};
-  for(const [key,value] of Object.entries(morphs))if(!nextMorphs[key])nextMorphs[key]={meshId:value.id,meshPath:value.meshPath,target:value.target,index:value.index};
+  for(const [key,value] of Object.entries(morphs))if(!nextMorphs[key])nextMorphs[key]={id:value.id,meshId:value.meshId,meshPath:value.meshPath,target:value.target,index:value.index};
   setSuggestions(meta);onBoneMapChange(nextNames);onBoneNodeMapChange(nextIds);onMorphMapChange(nextMorphs);
   setStatus('Sugestões preenchidas sem sobrescrever edições existentes: '+found.length+'/'+LIBRAS_RIG_FIELDS.length+' ossos candidatos e '+Object.keys(morphs).length+'/'+LIBRAS_MORPH_FIELDS.length+' morph targets candidatos. Revise os itens com baixa confiança.');
  };
@@ -99,7 +99,7 @@ export default function LibrasRigEditor({url,boneMap,boneNodeMap,morphMap,onBone
  };
  const setMorph=(key:string,id:string)=>{
   const item=catalog?.morphs.find(m=>m.id===id),next={...morphMap};
-  if(item)next[key]={meshId:item.id,meshPath:item.meshPath,target:item.target,index:item.index};else delete next[key];
+  if(item)next[key]={id:item.id,meshId:item.meshId,meshPath:item.meshPath,target:item.target,index:item.index};else delete next[key];
   onMorphMapChange(next);
  };
  const activeFields=LIBRAS_RIG_FIELDS.filter(f=>f.group===activeGroup);
@@ -146,7 +146,7 @@ export default function LibrasRigEditor({url,boneMap,boneNodeMap,morphMap,onBone
    <div className="form-grid">
     {LIBRAS_MORPH_FIELDS.map(field=>{
      const current=morphMap[field.key];
-     const selected=catalog?.morphs.find(m=>m.id===current?.meshId) || catalog?.morphs.find(m=>m.target===current?.target&&m.meshPath===current?.meshPath);
+     const selected=catalog?.morphs.find(m=>m.id===current?.id||m.id===current?.meshId) || catalog?.morphs.find(m=>m.meshId===current?.meshId&&m.target===current?.target&&m.meshPath===current?.meshPath);
      return <label className="form-field" key={field.key}><span>{field.label}</span><select value={selected?.id||''} disabled={!catalog} onChange={e=>setMorph(field.key,e.target.value)}><option value="">Não disponível / não mapeado</option>{catalog?.morphs.map(m=><option key={m.id} value={m.id}>{m.target} · {m.meshName}</option>)}</select></label>;
     })}
    </div>
