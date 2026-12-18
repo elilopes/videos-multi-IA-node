@@ -50,7 +50,7 @@ def make_hand_rig(arm, side, report):
         first = side + "Hand" + FINGER_PREFIX[digit] + "1"
         finger_bones[digit] = find_bone(arm, first)
 
-    # Estimate palm normal from forearm direction and the spread of finger roots.
+    # Estimate palm normal from forearm direction and the spread of finger roots; this is a geometric heuristic, not clinical calibration.
     wrist = world_point(arm, hand, "head")
     wrist_to_elbow = (world_point(arm, forearm, "head") - wrist).normalized()
     roots = [world_point(arm, finger_bones[d], "head") for d in DIGITS[1:]]
