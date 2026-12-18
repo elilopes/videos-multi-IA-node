@@ -572,7 +572,7 @@ server.headersTimeout = 60 * 1000;
       const headers = {};
       for (const name of ['accept', 'content-type', 'content-length', 'range']) if (req.headers[name]) headers[name] = req.headers[name];
       if (apiKey) headers['X-API-Key'] = apiKey;
-      const prefix = target.pathname.replace(/\\/+$/, '');
+      const prefix = target.pathname.replace(/\/+$/, '');
       const upstreamPath = prefix + proxyPath;
       const transport = target.protocol === 'https:' ? https : http;
       const upstream = transport.request({ hostname: target.hostname.replace('[', '').replace(']', ''), port: target.port || undefined, protocol: target.protocol, method: req.method, path: upstreamPath, headers, timeout: 120000 }, upstreamRes => {
