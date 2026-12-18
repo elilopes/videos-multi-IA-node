@@ -29,7 +29,7 @@ export default function LibrasVideoCalibrator({projectId,video,rig}:Props) {
  useEffect(()=>{
   const canvas=canvasRef.current,host=canvas?.parentElement;
   if(!canvas||!host||!rig?.objectId)return;
-  let disposed=false,raf=0,model:THREE.Object3D|null=null;
+  let disposed=false,raf=0,model:THREE.Object3D|null=null,baseScale=1;
   const scene=new THREE.Scene();
   const camera=new THREE.PerspectiveCamera(fov,Math.max(1,host.clientWidth)/Math.max(1,host.clientHeight),0.01,100);
   camera.position.set(0,0,3.5);
@@ -48,7 +48,7 @@ export default function LibrasVideoCalibrator({projectId,video,rig}:Props) {
    model=g.scene;
    model.traverse(o=>{if((o as THREE.Bone).isBone)rest.set(o,{p:o.position.clone(),r:o.rotation.clone()});const m=o as THREE.Mesh;if(m.isMesh&&m.morphTargetDictionary&&m.morphTargetInfluences)morphs.push(m);});
    const bounds=new THREE.Box3().setFromObject(model),size=bounds.getSize(new THREE.Vector3()),center=bounds.getCenter(new THREE.Vector3());
-   model.position.sub(center);model.scale.setScalar(2.35/(Math.max(size.x,size.y,size.z)||1));
+   model.position.sub(center);baseScale=2.35/(Math.max(size.x,size.y,size.z)||1);model.scale.setScalar(baseScale);
    scene.add(model);setNotice('Avatar carregado. Ajuste FOV e enquadramento para coincidir com o vídeo.');
   },undefined,()=>{if(!disposed)setNotice('Falha ao carregar o avatar GLB. Verifique o asset e as permissões do projeto.');});
   const resize=()=>{const w=host.clientWidth||640,h=host.clientHeight||360;camera.aspect=w/h;camera.fov=fov;camera.updateProjectionMatrix();renderer.setSize(w,h,false);};
@@ -56,7 +56,7 @@ export default function LibrasVideoCalibrator({projectId,video,rig}:Props) {
   const animate=()=>{
    raf=requestAnimationFrame(animate);
    if(model){
-    model.position.x=offsetX;model.position.y=offsetY;model.scale.setScalar((2.35/(Math.max(new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3()).length(),0.001)))*avatarScale);
+    model.position.x=offsetX;model.position.y=offsetY;model.scale.setScalar(baseScale*avatarScale);
     const el=videoRef.current,frame=(el?.currentTime||0)*FPS;
     for(const [bone,base] of rest){bone.position.copy(base.p);bone.rotation.copy(base.r);}
     const groups=new Map<string,Key[]>();
