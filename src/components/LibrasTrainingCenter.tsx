@@ -1,8 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Check, CircleAlert, Download, FastForward, Film, FolderUp, Gauge, Play, Plus, Rewind, Search, Trash2, Upload, Video, WandSparkles } from 'lucide-react';
 import { db, makeId, now } from '../lib/db';
 import LibrasAIWorkbench from './LibrasAIWorkbench';
@@ -12,7 +8,6 @@ type LibrasVideo = { id:string; projectId:string; name:string; objectId:string; 
 type LibrasSign = { id:string; projectId:string; videoId:string; word:string; gloss:string; category:string; description:string; startSeconds:number; endSeconds:number; region:string; variant:string; boundaryStatus:'human_checked'; reviewerStatus:'pending'|'approved'|'rejected'; reviewerName?:string; reviewerProfile?:string; reviewerNote?:string; reviewedAt?:string; clipObjectId?:string; createdAt:string; updatedAt:string };
 type RigKey = { id:string; frame:number; bone:string; x:number; y:number; z:number; rx:number; ry:number; rz:number; morphs?:Record<string,number> };
 type RigProfile = { id:string; projectId:string; name:string; objectId:string; boneMap:Record<string,string>; boneNodeMap?:Record<string,string>; morphMap?:Record<string,RigMorphBinding>; keys:RigKey[]; updatedAt:string };
-type BoneGroupKey = 'body'|'leftHand'|'rightHand'|'face';
 const CENTRAL_STORAGE_ID='libras-central';
 async function centralWrite(collection:'videos'|'signs'|'rigs',item:any,action:'upsert'|'delete'='upsert'){const response=await fetch('/api/libras/central',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({collection,action,itemId:item.id,item:action==='upsert'?item:undefined})});const data=await readJsonResponse(response,'salvar na Central de Libras');if(!response.ok)throw new Error(data.error||'Falha ao salvar na Central de Libras.');return data;}
 const categories=['verbos','cumprimentos','pronomes','família','tempo','lugares','alimentos','emoções','perguntas','expressões','outros'];
@@ -133,7 +128,7 @@ export default function LibrasTrainingCenter({onNotice}:{onNotice:(message:strin
  const [busy,setBusy]=useState(''),[sourceTitle,setSourceTitle]=useState('');
  const [signerId,setSignerId]=useState('signer_001'),[interpreterId,setInterpreterId]=useState('not_recorded');
  const [rig,setRig]=useState<RigProfile|null>(null),[rigReport,setRigReport]=useState<any>(null),[rigName,setRigName]=useState('Rig do avatar'),[boneMap,setBoneMap]=useState<Record<string,string>>(emptyMap()),[boneNodeMap,setBoneNodeMap]=useState<Record<string,string>>({}),[morphMap,setMorphMap]=useState<Record<string,RigMorphBinding>>({}),[keys,setKeys]=useState<RigKey[]>([]);
- const [activeBoneGroup,setActiveBoneGroup]=useState<BoneGroupKey>('body'),[showMorphControls,setShowMorphControls]=useState(false);
+ const [showMorphControls,setShowMorphControls]=useState(false);
  const [keyBone,setKeyBone]=useState('mão direita'),[keyFrame,setKeyFrame]=useState(0),[keyValues,setKeyValues]=useState({x:0,y:0,z:0,rx:0,ry:0,rz:0}),[keyMorphs,setKeyMorphs]=useState<Record<string,number>>({});
  const player=useRef<HTMLVideoElement>(null);
  const selectedVideo=videos.find(v=>v.id===selectedVideoId);

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { CheckCircle2, RefreshCw, ScanSearch, ShieldAlert } from 'lucide-react';
+import { RefreshCw, ScanSearch, ShieldAlert } from 'lucide-react';
 import { LIBRAS_RIG_FIELDS, LIBRAS_MORPH_FIELDS, suggestRigBoneMap, suggestRigMorphMap, type RigBoneDescriptor, type RigMorphDescriptor } from '../lib/libras-rig-mapper';
 
 export type RigMorphBinding={meshId:string;meshPath:string;target:string;index:number};
@@ -21,9 +21,8 @@ const groups=[{id:'body',label:'Tronco, braços e cabeça'},{id:'leftHand',label
 export default function LibrasRigEditor({url,boneMap,boneNodeMap,morphMap,onBoneMapChange,onBoneNodeMapChange,onMorphMapChange}:Props){
  const host=useRef<HTMLDivElement>(null);
  const [catalog,setCatalog]=useState<Catalog|null>(null),[activeGroup,setActiveGroup]=useState<typeof groups[number]['id']>('body');
- const [status,setStatus]=useState('Carregando avatar e analisando estrutura…'),[busy,setBusy]=useState(false),[selectedBone,setSelectedBone]=useState('');
+ const [status,setStatus]=useState('Carregando avatar e analisando estrutura…'),[busy,setBusy]=useState(false);
  const [suggestions,setSuggestions]=useState<Record<string,{confidence:number;reason:string}>>({});
- const [morphMeshes,setMorphMeshes]=useState<Record<string,string>>({});
  const [scanVersion,setScanVersion]=useState(0);
  useEffect(()=>{
   if(!url)return;
@@ -75,14 +74,23 @@ export default function LibrasRigEditor({url,boneMap,boneNodeMap,morphMap,onBone
   return()=>{alive=false;cancelAnimationFrame(raf);observer.disconnect();controls?.dispose();draco?.dispose();renderer?.dispose();scene.traverse(object=>{const mesh=object as THREE.Mesh;if(mesh.geometry)mesh.geometry.dispose();if(mesh.material){const mats=Array.isArray(mesh.material)?mesh.material:[mesh.material];mats.forEach(m=>m.dispose());}});renderer?.domElement.remove();};
  },[url,scanVersion]);
  const byId=useMemo(()=>new Map((catalog?.bones||[]).map(b=>[b.id,b])),[catalog]);
+ useEffect(()=>{
+  if(!catalog)return;
+  const found=suggestRigBoneMap(catalog.bones),nextNames={...boneMap},nextIds={...boneNodeMap},meta:Record<string,{confidence:number;reason:string}>={};
+  for(const item of found){if(nextIds[item.key]||nextNames[item.key])continue;nextNames[item.key]=item.boneName;nextIds[item.key]=item.nodeId;meta[item.key]={confidence:item.confidence,reason:item.reason};}
+  const candidates=suggestRigMorphMap(catalog.morphs),nextMorphs={...morphMap};
+  for(const [key,item] of Object.entries(candidates))if(!nextMorphs[key])nextMorphs[key]={meshId:item.id,meshPath:item.meshPath,target:item.target,index:item.index};
+  setSuggestions(meta);onBoneMapChange(nextNames);onBoneNodeMapChange(nextIds);onMorphMapChange(nextMorphs);
+  setStatus('Análise automática concluída. Sugestões aplicadas apenas aos campos ainda vazios; confira os níveis de confiança.');
+ },[catalog]);
  const suggestionsApply=()=>{
   if(!catalog)return;
   const found=suggestRigBoneMap(catalog.bones),nextNames={...boneMap},nextIds={...boneNodeMap},meta:Record<string,{confidence:number;reason:string}>={};
-  for(const s of found){nextNames[s.key]=s.boneName;nextIds[s.key]=s.nodeId;meta[s.key]={confidence:s.confidence,reason:s.reason};}
+  for(const s of found){if(nextIds[s.key]||nextNames[s.key])continue;nextNames[s.key]=s.boneName;nextIds[s.key]=s.nodeId;meta[s.key]={confidence:s.confidence,reason:s.reason};}
   const morphs=suggestRigMorphMap(catalog.morphs),nextMorphs={...morphMap};
-  for(const [key,value] of Object.entries(morphs))nextMorphs[key]={meshId:value.id,meshPath:value.meshPath,target:value.target,index:value.index};
+  for(const [key,value] of Object.entries(morphs))if(!nextMorphs[key])nextMorphs[key]={meshId:value.id,meshPath:value.meshPath,target:value.target,index:value.index};
   setSuggestions(meta);onBoneMapChange(nextNames);onBoneNodeMapChange(nextIds);onMorphMapChange(nextMorphs);
-  setStatus('Sugestões aplicadas: '+found.length+'/'+LIBRAS_RIG_FIELDS.length+' associações de ossos e '+Object.keys(morphs).length+'/'+LIBRAS_MORPH_FIELDS.length+' morph targets. Revise os itens com baixa confiança.');
+  setStatus('Sugestões preenchidas sem sobrescrever edições existentes: '+found.length+'/'+LIBRAS_RIG_FIELDS.length+' ossos candidatos e '+Object.keys(morphs).length+'/'+LIBRAS_MORPH_FIELDS.length+' morph targets candidatos. Revise os itens com baixa confiança.');
  };
  const setBone=(key:string,id:string)=>{
   const bone=byId.get(id);const names={...boneMap},ids={...boneNodeMap};

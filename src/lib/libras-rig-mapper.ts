@@ -34,10 +34,12 @@ const fields:RigSemanticField[] = [
 ];
 for (const side of [{id:'left',pt:'esquerdo',en:'left',group:'leftHand' as const},{id:'right',pt:'direito',en:'right',group:'rightHand' as const}]) {
  for (const finger of fingerNames) for (const segment of segments) {
-  const mid = finger.id==='thumb' ? (segment.id===2?'middle':'') : (segment.id===2?'intermediate':'');
   const segmentPt = finger.id==='middle' && segment.id===2 ? 'intermediário' : segment.pt;
   const aliases = [
    side.en+finger.en+segment.id,
+   side.en+'hand'+finger.en+segment.id,
+   side.en+'hand'+finger.en+'0'+segment.id,
+   'hand'+finger.en+segment.id+side.en,
    side.en+finger.en+'0'+segment.id,
    finger.en+segment.id+side.en,
    finger.en+'0'+segment.id+side.en,
