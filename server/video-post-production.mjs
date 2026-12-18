@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 
 const SAFE_ID=/^[a-zA-Z0-9_-]{1,128}$/;
 const TRANSITIONS=new Set(['cut','fade','dissolve','wipe']);
-const FORMATS={ '720p':[1280,720], '1080p':[1920,1080], '480p':[854,480] };
+const FORMATS={ '480p':[854,480], '720p':[1280,720], '1080p':[1920,1080], '1440p':[2560,1440], '4k':[3840,2160] };
 const number=(value,fallback,min,max)=>Math.max(min,Math.min(max,Number.isFinite(Number(value))?Number(value):fallback));
 const even=value=>Math.max(2,Math.round(value/2)*2);
 const run=(command,args,timeout=30*60*1000)=>new Promise((resolve,reject)=>{
@@ -98,7 +98,22 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
   for(let i=0;i<clipData.length;i++){
    const {clip,duration,media}=clipData[i],brightness=number(clip.brightness,0,-50,50)/100,contrast=number(clip.contrast,100,50,200)/100,saturation=number(clip.saturation,100,0,200)/100;
    let current='vbase'+i;clipLabels.push(current);
-   filters.push('['+i+':v:0]trim=duration='+duration.toFixed(3)+',setpts=PTS-STARTPTS,scale='+width+':'+height+':force_original_aspect_ratio=decrease,pad='+width+':'+height+':(ow-iw)/2:(oh-ih)/2:color=black,fps='+fps+',setsar=1,eq=brightness='+brightness.toFixed(3)+':contrast='+contrast.toFixed(3)+':saturation='+saturation.toFixed(3)+',format=yuv420p['+current+']');
+   let source='clipbase'+i;
+   filters.push('['+i+':v:0]trim=duration='+duration.toFixed(3)+',setpts=PTS-STARTPTS['+source+']');
+   if(clip.stabilize===true){
+    const stabilized='clipstab'+i;
+    filters.push('['+source+']deshake=rx=32:ry=32:edge=mirror['+stabilized+']');
+    source=stabilized;
+   }
+   const enhancement=['off','balanced','strong'].includes(clip.enhancement)?clip.enhancement:'off';
+   if(enhancement!=='off'){
+    const enhanced='clipquality'+i;
+    const denoise=enhancement==='strong'?'hqdn3d=3:2.5:6:4':'hqdn3d=1.5:1.5:3:3';
+    const sharpen=enhancement==='strong'?'unsharp=5:5:0.9:3:3:0.0':'unsharp=5:5:0.55:3:3:0.0';
+    filters.push('['+source+']'+denoise+','+sharpen+'['+enhanced+']');
+    source=enhanced;
+   }
+   filters.push('['+source+']scale='+width+':'+height+':force_original_aspect_ratio=decrease:flags=lanczos,pad='+width+':'+height+':(ow-iw)/2:(oh-ih)/2:color=black,fps='+fps+',setsar=1,eq=brightness='+brightness.toFixed(3)+':contrast='+contrast.toFixed(3)+':saturation='+saturation.toFixed(3)+',format=yuv420p['+current+']');
    let effectIndex=0;
    for(const edit of visualEdits){
     if(edit.clipId?String(edit.clipId)!==String(clip.id):String(edit.videoId)!==String(clip.videoId||''))continue;
