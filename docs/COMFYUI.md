@@ -26,7 +26,7 @@ Para acessar a partir de outro dispositivo, use um endereço de rede protegido, 
 
 ## Transporte HTTP pelo backend Node
 
-O navegador não acessa diretamente a porta do ComfyUI. Todas as chamadas passam pelo proxy autenticado do backend Node em `/api/comfyui/proxy/*`, incluindo diagnóstico, inventário de modelos, fila, envio de workflow, histórico, interrupção, download de saídas e upload multipart de imagens em `/upload/image`. Isso elimina a necessidade de habilitar CORS no ComfyUI e mantém a API Key fora do IndexedDB e dos requests do navegador.
+O navegador não acessa diretamente a porta do ComfyUI. Todas as chamadas passam pelo proxy do backend Node em `/api/comfyui/proxy/*`. Chamadas same-origin para loopback (`localhost`, `127.0.0.1`, `::1`) podem testar e usar o ComfyUI local sem sessão MultiAI e sem API Key; esse bypass é restrito ao proxy e a URLs loopback. O restante da aplicação continua protegido pela autenticação MultiAI., incluindo diagnóstico, inventário de modelos, fila, envio de workflow, histórico, interrupção, download de saídas e upload multipart de imagens em `/upload/image`. Isso elimina a necessidade de habilitar CORS no ComfyUI e mantém a API Key fora do IndexedDB e dos requests do navegador.
 
 Por padrão, o proxy aceita somente HTTP em loopback (`localhost`, `127.0.0.1` ou `::1`). Para uma instância remota, use HTTPS e configure explicitamente `MULTIAI_COMFYUI_ALLOW_REMOTE=true` no ambiente do backend. Proteja o servidor remoto com autenticação e TLS; não exponha a porta 8188 diretamente à internet.
 
@@ -34,8 +34,8 @@ Por padrão, o proxy aceita somente HTTP em loopback (`localhost`, `127.0.0.1` o
 
 1. Abra **Sistema → ComfyUI**.
 2. Informe a URL base, por exemplo `http://127.0.0.1:8188`.
-3. Se o servidor exigir API Key, informe-a no campo de credencial. Ela é armazenada criptografada no cofre do backend; a API nunca devolve o valor salvo ao navegador, apenas o estado configurado.
-4. Clique em **Testar conexão e detectar recursos**. A URL configurada é enviada ao proxy backend em cada chamada; HTTP é permitido apenas para loopback.
+3. Selecione **Local sem autenticação** para `127.0.0.1`/`localhost` (sem API Key e sem sessão MultiAI para as chamadas ao ComfyUI local). Para um servidor remoto, selecione **Servidor remoto protegido**; use HTTPS, mantenha a sessão MultiAI e informe a API Key somente se o servidor exigir. A chave remota é armazenada criptografada no cofre do backend.
+4. Clique em **Testar conexão e detectar recursos**. A conexão só é marcada como ativa quando `/system_stats`, `/queue` e `/object_info` retornam HTTP bem-sucedido e estruturas válidas. A URL configurada é enviada ao proxy backend em cada chamada; HTTP é permitido apenas para loopback.
 5. Confirme os dados retornados por `/system_stats`, `/queue` e `/object_info`.
 
 A lista de modelos mostra opções anunciadas pelos loaders padrão do ComfyUI (Checkpoint, UNET, VAE e LoRA). Modelos gerenciados por custom nodes podem não aparecer nessa lista.
@@ -75,7 +75,7 @@ Para instalações remotas, configure `MULTIAI_COMFYUI_ALLOW_REMOTE=true` soment
 
 ## Execução e histórico
 
-O envio usa `POST /prompt`; o acompanhamento consulta `/history/{prompt_id}`. A interrupção solicita `POST /interrupt`. As execuções e URLs de saída são registradas no IndexedDB local e podem ser associadas a um projeto. Ao reconectar ao mesmo servidor, o estúdio retoma a consulta do primeiro job local ainda marcado como queued/running e reconcilia o status com `/history/{prompt_id}`. Se o servidor ComfyUI tiver perdido o histórico ou estiver indisponível, o erro é apresentado; o estúdio não inventa conclusão.
+O envio usa `POST /prompt`; o acompanhamento consulta `/queue` e `/history/{prompt_id}` periodicamente. A interrupção solicita `POST /interrupt`. As execuções e URLs de saída são registradas no IndexedDB local e podem ser associadas a um projeto. Ao reconectar ao mesmo servidor, o estúdio retoma a consulta do primeiro job local ainda marcado como queued/running e reconcilia o status com `/history/{prompt_id}`. Se o servidor ComfyUI tiver perdido o histórico ou estiver indisponível, o erro é apresentado; o estúdio não inventa conclusão.
 
 Quando o job termina, cada saída identificada é exibida no histórico. **Baixar e salvar no projeto** baixa o binário real pela rota `/view`, valida resposta HTTP e tamanho não vazio, armazena o Blob no IndexedDB na tabela `generatedAssets` (com projeto, job, nome, MIME type, tamanho e data) e inicia o download local. O arquivo continua disponível no armazenamento local do navegador/Tauri mesmo se a URL temporária do servidor mudar. O armazenamento é por dispositivo/perfil e não sincroniza automaticamente com nuvem.
 
