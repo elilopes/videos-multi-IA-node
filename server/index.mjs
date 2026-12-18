@@ -189,7 +189,7 @@ async function sendLoginRecoveryEmail(token) {
       from: sender,
       to: recipient,
       subject: 'Recuperação da senha - MultiAI Film Studio',
-      text: 'Recebemos uma solicitação para redefinir a senha de acesso do MultiAI Film Studio. Acesse o link para criar uma nova senha: ' + link.toString() + '\\n\\nO link expira em 15 minutos e só pode ser usado uma vez. Se você não solicitou esta alteração, ignore esta mensagem.',
+      text: 'Recebemos uma solicitação para redefinir a senha de acesso do MultiAI Film Studio. Acesse o link para criar uma nova senha: ' + link.toString() + '\n\nO link expira em 15 minutos e só pode ser usado uma vez. Se você não solicitou esta alteração, ignore esta mensagem.',
       html: '<p>Recebemos uma solicitação para redefinir a senha de acesso do MultiAI Film Studio.</p><p><a href="' + link.toString() + '">Redefinir minha senha</a></p><p>O link expira em 15 minutos e só pode ser usado uma vez. Se você não solicitou esta alteração, ignore esta mensagem.</p>',
     });
   } finally {
