@@ -70,7 +70,7 @@ try {
     Stop-WithMessage "Node.js $nodeVersionText é antigo. O projeto exige Node.js 22 ou superior."
   }
 
-  if (-not (Has-Command 'npm')) {
+  if (-not (Has-Command 'npm.cmd')) {
     Stop-WithMessage 'npm não foi encontrado. Reinstale Node.js x64 incluindo npm.'
   }
   if (-not (Has-Command 'git') -and -not $isExperimentalWindows -and (Has-Command 'winget')) {
@@ -87,18 +87,18 @@ try {
   }
 
   Write-Host "Node.js: $nodeVersionText" -ForegroundColor Green
-  Write-Host "npm: $(npm --version)" -ForegroundColor Green
+  Write-Host "npm: $(& npm.cmd --version)" -ForegroundColor Green
   if (Has-Command 'git') { Write-Host "Git: $(git --version)" -ForegroundColor Green }
   if (Has-Command 'ffmpeg') { Write-Host "FFmpeg: $(ffmpeg -version | Select-Object -First 1)" -ForegroundColor Green }
 
   if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'node_modules/vite'))) {
     Write-Host 'Instalando dependências JavaScript...' -ForegroundColor Cyan
-    & npm install
+    & npm.cmd install
     if ($LASTEXITCODE -ne 0) { throw 'npm install falhou.' }
   }
 
   Write-Host 'Iniciando MultiAI Film Studio...' -ForegroundColor Green
-  & npm run start
+  & npm.cmd run start
   if ($LASTEXITCODE -ne 0) { throw "O MultiAI Film Studio encerrou com código $LASTEXITCODE." }
 }
 catch {
