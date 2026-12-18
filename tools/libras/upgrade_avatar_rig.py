@@ -103,48 +103,56 @@ def make_hand_rig(arm, side, report):
     }
 
 def transfer_metacarpal_weights(arm, report):
-    """Transfer a controlled share of proximal-phalanx influence to the new palm bone."""
+    """Transfer part of palm skinning to the nearest metacarpal segment."""
     bpy.ops.object.mode_set(mode="OBJECT")
     inverse_arm = arm.matrix_world.inverted_safe()
     for mesh in [o for o in bpy.context.scene.objects if o.type == "MESH"]:
         if not any(mod.type == "ARMATURE" and mod.object == arm for mod in mesh.modifiers):
             continue
         for side in SIDES:
+            source = mesh.vertex_groups.get(side+"Hand")
+            if source is None:
+                continue
+            metas = []
             for digit in DIGITS:
-                source_name = side+"Hand"+digit+"1"
-                target_name = side+"HandMetacarpal"+digit
-                source = mesh.vertex_groups.get(source_name)
-                if source is None:
+                name = side+"HandMetacarpal"+digit
+                bone = arm.data.bones.get(name)
+                group = mesh.vertex_groups.get(name) or mesh.vertex_groups.new(name=name)
+                if bone:
+                    metas.append((name, group, bone.head_local.copy(), bone.tail_local.copy()))
+            moved = {name: 0 for name, _, _, _ in metas}
+            for vertex in mesh.data.vertices:
+                try:
+                    old_weight = source.weight(vertex.index)
+                except RuntimeError:
                     continue
-                target = mesh.vertex_groups.get(target_name) or mesh.vertex_groups.new(name=target_name)
-                meta = arm.data.bones.get(target_name)
-                if meta is None:
+                if old_weight <= 1e-5:
                     continue
-                start, end = meta.head_local, meta.tail_local
-                axis = end-start
-                length_sq = max(axis.length_squared, 1e-9)
-                moved = 0
-                for vertex in mesh.data.vertices:
-                    try:
-                        old_weight = source.weight(vertex.index)
-                    except RuntimeError:
-                        continue
-                    local = inverse_arm @ (mesh.matrix_world @ vertex.co)
-                    t = max(0.0, min(1.0, (local-start).dot(axis)/length_sq))
-                    # Only vertices on the palm-side/proximal portion are transferred.
-                    if t > 0.82:
-                        continue
-                    amount = old_weight * 0.45 * max(0.0, min(1.0, (0.82-t)/0.35))
-                    if amount <= 1e-5:
-                        continue
-                    try:
-                        current = target.weight(vertex.index)
-                    except RuntimeError:
-                        current = 0.0
-                    target.add([vertex.index], min(1.0, current+amount), "REPLACE")
-                    source.add([vertex.index], max(0.0, old_weight-amount), "REPLACE")
-                    moved += 1
-                report["metacarpalWeightTransfers"][target_name] = moved
+                point = inverse_arm @ (mesh.matrix_world @ vertex.co)
+                best = None
+                for name, group, head, tail in metas:
+                    axis = tail-head
+                    length_sq = max(axis.length_squared, 1e-9)
+                    t = max(0.0, min(1.0, (point-head).dot(axis)/length_sq))
+                    closest = head + axis*t
+                    distance = (point-closest).length
+                    if best is None or distance < best[0]:
+                        best = (distance, name, group)
+                # Conservative palm-only radius; distant finger/arm vertices remain untouched.
+                if best is None or best[0] > 0.045:
+                    continue
+                amount = old_weight * 0.45
+                if amount <= 1e-5:
+                    continue
+                _, name, target = best
+                try:
+                    current = target.weight(vertex.index)
+                except RuntimeError:
+                    current = 0.0
+                target.add([vertex.index], min(1.0, current+amount), "REPLACE")
+                source.add([vertex.index], max(0.0, old_weight-amount), "REPLACE")
+                moved[name] += 1
+            report["metacarpalWeightTransfers"].update(moved)
 
 def add_constraints(arm):
     bpy.ops.object.mode_set(mode="OBJECT")
