@@ -131,7 +131,7 @@ export default function LibrasVideoCalibrator({projectId,video,rig}:Props) {
     const face=faces.faceLandmarks?.[0],handList=hands.landmarks||[];
     if(face?.length&&handList.length){
      // Face landmark 10 approximates the upper forehead; palm center uses wrist and MCP joints.
-     const forehead=face[10],rightIndex=(hands.handedness||[]).findIndex((h:any)=>h?.[0]?.categoryName==='Right');
+     const forehead=face[10],rightIndex=(hands.handednesses||[]).findIndex((h:any)=>h?.[0]?.categoryName==='Right');
      const hand=handList[rightIndex>=0?rightIndex:0];
      const palm=hand[9],wrist=hand[0],centerX=(palm.x+wrist.x)/2,centerY=(palm.y+wrist.y)/2;
      const d=Math.hypot(centerX-forehead.x,centerY-forehead.y);
