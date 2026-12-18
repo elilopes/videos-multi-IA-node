@@ -19,7 +19,11 @@ DIGITS = ("Thumb", "Index", "Middle", "Ring", "Pinky")
 FINGER_PREFIX = {"Thumb": "Thumb", "Index": "Index", "Middle": "Middle", "Ring": "Ring", "Pinky": "Pinky"}
 
 def world_point(arm, bone, attr):
-    return getattr(bone, attr).copy()
+    """Return a bone endpoint in world coordinates."""
+    return arm.matrix_world @ getattr(bone, attr).copy()
+
+def local_point(arm, world_position):
+    return arm.matrix_world.inverted_safe() @ world_position
 
 def ensure_edit_bone(arm, name, head, tail, parent, deform=False, roll_axis=None):
     eb = arm.data.edit_bones.get(name) or arm.data.edit_bones.new(name)
@@ -51,14 +55,17 @@ def make_hand_rig(arm, side, report):
         finger_bones[digit] = find_bone(arm, first)
 
     # Estimate palm normal from forearm direction and the spread of finger roots; this is a geometric heuristic, not clinical calibration.
-    wrist = world_point(arm, hand, "head")
-    wrist_to_elbow = (world_point(arm, forearm, "head") - wrist).normalized()
-    roots = [world_point(arm, finger_bones[d], "head") for d in DIGITS[1:]]
-    spread = (roots[-1] - roots[0]).normalized()
-    palm_normal = wrist_to_elbow.cross(spread)
-    if palm_normal.length < 1e-5:
-        palm_normal = arm.matrix_world.to_3x3() @ Vector((0, 0, 1))
-    palm_normal.normalize()
+    wrist_world = world_point(arm, hand, "head")
+    elbow_world = world_point(arm, forearm, "head")
+    wrist_to_elbow = (elbow_world - wrist_world).normalized()
+    roots_world = [world_point(arm, finger_bones[d], "head") for d in DIGITS[1:]]
+    spread = (roots_world[-1] - roots_world[0]).normalized()
+    palm_normal_world = wrist_to_elbow.cross(spread)
+    if palm_normal_world.length < 1e-5:
+        palm_normal_world = arm.matrix_world.to_3x3() @ Vector((0, 0, 1))
+    palm_normal_world.normalize()
+    # Edit-bone roll is armature-local; convert explicitly from world space.
+    palm_normal = (arm.matrix_world.to_3x3().inverted_safe() @ palm_normal_world).normalized()
 
     bpy.ops.object.mode_set(mode="EDIT")
     edit = arm.data.edit_bones
@@ -84,21 +91,25 @@ def make_hand_rig(arm, side, report):
 
     # Explicit arm IK controls. Blender constraints are used for authoring; GLB
     # export bakes the resulting actions because glTF has no native IK constraint.
-    elbow = world_point(arm, forearm, "head")
-    wrist_target = world_point(arm, hand, "head")
-    arm_axis = (wrist_target - world_point(arm, forearm, "head")).normalized()
-    pole_offset = palm_normal.cross(arm_axis)
-    if pole_offset.length < 1e-5:
-        pole_offset = Vector((1, 0, 0))
-    pole_offset.normalize()
+    elbow_world = world_point(arm, forearm, "head")
+    wrist_world = world_point(arm, hand, "head")
+    arm_axis_world = (wrist_world - elbow_world).normalized()
+    pole_offset_world = palm_normal_world.cross(arm_axis_world)
+    if pole_offset_world.length < 1e-5:
+        pole_offset_world = Vector((1, 0, 0))
+    pole_offset_world.normalize()
+    elbow = local_point(arm, elbow_world)
+    wrist_target = local_point(arm, wrist_world)
+    pole_offset = (arm.matrix_world.to_3x3().inverted_safe() @ pole_offset_world).normalized()
     bpy.ops.object.mode_set(mode="EDIT")
     root = arm.data.edit_bones.get("Hips") or arm.data.edit_bones[0]
     make_control_bone(arm, side+"HandIKTarget", wrist_target, wrist_target + palm_normal*.12, root, palm_normal)
     make_control_bone(arm, side+"ElbowPole", elbow + pole_offset*.35, elbow + pole_offset*.48, root, palm_normal)
     report["ikControls"].extend([side+"HandIKTarget", side+"ElbowPole"])
     report["palmAxes"][side] = {
-        "normalWorld": [round(v, 6) for v in palm_normal],
-        "forearmAxisWorld": [round(v, 6) for v in arm_axis],
+        "normalWorld": [round(v, 6) for v in palm_normal_world],
+        "normalArmatureLocal": [round(v, 6) for v in palm_normal],
+        "forearmAxisWorld": [round(v, 6) for v in arm_axis_world],
         "localConvention": "bone-local +Y longitudinal; local roll aligned to palm normal"
     }
 
@@ -121,6 +132,11 @@ def transfer_metacarpal_weights(arm, report):
                 if bone:
                     metas.append((name, group, bone.head_local.copy(), bone.tail_local.copy()))
             moved = {name: 0 for name, _, _, _ in metas}
+            roots = [arm.data.bones[side+"Hand"+digit+"1"].head_local.copy() for digit in DIGITS[1:]]
+            palm_width = (roots[-1] - roots[0]).length
+            average_meta_length = sum((tail-head).length for _, _, head, tail in metas) / max(1, len(metas))
+            transfer_radius = max(average_meta_length * 0.70, palm_width * 0.22, 1e-4)
+            report.setdefault("weightTransferRadiusLocal", {})[side] = round(transfer_radius, 6)
             for vertex in mesh.data.vertices:
                 try:
                     old_weight = source.weight(vertex.index)
@@ -139,7 +155,7 @@ def transfer_metacarpal_weights(arm, report):
                     if best is None or distance < best[0]:
                         best = (distance, name, group)
                 # Conservative palm-only radius; distant finger/arm vertices remain untouched.
-                if best is None or best[0] > 0.045:
+                if best is None or best[0] > transfer_radius:
                     continue
                 amount = old_weight * 0.45
                 if amount <= 1e-5:
@@ -188,6 +204,7 @@ def add_calibration_actions(arm):
         "LIBRAS_RIG_RelaxedHand_Calibration": {"curl": 0.18, "splay": 0.04},
         "LIBRAS_RIG_Fist_Calibration": {"curl": 0.95, "splay": 0.0},
         "LIBRAS_RIG_IndexPoint_Calibration": {"curl": 0.65, "splay": 0.0, "index": 0.0},
+        "LIBRAS_RIG_ThumbOpposition_Calibration": {"curl": 0.12, "splay": 0.0, "thumb_opposition": 1.0},
     }
     anim = arm.animation_data_create()
     # Keep existing clips and add new NLA strips rather than overwriting them.
@@ -208,6 +225,10 @@ def add_calibration_actions(arm):
                     # Conservative flexion around local X; actual axis is calibrated
                     # per rig and must be visually checked before production use.
                     pb.rotation_euler.x = curl * (0.24 if segment == 1 else 0.34)
+                    if digit == "Thumb" and values.get("thumb_opposition"):
+                        # Axis stress-test only; not a canonical LIBRAS handshape.
+                        pb.rotation_euler.y = values["thumb_opposition"] * (0.35 if segment == 1 else 0.12)
+                        pb.rotation_euler.z = values["thumb_opposition"] * (0.18 if segment == 1 else 0.06)
                     pb.keyframe_insert(data_path="rotation_euler", frame=1, group=name)
                     pb.keyframe_insert(data_path="rotation_euler", frame=12, group=name)
             for digit in DIGITS:
@@ -252,9 +273,10 @@ def main():
     report = {"schemaVersion":2,"source":source.name,"armature":arm.name,
               "metacarpals":[],"splayControls":[],"ikControls":[],"palmAxes":{},"metacarpalWeightTransfers":{},
               "calibrationActions":[],"warnings":[
-                "Eixos de rotação devem ser validados visualmente com poses extremas.",
+                "Eixos calculados em espaço mundial e convertidos para espaço local; ainda exigem inspeção visual.",
+                "A oposição do polegar é teste de estresse de eixos, não pose linguística nem validação anatômica.",
                 "Clipes incluídos são poses técnicas de calibração, não sinais LIBRAS.",
-                "O exportador glTF não preserva constraints IK; movimentos são exportados como keyframes."
+                "Constraints IK não são armazenadas no glTF; export_force_sampling solicita amostragem dos resultados avaliados em keyframes."
               ]}
     # Existing names are accepted; reruns are idempotent.
     make_hand_rig(arm, "Left", report)
@@ -274,7 +296,7 @@ def main():
     output.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.export_scene.gltf(filepath=str(output), export_format="GLB",
         export_animations=True, export_skins=True, export_morph=True,
-        export_nla_strips=True, export_apply=False)
+        export_nla_strips=True, export_force_sampling=True, export_apply=False)
     # Re-open the exported GLB and verify the structural additions survived.
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=str(output))
