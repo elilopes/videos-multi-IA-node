@@ -100,3 +100,20 @@ A entrada **DIFÍCIL** foi registrada em `src/lib/libras-signs.ts` com os keyfra
 - Os sete keyframes ainda são aproximações 3D: o vídeo monocular não contém profundidade, orientação articular ou coordenadas do esqueleto. O registo no dicionário não certifica a fidelidade do sinal.
 
 **Limite de integração:** a entrada está registrada no dicionário TypeScript e disponível no visualizador de avatar. O tradutor texto→glosa do backend e o renderizador MMS/Blender são pipelines separados; eles ainda não consomem diretamente esta entrada de keyframes do avatar. Portanto, não declarar que o sinal já é inserido automaticamente em qualquer composição de vídeo até integrar e testar esse caminho. A autorização de inclusão não substitui revisão linguística, nem autoriza afirmar que o sinal está validado.
+
+
+## Calibrador de perspectiva compartilhada em Three.js
+
+A aba **Visualizador 3D** agora inclui `LibrasVideoCalibrator`, um fluxo de comparação sem Blender:
+- carrega o vídeo de referência e o GLB do projeto no mesmo quadro 16:9;
+- usa o relógio do elemento de vídeo para sincronizar os keyframes a 29,97 fps;
+- renderiza o avatar em canvas WebGL transparente sobre o vídeo;
+- oferece ajuste manual de FOV, escala, deslocamento horizontal/vertical e opacidade;
+- permite alternar entre os keyframes do sinal DIFÍCIL e os keyframes do rig;
+- inclui uma restrição relativa ajustável para manter o alvo da mão direita à frente do plano de referência da testa.
+
+A restrição atual é uma **condição de calibração manual no espaço local do avatar**: o usuário ajusta o plano relativo da testa e a margem de profundidade. Ela ainda não é uma estimativa automática derivada de landmarks/oclusão do vídeo. Não declarar que a profundidade foi medida ou que a trajetória foi validada. A próxima etapa é integrar detecção de face/mão, marcar automaticamente o intervalo de oclusão e otimizar a reprojeção dos landmarks.
+
+O FOV e os deslocamentos são controles de alinhamento visual, não uma calibração intrínseca/extrínseca automática da câmera. O canvas e o vídeo compartilham a mesma área de exibição, mas o alinhamento final ainda requer ajuste humano. A implementação não usa Blender para carregar, reproduzir ou comparar o GLB. O pipeline MMS/Blender de composição textual continua existindo separadamente e não foi removido nesta etapa.
+
+A entrada DIFÍCIL continua `user_authorized_not_human_validated`; a calibração visual não altera esse estado.
