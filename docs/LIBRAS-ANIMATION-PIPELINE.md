@@ -117,3 +117,27 @@ A restrição atual é uma **condição de calibração manual no espaço local 
 O FOV e os deslocamentos são controles de alinhamento visual, não uma calibração intrínseca/extrínseca automática da câmera. O canvas e o vídeo compartilham a mesma área de exibição, mas o alinhamento final ainda requer ajuste humano. A implementação não usa Blender para carregar, reproduzir ou comparar o GLB. O pipeline MMS/Blender de composição textual continua existindo separadamente e não foi removido nesta etapa.
 
 A entrada DIFÍCIL continua `user_authorized_not_human_validated`; a calibração visual não altera esse estado.
+
+
+## Modos de calibração manual e automática
+
+O `LibrasVideoCalibrator` oferece dois modos explícitos:
+
+### Ajustes manuais
+- Usa os keyframes do sinal DIFÍCIL ou os keyframes cadastrados no rig.
+- Permite alinhar FOV, escala, deslocamentos e opacidade.
+- Expõe o plano relativo da testa e a margem de profundidade da mão.
+
+### Ajustes automáticos
+- Carrega MediaPipe Tasks Vision no navegador (Hand Landmarker + Face Landmarker).
+- Amostra o vídeo em aproximadamente 12 quadros por segundo e detecta landmarks da mão e da face.
+- Usa o landmark facial 10 como aproximação inicial da região superior da testa e o centro entre punho/MCP do dedo médio como ponto representativo da palma.
+- Marca quadros candidatos a passagem/oclusão quando a palma está próxima da região da testa em coordenadas 2D.
+- Projeta a posição observada da palma por um raio da câmera virtual até o plano do alvo da mão, converte o ponto para o espaço local do rig e gera keyframes de `RightHandIKTarget`.
+- Aplica suavização temporal simples e a margem de profundidade configurada nos quadros candidatos a oclusão.
+
+A análise dos quadros acontece no navegador. A biblioteca é carregada do jsDelivr e os modelos são obtidos do armazenamento público do Google na primeira execução; portanto, o modo automático requer conexão com a internet e acesso a esses hosts.
+
+**Limites atuais:** a proximidade 2D palma-testa é apenas um detector heurístico de quadros candidatos, não prova física de oclusão. O landmark facial 10 não é um ponto anatômico exato da testa para todas as poses. A profundidade de mão e face fornecida separadamente pelos dois modelos não é comparável diretamente como profundidade métrica; por isso, a restrição mão-à-frente continua relativa e parametrizada. O mapeamento de imagem para o rig usa a câmera virtual atual e exige alinhamento de FOV/enquadramento. A primeira versão automática corrige a trajetória do alvo da mão direita; não corrige ainda orientação da palma, articulações individuais dos dedos, cotovelo, nem uma trajetória completa de corpo. O resultado deve ser revisado visualmente e não é automaticamente aceito como sinal linguístico validado.
+
+O modo automático não altera a entrada do dicionário LIBRAS nem seu estado de revisão. DIFÍCIL permanece `user_authorized_not_human_validated`.
