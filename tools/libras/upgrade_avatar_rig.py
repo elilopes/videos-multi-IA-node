@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""Upgrade the MultiAI LIBRAS avatar rig in Blender and export a GLB.
+
+Adds independently deforming metacarpals, per-digit splay controls, anatomically
+aligned local bone rolls, arm IK targets/poles, and calibration pose clips.
+The clips are rig-calibration poses, NOT linguistically validated LIBRAS signs.
+"""
+import argparse
+import json
+import math
+import sys
+from pathlib import Path
+
+import bpy
+from mathutils import Vector
+
+SIDES = ("Left", "Right")
+DIGITS = ("Thumb", "Index", "Middle", "Ring", "Pinky")
+FINGER_PREFIX = {"Thumb": "Thumb", "Index": "Index", "Middle": "Middle", "Ring": "Ring", "Pinky": "Pinky"}
+
+def world_point(arm, bone, attr):
+    return arm.matrix_world @ getattr(bone, attr)
+
+def ensure_edit_bone(arm, name, head, tail, parent, deform=False, roll_axis=None):
+    eb = arm.data.edit_bones.get(name) or arm.data.edit_bones.new(name)
+    eb.head, eb.tail = head, tail
+    eb.parent = parent
+    eb.use_connect = False
+    eb.use_deform = deform
+    if roll_axis is not None and (tail-head).length > 1e-6:
+        eb.align_roll(roll_axis.normalized())
+    return eb
+
+def make_control_bone(arm, name, head, tail, parent, roll_axis):
+    return ensure_edit_bone(arm, name, head, tail, parent, False, roll_axis)
+
+def find_bone(arm, name):
+    bone = arm.data.bones.get(name)
+    if bone is None:
+        raise RuntimeError("Bone obrigatório ausente: " + name)
+    return bone
+
+def make_hand_rig(arm, side, report):
+    hand_name = side + "Hand"
+    forearm_name = side + "ForeArm"
+    hand = find_bone(arm, hand_name)
+    forearm = find_bone(arm, forearm_name)
+    finger_bones = {}
+    for digit in DIGITS:
+        first = side + "Hand" + FINGER_PREFIX[digit] + "1"
+        finger_bones[digit] = find_bone(arm, first)
+
+    # Estimate palm normal from forearm direction and the spread of finger roots.
+    wrist = world_point(arm, hand, "head")
+    wrist_to_elbow = (world_point(arm, forearm, "head") - wrist).normalized()
+    roots = [world_point(arm, finger_bones[d], "head") for d in DIGITS[1:]]
+    spread = (roots[-1] - roots[0]).normalized()
+    palm_normal = wrist_to_elbow.cross(spread)
+    if palm_normal.length < 1e-5:
+        palm_normal = arm.matrix_world.to_3x3() @ Vector((0, 0, 1))
+    palm_normal.normalize()
+
+    bpy.ops.object.mode_set(mode="EDIT")
+    edit = arm.data.edit_bones
+    hand_edit = edit[hand_name]
+    for digit, first_data in finger_bones.items():
+        first = edit[first_data.name]
+        base = first.head.copy()
+        wrist_local = hand_edit.tail.copy()
+        # A small proximal offset prevents a zero-length metacarpal on stylized rigs.
+        if (base-wrist_local).length < 1e-4:
+            wrist_local = hand_edit.head.copy()
+        metacarpal_name = side + "HandMetacarpal" + digit
+        metacarpal = ensure_edit_bone(arm, metacarpal_name, wrist_local, base, hand_edit, True, palm_normal)
+        first.parent = metacarpal
+        first.use_connect = True
+        # Splay control is placed at the MCP joint and is intentionally non-deforming.
+        control_name = side + "Hand" + digit + "Abduction"
+        axis = (first.tail-first.head).normalized()
+        control_tail = first.head + axis * max((first.tail-first.head).length * .32, .025)
+        make_control_bone(arm, control_name, first.head.copy(), control_tail, hand_edit, palm_normal)
+        report["metacarpals"].append(metacarpal_name)
+        report["splayControls"].append(control_name)
+
+    # Explicit arm IK controls. Blender constraints are used for authoring; GLB
+    # export bakes the resulting actions because glTF has no native IK constraint.
+    elbow = world_point(arm, forearm, "tail")
+    wrist_target = world_point(arm, hand, "head")
+    arm_axis = (wrist_target - world_point(arm, forearm, "head")).normalized()
+    pole_offset = palm_normal.cross(arm_axis)
+    if pole_offset.length < 1e-5:
+        pole_offset = Vector((1, 0, 0))
+    pole_offset.normalize()
+    bpy.ops.object.mode_set(mode="EDIT")
+    root = arm.data.edit_bones.get("Hips") or arm.data.edit_bones[0]
+    make_control_bone(arm, side+"HandIKTarget", wrist_target, wrist_target + palm_normal*.12, root, palm_normal)
+    make_control_bone(arm, side+"ElbowPole", elbow + pole_offset*.35, elbow + pole_offset*.48, root, palm_normal)
+    report["ikControls"].extend([side+"HandIKTarget", side+"ElbowPole"])
+    report["palmAxes"][side] = {
+        "normalWorld": [round(v, 6) for v in palm_normal],
+        "forearmAxisWorld": [round(v, 6) for v in arm_axis],
+        "localConvention": "bone-local +Y longitudinal; local roll aligned to palm normal"
+    }
+
+def add_constraints(arm):
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for side in SIDES:
+        forearm = arm.pose.bones[side+"ForeArm"]
+        ik = forearm.constraints.get("LIBRAS_Arm_IK") or forearm.constraints.new("IK")
+        ik.name = "LIBRAS_Arm_IK"
+        ik.target = arm
+        ik.subtarget = side+"HandIKTarget"
+        ik.pole_target = arm
+        ik.pole_subtarget = side+"ElbowPole"
+        ik.chain_count = 2
+        ik.use_stretch = False
+        for digit in DIGITS:
+            base_name = side+"Hand"+digit+"1"
+            base = arm.pose.bones[base_name]
+            ctrl = side+"Hand"+digit+"Abduction"
+            constraint = base.constraints.get("LIBRAS_Digit_Splay") or base.constraints.new("COPY_ROTATION")
+            constraint.name = "LIBRAS_Digit_Splay"
+            constraint.target = arm
+            constraint.subtarget = ctrl
+            constraint.owner_space = "LOCAL"
+            constraint.target_space = "LOCAL"
+            constraint.mix_mode = "ADD"
+
+def add_calibration_actions(arm):
+    # Small, conservative poses for rig validation and animator setup only.
+    poses = {
+        "LIBRAS_RIG_OpenHand_Calibration": {"curl": 0.0, "splay": 0.12},
+        "LIBRAS_RIG_RelaxedHand_Calibration": {"curl": 0.18, "splay": 0.04},
+        "LIBRAS_RIG_Fist_Calibration": {"curl": 0.95, "splay": 0.0},
+        "LIBRAS_RIG_IndexPoint_Calibration": {"curl": 0.65, "splay": 0.0, "index": 0.0},
+    }
+    anim = arm.animation_data_create()
+    # Keep existing clips and add new NLA strips rather than overwriting them.
+    for action_name, values in poses.items():
+        action = bpy.data.actions.new(action_name)
+        arm.animation_data.action = action
+        for side in SIDES:
+            for digit in DIGITS:
+                for segment in (1, 2, 3):
+                    name = side+"Hand"+digit+str(segment)
+                    pb = arm.pose.bones.get(name)
+                    if not pb:
+                        continue
+                    pb.rotation_mode = "XYZ"
+                    curl = values["curl"]
+                    if digit == "Index" and values.get("index") == 0.0:
+                        curl = 0.0
+                    # Conservative flexion around local X; actual axis is calibrated
+                    # per rig and must be visually checked before production use.
+                    pb.rotation_euler.x = curl * (0.24 if segment == 1 else 0.34)
+                    pb.keyframe_insert(data_path="rotation_euler", frame=1, group=name)
+                    pb.keyframe_insert(data_path="rotation_euler", frame=12, group=name)
+            for digit in DIGITS:
+                ctrl = arm.pose.bones.get(side+"Hand"+digit+"Abduction")
+                if ctrl:
+                    ctrl.rotation_mode = "XYZ"
+                    amount = values.get("splay", 0.0)
+                    if digit == "Thumb":
+                        amount *= 1.4
+                    ctrl.rotation_euler.z = amount if side == "Left" else -amount
+                    ctrl.keyframe_insert(data_path="rotation_euler", frame=1, group=ctrl.name)
+                    ctrl.keyframe_insert(data_path="rotation_euler", frame=12, group=ctrl.name)
+        track = anim.nla_tracks.new()
+        track.name = action_name
+        track.strips.new(action_name, 1, action)
+        arm.animation_data.action = None
+    # Restore neutral rest pose after authoring clips.
+    for pb in arm.pose.bones:
+        pb.location = (0, 0, 0)
+        pb.rotation_euler = (0, 0, 0)
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--input", required=True)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--report", required=True)
+    args = parser.parse_args()
+    source, output, report_path = map(lambda p: Path(p).resolve(), (args.input,args.output,args.report))
+    if not source.is_file():
+        raise RuntimeError("Avatar GLB/GLTF não encontrado.")
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=str(source))
+    armatures = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]
+    if not armatures:
+        raise RuntimeError("Nenhum Armature foi encontrado.")
+    arm = max(armatures, key=lambda o: len(o.data.bones))
+    report = {"schemaVersion":2,"source":source.name,"armature":arm.name,
+              "metacarpals":[],"splayControls":[],"ikControls":[],"palmAxes":{},
+              "calibrationActions":[],"warnings":[
+                "Eixos de rotação devem ser validados visualmente com poses extremas.",
+                "Clipes incluídos são poses técnicas de calibração, não sinais LIBRAS.",
+                "O exportador glTF não preserva constraints IK; movimentos são exportados como keyframes."
+              ]}
+    # Existing names are accepted; reruns are idempotent.
+    make_hand_rig(arm, "Left", report)
+    make_hand_rig(arm, "Right", report)
+    add_constraints(arm)
+    add_calibration_actions(arm)
+    report["calibrationActions"] = [a.name for a in bpy.data.actions if a.name.startswith("LIBRAS_RIG_")]
+    arm["librasRigProfile"] = "multiai-upper-body-v2"
+    arm["librasRigSchemaVersion"] = 2
+    arm["librasLocalAxisConvention"] = "bone-local +Y longitudinal; local roll aligned to palm normal"
+    arm["librasIkAuthoring"] = "Blender IK constraints; bake before glTF export"
+    scene = bpy.context.scene
+    scene.render.fps = 30
+    output.parent.mkdir(parents=True, exist_ok=True)
+    bpy.ops.export_scene.gltf(filepath=str(output), export_format="GLB",
+        export_animations=True, export_skins=True, export_morph=True,
+        export_nla_strips=True, export_nla_track=True, export_apply=False)
+    # Re-open the exported GLB and verify the structural additions survived.
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=str(output))
+    exported_arm = max([o for o in bpy.context.scene.objects if o.type=="ARMATURE"], key=lambda o:len(o.data.bones))
+    required = report["metacarpals"] + report["splayControls"] + report["ikControls"]
+    missing = [name for name in required if exported_arm.data.bones.get(name) is None]
+    report["exportedBoneCount"] = len(exported_arm.data.bones)
+    report["exportedAnimationNames"] = [a.name for a in bpy.data.actions]
+    report["missingAfterExport"] = missing
+    report["status"] = "upgraded" if not missing else "validation-failed"
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    if missing:
+        raise RuntimeError("O GLB exportado não preservou todos os novos controles: " + ", ".join(missing))
+    print(json.dumps(report, ensure_ascii=False))
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(2)
