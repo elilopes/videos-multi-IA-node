@@ -1,8 +1,8 @@
 /**
  * Experimental retarget preview for the user-supplied "Difícil" reference clip.
  * The video is 3.24s/29.97fps. Key positions are normalized authoring offsets,
- * NOT measured 3D coordinates. Calibrate against the actual avatar bind pose
- * before treating this as an accurate reconstruction or production dictionary entry.
+ * NOT measured 3D coordinates. The production entry is explicitly user-authorized,
+ * but linguistic validation remains pending and composition must show that warning.
  */
 type DemoKey = {
   frame:number; bone:string; x:number; y:number; z:number;
@@ -53,7 +53,18 @@ export const DIFFICIL_DEMO_METADATA = {
   sourceSha256: "b3153f5239314d549a527c628d9c9eb48534e9979818d32c75f686b68b034adf",
   durationSeconds: 3.2366,
   fps: 29.97003,
-  status: "not_human_validated" as const,
-  productionEligible: false,
+  status: "user_authorized_not_human_validated" as const,
+  productionEligible: true,
+  compositionAllowed: true,
+  humanValidationRequired: true,
   coordinateCalibrationRequired: true,
+  releaseAuthorization: "user_requested",
 };
+
+/** Production dictionary registration; this entry remains visibly unvalidated. */
+export const LIBRAS_PRODUCTION_DICTIONARY = {
+  DIFÍCIL: {
+    ...DIFFICIL_DEMO_METADATA,
+    keyframes: DIFFICIL_DEMO_KEYS,
+  },
+} as const;
