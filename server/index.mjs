@@ -513,7 +513,7 @@ server.headersTimeout = 60 * 1000;
       return send(res, 200, { configured: true, authenticated: true }, { 'set-cookie': cookie(sessionToken(expiry), TTL) });
     }
     if (url.pathname === '/api/session' && req.method === 'DELETE') return send(res, 200, { authenticated: false }, { 'set-cookie': cookie('', 0) });
-    if (!authenticated(req)) return send(res, 401, { error: 'Sessão expirada ou não autenticada.' });
+    if (!authenticated(req) && !isLocalComfyProxyRequest(req, url, sameOrigin, process.env.MULTIAI_COMFYUI_URL || 'http://127.0.0.1:8188')) return send(res, 401, { error: 'Sessão expirada ou não autenticada.' });
     if (url.pathname === '/api/local/hardware' && req.method === 'GET') {
       const gib = value => Math.round((value / (1024 ** 3)) * 10) / 10;
       const result = { platform: os.platform(), arch: os.arch(), cpuCount: os.cpus().length, ramTotalGB: gib(os.totalmem()), ramFreeGB: gib(os.freemem()), gpu: [], cuda: { available: false, detail: 'CUDA não detectado.' }, detection: 'Detecção executada pelo backend Node local.' };
