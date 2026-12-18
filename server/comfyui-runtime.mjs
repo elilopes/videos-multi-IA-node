@@ -1,0 +1,192 @@
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const OFFICIAL_REPO = 'https://github.com/comfyanonymous/ComfyUI.git';
+const DEFAULT_ROOT = path.resolve(process.env.MULTIAI_COMFYUI_PATH || path.join(os.homedir(), 'MultiAI', 'ComfyUI'));
+const API_URL = process.env.MULTIAI_COMFYUI_URL || 'http://127.0.0.1:8188';
+const state = { phase: 'idle', progress: 0, message: 'Aguardando verificação.', logs: [], error: null, root: null, pid: null };
+let child = null;
+let installProcess = null;
+let installPromise = null;
+
+function log(message) {
+  const line = new Date().toISOString() + ' ' + String(message).slice(0, 2000);
+  state.logs.push(line);
+  if (state.logs.length > 300) state.logs.splice(0, state.logs.length - 300);
+  process.stdout.write('[ComfyUI] ' + line + '\n');
+}
+function candidates() {
+  const home = os.homedir();
+  return [...new Set([
+    process.env.MULTIAI_COMFYUI_PATH, process.env.COMFYUI_PATH,
+    path.join(home, 'MultiAI', 'ComfyUI'), path.join(home, 'ComfyUI'),
+    path.join(home, 'comfyui'), path.join(home, 'Documents', 'ComfyUI'),
+    path.join(home, 'AI', 'ComfyUI'),
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'MultiAI', 'ComfyUI'),
+    process.env.USERPROFILE && path.join(process.env.USERPROFILE, 'ComfyUI'),
+    path.join(ROOT, 'ComfyUI')
+  ].filter(Boolean))];
+}
+async function validRoot(root) {
+  try {
+    const real = await fs.realpath(root);
+    const stat = await fs.stat(path.join(real, 'main.py'));
+    return stat.isFile() ? real : null;
+  } catch { return null; }
+}
+async function findPython(root) {
+  const names = process.platform === 'win32'
+    ? ['venv/Scripts/python.exe', '.venv/Scripts/python.exe', 'python_embeded/python.exe', 'python.exe']
+    : ['venv/bin/python', '.venv/bin/python', 'python'];
+  for (const name of names) {
+    const candidate = path.join(root, ...name.split('/'));
+    try { if ((await fs.stat(candidate)).isFile()) return candidate; } catch {}
+  }
+  return process.platform === 'win32' ? 'py' : 'python3';
+}
+async function detect() {
+  for (const candidate of candidates()) {
+    const root = await validRoot(candidate);
+    if (!root) continue;
+    const python = await findPython(root);
+    state.root = root;
+    return { installed: true, root, python, apiUrl: API_URL, phase: state.phase };
+  }
+  return { installed: false, root: null, suggestedRoot: DEFAULT_ROOT, apiUrl: API_URL, phase: state.phase };
+}
+function run(command, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(command, args, { cwd: options.cwd || ROOT, windowsHide: true, shell: false, env: { ...process.env, PYTHONUTF8: '1', ...(options.env || {}) } });
+    if (options.track) installProcess = proc;
+    proc.stdout.on('data', data => { const text = data.toString().trim(); if (text) log(text); });
+    proc.stderr.on('data', data => { const text = data.toString().trim(); if (text) log(text); });
+    proc.once('error', reject);
+    proc.once('close', code => {
+      if (options.track && installProcess === proc) installProcess = null;
+      if (code === 0) resolve();
+      else reject(new Error(command + ' terminou com código ' + code));
+    });
+  });
+}
+async function choosePython() {
+  if (process.platform === 'win32') {
+    try { await run('py', ['-3', '--version']); return { command: 'py', prefix: ['-3'] }; } catch {}
+    try { await run('python', ['--version']); return { command: 'python', prefix: [] }; } catch {}
+    throw new Error('Python 3 não encontrado. Instale Python 3.10–3.12 e habilite o launcher py.exe; depois tente novamente.');
+  }
+  try { await run('python3', ['--version']); return { command: 'python3', prefix: [] }; }
+  catch { throw new Error('Python 3 não encontrado. Instale Python 3.10–3.12.'); }
+}
+async function downloadSource(root) {
+  try {
+    await run('git', ['--version']);
+    await run('git', ['clone', '--depth', '1', OFFICIAL_REPO, root], { cwd: path.dirname(root), track: true });
+    return;
+  } catch (error) {
+    if (await validRoot(root)) return;
+    log('Git indisponível ou clone falhou; tentando o arquivo ZIP oficial do GitHub.');
+  }
+  const response = await fetch('https://github.com/comfyanonymous/ComfyUI/archive/refs/heads/master.zip', { redirect: 'follow', signal: AbortSignal.timeout(120000) });
+  if (!response.ok) throw new Error('Download do código oficial ComfyUI falhou (HTTP ' + response.status + ').');
+  const zipPath = root + '.zip';
+  await fs.mkdir(path.dirname(root), { recursive: true });
+  await fs.writeFile(zipPath, Buffer.from(await response.arrayBuffer()), { flag: 'w' });
+  try {
+    if (process.platform !== 'win32') throw new Error('Extração ZIP automática está disponível nesta rotina somente no Windows.');
+    await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force', zipPath, path.dirname(root)], { track: true });
+    const extracted = path.join(path.dirname(root), 'ComfyUI-master');
+    await fs.rename(extracted, root);
+  } finally { await fs.unlink(zipPath).catch(() => {}); }
+}
+async function install() {
+  if (process.platform !== 'win32') throw Object.assign(new Error('A instalação automática solicitada está implementada para Windows. Em outros sistemas, configure MULTIAI_COMFYUI_PATH para uma instalação existente.'), { status: 501 });
+  if (installPromise) return installPromise;
+  installPromise = (async () => {
+    const existing = await detect();
+    if (existing.installed) return { ...existing, alreadyInstalled: true };
+    state.phase = 'installing'; state.progress = 2; state.error = null; state.logs = [];
+    state.message = 'Preparando diretório de instalação';
+    const root = DEFAULT_ROOT;
+    await fs.mkdir(path.dirname(root), { recursive: true });
+    try {
+      try { await fs.access(path.join(root, 'main.py')); }
+      catch {
+        try { await fs.access(root); throw new Error('A pasta de destino existe, mas não contém main.py. Renomeie ou remova a pasta incompleta antes de instalar; os arquivos existentes foram preservados.'); }
+        catch (error) { if (error.code !== 'ENOENT') throw error; }
+        state.progress = 10; state.message = 'Baixando código oficial'; log('Baixando ComfyUI de ' + OFFICIAL_REPO);
+        await downloadSource(root);
+      }
+      if (!(await validRoot(root))) throw new Error('O código baixado não contém main.py; instalação interrompida.');
+      state.root = root; state.progress = 25; state.message = 'Preparando ambiente Python';
+      const python = await choosePython();
+      const venvPython = path.join(root, 'venv', 'Scripts', 'python.exe');
+      try { await fs.access(venvPython); }
+      catch { await run(python.command, [...python.prefix, '-m', 'venv', path.join(root, 'venv')], { track: true }); }
+      const pip = venvPython;
+      state.progress = 35; state.message = 'Atualizando pip'; await run(pip, ['-m', 'pip', 'install', '--upgrade', 'pip'], { cwd: root, track: true });
+      state.progress = 48; state.message = 'Instalando PyTorch e dependências de GPU'; log('Instalando PyTorch pelo índice padrão do Python; a compatibilidade CUDA depende dos drivers e da versão disponível.');
+      await run(pip, ['-m', 'pip', 'install', 'torch', 'torchvision', 'torchaudio'], { cwd: root, track: true });
+      state.progress = 65; state.message = 'Instalando dependências do ComfyUI';
+      await run(pip, ['-m', 'pip', 'install', '-r', 'requirements.txt'], { cwd: root, track: true });
+      await fs.writeFile(path.join(root, '.multiai-install.json'), JSON.stringify({ source: OFFICIAL_REPO, installedAt: new Date().toISOString(), python: venvPython }, null, 2), { mode: 0o600 });
+      state.phase = 'installed'; state.progress = 100; state.message = 'ComfyUI instalado e validado.'; log(state.message);
+      return await detect();
+    } catch (error) {
+      state.phase = 'error'; state.error = error.message; state.message = 'A instalação não foi concluída.'; log('ERRO: ' + error.message); throw error;
+    } finally { installPromise = null; installProcess = null; }
+  })();
+  return installPromise;
+}
+async function start() {
+  const found = await detect();
+  if (!found.installed) throw Object.assign(new Error('ComfyUI não está instalado. Execute a instalação primeiro.'), { status: 409 });
+  if (child && child.exitCode === null) return { running: true, pid: child.pid, apiUrl: API_URL };
+  const python = found.python;
+  child = spawn(python, ['main.py', '--listen', '127.0.0.1', '--port', String(new URL(API_URL).port || 8188)], {
+    cwd: found.root, windowsHide: true, shell: false,
+    env: { ...process.env, PYTHONUTF8: '1' }, stdio: ['ignore', 'pipe', 'pipe']
+  });
+  state.phase = 'starting'; state.pid = child.pid; state.root = found.root; state.message = 'Iniciando servidor ComfyUI'; log(state.message + ' (PID ' + child.pid + ')');
+  child.stdout.on('data', data => log(data.toString().trim()));
+  child.stderr.on('data', data => log(data.toString().trim()));
+  child.once('exit', code => { state.phase = code === 0 ? 'stopped' : 'error'; state.pid = null; state.message = 'Servidor ComfyUI encerrado (código ' + code + ').'; log(state.message); child = null; });
+  const deadline = Date.now() + 120000;
+  while (Date.now() < deadline) {
+    try { const response = await fetch(API_URL + '/system_stats', { signal: AbortSignal.timeout(2000) }); if (response.ok) { state.phase = 'running'; state.message = 'ComfyUI está respondendo.'; return { running: true, pid: state.pid, apiUrl: API_URL }; } } catch {}
+    if (!child) break;
+    await new Promise(resolve => setTimeout(resolve, 1500));
+  }
+  throw Object.assign(new Error('ComfyUI foi iniciado, mas a API não respondeu em 120 segundos. Consulte os logs.'), { status: 504 });
+}
+async function stop() {
+  if (!child) return { running: false };
+  const current = child; child = null;
+  current.kill();
+  state.phase = 'stopped'; state.pid = null; state.message = 'Solicitado encerramento do ComfyUI.'; log(state.message);
+  return { running: false };
+}
+function cancel() {
+  if (!installProcess) return { cancelled: false, message: 'Nenhuma etapa de instalação está em execução.' };
+  installProcess.kill();
+  state.phase = 'cancelled'; state.message = 'Cancelamento solicitado.'; log(state.message);
+  return { cancelled: true };
+}
+async function status() {
+  const found = await detect();
+  let apiResponding = false;
+  try { const response = await fetch(API_URL + '/system_stats', { signal: AbortSignal.timeout(1500) }); apiResponding = response.ok; } catch {}
+  return { ...found, phase: state.phase, progress: state.progress, message: state.message, error: state.error, logs: state.logs.slice(-80), pid: state.pid, apiResponding };
+}
+export function createComfyUIRuntime() { return { detect, install, start, stop, cancel, status }; }
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const action = process.argv[2] || 'status';
+  const runtime = createComfyUIRuntime();
+  if (action === 'install') runtime.install().then(result => process.stdout.write(JSON.stringify(result, null, 2) + '\n')).catch(error => { process.stderr.write(error.message + '\n'); process.exitCode = 1; });
+  else if (action === 'status') runtime.status().then(result => process.stdout.write(JSON.stringify(result, null, 2) + '\n'));
+  else { process.stderr.write('Uso: node server/comfyui-runtime.mjs [status|install]\n'); process.exitCode = 2; }
+}
