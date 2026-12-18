@@ -19,7 +19,7 @@ DIGITS = ("Thumb", "Index", "Middle", "Ring", "Pinky")
 FINGER_PREFIX = {"Thumb": "Thumb", "Index": "Index", "Middle": "Middle", "Ring": "Ring", "Pinky": "Pinky"}
 
 def world_point(arm, bone, attr):
-    return arm.matrix_world @ getattr(bone, attr)
+    return getattr(bone, attr).copy()
 
 def ensure_edit_bone(arm, name, head, tail, parent, deform=False, roll_axis=None):
     eb = arm.data.edit_bones.get(name) or arm.data.edit_bones.new(name)
@@ -66,7 +66,7 @@ def make_hand_rig(arm, side, report):
     for digit, first_data in finger_bones.items():
         first = edit[first_data.name]
         base = first.head.copy()
-        wrist_local = hand_edit.tail.copy()
+        wrist_local = hand_edit.head.copy()
         # A small proximal offset prevents a zero-length metacarpal on stylized rigs.
         if (base-wrist_local).length < 1e-4:
             wrist_local = hand_edit.head.copy()
@@ -84,7 +84,7 @@ def make_hand_rig(arm, side, report):
 
     # Explicit arm IK controls. Blender constraints are used for authoring; GLB
     # export bakes the resulting actions because glTF has no native IK constraint.
-    elbow = world_point(arm, forearm, "tail")
+    elbow = world_point(arm, forearm, "head")
     wrist_target = world_point(arm, hand, "head")
     arm_axis = (wrist_target - world_point(arm, forearm, "head")).normalized()
     pole_offset = palm_normal.cross(arm_axis)
@@ -101,6 +101,50 @@ def make_hand_rig(arm, side, report):
         "forearmAxisWorld": [round(v, 6) for v in arm_axis],
         "localConvention": "bone-local +Y longitudinal; local roll aligned to palm normal"
     }
+
+def transfer_metacarpal_weights(arm, report):
+    """Transfer a controlled share of proximal-phalanx influence to the new palm bone."""
+    bpy.ops.object.mode_set(mode="OBJECT")
+    inverse_arm = arm.matrix_world.inverted_safe()
+    for mesh in [o for o in bpy.context.scene.objects if o.type == "MESH"]:
+        if not any(mod.type == "ARMATURE" and mod.object == arm for mod in mesh.modifiers):
+            continue
+        for side in SIDES:
+            for digit in DIGITS:
+                source_name = side+"Hand"+digit+"1"
+                target_name = side+"HandMetacarpal"+digit
+                source = mesh.vertex_groups.get(source_name)
+                if source is None:
+                    continue
+                target = mesh.vertex_groups.get(target_name) or mesh.vertex_groups.new(name=target_name)
+                meta = arm.data.bones.get(target_name)
+                if meta is None:
+                    continue
+                start, end = meta.head_local, meta.tail_local
+                axis = end-start
+                length_sq = max(axis.length_squared, 1e-9)
+                moved = 0
+                for vertex in mesh.data.vertices:
+                    try:
+                        old_weight = source.weight(vertex.index)
+                    except RuntimeError:
+                        continue
+                    local = inverse_arm @ (mesh.matrix_world @ vertex.co)
+                    t = max(0.0, min(1.0, (local-start).dot(axis)/length_sq))
+                    # Only vertices on the palm-side/proximal portion are transferred.
+                    if t > 0.82:
+                        continue
+                    amount = old_weight * 0.45 * max(0.0, min(1.0, (0.82-t)/0.35))
+                    if amount <= 1e-5:
+                        continue
+                    try:
+                        current = target.weight(vertex.index)
+                    except RuntimeError:
+                        current = 0.0
+                    target.add([vertex.index], min(1.0, current+amount), "REPLACE")
+                    source.add([vertex.index], max(0.0, old_weight-amount), "REPLACE")
+                    moved += 1
+                report["metacarpalWeightTransfers"][target_name] = moved
 
 def add_constraints(arm):
     bpy.ops.object.mode_set(mode="OBJECT")
@@ -190,7 +234,7 @@ def main():
         raise RuntimeError("Nenhum Armature foi encontrado.")
     arm = max(armatures, key=lambda o: len(o.data.bones))
     report = {"schemaVersion":2,"source":source.name,"armature":arm.name,
-              "metacarpals":[],"splayControls":[],"ikControls":[],"palmAxes":{},
+              "metacarpals":[],"splayControls":[],"ikControls":[],"palmAxes":{},"metacarpalWeightTransfers":{},
               "calibrationActions":[],"warnings":[
                 "Eixos de rotação devem ser validados visualmente com poses extremas.",
                 "Clipes incluídos são poses técnicas de calibração, não sinais LIBRAS.",
@@ -199,6 +243,7 @@ def main():
     # Existing names are accepted; reruns are idempotent.
     make_hand_rig(arm, "Left", report)
     make_hand_rig(arm, "Right", report)
+    transfer_metacarpal_weights(arm, report)
     add_constraints(arm)
     add_calibration_actions(arm)
     report["calibrationActions"] = [a.name for a in bpy.data.actions if a.name.startswith("LIBRAS_RIG_")]
