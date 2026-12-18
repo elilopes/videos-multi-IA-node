@@ -60,7 +60,7 @@ export default function LibrasRigEditor({url,boneMap,boneNodeMap,morphMap,onBone
     const mesh=object as THREE.Mesh;
     if(mesh.isMesh&&mesh.morphTargetDictionary){
      for(const [target,mi] of Object.entries(mesh.morphTargetDictionary)){
-      const morphIndex=Number(mi);morphs.push({id:id+'#morph:'+morphIndex,meshName:mesh.name||'Mesh',meshPath:path,target,index:morphIndex});
+      const morphIndex=Number(mi);morphs.push({id:id+'#morph:'+morphIndex,meshId:id,meshName:mesh.name||'Mesh',meshPath:path,target,index:morphIndex});
      }
     }
     object.children.forEach((child,childIndex)=>walk(child,path,childIndex));
