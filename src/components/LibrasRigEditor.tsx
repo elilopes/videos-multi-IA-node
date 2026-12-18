@@ -16,17 +16,17 @@ type Props={
  onBoneNodeMapChange:(value:Record<string,string>)=>void;
  onMorphMapChange:(value:Record<string,RigMorphBinding>)=>void;
 };
-type Catalog={bones:RigBoneDescriptor[];morphs:RigMorphDescriptor[];model:THREE.Group;gltf: any};
+type Catalog={bones:RigBoneDescriptor[];morphs:RigMorphDescriptor[];boneObjects:Map<string,THREE.Bone>;model:THREE.Group;gltf:any};
 const groups=[{id:'body',label:'Tronco, braços e cabeça'},{id:'leftHand',label:'Mão esquerda · 15 falanges'},{id:'rightHand',label:'Mão direita · 15 falanges'},{id:'face',label:'Ossos faciais'}] as const;
 export default function LibrasRigEditor({url,boneMap,boneNodeMap,morphMap,onBoneMapChange,onBoneNodeMapChange,onMorphMapChange}:Props){
  const host=useRef<HTMLDivElement>(null);
  const [catalog,setCatalog]=useState<Catalog|null>(null),[activeGroup,setActiveGroup]=useState<typeof groups[number]['id']>('body');
- const [status,setStatus]=useState('Carregando avatar e analisando estrutura…'),[busy,setBusy]=useState(false);
+ const [status,setStatus]=useState('Carregando avatar e analisando estrutura…'),[busy,setBusy]=useState(false),[selectedBoneId,setSelectedBoneId]=useState(''),[activeFieldKey,setActiveFieldKey]=useState('quadril');
  const [suggestions,setSuggestions]=useState<Record<string,{confidence:number;reason:string}>>({});
  const [scanVersion,setScanVersion]=useState(0);
  useEffect(()=>{
   if(!url)return;
-  let alive=true,renderer:THREE.WebGLRenderer|undefined,controls:OrbitControls|undefined,helper:THREE.SkeletonHelper|undefined,draco:DRACOLoader|undefined,raf=0;
+  let alive=true,renderer:THREE.WebGLRenderer|undefined,controls:OrbitControls|undefined,helper:THREE.SkeletonHelper|undefined,draco:DRACOLoader|undefined,raf=0,handlePick:((event:PointerEvent)=>void)|undefined;
   const element=host.current;if(!element)return;
   const scene=new THREE.Scene();scene.background=new THREE.Color('#111827');
   const camera=new THREE.PerspectiveCamera(35,1,.01,1000);
@@ -49,14 +49,14 @@ export default function LibrasRigEditor({url,boneMap,boneNodeMap,morphMap,onBone
    model.position.sub(center);const max=Math.max(size.x,size.y,size.z,.1),distance=max*2.5;
    camera.position.set(distance*.9,distance*.65,distance*1.15);camera.near=Math.max(.001,max/1000);camera.far=max*100;camera.updateProjectionMatrix();
    controls!.target.set(0,0,0);controls!.update();
-   const bones:RigBoneDescriptor[]=[],morphs:RigMorphDescriptor[]=[];
+   const bones:RigBoneDescriptor[]=[],morphs:RigMorphDescriptor[]=[],boneObjects=new Map<string,THREE.Bone>();
    const walk=(object:THREE.Object3D,parentPath:string,index:number)=>{
     const label=object.name||object.type||'node';
     const path=parentPath+'/'+index+':'+label;
     const association=gltf.parser?.associations?.get(object);
     const nodeIndex=association?.nodes;
     const id=typeof nodeIndex==='number'?'gltf-node:'+nodeIndex:'path:'+path;
-    if((object as THREE.Bone).isBone)bones.push({id,name:object.name||'Bone_'+bones.length,path,parentName:object.parent?.name||''});
+    if((object as THREE.Bone).isBone){bones.push({id,name:object.name||'Bone_'+bones.length,path,parentName:object.parent?.name||''});boneObjects.set(id,object as THREE.Bone);}
     const mesh=object as THREE.Mesh;
     if(mesh.isMesh&&mesh.morphTargetDictionary){
      for(const [target,mi] of Object.entries(mesh.morphTargetDictionary)){
@@ -67,11 +67,14 @@ export default function LibrasRigEditor({url,boneMap,boneNodeMap,morphMap,onBone
    };
    model.children.forEach((child,index)=>walk(child,'root',index));
    helper=new THREE.SkeletonHelper(model);helper.visible=true;scene.add(helper);
-   setCatalog({bones,morphs,model,gltf});
+   setCatalog({bones,morphs,boneObjects,model,gltf});
+   const raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2();raycaster.params.Line={threshold:max*.025};
+   handlePick=(event:PointerEvent)=>{const rect=renderer!.domElement.getBoundingClientRect();pointer.set(((event.clientX-rect.left)/rect.width)*2-1,-((event.clientY-rect.top)/rect.height)*2+1);raycaster.setFromCamera(pointer,camera);let pickedId='';const helperHit=helper?raycaster.intersectObject(helper,false)[0]:undefined;if(helperHit&&typeof helperHit.index==='number'){const pickedBone=helper?.bones[helperHit.index];if(pickedBone){for(const [id,bone] of boneObjects)if(bone===pickedBone){pickedId=id;break;}}}if(!pickedId){const meshHit=raycaster.intersectObject(model,true).find(hit=>(hit.object as THREE.Mesh).isMesh);if(meshHit){let nearest=Infinity;for(const [id,bone] of boneObjects){const position=new THREE.Vector3();bone.getWorldPosition(position);const distanceToHit=position.distanceTo(meshHit.point);if(distanceToHit<nearest){nearest=distanceToHit;pickedId=id;}}}}if(pickedId){setSelectedBoneId(pickedId);const picked=bones.find(b=>b.id===pickedId);setStatus('Osso selecionado no avatar: '+(picked?.name||pickedId)+'. Escolha a função anatômica e atribua.');}};
+   renderer!.domElement.addEventListener('click',handlePick);
    setStatus('Avatar analisado: '+bones.length+' ossos e '+morphs.length+' morph targets faciais encontrados.');
   }).catch(error=>{if(alive)setStatus('Falha ao carregar/analisar o GLB/GLTF: '+(error instanceof Error?error.message:String(error)));}).finally(()=>{if(alive)setBusy(false);});
   const animate=()=>{if(!alive)return;raf=requestAnimationFrame(animate);controls?.update();helper?.update();renderer?.render(scene,camera);};animate();
-  return()=>{alive=false;cancelAnimationFrame(raf);observer.disconnect();controls?.dispose();draco?.dispose();renderer?.dispose();scene.traverse(object=>{const mesh=object as THREE.Mesh;if(mesh.geometry)mesh.geometry.dispose();if(mesh.material){const mats=Array.isArray(mesh.material)?mesh.material:[mesh.material];mats.forEach(m=>m.dispose());}});renderer?.domElement.remove();};
+  return()=>{alive=false;cancelAnimationFrame(raf);if(handlePick)renderer?.domElement.removeEventListener('click',handlePick);observer.disconnect();controls?.dispose();draco?.dispose();renderer?.dispose();scene.traverse(object=>{const mesh=object as THREE.Mesh;if(mesh.geometry)mesh.geometry.dispose();if(mesh.material){const mats=Array.isArray(mesh.material)?mesh.material:[mesh.material];mats.forEach(m=>m.dispose());}});renderer?.domElement.remove();};
  },[url,scanVersion]);
  const byId=useMemo(()=>new Map((catalog?.bones||[]).map(b=>[b.id,b])),[catalog]);
  useEffect(()=>{
@@ -92,6 +95,8 @@ export default function LibrasRigEditor({url,boneMap,boneNodeMap,morphMap,onBone
   setSuggestions(meta);onBoneMapChange(nextNames);onBoneNodeMapChange(nextIds);onMorphMapChange(nextMorphs);
   setStatus('Sugestões preenchidas sem sobrescrever edições existentes: '+found.length+'/'+LIBRAS_RIG_FIELDS.length+' ossos candidatos e '+Object.keys(morphs).length+'/'+LIBRAS_MORPH_FIELDS.length+' morph targets candidatos. Revise os itens com baixa confiança.');
  };
+ const selectedBone=catalog?.bones.find(b=>b.id===selectedBoneId);
+ const assignSelectedBone=()=>{if(!selectedBoneId)return;setBone(activeFieldKey,selectedBoneId);setStatus('Osso '+(selectedBone?.name||selectedBoneId)+' atribuído a '+(LIBRAS_RIG_FIELDS.find(f=>f.key===activeFieldKey)?.label||activeFieldKey)+'.');};
  const setBone=(key:string,id:string)=>{
   const bone=byId.get(id);const names={...boneMap},ids={...boneNodeMap};
   if(bone){names[key]=bone.name;ids[key]=bone.id;}else{names[key]='';delete ids[key];}
@@ -109,7 +114,7 @@ export default function LibrasRigEditor({url,boneMap,boneNodeMap,morphMap,onBone
   <div style={{display:'grid',gridTemplateColumns:'minmax(0,1.2fr) minmax(260px,.8fr)',gap:12,alignItems:'start'}}>
    <div>
     <div ref={host} style={{height:380,width:'100%',borderRadius:10,border:'1px solid var(--border,#444)',overflow:'hidden',background:'#111827'}}/>
-    <small className="planner-note">Arraste para orbitar · role para aproximar · esqueleto exibido sobre o avatar. O reconhecimento é executado localmente no navegador. GLTF com recursos externos deve ser importado junto com seus arquivos .bin e texturas; o editor os incorpora ao JSON.</small>
+    <small className="planner-note">Arraste para orbitar · role para aproximar · clique no esqueleto para selecionar um osso. O reconhecimento é executado localmente no navegador. GLTF com recursos externos deve ser importado junto com seus arquivos .bin e texturas; o editor os incorpora ao JSON.</small>
    </div>
    <div className="planner-panel" style={{display:'grid',gap:9}}>
     <strong>Diagnóstico automático do arquivo</strong>
@@ -126,7 +131,16 @@ export default function LibrasRigEditor({url,boneMap,boneNodeMap,morphMap,onBone
    </div>
   </div>
   <div className="modal-actions" style={{flexWrap:'wrap'}}>
-   {groups.map(g=><button key={g.id} type="button" className={activeGroup===g.id?'primary-button':'secondary-button'} onClick={()=>setActiveGroup(g.id)}>{g.label} ({LIBRAS_RIG_FIELDS.filter(f=>f.group===g.id&&(boneNodeMap[f.key]||boneMap[f.key])).length}/{LIBRAS_RIG_FIELDS.filter(f=>f.group===g.id).length})</button>)}
+   {groups.map(g=><button key={g.id} type="button" className={activeGroup===g.id?'primary-button':'secondary-button'} onClick={()=>{setActiveGroup(g.id);setActiveFieldKey(LIBRAS_RIG_FIELDS.find(f=>f.group===g.id)?.key||'quadril');}}>{g.label} ({LIBRAS_RIG_FIELDS.filter(f=>f.group===g.id&&(boneNodeMap[f.key]||boneMap[f.key])).length}/{LIBRAS_RIG_FIELDS.filter(f=>f.group===g.id).length})</button>)}
+  </div>
+  <div className="planner-panel" style={{display:'grid',gap:9}}>
+   <strong>Mapeamento manual por seleção 3D</strong>
+   <p className="planner-note">Clique diretamente em um osso do esqueleto ou na região correspondente do avatar. Depois escolha a função anatômica e confirme a associação.</p>
+   <div className="form-grid">
+    <label className="form-field"><span>Função anatômica de destino</span><select value={activeFieldKey} onChange={event=>setActiveFieldKey(event.target.value)}>{activeFields.map(field=><option key={field.key} value={field.key}>{field.label}</option>)}</select></label>
+    <label className="form-field"><span>Osso selecionado no modelo</span><input readOnly value={selectedBone?.name||'Clique em um osso no avatar'} /></label>
+   </div>
+   <button type="button" className="secondary-button" disabled={!selectedBoneId} onClick={assignSelectedBone}>Atribuir osso selecionado à função</button>
   </div>
   <div className="form-grid">
    {activeFields.map(field=>{
