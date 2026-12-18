@@ -359,6 +359,8 @@ const { createLocalVideoRuntime } = await import('./local-video-runtime.mjs');
 const { createLocalModelManager } = await import('./local-model-manager.mjs');
 const { createOllamaRuntime } = await import('./ollama-runtime.mjs');
 const localModelManager = createLocalModelManager();
+const { createComfyUIRuntime } = await import('./comfyui-runtime.mjs');
+const comfyRuntime = createComfyUIRuntime();
 const ollamaRuntime = createOllamaRuntime();
 const { createVideoOrchestrator } = await import('./video-orchestrator.mjs');
 const { createProjectDataService } = await import('./project-data.mjs');
@@ -534,6 +536,11 @@ server.headersTimeout = 60 * 1000;
     }
     if (url.pathname === '/api/local-ai/ollama' && req.method === 'GET') return send(res, 200, { result: await ollamaRuntime.detect() });
     if (url.pathname === '/api/local-ai/comfyui-detect' && req.method === 'GET') { try { return send(res, 200, { result: await localModelManager.detectComfyUI() }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao detectar ComfyUI.' }); } }
+    if (url.pathname === '/api/comfyui/runtime' && req.method === 'GET') { try { return send(res, 200, await comfyRuntime.status()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar runtime ComfyUI.' }); } }
+    if (url.pathname === '/api/comfyui/runtime/install' && req.method === 'POST') { try { const result = await comfyRuntime.install(); return send(res, 200, { ok: true, result }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Instalação do ComfyUI falhou.', status: await comfyRuntime.status() }); } }
+    if (url.pathname === '/api/comfyui/runtime/cancel' && req.method === 'POST') return send(res, 200, comfyRuntime.cancel());
+    if (url.pathname === '/api/comfyui/runtime/start' && req.method === 'POST') { try { return send(res, 200, await comfyRuntime.start()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao iniciar ComfyUI.' }); } }
+    if (url.pathname === '/api/comfyui/runtime/stop' && req.method === 'POST') { try { return send(res, 200, await comfyRuntime.stop()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao encerrar ComfyUI.' }); } }
     if (url.pathname === '/api/local-ai/download-model' && req.method === 'POST') { const input = await bodyJson(req, 4096); try { return send(res, 200, { result: await localModelManager.download(input) }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Download dos pesos oficiais falhou.' }); } }
     if (url.pathname.startsWith('/api/local-ai/')) { const handled = await localVideoRuntime.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
     const localVideoMatch=url.pathname.match(/^\/api\/local\/videos\/([a-zA-Z0-9._-]+)$/);
