@@ -571,6 +571,33 @@ O download de MiniMax H3, SkyReels, HunyuanVideo e outros pesos grandes pode exi
 
 Cada projeto pode manter personas especializadas, equipes Crew, comparações paralelas de modelos e planos de agentes com aprovação humana. No editor de Personas, o usuário define permissões individuais para consultar o projeto, pesquisar o histórico, analisar/importar roteiros, criar cenas no storyboard, adicionar ativos à biblioteca, enviar geração de vídeo ao orquestrador Kling/Runway e executar workflows API salvos no ComfyUI. Operações que persistem dados ou iniciam jobs exigem aprovação individual antes da execução. Os resultados são registrados no projeto e sincronizados pelo backend Node. O roteador de texto respeita provedores habilitados e usa histórico local de latência/falhas para fallback. Veja [docs/AI-WORKBENCH.md](docs/AI-WORKBENCH.md) para fluxo, permissões, limites e configuração.
 
+## Central de Treinamento e Biblioteca de Libras — Editor de movimentos do rig 3D
+
+Na seção **Central de Treinamento e Biblioteca de Libras → 5. Editor de movimentos do rig 3D**, cadastre um avatar humanoide em GLB ou GLTF para inspecionar sua estrutura e preparar o mapeamento anatômico usado na edição de movimentos.
+
+### Reconhecimento automático e revisão manual
+
+- O editor usa **Three.js, GLTFLoader e DRACOLoader** no navegador para carregar o avatar, percorrer a hierarquia glTF e identificar bones e morph targets. Não exige Blender para visualizar ou inspecionar o rig.
+- O mapeador compara nomes, aliases anatômicos e caminhos hierárquicos. Quando a nomenclatura não é suficiente, aplica inferências espaciais conservadoras para alguns ossos do tronco e dos braços.
+- As sugestões cobrem quadril/pelve, coluna, tórax, pescoço, cabeça, mandíbula, clavículas, braços, antebraços, mãos e **30 posições de falanges (15 por mão)**, além de campos para ossos faciais.
+- A face também pode usar morph targets: o catálogo procura alvos conhecidos para sobrancelhas, olhos/pálpebras, bochechas, mandíbula e configurações da boca. Cada morph target é associado ao mesh que realmente o contém.
+- A análise não substitui revisão humana. Confiança é uma pontuação heurística, não uma probabilidade calibrada. Inferências espaciais e lateralidade precisam ser conferidas porque origem, eixos e orientação variam entre avatares.
+- O usuário pode clicar no esqueleto 3D ou na região do avatar para selecionar um osso, escolher a função anatômica e confirmar a associação. Os campos também podem ser corrigidos ou limpos manualmente.
+- As sugestões não devem ser interpretadas como prova de que o osso tem skin weights úteis ou eixos locais compatíveis. Um osso inexistente não é criado: rigs com menos de 30 falanges permanecem parcialmente mapeados até a correção ou adaptação do modelo.
+
+### Arquivos e persistência
+
+- São aceitos arquivos **.glb** e **.gltf**. Para GLTF com dependências locais, selecione o arquivo .gltf junto com os respectivos .bin e texturas na mesma operação; os recursos locais são incorporados antes do armazenamento. Recursos remotos externos não são copiados. GLB é recomendado para distribuição.
+- O perfil salvo mantém o mapa semântico, os identificadores de nós glTF (com caminho hierárquico como fallback), os vínculos de morph targets e os keyframes.
+- Ao cadastrar outro avatar, o mapa e os keyframes do perfil substituído são reinicializados para evitar associações acidentais com o modelo anterior.
+- Os keyframes permitem registrar translação em metros, rotação em graus e valores de morph targets por frame. O perfil pode ser exportado como JSON para integração e validação posteriores.
+
+### Limites atuais
+
+O editor realiza inspeção, sugestão, correção e persistência do mapeamento. Isso **não equivale ao retargeting completo nem à validação linguística de sinais LIBRAS**. Antes de usar um perfil na produção, confira pose de repouso, hierarquia, skinning, eixos locais, deformação das mãos e expressões faciais no avatar real. A aplicação final dos keyframes e morph targets depende do pipeline de animação/renderer correspondente.
+
+Documentação técnica: [docs/LIBRAS-RIG-EDITOR.md](docs/LIBRAS-RIG-EDITOR.md).
+
 ## Tradução e preparação de avatar LIBRAS
 
 O painel **Avatar & Lip Sync Studio → Legendas automáticas → Tradução e sinalização em LIBRAS** permite importar o corpus pt-br2libras-gloss (Mendeley Data, versão 1, CC BY-SA 4.0) e consultar correspondências exatas Português Brasileiro → glosa LIBRAS. Frases sem correspondência são sinalizadas como não traduzidas; sugestões aproximadas nunca são promovidas automaticamente a traduções.
