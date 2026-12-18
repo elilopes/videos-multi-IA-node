@@ -16,22 +16,18 @@ python main.py --listen 127.0.0.1 --port 8188
 
 Para acessar a partir de outro dispositivo, use um endereço de rede protegido, firewall e autenticação no proxy reverso. Não exponha a porta 8188 diretamente à internet.
 
-## CORS no modo Web
+## Transporte HTTP pelo backend Node
 
-O navegador bloqueia chamadas entre origens sem CORS. Inicie o ComfyUI permitindo explicitamente a origem onde o estúdio está rodando. Exemplo para Vite local:
+O navegador não acessa diretamente a porta do ComfyUI. Todas as chamadas passam pelo proxy autenticado do backend Node em `/api/comfyui/proxy/*`, incluindo diagnóstico, inventário de modelos, fila, envio de workflow, histórico, interrupção, download de saídas e upload multipart de imagens em `/upload/image`. Isso elimina a necessidade de habilitar CORS no ComfyUI e mantém a API Key fora do IndexedDB e dos requests do navegador.
 
-```bash
-python main.py --listen 127.0.0.1 --port 8188 --enable-cors-header http://localhost:5173
-```
-
-A origem exata muda entre desenvolvimento, Tauri e hospedagem. Não use curingas em servidores expostos.
+Por padrão, o proxy aceita somente HTTP em loopback (`localhost`, `127.0.0.1` ou `::1`). Para uma instância remota, use HTTPS e configure explicitamente `MULTIAI_COMFYUI_ALLOW_REMOTE=true` no ambiente do backend. Proteja o servidor remoto com autenticação e TLS; não exponha a porta 8188 diretamente à internet.
 
 ## Conectar
 
 1. Abra **Sistema → ComfyUI**.
 2. Informe a URL base, por exemplo `http://127.0.0.1:8188`.
-3. Se o servidor exigir API Key, informe-a no campo de sessão. Ela não é persistida no IndexedDB.
-4. Clique em **Testar conexão e detectar recursos**.
+3. Se o servidor exigir API Key, informe-a no campo de credencial. Ela é armazenada criptografada no cofre do backend; a API nunca devolve o valor salvo ao navegador, apenas o estado configurado.
+4. Clique em **Testar conexão e detectar recursos**. A URL configurada é enviada ao proxy backend em cada chamada; HTTP é permitido apenas para loopback.
 5. Confirme os dados retornados por `/system_stats`, `/queue` e `/object_info`.
 
 A lista de modelos mostra opções anunciadas pelos loaders padrão do ComfyUI (Checkpoint, UNET, VAE e LoRA). Modelos gerenciados por custom nodes podem não aparecer nessa lista.
@@ -62,6 +58,12 @@ A lista de modelos mostra opções anunciadas pelos loaders padrão do ComfyUI (
 Quando a memória visual estiver ativada, a bíblia visual e a descrição do personagem também são anexadas ao prompt. Quando estiver desativada, esses dados não são anexados. O condicionamento visual efetivo depende do workflow/modelo: o workflow precisa realmente consumir as imagens dos nós Load Image. Nesta versão, a imagem de referência é aplicada ao personagem principal selecionado para a cena.
 
 O estúdio não tenta adivinhar a arquitetura sem metadados. A conversão usa as definições reais de /object_info, preserva o JSON visual original e não envia um prompt incompleto. Campos de geração que não sejam reconhecidos continuam exigindo mapeamento explícito. O workflow pode conter nós personalizados que precisam estar instalados e carregados no servidor.
+
+## Proxy, URL e upload de referências
+
+A URL base configurada na aba **Conectar** é usada em todas as chamadas. O backend valida o protocolo e o formato da URL antes de encaminhar a requisição. O proxy mantém o caminho-base configurado, preserva query strings e encaminha o corpo da requisição em streaming, sem carregar uploads inteiros em memória. Isso inclui os formulários multipart usados para enviar imagem de entrada, referência do personagem e último frame da cena anterior.
+
+Para instalações remotas, configure `MULTIAI_COMFYUI_ALLOW_REMOTE=true` somente quando necessário e use uma URL HTTPS. O backend não aceita HTTP remoto. A API Key fica no cofre criptografado do Node e é acrescentada pelo proxy no header `X-API-Key`; o endpoint de leitura de credencial retorna apenas `configured`, nunca o segredo.
 
 ## Execução e histórico
 
