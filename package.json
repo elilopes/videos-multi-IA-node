@@ -12,6 +12,8 @@
     "start": "node server/dev.mjs",
     "server": "node server/index.mjs",
     "server:prod": "node server/index.mjs",
+    "comfyui:status": "node server/comfyui-runtime.mjs status",
+    "comfyui:install": "node server/comfyui-runtime.mjs install",
     "test:server": "node --test server/*.test.mjs src/lib/*.test.mjs"
   },
   "dependencies": {
