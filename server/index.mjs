@@ -148,6 +148,31 @@ async function writeLoginPassword(password) {
   await fs.writeFile(temp, JSON.stringify(record), { mode: 0o600, flag: 'wx' });
   try { await fs.rename(temp, LOGIN_CONFIG_PATH); await fs.chmod(LOGIN_CONFIG_PATH, 0o600).catch(() => {}); } catch (error) { await fs.unlink(temp).catch(() => {}); throw new Error('Não foi possível gravar data/login-password.json. Verifique a permissão de escrita na pasta data. Detalhe: ' + error.message); }
 }
+
+const LOGIN_RESET_PATH = path.join(ROOT, 'data', 'login-password-reset.json');
+const recoveryAttempts = new Map();
+async function saveLoginReset(record) {
+  await fs.mkdir(path.dirname(LOGIN_RESET_PATH), { recursive: true, mode: 0o700 });
+  const temp = LOGIN_RESET_PATH + '.' + process.pid + '.' + randomBytes(6).toString('hex') + '.tmp';
+  await fs.writeFile(temp, JSON.stringify(record), { mode: 0o600, flag: 'wx' });
+  try { await fs.rename(temp, LOGIN_RESET_PATH); await fs.chmod(LOGIN_RESET_PATH, 0o600).catch(() => {}); }
+  catch (error) { await fs.unlink(temp).catch(() => {}); throw error; }
+}
+async function readLoginReset() {
+  try { return JSON.parse(await fs.readFile(LOGIN_RESET_PATH, 'utf8')); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw new Error('Registro de recuperação inválido.'); }
+}
+async function sendLoginRecoveryEmail(token) {
+  const apiKey = process.env.RESEND_API_KEY || '';
+  const recipient = process.env.MULTIAI_RECOVERY_EMAIL || '';
+  const sender = process.env.RESEND_FROM_EMAIL || '';
+  if (!apiKey || !recipient || !sender) throw new Error('Recuperação por e-mail não configurada. Defina RESEND_API_KEY, MULTIAI_RECOVERY_EMAIL e RESEND_FROM_EMAIL no arquivo .env.');
+  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(recipient) || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(sender.match(/<([^<>]+)>/)?.[1] || sender)) throw new Error('E-mail de recuperação ou remetente inválido.');
+  const origin = APP_ORIGIN;
+  const link = origin + '/?resetPassword=' + encodeURIComponent(token);
+  const response = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' }, body: JSON.stringify({ from: sender, to: [recipient], subject: 'Recuperação da senha - MultiAI Film Studio', html: '<p>Recebemos uma solicitação para redefinir a senha de acesso do MultiAI Film Studio.</p><p><a href="' + link + '">Redefinir minha senha</a></p><p>O link expira em 15 minutos e só pode ser usado uma vez. Se você não solicitou esta alteração, ignore esta mensagem.</p>' }) });
+  if (!response.ok) { const detail = await response.text().catch(() => ''); throw new Error('O serviço de e-mail recusou o envio (HTTP ' + response.status + '). ' + detail.slice(0, 300)); }
+}
 async function loginPasswordConfigured() {
   return Boolean(await readLoginConfig()) || Boolean(LOGIN_PASSWORD);
 }
@@ -479,6 +504,36 @@ server.headersTimeout = 60 * 1000;
       return send(res, 200, { configured: true });
     }
     if (url.pathname === '/api/health' && req.method === 'GET') return send(res, 200, { ok: true });
+    if (url.pathname === '/api/session/recovery/request' && req.method === 'POST') {
+      const ip = req.socket.remoteAddress || 'unknown';
+      const attempt = recoveryAttempts.get(ip) || { count: 0, reset: Date.now() + 15 * 60 * 1000 };
+      if (Date.now() > attempt.reset) { attempt.count = 0; attempt.reset = Date.now() + 15 * 60 * 1000; }
+      if (attempt.count >= 3) return send(res, 429, { error: 'Limite de solicitações atingido. Aguarde 15 minutos.' });
+      attempt.count++; recoveryAttempts.set(ip, attempt);
+      const configured = Boolean(process.env.RESEND_API_KEY && process.env.MULTIAI_RECOVERY_EMAIL && process.env.RESEND_FROM_EMAIL);
+      if (!configured) return send(res, 503, { error: 'Recuperação por e-mail não configurada no servidor. Configure RESEND_API_KEY, MULTIAI_RECOVERY_EMAIL e RESEND_FROM_EMAIL no arquivo .env.' });
+      if (await loginPasswordConfigured()) {
+        const token = randomBytes(32).toString('base64url');
+        const tokenHash = createHash('sha256').update(token).digest('hex');
+        await saveLoginReset({ tokenHash, expiresAt: Date.now() + 15 * 60 * 1000 });
+        try { await sendLoginRecoveryEmail(token); }
+        catch (error) { await fs.unlink(LOGIN_RESET_PATH).catch(() => {}); return send(res, 502, { error: error.message || 'Não foi possível enviar o e-mail de recuperação.' }); }
+      }
+      return send(res, 200, { accepted: true, message: 'Se a recuperação estiver disponível, enviaremos as instruções ao e-mail configurado no servidor.' });
+    }
+    if (url.pathname === '/api/session/recovery/complete' && req.method === 'POST') {
+      const input = await bodyJson(req, 16384);
+      const token = String(input.token || ''); const password = String(input.newPassword || '');
+      if (password.length < 8) return send(res, 400, { error: 'A nova senha precisa ter pelo menos 8 caracteres.' });
+      if (!token || token.length > 256) return send(res, 400, { error: 'Link de recuperação inválido ou expirado.' });
+      const record = await readLoginReset();
+      const suppliedHash = createHash('sha256').update(token).digest('hex');
+      if (!record || !record.tokenHash || Date.now() > Number(record.expiresAt) || !equal(suppliedHash, record.tokenHash)) return send(res, 400, { error: 'Link de recuperação inválido ou expirado. Solicite um novo link.' });
+      await writeLoginPassword(password);
+      await fs.unlink(LOGIN_RESET_PATH).catch(() => {});
+      const expiry = Math.floor(Date.now() / 1000) + TTL;
+      return send(res, 200, { configured: true, authenticated: true }, { 'set-cookie': cookie(sessionToken(expiry), TTL) });
+    }
     if (url.pathname === '/api/session/status' && req.method === 'GET') {
       const configured = await loginPasswordConfigured();
       return send(res, 200, { configured, authenticated: configured && authenticated(req), setupRequired: !configured });
