@@ -19,23 +19,23 @@ O modo servidor não transforma um Windows antigo em uma plataforma segura. O na
 | Windows 11 x64 | Suportado | Suportado com navegador atualizado |
 | Windows 32 bits | Não suportado para hospedagem local | Pode acessar apenas se o navegador cliente suportar a aplicação |
 
- Não suportado | Pode acessar apenas se o navegador cliente suportar a aplicação |
+**Importante:** Windows 8 e 8.1 estão fora do suporte oficial da Microsoft e não são plataformas oficialmente suportadas pelo Node.js moderno. O modo local experimental depende de um runtime x64 que consiga executar nessa máquina e exige a opção explícita `MULTIAI_ALLOW_LEGACY_WINDOWS=1`, além de `NODE_SKIP_PLATFORM_CHECK=1` para contornar a verificação de plataforma do Node.js. Isso não torna o runtime oficialmente compatível nem garante que todos os módulos nativos funcionem.
 
-**Importante:** Windows 7 e Windows 8/8.1 não possuem uma versão moderna do Node.js oficialmente suportada para hospedar o backend desta aplicação. Não instale runtimes antigos para contornar o bloqueio: eles estão sem correções de segurança e podem não executar dependências atuais.
+Windows 7 não faz parte da matriz do MultiAI e é recusado pelo diagnóstico e pelo instalador.
 
 Windows 10 encerrou o suporte geral da Microsoft em 14 de outubro de 2025. A execução local pode funcionar em builds compatíveis, mas o uso conectado à Internet deve considerar o risco de um sistema operacional sem atualizações de segurança.
 
 ## Runtime local
 
 - Arquitetura alvo: Windows x64.
-- Runtime mínimo do projeto: Node.js 22.x ou superior, em versão LTS ainda mantida.
+- Runtime mínimo do projeto: Node.js 22.x ou superior. Em Windows 8/8.1, a execução é experimental e não representa suporte oficial do Node.js.
 - O instalador verifica a versão do Windows, arquitetura e versão do Node.js antes de instalar dependências.
-- Windows 8/8.1 podem habilitar o modo local experimental com opt-in explícito; o instalador não baixa runtimes nem ferramentas automaticamente nesses sistemas.
+- Windows 8/8.1 podem habilitar o modo local experimental com opt-in explícito; o instalador não baixa runtimes, Git ou FFmpeg automaticamente nesses sistemas.
 - Windows 7 não é suportado e é bloqueado.
 - Windows 10/11 exigem Node.js x64. Se a versão instalada for anterior à mínima, atualize o runtime antes de instalar dependências.
 - A compatibilidade dos modelos locais depende também de Python, PyTorch, CUDA, drivers, FFmpeg, memória e GPU. O diagnóstico do sistema não garante que cada modelo de IA será executado.
 
-Execute o diagnóstico após instalar Node.js:
+Execute o diagnóstico após instalar Node.js em Windows 10/11:
 
 ```powershell
 npm run check:platform
@@ -43,10 +43,31 @@ npm install
 npm run start
 ```
 
-Para gerar saída estruturada:
+### Ativar o modo experimental no Windows 8/8.1
+
+O instalador `Instalar-MultiAI-Windows.ps1` reconhece Windows 8 (versão 6.2) e Windows 8.1 (versão 6.3), exige x64 e Node.js 22 ou superior, e define as variáveis somente no processo do instalador:
+
+- `MULTIAI_ALLOW_LEGACY_WINDOWS=1`: opt-in para o modo local experimental do MultiAI.
+- `NODE_SKIP_PLATFORM_CHECK=1`: ignora a barreira de versão do Windows do executável Node.js.
+
+Para executar os comandos manualmente em uma nova sessão do PowerShell:
 
 ```powershell
-npm run check:platform -- --json
+$env:MULTIAI_ALLOW_LEGACY_WINDOWS = '1'
+$env:NODE_SKIP_PLATFORM_CHECK = '1'
+npm.cmd run check:platform
+npm.cmd install
+npm.cmd run start
+```
+
+Essas variáveis não corrigem incompatibilidades do sistema operacional. O modo experimental pode falhar em módulos nativos, criptografia/TLS, subprocessos, ferramentas de IA e recursos do navegador. O instalador não instala Node.js, Git ou FFmpeg automaticamente em Windows 8/8.1. O runtime deve ser fornecido e validado pelo administrador.
+
+Windows 7 não é suportado. Windows 8/8.1 também estão fora de suporte de segurança; não recomendamos armazenar credenciais, chaves de API ou dados sensíveis nesses computadores. Para uso seguro, prefira o servidor central em um sistema atualizado e um cliente com navegador moderno.
+
+Para gerar saída estruturada do diagnóstico:
+
+```powershell
+npm.cmd run check:platform -- --json
 ```
 
 ## Servidor central
@@ -67,7 +88,7 @@ No modo servidor, os caminhos locais, GPUs e serviços de IA referem-se à máqu
 
 ## Limites dos clientes Windows antigos
 
-O Windows 7 e o Windows 8/8.1 estão fora de suporte. Seus navegadores disponíveis podem não receber correções de segurança nem implementar APIs web modernas exigidas pela aplicação. O modo servidor evita instalar Node.js nesses clientes, mas não garante compatibilidade do navegador. Para uso seguro, acesse o servidor a partir de Windows 11 ou de outro dispositivo com navegador atualizado.
+Windows 8/8.1 estão fora de suporte de segurança. Seus navegadores disponíveis podem não receber correções de segurança nem implementar APIs web modernas exigidas pela aplicação. O modo servidor evita instalar Node.js nesses clientes, mas não garante compatibilidade do navegador. O acesso remoto a partir desses sistemas é experimental. Para uso seguro, acesse o servidor a partir de Windows 11 ou de outro dispositivo com navegador atualizado.
 
 ## Verificações e política de segurança
 
