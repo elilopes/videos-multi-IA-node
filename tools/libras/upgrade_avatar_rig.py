@@ -250,6 +250,26 @@ def add_calibration_actions(arm):
         pb.location = (0, 0, 0)
         pb.rotation_euler = (0, 0, 0)
 
+def add_ik_bake_calibration_action(arm):
+    """Animate IK targets so evaluated arm motion can be sampled into glTF."""
+    anim = arm.animation_data_create()
+    name = "LIBRAS_RIG_ArmIK_Bake_Calibration"
+    action = bpy.data.actions.new(name)
+    anim.action = action
+    for side in SIDES:
+        target = arm.pose.bones[side+"HandIKTarget"]
+        target.location = (0.0, 0.0, 0.0)
+        target.keyframe_insert(data_path="location", frame=1, group=target.name)
+        target.location = (0.0, 0.0, 0.08)
+        target.keyframe_insert(data_path="location", frame=6, group=target.name)
+        target.location = (0.0, 0.0, 0.0)
+        target.keyframe_insert(data_path="location", frame=12, group=target.name)
+    track = anim.nla_tracks.new()
+    track.name = name
+    track.strips.new(name, 1, action)
+    anim.action = None
+    return name
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", required=True)
@@ -284,6 +304,7 @@ def main():
     transfer_metacarpal_weights(arm, report)
     add_constraints(arm)
     add_calibration_actions(arm)
+    add_ik_bake_calibration_action(arm)
     report["calibrationActions"] = [a.name for a in bpy.data.actions if a.name.startswith("LIBRAS_RIG_")]
     arm["librasRigProfile"] = "multiai-upper-body-v2"
     arm["librasRigSchemaVersion"] = 2
