@@ -46,7 +46,7 @@ export default function LibrasRigEditor({url,boneMap,boneNodeMap,morphMap,onBone
    if(!alive)return;
    const model=gltf.scene;scene.add(model);
    const bounds=new THREE.Box3().setFromObject(model),size=bounds.getSize(new THREE.Vector3()),center=bounds.getCenter(new THREE.Vector3());
-   model.position.sub(center);const max=Math.max(size.x,size.y,size.z,.1),distance=max*2.5;
+   model.position.sub(center);model.updateMatrixWorld(true);const max=Math.max(size.x,size.y,size.z,.1),distance=max*2.5;
    camera.position.set(distance*.9,distance*.65,distance*1.15);camera.near=Math.max(.001,max/1000);camera.far=max*100;camera.updateProjectionMatrix();
    controls!.target.set(0,0,0);controls!.update();
    const bones:RigBoneDescriptor[]=[],morphs:RigMorphDescriptor[]=[],boneObjects=new Map<string,THREE.Bone>();
@@ -56,7 +56,7 @@ export default function LibrasRigEditor({url,boneMap,boneNodeMap,morphMap,onBone
     const association=gltf.parser?.associations?.get(object);
     const nodeIndex=association?.nodes;
     const id=typeof nodeIndex==='number'?'gltf-node:'+nodeIndex:'path:'+path;
-    if((object as THREE.Bone).isBone){bones.push({id,name:object.name||'Bone_'+bones.length,path,parentName:object.parent?.name||''});boneObjects.set(id,object as THREE.Bone);}
+    if((object as THREE.Bone).isBone){const worldPosition=new THREE.Vector3();object.getWorldPosition(worldPosition);const position={x:worldPosition.x/Math.max(size.x,.001),y:(worldPosition.y-(bounds.min.y-center.y))/Math.max(size.y,.001),z:worldPosition.z/Math.max(size.z,.001)};bones.push({id,name:object.name||'Bone_'+bones.length,path,parentName:object.parent?.name||'',position});boneObjects.set(id,object as THREE.Bone);}
     const mesh=object as THREE.Mesh;
     if(mesh.isMesh&&mesh.morphTargetDictionary){
      for(const [target,mi] of Object.entries(mesh.morphTargetDictionary)){

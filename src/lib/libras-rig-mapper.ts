@@ -1,4 +1,4 @@
-export type RigBoneDescriptor = { id:string; name:string; path:string; parentName?:string };
+export type RigBoneDescriptor = { id:string; name:string; path:string; parentName?:string; position?:{x:number;y:number;z:number} };
 export type RigMorphDescriptor = { id:string; meshId:string; meshName:string; meshPath:string; target:string; index:number };
 export type RigSemanticField = { key:string; label:string; aliases:string[]; group:'body'|'leftHand'|'rightHand'|'face' };
 export type RigSuggestion = { key:string; nodeId:string; boneName:string; confidence:number; reason:string };
@@ -106,7 +106,22 @@ function scoreCandidate(field:RigSemanticField,bone:RigBoneDescriptor):{score:nu
  const tokens=field.key.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().split(/\s+/).filter(t=>t.length>2&&t!=='esquerdo'&&t!=='direito');
  const tokenHits=tokens.filter(t=>name.includes(normalizeRigName(t))).length;
  if(sideOk&&tokenHits>0)return {score:Math.min(.78,.56+tokenHits*.1),reason:'Correspondência parcial por nome e lateralidade.'};
- return {score:0,reason:'Sem correspondência nominal segura.'};
+ const p=bone.position;
+ if(p){
+  const centered=Math.abs(p.x)<.18,y=p.y;
+  if(field.key==='cabeça'&&centered&&y>.82)return {score:.58,reason:'Inferência espacial: osso na região superior e central do avatar.'};
+  if(field.key==='pescoço'&&centered&&y>.7&&y<=.9)return {score:.55,reason:'Inferência espacial: osso na faixa superior central, abaixo da cabeça.'};
+  if(field.key==='tórax'&&centered&&y>.52&&y<=.78)return {score:.55,reason:'Inferência espacial: osso na região central superior do tronco.'};
+  if(field.key==='coluna'&&centered&&y>.32&&y<=.72)return {score:.52,reason:'Inferência espacial: osso na linha central do tronco.'};
+  if(field.key==='quadril'&&centered&&y>.22&&y<=.52)return {score:.55,reason:'Inferência espacial: osso na região central inferior do tronco.'};
+  if(side&&p.x*(side==='left'?1:-1)>.08){
+   if(field.key.includes('clavícula')&&y>.62&&y<.88)return {score:.56,reason:'Inferência espacial de ombro por altura e lateralidade presumida (+X = esquerda); confirme a orientação do avatar.'};
+   if(field.key.includes('braço ')&&y>.48&&y<.82)return {score:.53,reason:'Inferência espacial de braço por lateralidade presumida (+X = esquerda); confirme a orientação do avatar.'};
+   if(field.key.includes('antebraço')&&y>.3&&y<.7)return {score:.52,reason:'Inferência espacial de antebraço por altura e lateralidade presumida; confirme a orientação do avatar.'};
+   if(field.key.startsWith('mão ')&&y>.18&&y<.62)return {score:.5,reason:'Inferência espacial de mão por extremidade e lateralidade presumida; confirme a orientação do avatar.'};
+  }
+ }
+ return {score:0,reason:'Sem correspondência nominal ou espacial segura.'};
 }
 export function suggestRigBoneMap(bones:RigBoneDescriptor[]):RigSuggestion[] {
  const suggestions:RigSuggestion[]=[];

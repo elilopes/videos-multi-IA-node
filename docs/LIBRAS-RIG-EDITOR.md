@@ -9,7 +9,7 @@
 
 ## Reconhecimento
 - Aliases de nomes cobrem nomenclaturas comuns em rigs humanoides, Mixamo e Blender.
-- As sugestões usam nome, caminho hierárquico e lateralidade. A confiança é uma heurística de correspondência nominal, não uma medida estatística nem prova de equivalência anatômica.
+- As sugestões usam nomes, caminho hierárquico e lateralidade. Quando os nomes não ajudam, uma heurística espacial normalizada pode propor cabeça, tronco e segmentos proximais dos braços. Essas inferências ficam sempre abaixo de 70% de confiança; o lado esquerdo presume +X e precisa ser confirmado, pois a orientação local do avatar pode variar. A confiança não é uma medida estatística nem prova de equivalência anatômica.
 - Um osso é usado no máximo uma vez durante a sugestão automática, evitando que um mesmo nó preencha várias funções.
 - A sugestão automática preenche somente campos ainda vazios; ela não sobrescreve uma correção manual já salva.
 - O identificador preferido é o índice do nó no documento glTF (gltf-node:<index>). Quando indisponível, é usado o caminho hierárquico. O nome do osso continua armazenado para compatibilidade com o retargeting legado.
