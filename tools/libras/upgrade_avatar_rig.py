@@ -153,6 +153,9 @@ def transfer_metacarpal_weights(arm, report):
                 source.add([vertex.index], max(0.0, old_weight-amount), "REPLACE")
                 moved[name] += 1
             report["metacarpalWeightTransfers"].update(moved)
+    empty = [name for name, count in report["metacarpalWeightTransfers"].items() if count == 0]
+    if empty:
+        raise RuntimeError("Metacarpos sem vértices ponderados após transferência; exportação cancelada para evitar rig apenas nominal: " + ", ".join(empty))
 
 def add_constraints(arm):
     bpy.ops.object.mode_set(mode="OBJECT")
