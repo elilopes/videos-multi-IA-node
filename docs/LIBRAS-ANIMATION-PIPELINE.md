@@ -77,7 +77,7 @@ blender --background --python tools/libras/upgrade_avatar_rig.py -- --input avat
 O script reabre o GLB exportado e confere se os novos ossos sobreviveram à exportação. Use o arquivo de saída como novo asset do avatar; mantenha o original como backup até concluir os testes visuais.
 
 **Limitações técnicas importantes**
-- O glTF/GLB não possui suporte nativo para constraints IK do Blender. Os alvos, polos e constraints são controles de autoria no Blender; para entregar movimento IK em tempo real no visualizador Three.js, é necessário um solver IK no runtime. Ao exportar clipes, os movimentos precisam ser bakeados em keyframes.
+- O glTF/GLB não possui suporte nativo para constraints IK do Blender. O rig contém alvos e polos para autoria no Blender, e o visualizador Three.js usa `src/lib/libras-ik.ts` para resolver IK de dois segmentos durante o preview. Para exportar clipes portáveis, bake os resultados em keyframes; outros players glTF não executarão o solver do MultiAI.
 - Os clipes gerados são poses de calibração do rig, não um dicionário de sinais e não animações LIBRAS prontas/validadas. Não associe essas poses a palavras ou glosas.
 - O alinhamento dos eixos é uma estimativa geométrica baseada na pose atual. Confirme flexão, extensão, oposição do polegar, abertura entre dedos, colisões e deformação da palma em Blender com poses extremas.
 - A transferência de pesos é conservadora e parcial. Inspecione a malha em modo Weight Paint; ajuste manualmente regiões de transição se houver pinçamento, volume excessivo ou deformação da palma.
