@@ -1,5 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
+import nodemailer from 'nodemailer';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createReadStream } from 'node:fs';
@@ -163,15 +164,37 @@ async function readLoginReset() {
   catch (error) { if (error.code === 'ENOENT') return null; throw new Error('Registro de recuperação inválido.'); }
 }
 async function sendLoginRecoveryEmail(token) {
-  const apiKey = process.env.RESEND_API_KEY || '';
+  const host = process.env.SMTP_HOST || '';
+  const port = Number(process.env.SMTP_PORT || 587);
+  const user = process.env.SMTP_USER || '';
+  const pass = process.env.SMTP_PASSWORD || '';
+  const secure = String(process.env.SMTP_SECURE || '').toLowerCase() === 'true' || port === 465;
   const recipient = process.env.MULTIAI_RECOVERY_EMAIL || '';
-  const sender = process.env.RESEND_FROM_EMAIL || '';
-  if (!apiKey || !recipient || !sender) throw new Error('Recuperação por e-mail não configurada. Defina RESEND_API_KEY, MULTIAI_RECOVERY_EMAIL e RESEND_FROM_EMAIL no arquivo .env.');
-  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(recipient) || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(sender.match(/<([^<>]+)>/)?.[1] || sender)) throw new Error('E-mail de recuperação ou remetente inválido.');
-  const origin = APP_ORIGIN;
-  const link = origin + '/?resetPassword=' + encodeURIComponent(token);
-  const response = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' }, body: JSON.stringify({ from: sender, to: [recipient], subject: 'Recuperação da senha - MultiAI Film Studio', html: '<p>Recebemos uma solicitação para redefinir a senha de acesso do MultiAI Film Studio.</p><p><a href="' + link + '">Redefinir minha senha</a></p><p>O link expira em 15 minutos e só pode ser usado uma vez. Se você não solicitou esta alteração, ignore esta mensagem.</p>' }) });
-  if (!response.ok) { const detail = await response.text().catch(() => ''); throw new Error('O serviço de e-mail recusou o envio (HTTP ' + response.status + '). ' + detail.slice(0, 300)); }
+  const sender = process.env.SMTP_FROM_EMAIL || user;
+  if (!host || !port || !user || !pass || !recipient || !sender) throw new Error('Recuperação por e-mail não configurada. Defina SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM_EMAIL e MULTIAI_RECOVERY_EMAIL no arquivo .env.');
+  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!emailPattern.test(recipient) || !emailPattern.test(sender.match(/<([^<>]+)>/)?.[1] || sender)) throw new Error('E-mail de recuperação ou remetente inválido.');
+  const transport = nodemailer.createTransport({
+    host, port, secure,
+    auth: { user, pass },
+    connectionTimeout: 15000,
+    greetingTimeout: 10000,
+    socketTimeout: 20000,
+    tls: { minVersion: 'TLSv1.2' },
+  });
+  const link = new URL('/', APP_ORIGIN);
+  link.searchParams.set('resetPassword', token);
+  try {
+    await transport.sendMail({
+      from: sender,
+      to: recipient,
+      subject: 'Recuperação da senha - MultiAI Film Studio',
+      text: 'Recebemos uma solicitação para redefinir a senha de acesso do MultiAI Film Studio. Acesse o link para criar uma nova senha: ' + link.toString() + '\\n\\nO link expira em 15 minutos e só pode ser usado uma vez. Se você não solicitou esta alteração, ignore esta mensagem.',
+      html: '<p>Recebemos uma solicitação para redefinir a senha de acesso do MultiAI Film Studio.</p><p><a href="' + link.toString() + '">Redefinir minha senha</a></p><p>O link expira em 15 minutos e só pode ser usado uma vez. Se você não solicitou esta alteração, ignore esta mensagem.</p>',
+    });
+  } finally {
+    transport.close();
+  }
 }
 async function loginPasswordConfigured() {
   return Boolean(await readLoginConfig()) || Boolean(LOGIN_PASSWORD);
@@ -510,7 +533,7 @@ server.headersTimeout = 60 * 1000;
       if (Date.now() > attempt.reset) { attempt.count = 0; attempt.reset = Date.now() + 15 * 60 * 1000; }
       if (attempt.count >= 3) return send(res, 429, { error: 'Limite de solicitações atingido. Aguarde 15 minutos.' });
       attempt.count++; recoveryAttempts.set(ip, attempt);
-      const configured = Boolean(process.env.RESEND_API_KEY && process.env.MULTIAI_RECOVERY_EMAIL && process.env.RESEND_FROM_EMAIL);
+      const configured = Boolean(process.env.SMTP_HOST && process.env.SMTP_PORT && process.env.SMTP_USER && process.env.SMTP_PASSWORD && process.env.MULTIAI_RECOVERY_EMAIL && (process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER));
       if (!configured) return send(res, 503, { error: 'Recuperação por e-mail não configurada no servidor. Configure RESEND_API_KEY, MULTIAI_RECOVERY_EMAIL e RESEND_FROM_EMAIL no arquivo .env.' });
       if (await loginPasswordConfigured()) {
         const token = randomBytes(32).toString('base64url');
