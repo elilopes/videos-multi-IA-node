@@ -1,39 +1,35 @@
 # Recuperação e alteração da senha de acesso
 
-O MultiAI Film Studio envia links de recuperação usando SMTP. A senha da conta não é enviada por e-mail: somente um token aleatório temporário é enviado, e o servidor armazena apenas o hash SHA-256 desse token.
+O administrador configura os dois serviços de envio em **Configurações → Segurança**: Resend e SMTP. As credenciais são armazenadas criptografadas no cofre do backend e não são retornadas à interface depois de salvas.
 
-## Configuração SMTP
+## Configurar Resend
 
-Copie as variáveis abaixo para o arquivo `.env` do backend e substitua os valores de exemplo:
+1. Crie uma API Key no painel do Resend.
+2. Verifique o domínio remetente no Resend.
+3. Em **Configurações → Segurança → Serviços de recuperação de senha**, informe a API Key e o remetente autorizado.
+4. Salve. Para substituir uma chave existente, preencha novamente o campo; deixá-lo vazio mantém a chave atual.
 
-```dotenv
-SMTP_HOST=smtp.seuprovedor.com
-SMTP_PORT=587
-SMTP_SECURE=false
-SMTP_USER=usuario@seudominio.com
-SMTP_PASSWORD=sua-senha-ou-senha-de-aplicativo
-SMTP_FROM_EMAIL=MultiAI Film Studio <no-reply@seudominio.com>
-MULTIAI_RECOVERY_EMAIL=destino-para-recuperacao@seudominio.com
-APP_ORIGIN=https://seu-dominio-publico.com
-```
+## Configurar SMTP
 
-- Porta **587**: use `SMTP_SECURE=false` (STARTTLS).
-- Porta **465**: use `SMTP_SECURE=true` (TLS implícito).
-- Use uma senha de aplicativo quando o provedor exigir; não desative a validação TLS.
-- O remetente deve ser autorizado pelo seu provedor SMTP.
-- `MULTIAI_RECOVERY_EMAIL` é o endereço fixo de recuperação administrado no servidor. Não é informado pelo visitante do formulário.
-- `APP_ORIGIN` deve ser a origem pública correta do aplicativo para que o link enviado abra a tela de redefinição.
+Informe host, porta, tipo de TLS, usuário, senha (ou senha de aplicativo) e remetente. Exemplos comuns:
 
-Após salvar o `.env`, reinicie o backend. Não publique nem compartilhe o arquivo `.env`.
+- Porta 587: STARTTLS; deixe desmarcado **TLS implícito**.
+- Porta 465: TLS implícito; marque **TLS implícito**.
 
-## Fluxo de recuperação
+O remetente deve ser autorizado pelo provedor SMTP. Configure também o endereço de e-mail que receberá os links de recuperação.
 
-Em **Configurações → Segurança**, escolha **Esqueci minha senha** e solicite o link. O servidor limita as solicitações por endereço IP. O token expira em 15 minutos, é armazenado somente como hash e é invalidado depois do primeiro uso. A nova senha deve ter pelo menos 8 caracteres.
+## Uso pelo usuário
+
+Na tela **Esqueci minha senha**, o usuário escolhe Resend ou SMTP. Somente métodos configurados ficam disponíveis. O servidor envia um link contendo um token aleatório; a senha nunca é enviada por e-mail.
+
+O token expira em 15 minutos, é armazenado somente como hash SHA-256 e pode ser usado uma única vez. Há limite de solicitações por endereço IP. A nova senha deve ter pelo menos 8 caracteres.
 
 ## Alteração com sessão ativa
 
-Na mesma tela, informe a senha atual, a nova senha e a confirmação. O backend verifica a senha atual e grava a nova senha usando scrypt. Senhas não são armazenadas em texto puro.
+Na mesma tela, informe a senha atual, a nova senha e a confirmação. O backend verifica a senha atual e grava a nova senha usando scrypt.
 
-## Dependência
+## Segurança
 
-O envio SMTP é realizado pelo Nodemailer, instalado como dependência do backend.
+- As chaves Resend e a senha SMTP são criptografadas com AES-256-GCM no cofre do backend.
+- A API nunca devolve os segredos armazenados.
+- Não publique nem compartilhe a pasta `data` ou o arquivo de chave mestra do backend.
