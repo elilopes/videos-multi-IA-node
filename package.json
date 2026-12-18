@@ -14,7 +14,13 @@
     "server:prod": "node server/index.mjs",
     "comfyui:status": "node server/comfyui-runtime.mjs status",
     "comfyui:install": "node server/comfyui-runtime.mjs install",
-    "test:server": "node --test server/*.test.mjs src/lib/*.test.mjs"
+    "test:server": "node --test server/*.test.mjs src/lib/*.test.mjs",
+    "check:platform": "node scripts/check-platform.mjs",
+    "prestart": "npm run check:platform",
+    "predev": "npm run check:platform",
+    "preserver": "npm run check:platform",
+    "preserver:prod": "npm run check:platform",
+    "prebuild": "npm run check:platform"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
@@ -36,5 +42,8 @@
   },
   "overrides": {
     "@babel/helpers": "7.29.15"
+  },
+  "engines": {
+    "node": ">=22.0.0"
   }
 }
