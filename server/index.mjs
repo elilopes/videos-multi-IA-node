@@ -163,38 +163,35 @@ async function readLoginReset() {
   try { return JSON.parse(await fs.readFile(LOGIN_RESET_PATH, 'utf8')); }
   catch (error) { if (error.code === 'ENOENT') return null; throw new Error('Registro de recuperação inválido.'); }
 }
-async function sendLoginRecoveryEmail(token) {
-  const host = process.env.SMTP_HOST || '';
-  const port = Number(process.env.SMTP_PORT || 587);
-  const user = process.env.SMTP_USER || '';
-  const pass = process.env.SMTP_PASSWORD || '';
-  const secure = String(process.env.SMTP_SECURE || '').toLowerCase() === 'true' || port === 465;
-  const recipient = process.env.MULTIAI_RECOVERY_EMAIL || '';
-  const sender = process.env.SMTP_FROM_EMAIL || user;
-  if (!host || !port || !user || !pass || !recipient || !sender) throw new Error('Recuperação por e-mail não configurada. Defina SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM_EMAIL e MULTIAI_RECOVERY_EMAIL no arquivo .env.');
-  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (!emailPattern.test(recipient) || !emailPattern.test(sender.match(/<([^<>]+)>/)?.[1] || sender)) throw new Error('E-mail de recuperação ou remetente inválido.');
-  const transport = nodemailer.createTransport({
-    host, port, secure,
-    auth: { user, pass },
-    connectionTimeout: 15000,
-    greetingTimeout: 10000,
-    socketTimeout: 20000,
-    tls: { minVersion: 'TLSv1.2' },
-  });
+async function sendLoginRecoveryEmail(token, method, config) {
   const link = new URL('/', APP_ORIGIN);
   link.searchParams.set('resetPassword', token);
-  try {
-    await transport.sendMail({
-      from: sender,
-      to: recipient,
-      subject: 'Recuperação da senha - MultiAI Film Studio',
-      text: 'Recebemos uma solicitação para redefinir a senha de acesso do MultiAI Film Studio. Acesse o link para criar uma nova senha: ' + link.toString() + '\n\nO link expira em 15 minutos e só pode ser usado uma vez. Se você não solicitou esta alteração, ignore esta mensagem.',
-      html: '<p>Recebemos uma solicitação para redefinir a senha de acesso do MultiAI Film Studio.</p><p><a href="' + link.toString() + '">Redefinir minha senha</a></p><p>O link expira em 15 minutos e só pode ser usado uma vez. Se você não solicitou esta alteração, ignore esta mensagem.</p>',
+  const subject = 'Recuperação da senha - MultiAI Film Studio';
+  const text = 'Recebemos uma solicitação para redefinir a senha de acesso do MultiAI Film Studio. Acesse o link para criar uma nova senha: ' + link.toString() + '\n\nO link expira em 15 minutos e só pode ser usado uma vez. Se você não solicitou esta alteração, ignore esta mensagem.';
+  const html = '<p>Recebemos uma solicitação para redefinir a senha de acesso do MultiAI Film Studio.</p><p><a href="' + link.toString() + '">Redefinir minha senha</a></p><p>O link expira em 15 minutos e só pode ser usado uma vez. Se você não solicitou esta alteração, ignore esta mensagem.</p>';
+  if (method === 'resend') {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + config.resendApiKey, 'content-type': 'application/json' },
+      body: JSON.stringify({ from: config.resendFrom, to: [config.recoveryEmail], subject, text, html }),
+      signal: AbortSignal.timeout(20000),
     });
-  } finally {
-    transport.close();
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.message || 'O Resend não conseguiu enviar o e-mail de recuperação (HTTP ' + response.status + ').');
+    return;
   }
+  if (method !== 'smtp') throw new Error('Método de recuperação inválido.');
+  const port = Number(config.smtpPort);
+  const secure = Boolean(config.smtpSecure) || port === 465;
+  const transport = nodemailer.createTransport({
+    host: config.smtpHost, port, secure,
+    auth: { user: config.smtpUser, pass: config.smtpPassword },
+    connectionTimeout: 15000, greetingTimeout: 10000, socketTimeout: 20000,
+    tls: { minVersion: 'TLSv1.2' },
+  });
+  try {
+    await transport.sendMail({ from: config.smtpFrom, to: config.recoveryEmail, subject, text, html });
+  } finally { transport.close(); }
 }
 async function loginPasswordConfigured() {
   return Boolean(await readLoginConfig()) || Boolean(LOGIN_PASSWORD);
@@ -526,6 +523,47 @@ server.headersTimeout = 60 * 1000;
       await writeVault(vault);
       return send(res, 200, { configured: true });
     }
+    if (url.pathname === '/api/session/recovery/config' && ['GET', 'PUT', 'DELETE'].includes(req.method)) {
+      if (!authenticated(req)) return send(res, 401, { error: 'Autentique-se como administrador para configurar os métodos de recuperação.' });
+      const vault = await readVault();
+      let config = {};
+      if (vault.passwordRecovery) {
+        try { config = JSON.parse(decrypt(vault.passwordRecovery)); }
+        catch { return send(res, 500, { error: 'Configuração de recuperação ilegível no cofre seguro.' }); }
+      }
+      if (req.method === 'GET') return send(res, 200, {
+        resendConfigured: Boolean(config.resendApiKey && config.resendFrom),
+        resendFrom: config.resendFrom || '',
+        smtpConfigured: Boolean(config.smtpHost && config.smtpPort && config.smtpUser && config.smtpPassword && config.smtpFrom),
+        smtpHost: config.smtpHost || '', smtpPort: config.smtpPort || 587,
+        smtpSecure: Boolean(config.smtpSecure), smtpUser: config.smtpUser || '',
+        smtpFrom: config.smtpFrom || '', recoveryEmail: config.recoveryEmail || '',
+      });
+      if (req.method === 'DELETE') { delete vault.passwordRecovery; await writeVault(vault); return send(res, 200, { configured: false }); }
+      const input = await bodyJson(req, 32768);
+      const next = { ...config };
+      if (typeof input.resendApiKey === 'string' && input.resendApiKey.trim()) next.resendApiKey = input.resendApiKey.trim();
+      if (typeof input.resendFrom === 'string') next.resendFrom = input.resendFrom.trim();
+      if (typeof input.smtpHost === 'string') next.smtpHost = input.smtpHost.trim();
+      if (input.smtpPort !== undefined) next.smtpPort = Number(input.smtpPort);
+      if (input.smtpSecure !== undefined) next.smtpSecure = Boolean(input.smtpSecure);
+      if (typeof input.smtpUser === 'string') next.smtpUser = input.smtpUser.trim();
+      if (typeof input.smtpPassword === 'string' && input.smtpPassword.trim()) next.smtpPassword = input.smtpPassword;
+      if (typeof input.smtpFrom === 'string') next.smtpFrom = input.smtpFrom.trim();
+      if (typeof input.recoveryEmail === 'string') next.recoveryEmail = input.recoveryEmail.trim().toLowerCase();
+      const emailPattern = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;
+      if (!emailPattern.test(next.recoveryEmail || '')) return send(res, 400, { error: 'Informe um e-mail válido para receber os links de recuperação.' });
+      if (next.resendApiKey || next.resendFrom) {
+        if (!next.resendApiKey || !/^.+<[^<>@\\s]+@[^<>@\\s]+\\.[^<>@\\s]+>$|^[^<>@\\s]+@[^<>@\\s]+\\.[^<>@\\s]+$/.test(next.resendFrom || '')) return send(res, 400, { error: 'Para habilitar Resend, informe a API Key e um remetente válido (domínio verificado no Resend).' });
+      }
+      if (next.smtpHost || next.smtpUser || next.smtpPassword || next.smtpFrom) {
+        if (!next.smtpHost || !Number.isInteger(next.smtpPort) || next.smtpPort < 1 || next.smtpPort > 65535 || !next.smtpUser || !next.smtpPassword || !next.smtpFrom) return send(res, 400, { error: 'Para habilitar SMTP, informe host, porta, usuário, senha e remetente.' });
+      }
+      if (!next.resendApiKey && !next.smtpPassword) return send(res, 400, { error: 'Configure pelo menos um método: Resend ou SMTP.' });
+      vault.passwordRecovery = encrypt(JSON.stringify(next));
+      await writeVault(vault);
+      return send(res, 200, { resendConfigured: Boolean(next.resendApiKey && next.resendFrom), smtpConfigured: Boolean(next.smtpHost && next.smtpPort && next.smtpUser && next.smtpPassword && next.smtpFrom) });
+    }
     if (url.pathname === '/api/health' && req.method === 'GET') return send(res, 200, { ok: true });
     if (url.pathname === '/api/session/recovery/request' && req.method === 'POST') {
       const ip = req.socket.remoteAddress || 'unknown';
@@ -533,13 +571,24 @@ server.headersTimeout = 60 * 1000;
       if (Date.now() > attempt.reset) { attempt.count = 0; attempt.reset = Date.now() + 15 * 60 * 1000; }
       if (attempt.count >= 3) return send(res, 429, { error: 'Limite de solicitações atingido. Aguarde 15 minutos.' });
       attempt.count++; recoveryAttempts.set(ip, attempt);
-      const configured = Boolean(process.env.SMTP_HOST && process.env.SMTP_PORT && process.env.SMTP_USER && process.env.SMTP_PASSWORD && process.env.MULTIAI_RECOVERY_EMAIL && (process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER));
-      if (!configured) return send(res, 503, { error: 'Recuperação por e-mail não configurada no servidor. Configure SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM_EMAIL e MULTIAI_RECOVERY_EMAIL no arquivo .env.' });
+      const input = await bodyJson(req, 16384);
+      const method = String(input.method || 'resend');
+      if (!['resend', 'smtp'].includes(method)) return send(res, 400, { error: 'Escolha Resend ou SMTP para enviar o link.' });
+      const vault = await readVault();
+      let recoveryConfig = {};
+      if (vault.passwordRecovery) {
+        try { recoveryConfig = JSON.parse(decrypt(vault.passwordRecovery)); }
+        catch { return send(res, 500, { error: 'Configuração de recuperação ilegível no cofre seguro.' }); }
+      }
+      const methodReady = method === 'resend'
+        ? Boolean(recoveryConfig.resendApiKey && recoveryConfig.resendFrom)
+        : Boolean(recoveryConfig.smtpHost && recoveryConfig.smtpPort && recoveryConfig.smtpUser && recoveryConfig.smtpPassword && recoveryConfig.smtpFrom);
+      if (!methodReady || !recoveryConfig.recoveryEmail) return send(res, 503, { error: 'O método selecionado ainda não foi configurado pelo administrador em Configurações → Segurança.' });
       if (await loginPasswordConfigured()) {
         const token = randomBytes(32).toString('base64url');
         const tokenHash = createHash('sha256').update(token).digest('hex');
         await saveLoginReset({ tokenHash, expiresAt: Date.now() + 15 * 60 * 1000 });
-        try { await sendLoginRecoveryEmail(token); }
+        try { await sendLoginRecoveryEmail(token, method, recoveryConfig); }
         catch (error) { await fs.unlink(LOGIN_RESET_PATH).catch(() => {}); return send(res, 502, { error: error.message || 'Não foi possível enviar o e-mail de recuperação.' }); }
       }
       return send(res, 200, { accepted: true, message: 'Se a recuperação estiver disponível, enviaremos as instruções ao e-mail configurado no servidor.' });
