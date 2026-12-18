@@ -557,10 +557,10 @@ server.headersTimeout = 60 * 1000;
       if (typeof input.smtpPassword === 'string' && input.smtpPassword.trim()) next.smtpPassword = input.smtpPassword;
       if (typeof input.smtpFrom === 'string') next.smtpFrom = input.smtpFrom.trim();
       if (typeof input.recoveryEmail === 'string') next.recoveryEmail = input.recoveryEmail.trim().toLowerCase();
-      const emailPattern = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;
+      const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
       if (!emailPattern.test(next.recoveryEmail || '')) return send(res, 400, { error: 'Informe um e-mail válido para receber os links de recuperação.' });
       if (next.resendApiKey || next.resendFrom) {
-        if (!next.resendApiKey || !/^.+<[^<>@\\s]+@[^<>@\\s]+\\.[^<>@\\s]+>$|^[^<>@\\s]+@[^<>@\\s]+\\.[^<>@\\s]+$/.test(next.resendFrom || '')) return send(res, 400, { error: 'Para habilitar Resend, informe a API Key e um remetente válido (domínio verificado no Resend).' });
+        if (!next.resendApiKey || !/^.+<[^<>@\s]+@[^<>@\s]+\.[^<>@\s]+>$|^[^<>@\s]+@[^<>@\s]+\.[^<>@\s]+$/.test(next.resendFrom || '')) return send(res, 400, { error: 'Para habilitar Resend, informe a API Key e um remetente válido (domínio verificado no Resend).' });
       }
       if (next.smtpHost || next.smtpUser || next.smtpPassword || next.smtpFrom) {
         if (!next.smtpHost || !Number.isInteger(next.smtpPort) || next.smtpPort < 1 || next.smtpPort > 65535 || !next.smtpUser || !next.smtpPassword || !next.smtpFrom) return send(res, 400, { error: 'Para habilitar SMTP, informe host, porta, usuário, senha e remetente.' });
