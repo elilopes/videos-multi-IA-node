@@ -56,7 +56,7 @@ export default function LibrasVideoCalibrator({projectId,video,rig}:Props) {
   loader.load('/api/storage/objects/'+rig.objectId+'?projectId='+encodeURIComponent(rig.projectId||projectId),g=>{
    if(disposed)return;
    model=g.scene;modelRef.current=model;
-   model.traverse(o=>{if((o as THREE.Bone).isBone)rest.set(o,{p:o.position.clone(),r:o.rotation.clone()});const m=o as THREE.Mesh;if(m.isMesh&&m.morphTargetDictionary&&m.morphTargetInfluences)morphs.push(m);});
+   model.traverse(o=>{rest.set(o,{p:o.position.clone(),r:o.rotation.clone()});o.userData.librasRestPosition=o.position.clone();o.userData.librasRestRotation=o.rotation.clone();const m=o as THREE.Mesh;if(m.isMesh&&m.morphTargetDictionary&&m.morphTargetInfluences)morphs.push(m);});
    const bounds=new THREE.Box3().setFromObject(model),size=bounds.getSize(new THREE.Vector3()),center=bounds.getCenter(new THREE.Vector3());
    model.position.sub(center);baseScale=2.35/(Math.max(size.x,size.y,size.z)||1);model.scale.setScalar(baseScale);
    scene.add(model);setNotice('Avatar carregado. Ajuste a câmera ou execute a correção automática.');
@@ -151,7 +151,7 @@ export default function LibrasVideoCalibrator({projectId,video,rig}:Props) {
     const worldPoint=rayPoint.clone();
     if(handFront&&s.occlusion)worldPoint.z=Math.max(worldPoint.z,facePlaneZ+frontMargin);
     const local=targetParent.worldToLocal(worldPoint);
-    const base=target.position.clone();
+    const base=(target.userData.librasRestPosition as THREE.Vector3|undefined)?.clone()||target.position.clone();
     corrected.push({frame:s.frame,bone:'RightHandIKTarget',x:local.x-base.x,y:local.y-base.y,z:local.z-base.z,rx:0,ry:0,rz:0});
    }
    if(corrected.length<3)throw new Error('Não foi possível converter os landmarks em coordenadas do rig.');
