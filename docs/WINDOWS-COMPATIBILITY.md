@@ -73,3 +73,19 @@ O Windows 7 e o Windows 8/8.1 estão fora de suporte. Seus navegadores disponív
 - Não baixar runtimes de espelhos não oficiais.
 - Não prometer que um navegador legado suporta autenticação, WebCrypto, WebGL, uploads ou streaming.
 - A instalação local deve falhar com uma mensagem explicativa quando SO, arquitetura ou runtime não forem suportados.
+
+## Publicação do modo servidor com Docker
+
+O repositório inclui `Dockerfile`, `docker-compose.yml` e uma configuração Nginx. A imagem separa o frontend estático do backend Node.js; o backend mantém os dados persistentes em um volume Docker.
+
+1. Em um servidor atualizado com Docker Engine e Docker Compose v2, clone o repositório.
+2. Copie `.env.example` para `.env`.
+3. Edite `.env`: defina `APP_ORIGIN` com a origem HTTPS pública exata (por exemplo, `https://studio.seudominio.com`), uma senha longa em `MULTIAI_LOGIN_PASSWORD`, `MULTIAI_API_SESSION` com pelo menos 32 caracteres aleatórios e `MULTIAI_MASTER_KEY` com exatamente 64 caracteres hexadecimais.
+4. Gere segredos fortes no servidor, por exemplo com OpenSSL: `openssl rand -hex 48` para `MULTIAI_API_SESSION`, `openssl rand -hex 32` para `MULTIAI_MASTER_KEY` e `openssl rand -base64 32` para uma senha inicial. Não reutilize os valores de exemplo.
+5. Execute `docker compose up -d --build`.
+6. Configure um proxy reverso TLS externo (Caddy, Nginx ou equivalente) para encaminhar o domínio HTTPS à porta local publicada pelo serviço web (padrão 8080). Não exponha a porta 8787 do backend diretamente.
+7. Faça backup seguro do volume `multiai-data` e dos valores de `.env`. Perder a chave mestra impede a leitura do cofre de credenciais.
+
+O container web entrega o frontend e encaminha `/api/` ao backend. A variável `APP_ORIGIN` deve corresponder ao host e protocolo usados pelo navegador; quando houver porta não padrão, inclua-a na origem. O compose publica HTTP para que o proxy TLS possa terminar HTTPS. Não disponibilize o serviço publicamente em HTTP puro.
+
+O modo servidor executa os recursos locais no servidor. ComfyUI, modelos, GPUs, arquivos e runtimes do servidor pertencem ao host/container; o navegador remoto não ganha acesso automático ao hardware local do cliente.
