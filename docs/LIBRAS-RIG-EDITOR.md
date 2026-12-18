@@ -4,7 +4,7 @@
 1. Cadastre um avatar GLB ou GLTF na seção 5 da Central de Treinamento e Biblioteca de Libras.
 2. O navegador carrega o modelo com Three.js/GLTFLoader, percorre a hierarquia e identifica bones e morph targets.
 3. O reconhecimento automático sugere o mapeamento de tronco, braços, cabeça, 30 falanges (15 por mão) e ossos faciais.
-4. O usuário pode alterar qualquer associação pelos seletores manuais, inclusive limpar um campo.
+4. O usuário pode clicar em um osso no esqueleto 3D ou na região do avatar para selecioná-lo, escolher a função anatômica de destino e confirmar a associação. Os seletores manuais também permitem alterar qualquer campo ou limpá-lo.
 5. Salve o perfil para persistir o mapeamento sem perder keyframes já existentes.
 
 ## Reconhecimento
