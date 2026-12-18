@@ -162,7 +162,15 @@ async function hasAccelerator(python, cwd) {
 async function start() {
   const found = await detect();
   if (!found.installed) throw Object.assign(new Error('ComfyUI não está instalado. Execute a instalação primeiro.'), { status: 409 });
-  if (child && child.exitCode === null) return { running: true, pid: child.pid, apiUrl: API_URL };
+  if (child && child.exitCode === null) return { running: true, pid: child.pid, apiUrl: API_URL, external: false };
+  try {
+    const existing = await fetch(API_URL + '/system_stats', { signal: AbortSignal.timeout(1500) });
+    if (existing.ok) {
+      state.phase = 'running'; state.root = found.root; state.pid = null;
+      state.message = 'Uma instância ComfyUI iniciada externamente já está respondendo.';
+      return { running: true, pid: null, apiUrl: API_URL, external: true };
+    }
+  } catch {}
   const python = found.python;
   const acceleratorAvailable = await hasAccelerator(python, found.root);
   const comfyArgs = ['main.py', '--listen', '127.0.0.1', '--port', String(new URL(API_URL).port || 8188)];
@@ -184,7 +192,13 @@ async function start() {
   throw Object.assign(new Error('ComfyUI foi iniciado, mas a API não respondeu em 120 segundos. Consulte os logs.'), { status: 504 });
 }
 async function stop() {
-  if (!child) return { running: false };
+  if (!child) {
+    try {
+      const response = await fetch(API_URL + '/system_stats', { signal: AbortSignal.timeout(1500) });
+      if (response.ok) return { running: true, external: true, message: 'Esta instância foi iniciada fora do MultiAI Film Studio. Encerre-a pelo terminal onde o ComfyUI está sendo executado.' };
+    } catch {}
+    return { running: false };
+  }
   const current = child; child = null;
   current.kill();
   state.phase = 'stopped'; state.pid = null; state.message = 'Solicitado encerramento do ComfyUI.'; log(state.message);
@@ -201,6 +215,8 @@ async function status() {
   const found = await detect();
   let apiResponding = false;
   try { const response = await fetch(API_URL + '/system_stats', { signal: AbortSignal.timeout(1500) }); apiResponding = response.ok; } catch {}
+  if (apiResponding && !child) { state.phase = 'running'; state.message = 'ComfyUI está respondendo (instância externa).'; }
+  if (!apiResponding && !child && state.phase === 'running') { state.phase = 'stopped'; state.message = 'A API ComfyUI não está respondendo.'; }
   return { ...found, phase: state.phase, progress: state.progress, message: state.message, error: state.error, logs: state.logs.slice(-80), pid: state.pid, apiResponding };
 }
 export function createComfyUIRuntime() { return { detect, install, start, stop, cancel, status }; }
