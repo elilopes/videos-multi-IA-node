@@ -12,6 +12,7 @@ const state = { phase: 'idle', progress: 0, message: 'Aguardando verificação.'
 let child = null;
 let installProcess = null;
 let installPromise = null;
+let cancelRequested = false;
 
 function log(message) {
   const line = new Date().toISOString() + ' ' + String(message).slice(0, 2000);
@@ -109,6 +110,7 @@ async function install() {
   installPromise = (async () => {
     const existing = await detect();
     if (existing.installed) return { ...existing, alreadyInstalled: true };
+    cancelRequested = false;
     state.phase = 'installing'; state.progress = 2; state.error = null; state.logs = [];
     state.message = 'Preparando diretório de instalação';
     const root = DEFAULT_ROOT;
@@ -138,7 +140,7 @@ async function install() {
       try { await start(); } catch (startError) { state.phase = 'installed'; state.error = 'ComfyUI foi instalado, mas não iniciou automaticamente: ' + startError.message; state.message = 'Instalação concluída; inicialização requer atenção.'; log(state.error); }
       return await status();
     } catch (error) {
-      state.phase = 'error'; state.error = error.message; state.message = 'A instalação não foi concluída.'; log('ERRO: ' + error.message); throw error;
+      state.phase = cancelRequested ? 'cancelled' : 'error'; state.error = cancelRequested ? null : error.message; state.message = cancelRequested ? 'Instalação cancelada.' : 'A instalação não foi concluída.'; log((cancelRequested ? 'CANCELADO: ' : 'ERRO: ') + error.message); throw error;
     } finally { installPromise = null; installProcess = null; }
   })();
   return installPromise;
@@ -173,6 +175,7 @@ async function stop() {
 }
 function cancel() {
   if (!installProcess) return { cancelled: false, message: 'Nenhuma etapa de instalação está em execução.' };
+  cancelRequested = true;
   installProcess.kill();
   state.phase = 'cancelled'; state.message = 'Cancelamento solicitado.'; log(state.message);
   return { cancelled: true };
