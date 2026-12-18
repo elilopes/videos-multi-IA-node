@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RefreshCw, ScanSearch, ShieldAlert } from 'lucide-react';
-import { LIBRAS_RIG_FIELDS, LIBRAS_MORPH_FIELDS, suggestRigBoneMap, suggestRigMorphMap, type RigBoneDescriptor } from '../lib/libras-rig-mapper';
+import { LIBRAS_RIG_FIELDS, LIBRAS_MORPH_FIELDS, suggestRigBoneMap, suggestRigMorphMap, type RigBoneDescriptor, type RigMorphDescriptor } from '../lib/libras-rig-mapper';
 
 export type RigMorphBinding={meshId:string;meshPath:string;target:string;index:number};
 type Props={
