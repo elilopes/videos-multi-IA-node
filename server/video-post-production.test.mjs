@@ -86,3 +86,20 @@ test('FFmpeg rejects pixel masks with a mismatched aspect ratio',async t=>{
   await assert.rejects(()=>service.render({projectId:'project_pixels',format:'480p',fps:24,clips:[{id:'clip_timeline_a',objectId:'clip_pixels',videoId:'video_pixels',duration:1}],visualEdits:[{id:'pixel_mask_1',kind:'pixel-mask',clipId:'clip_timeline_a',videoId:'video_pixels',maskAssetId:'mask_pixels',startAt:0,duration:1,x:0,y:0,width:100,height:100,strength:8}]}),/proporção da máscara/);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('FFmpeg stabilizes and enhances selected clips during 4K-capable post-production rendering',async t=>{
+ const ffmpeg=spawnSync('ffmpeg',['-version'],{encoding:'utf8'}),ffprobe=spawnSync('ffprobe',['-version'],{encoding:'utf8'});
+ if(ffmpeg.error||ffprobe.error){t.skip('FFmpeg/ffprobe não instalados no runner.');return;}
+ const filters=spawnSync('ffmpeg',['-hide_banner','-filters'],{encoding:'utf8'});
+ if(filters.error||!filters.stdout.includes('deshake')){t.skip('Filtro deshake indisponível nesta compilação do FFmpeg.');return;}
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-stabilize-enhance-'));
+ try{
+  const video=path.join(dir,'source.mp4');
+  const created=spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','testsrc2=s=160x90:r=24:d=1','-c:v','libx264','-pix_fmt','yuv420p',video],{encoding:'utf8'});
+  assert.equal(created.status,0,created.stderr);
+  const objectStorage={get:async(projectId,id)=>({path:video,metadata:{projectId,id,mimeType:'video/mp4'}}),put:async(stream,options)=>{let bytes=0;for await(const chunk of stream)bytes+=chunk.length;return {id:options.objectId,size:bytes,projectId:options.projectId};}};
+  const service=createVideoPostProductionService({objectStorage,outputDir:path.join(dir,'exports')});
+  const result=await service.render({projectId:'project_quality',format:'480p',fps:24,clips:[{id:'clip_quality',objectId:'clip_quality',videoId:'video_quality',duration:1,transition:'cut',brightness:0,contrast:100,saturation:100,audioGain:0,stabilize:true,enhancement:'balanced'}]});
+  assert.equal(result.stabilizedClips,1);assert.equal(result.enhancedClips,1);assert.equal(result.width,854);assert.equal(result.height,480);assert.ok(result.sizeBytes>1024);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});

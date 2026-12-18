@@ -84,7 +84,7 @@ export default function ProductionEditorPanel({project,scenes,characters,videos,
   const file=await fetch(result.result.resultUrl,{credentials:'same-origin'});if(!file.ok)throw Error('O MP4 foi renderizado, mas não pôde ser baixado.');
   const blob=await file.blob();if(!blob.size)throw Error('O MP4 exportado está vazio.');
   const url=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=url;anchor.download=(active.title||'filme').replace(/[^a-z0-9-_]+/gi,'-')+'.mp4';anchor.click();window.setTimeout(()=>URL.revokeObjectURL(url),60000);
-  onNotice('MP4 H.264 exportado pelo backend, validado e salvo na biblioteca do projeto: '+result.result.width+'×'+result.result.height+' · '+result.result.durationSeconds.toFixed(1)+' s'+(result.result.audioPresent?' · áudio AAC':' · sem áudio')+' · '+(result.result.visualEditsRendered||0)+' efeitos visuais aplicados.');
+  onNotice('MP4 H.264 exportado pelo backend, validado e salvo na biblioteca do projeto: '+result.result.width+'×'+result.result.height+' · '+result.result.durationSeconds.toFixed(1)+' s'+(result.result.audioPresent?' · áudio AAC':' · sem áudio')+' · '+(result.result.visualEditsRendered||0)+' efeitos visuais · '+(result.result.stabilizedClips||0)+' clipes estabilizados · '+(result.result.enhancedClips||0)+' clipes com melhoria de qualidade.');
  }catch(error){onNotice('Exportação MP4 falhou: '+String(error));}
  finally{for(const id of temporaryObjectIds)await fetch('/api/storage/objects/'+id+'?projectId='+encodeURIComponent(project.id),{method:'DELETE',credentials:'same-origin'}).catch(()=>{});setBusy(false);setProgress('');}
 };
