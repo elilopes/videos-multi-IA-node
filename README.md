@@ -609,11 +609,12 @@ Atribuição do corpus: Manuella Lima, Daniel França, Diego Silva, Dilainne Alb
 
 ## Compatibilidade Windows (x64)
 
-O projeto oferece implantação local e implantação em servidor central. A matriz de sistemas, limitações dos navegadores antigos, requisitos de runtime e orientações de publicação HTTPS estão documentados em [docs/WINDOWS-COMPATIBILITY.md](docs/WINDOWS-COMPATIBILITY.md).
+O projeto mantém uma única aplicação para Windows 8/8.1, Windows 10 e Windows 11, com níveis de suporte distintos. A matriz completa, os limites dos navegadores e os procedimentos de ativação estão em [docs/WINDOWS-COMPATIBILITY.md](docs/WINDOWS-COMPATIBILITY.md).
 
-- **Windows 11 x64:** modo local e acesso ao servidor central.
+- **Windows 8/8.1 x64:** modo local experimental, com Node.js 22 ou superior, opt-in explícito e validação de dependências na máquina. O instalador não baixa runtimes nem ferramentas automaticamente nesses sistemas.
 - **Windows 10 x64:** modo local condicionado ao build/runtime; o Windows 10 encerrou o suporte geral em outubro de 2025.
-- **Windows 7 / 8 / 8.1 x64:** o instalador local bloqueia a execução. Use um servidor central atualizado; o acesso a partir desses sistemas é experimental porque seus navegadores não recebem suporte de segurança atual.
+- **Windows 11 x64:** modo local e acesso ao servidor central.
+- **Windows 7:** não faz parte da matriz e é bloqueado.
 - **32 bits:** não suportado para hospedagem local.
 
-O backend local exige Node.js 22 ou superior. Antes de instalar dependências, execute `npm run check:platform`. O instalador Windows faz a verificação automaticamente e não tenta instalar runtimes antigos em sistemas legados. Não use `NODE_SKIP_PLATFORM_CHECK=1` para contornar as verificações.
+No Windows 8/8.1, o instalador configura `MULTIAI_ALLOW_LEGACY_WINDOWS=1` e `NODE_SKIP_PLATFORM_CHECK=1` somente no processo atual. Para comandos manuais, consulte a documentação. O backend local exige Node.js 22 ou superior; o bypass não torna o Node.js oficialmente compatível com sistemas antigos.
