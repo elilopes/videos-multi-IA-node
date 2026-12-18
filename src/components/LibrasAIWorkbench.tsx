@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Activity, BrainCircuit, Play, ScanSearch, Sparkles, Box } from 'lucide-react';
 import LibrasVideoCalibrator from './LibrasVideoCalibrator.js';
 
