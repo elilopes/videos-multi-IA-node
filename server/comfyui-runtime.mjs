@@ -88,6 +88,7 @@ async function downloadSource(root) {
     return;
   } catch (error) {
     if (await validRoot(root)) return;
+    await fs.rm(root, { recursive: true, force: true });
     log('Git indisponível ou clone falhou; tentando o arquivo ZIP oficial do GitHub.');
   }
   const response = await fetch('https://github.com/comfyanonymous/ComfyUI/archive/refs/heads/master.zip', { redirect: 'follow', signal: AbortSignal.timeout(120000) });
@@ -134,7 +135,8 @@ async function install() {
       await run(pip, ['-m', 'pip', 'install', '-r', 'requirements.txt'], { cwd: root, track: true });
       await fs.writeFile(path.join(root, '.multiai-install.json'), JSON.stringify({ source: OFFICIAL_REPO, installedAt: new Date().toISOString(), python: venvPython }, null, 2), { mode: 0o600 });
       state.phase = 'installed'; state.progress = 100; state.message = 'ComfyUI instalado e validado.'; log(state.message);
-      return await detect();
+      try { await start(); } catch (startError) { state.phase = 'installed'; state.error = 'ComfyUI foi instalado, mas não iniciou automaticamente: ' + startError.message; state.message = 'Instalação concluída; inicialização requer atenção.'; log(state.error); }
+      return await status();
     } catch (error) {
       state.phase = 'error'; state.error = error.message; state.message = 'A instalação não foi concluída.'; log('ERRO: ' + error.message); throw error;
     } finally { installPromise = null; installProcess = null; }
