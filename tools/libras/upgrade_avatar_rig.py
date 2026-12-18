@@ -241,6 +241,11 @@ def main():
     if not armatures:
         raise RuntimeError("Nenhum Armature foi encontrado.")
     arm = max(armatures, key=lambda o: len(o.data.bones))
+    if bpy.context.object and bpy.context.object.mode != "OBJECT":
+        bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.ops.object.select_all(action="DESELECT")
+    arm.select_set(True)
+    bpy.context.view_layer.objects.active = arm
     report = {"schemaVersion":2,"source":source.name,"armature":arm.name,
               "metacarpals":[],"splayControls":[],"ikControls":[],"palmAxes":{},"metacarpalWeightTransfers":{},
               "calibrationActions":[],"warnings":[
@@ -261,10 +266,12 @@ def main():
     arm["librasIkAuthoring"] = "Blender IK constraints; bake before glTF export"
     scene = bpy.context.scene
     scene.render.fps = 30
+    scene.frame_start = 1
+    scene.frame_end = 12
     output.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.export_scene.gltf(filepath=str(output), export_format="GLB",
         export_animations=True, export_skins=True, export_morph=True,
-        export_nla_strips=True, export_nla_track=True, export_apply=False)
+        export_nla_strips=True, export_apply=False)
     # Re-open the exported GLB and verify the structural additions survived.
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=str(output))
