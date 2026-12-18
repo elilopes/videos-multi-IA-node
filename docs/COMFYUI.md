@@ -14,6 +14,14 @@ Instale o ComfyUI seguindo a documentação oficial e inicie o servidor na porta
 python main.py --listen 127.0.0.1 --port 8188
 ```
 
+Em máquinas sem CUDA, MPS ou XPU, inicie com `--cpu`:
+
+```bash
+python main.py --cpu --listen 127.0.0.1 --port 8188
+```
+
+O botão **Iniciar** do MultiAI verifica o backend de aceleração no ambiente Python do ComfyUI e acrescenta `--cpu` automaticamente quando nenhum acelerador compatível está disponível. Se o ComfyUI já estiver respondendo, o sistema reutiliza a instância existente em vez de tentar iniciar uma segunda cópia.
+
 Para acessar a partir de outro dispositivo, use um endereço de rede protegido, firewall e autenticação no proxy reverso. Não exponha a porta 8188 diretamente à internet.
 
 ## Transporte HTTP pelo backend Node
