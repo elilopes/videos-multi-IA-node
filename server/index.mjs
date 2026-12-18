@@ -523,6 +523,12 @@ server.headersTimeout = 60 * 1000;
       await writeVault(vault);
       return send(res, 200, { configured: true });
     }
+    if (url.pathname === '/api/session/recovery/methods' && req.method === 'GET') {
+      const vault = await readVault();
+      let config = {};
+      if (vault.passwordRecovery) { try { config = JSON.parse(decrypt(vault.passwordRecovery)); } catch { return send(res, 500, { error: 'Configuração de recuperação ilegível.' }); } }
+      return send(res, 200, { resendConfigured: Boolean(config.resendApiKey && config.resendFrom && config.recoveryEmail), smtpConfigured: Boolean(config.smtpHost && config.smtpPort && config.smtpUser && config.smtpPassword && config.smtpFrom && config.recoveryEmail) });
+    }
     if (url.pathname === '/api/session/recovery/config' && ['GET', 'PUT', 'DELETE'].includes(req.method)) {
       if (!authenticated(req)) return send(res, 401, { error: 'Autentique-se como administrador para configurar os métodos de recuperação.' });
       const vault = await readVault();
