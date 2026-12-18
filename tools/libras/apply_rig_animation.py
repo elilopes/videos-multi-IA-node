@@ -33,6 +33,15 @@ def main():
         pose.rotation_euler=tuple(math.radians(float(key.get(axis,0))) for axis in ("rx","ry","rz"))
         pose.keyframe_insert(data_path="location",frame=frame,group=bone_name)
         pose.keyframe_insert(data_path="rotation_euler",frame=frame,group=bone_name)
+        morphs=key.get("morphs") or {}
+        if isinstance(morphs,dict) and morphs:
+            for obj in bpy.context.scene.objects:
+                if obj.type=="MESH" and obj.data.shape_keys:
+                    for morph_name, morph_val in morphs.items():
+                        block=obj.data.shape_keys.key_blocks.get(str(morph_name))
+                        if block is not None:
+                            block.value=float(morph_val)
+                            block.keyframe_insert(data_path="value",frame=frame)
     if missing: raise RuntimeError("Mapeamento incompleto ou ossos inexistentes: "+json.dumps(missing,ensure_ascii=False))
     if armature.animation_data and armature.animation_data.action: armature.animation_data.action.name="MultiAI_LIBRAS_Sequence"
     scene.frame_set(scene.frame_start); output.parent.mkdir(parents=True,exist_ok=True)
