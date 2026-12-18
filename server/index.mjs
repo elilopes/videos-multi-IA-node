@@ -550,7 +550,7 @@ server.headersTimeout = 60 * 1000;
       const proxyPath = url.pathname.slice('/api/comfyui/proxy'.length) + url.search;
       let decodedPath = proxyPath;
       try { decodedPath = decodeURIComponent(proxyPath.split('?')[0]); } catch { return send(res, 400, { error: 'Caminho ComfyUI inválido.' }); }
-      if (!proxyPath.startsWith('/') || proxyPath.startsWith('//') || decodedPath.includes('\\\\') || decodedPath.split('/').some(part => part === '.' || part === '..')) return send(res, 400, { error: 'Caminho ComfyUI inválido.' });
+      if (!proxyPath.startsWith('/') || proxyPath.startsWith('//') || decodedPath.includes(String.fromCharCode(92)) || decodedPath.split('/').some(part => part === '.' || part === '..')) return send(res, 400, { error: 'Caminho ComfyUI inválido.' });
       if (!['GET', 'POST', 'PUT', 'DELETE'].includes(req.method)) return send(res, 405, { error: 'Método não permitido para o proxy ComfyUI.' });
       let target;
       try {
@@ -575,7 +575,7 @@ server.headersTimeout = 60 * 1000;
       const prefix = target.pathname.replace(/\\/+$/, '');
       const upstreamPath = prefix + proxyPath;
       const transport = target.protocol === 'https:' ? https : http;
-      const upstream = transport.request({ hostname: target.hostname, port: target.port || undefined, protocol: target.protocol, method: req.method, path: upstreamPath, headers, timeout: 120000 }, upstreamRes => {
+      const upstream = transport.request({ hostname: target.hostname.replace(/^\\[|\\]$/g, ''), port: target.port || undefined, protocol: target.protocol, method: req.method, path: upstreamPath, headers, timeout: 120000 }, upstreamRes => {
         const responseHeaders = {};
         for (const name of ['content-type', 'content-length', 'content-disposition', 'accept-ranges', 'content-range', 'cache-control']) if (upstreamRes.headers[name]) responseHeaders[name] = upstreamRes.headers[name];
         responseHeaders['cache-control'] = 'no-store';
