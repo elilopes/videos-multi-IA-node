@@ -45,3 +45,15 @@ for(const pose of frames){
   }
 }
 export const DIFFICIL_DEMO_KEYS:DemoKey[]=keys;
+
+export const DIFFICIL_DEMO_METADATA = {
+  gloss: "DIFÍCIL",
+  displayName: "Difícil",
+  sourceVideo: "1000040310.mp4",
+  sourceSha256: "b3153f5239314d549a527c628d9c9eb48534e9979818d32c75f686b68b034adf",
+  durationSeconds: 3.2366,
+  fps: 29.97003,
+  status: "not_human_validated" as const,
+  productionEligible: false,
+  coordinateCalibrationRequired: true,
+};
