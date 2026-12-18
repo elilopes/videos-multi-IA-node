@@ -211,6 +211,12 @@ def add_calibration_actions(arm):
     for action_name, values in poses.items():
         action = bpy.data.actions.new(action_name)
         arm.animation_data.action = action
+        # Every clip starts from the same neutral pose; do not leak thumb
+        # opposition or finger curl from the previously authored action.
+        for pose_bone in arm.pose.bones:
+            pose_bone.rotation_mode = "XYZ"
+            pose_bone.rotation_euler = (0.0, 0.0, 0.0)
+            pose_bone.location = (0.0, 0.0, 0.0)
         for side in SIDES:
             for digit in DIGITS:
                 for segment in (1, 2, 3):
@@ -326,12 +332,14 @@ def main():
     missing = [name for name in required if exported_arm.data.bones.get(name) is None]
     report["exportedBoneCount"] = len(exported_arm.data.bones)
     report["exportedAnimationNames"] = [a.name for a in bpy.data.actions]
+    report["missingAnimationsAfterExport"] = [name for name in report["calibrationActions"] if name not in report["exportedAnimationNames"]]
     report["missingAfterExport"] = missing
-    report["status"] = "upgraded" if not missing else "validation-failed"
+    report["status"] = "upgraded" if not missing and not report["missingAnimationsAfterExport"] else "validation-failed"
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    if missing:
-        raise RuntimeError("O GLB exportado não preservou todos os novos controles: " + ", ".join(missing))
+    if missing or report["missingAnimationsAfterExport"]:
+        raise RuntimeError("Falha no round-trip GLB. Ossos ausentes: " + ", ".join(missing) +
+                           "; animações ausentes: " + ", ".join(report["missingAnimationsAfterExport"]))
     print(json.dumps(report, ensure_ascii=False))
 
 if __name__ == "__main__":
