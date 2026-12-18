@@ -1,4 +1,5 @@
 import http from 'node:http';
+import https from 'node:https';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createReadStream } from 'node:fs';
@@ -547,8 +548,22 @@ server.headersTimeout = 60 * 1000;
     if(localVideoMatch&&req.method==='GET'){const outputRoot=path.resolve(process.env.MULTIAI_LOCAL_AI_PATH||path.join(ROOT,'data','local-ai'),'outputs');const file=path.resolve(outputRoot,localVideoMatch[1]);if(!file.startsWith(outputRoot+path.sep))return send(res,400,{error:'Caminho inválido.'});try{const stat=await fs.stat(file);res.writeHead(200,{'content-type':'video/mp4','content-length':stat.size,'cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(file).pipe(res);}catch{return send(res,404,{error:'Vídeo local não encontrado.'});}}
     if (url.pathname.startsWith('/api/comfyui/proxy/')) {
       const proxyPath = url.pathname.slice('/api/comfyui/proxy'.length) + url.search;
-      if (!proxyPath.startsWith('/') || proxyPath.startsWith('//') || proxyPath.split('?')[0].split('/').some(part => part === '..')) return send(res, 400, { error: 'Caminho ComfyUI inválido.' });
+      let decodedPath = proxyPath;
+      try { decodedPath = decodeURIComponent(proxyPath.split('?')[0]); } catch { return send(res, 400, { error: 'Caminho ComfyUI inválido.' }); }
+      if (!proxyPath.startsWith('/') || proxyPath.startsWith('//') || decodedPath.includes('\\\\') || decodedPath.split('/').some(part => part === '.' || part === '..')) return send(res, 400, { error: 'Caminho ComfyUI inválido.' });
       if (!['GET', 'POST', 'PUT', 'DELETE'].includes(req.method)) return send(res, 405, { error: 'Método não permitido para o proxy ComfyUI.' });
+      let target;
+      try {
+        const configuredBase = String(req.headers['x-comfyui-base-url'] || process.env.MULTIAI_COMFYUI_URL || 'http://127.0.0.1:8188').trim();
+        target = new URL(configuredBase);
+        const loopback = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(target.hostname.toLowerCase());
+        if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password || target.search || target.hash ||
+            target.pathname.split('/').some(part => part === '.' || part === '..') ||
+            (target.protocol === 'http:' && !loopback) ||
+            (target.protocol === 'https:' && !loopback && process.env.MULTIAI_COMFYUI_ALLOW_REMOTE !== 'true')) {
+          return send(res, 400, { error: 'URL do ComfyUI inválida. Use HTTP apenas em localhost; servidores remotos exigem HTTPS e MULTIAI_COMFYUI_ALLOW_REMOTE=true no backend.' });
+        }
+      } catch { return send(res, 400, { error: 'URL base do ComfyUI inválida.' }); }
       let apiKey = '';
       try {
         const vault = await readVault();
@@ -557,7 +572,10 @@ server.headersTimeout = 60 * 1000;
       const headers = {};
       for (const name of ['accept', 'content-type', 'content-length', 'range']) if (req.headers[name]) headers[name] = req.headers[name];
       if (apiKey) headers['X-API-Key'] = apiKey;
-      const upstream = http.request({ hostname: '127.0.0.1', port: 8188, method: req.method, path: proxyPath, headers, timeout: 120000 }, upstreamRes => {
+      const prefix = target.pathname.replace(/\\/+$/, '');
+      const upstreamPath = prefix + proxyPath;
+      const transport = target.protocol === 'https:' ? https : http;
+      const upstream = transport.request({ hostname: target.hostname, port: target.port || undefined, protocol: target.protocol, method: req.method, path: upstreamPath, headers, timeout: 120000 }, upstreamRes => {
         const responseHeaders = {};
         for (const name of ['content-type', 'content-length', 'content-disposition', 'accept-ranges', 'content-range', 'cache-control']) if (upstreamRes.headers[name]) responseHeaders[name] = upstreamRes.headers[name];
         responseHeaders['cache-control'] = 'no-store';
@@ -565,7 +583,7 @@ server.headersTimeout = 60 * 1000;
         upstreamRes.pipe(res);
       });
       upstream.on('timeout', () => upstream.destroy(new Error('Tempo limite ao aguardar o ComfyUI.')));
-      upstream.on('error', error => { if (!res.headersSent) send(res, 502, { error: 'Falha ao comunicar com ComfyUI em 127.0.0.1:8188: ' + error.message }); else res.destroy(error); });
+      upstream.on('error', error => { if (!res.headersSent) send(res, 502, { error: 'Falha ao comunicar com ComfyUI em ' + target.origin + ': ' + error.message }); else res.destroy(error); });
       req.pipe(upstream);
       return;
     }
@@ -575,7 +593,7 @@ server.headersTimeout = 60 * 1000;
         if (!vault.comfyui) return send(res, 200, { configured: false, apiKey: '' });
         try {
           const saved = JSON.parse(decrypt(vault.comfyui));
-          return send(res, 200, { configured: typeof saved.apiKey === 'string' && Boolean(saved.apiKey), apiKey: typeof saved.apiKey === 'string' ? saved.apiKey : '' });
+          return send(res, 200, { configured: typeof saved.apiKey === 'string' && Boolean(saved.apiKey), apiKey: '' });
         } catch {
           throw Object.assign(new Error('A credencial ComfyUI criptografada não pôde ser lida.'), { status: 500 });
         }
