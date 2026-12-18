@@ -62,7 +62,7 @@ A exportação MMS é intermediária. O backend chama a CLI documentada do MMS-P
 
 O script \`tools/libras/upgrade_avatar_rig.py\` gera uma cópia atualizada do avatar sem substituir a malha original. Ele adiciona:
 - cinco ossos metacarpais independentes por mão, entre punho/palma e a base de cada dedo;
-- transferência parcial e localizada dos pesos de skinning da primeira falange para o metacarpo, mantendo a maior parte da influência original;
+- transferência parcial e localizada dos pesos de skinning da palma para o metacarpo mais próximo, mantendo a maior parte da influência original;
 - um controle não deformável de abdução/adução (splay) para cada dedo;
 - eixos locais alinhados heuristicamente ao plano da palma, com convenção longitudinal local +Y;
 - alvos e polos IK para cada braço, com constraints Blender de dois segmentos;
