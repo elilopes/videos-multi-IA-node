@@ -112,7 +112,7 @@ def transfer_metacarpal_weights(arm, report):
         for side in SIDES:
             source = mesh.vertex_groups.get(side+"Hand")
             if source is None:
-                continue
+                raise RuntimeError("Grupo de pesos da palma ausente: " + side + "Hand. Não é possível transferir influência para os metacarpos com segurança.")
             metas = []
             for digit in DIGITS:
                 name = side+"HandMetacarpal"+digit
