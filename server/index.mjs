@@ -575,7 +575,7 @@ server.headersTimeout = 60 * 1000;
       const prefix = target.pathname.replace(/\\/+$/, '');
       const upstreamPath = prefix + proxyPath;
       const transport = target.protocol === 'https:' ? https : http;
-      const upstream = transport.request({ hostname: target.hostname.replace(/^\\[|\\]$/g, ''), port: target.port || undefined, protocol: target.protocol, method: req.method, path: upstreamPath, headers, timeout: 120000 }, upstreamRes => {
+      const upstream = transport.request({ hostname: target.hostname.replace('[', '').replace(']', ''), port: target.port || undefined, protocol: target.protocol, method: req.method, path: upstreamPath, headers, timeout: 120000 }, upstreamRes => {
         const responseHeaders = {};
         for (const name of ['content-type', 'content-length', 'content-disposition', 'accept-ranges', 'content-range', 'cache-control']) if (upstreamRes.headers[name]) responseHeaders[name] = upstreamRes.headers[name];
         responseHeaders['cache-control'] = 'no-store';
