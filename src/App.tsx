@@ -44,6 +44,7 @@ const projectNav: {id: ProjectSection; label: string; icon: typeof Film}[] = [
 export default function App() {
   const [page,setPage]=useState<GlobalPage>('overview');
   const [settingsTab,setSettingsTab]=useState<'general'|'security'>('general');
+  useEffect(()=>{const token=new URLSearchParams(window.location.search).get('resetPassword');if(token){setPage('settings');setSettingsTab('security');}},[]);
   const [section,setSection]=useState<ProjectSection>('overview');
   const [projects,setProjects]=useState<Project[]>([]);
   const [scenes,setScenes]=useState<Scene[]>([]);
