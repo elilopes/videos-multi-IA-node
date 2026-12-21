@@ -109,7 +109,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     if(providerId==='runway'&&images.length>1)throw fail('Runway aceita somente uma imagem de referência neste adaptador.');
     if(images.reduce((n,x)=>n+Buffer.byteLength(x.base64,'base64'),0)>8*1024*1024)throw fail('O conjunto de imagens excede 8 MiB; reduza o tamanho ou a quantidade.');
     const transitionMode=input.transitionMode===true;
-    if(transitionMode){const starts=images.filter(x=>x.role==='first_frame'),ends=images.filter(x=>x.role==='last_frame');if(providerId!=='kling')throw fail('A transição Start Frame → End Frame está disponível neste fluxo somente para Kling.');if(starts.length!==1||ends.length!==1||images.length!==2)throw fail('A transição exige exatamente um quadro inicial (first_frame) e um quadro final (last_frame).');if(!['kling-4.0','kling-4.0-flash'].includes(String(input.model||'kling-4.0')))throw fail('A transição entre dois quadros exige Kling 4.0 ou Kling 4.0 Flash.');}
+    if(transitionMode){const starts=images.filter(x=>x.role==='first_frame'),ends=images.filter(x=>x.role==='last_frame');if(providerId!=='kling')throw fail('A transição Start Frame → End Frame está disponível neste fluxo somente para Kling.');if(starts.length!==1||ends.length!==1||images.length!==2)throw fail('A transição exige exatamente um quadro inicial (first_frame) e um quadro final (last_frame).');if(!['kling-4.0','kling-4.0-flash','kling-4.5-preview'].includes(String(input.model||'kling-4.0')))throw fail('A transição entre dois quadros exige Kling 4.0, Kling 4.0 Flash ou Kling 4.5 Preview.');}
     const image=images.find(x=>x.role==='first_frame')||images[0]||null;
     if (providerId === 'kling' && images.some(x=>!['image/png','image/jpeg'].includes(x.mimeType))) throw fail('A Kling aceita somente PNG ou JPEG como quadro/referência.');
     const id = randomUUID();
@@ -149,13 +149,13 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
         if (promptImage) payload.promptImage = promptImage;
       } else if (providerId === 'kling') {
         const model = job.model;
-        if (!/^kling-(?:4\.0|4\.0-flash|3\.0|2\.6|2\.5-turbo)$/.test(model)) throw fail('Modelo Kling não permitido nesta integração.');
+        if (!/^kling-(?:4\.5-preview|4\.0|4\.0-flash|3\.0|2\.6|2\.5-turbo)$/.test(model)) throw fail('Modelo Kling não permitido nesta integração.');
         const duration = Number(input.durationSeconds || 5);
-        const maxDuration = model === 'kling-4.0' ? 30 : model === 'kling-4.0-flash' ? 20 : 15;
+        const maxDuration = model === 'kling-4.5-preview' ? 45 : model === 'kling-4.0' ? 30 : model === 'kling-4.0-flash' ? 20 : 15;
         if (!Number.isInteger(duration) || duration < 3 || duration > maxDuration) throw fail('Duração incompatível com o modelo Kling selecionado (3 a ' + maxDuration + ' segundos).');
-        const resolution = String(input.resolution || '720p').toLowerCase() === '4k' && model === 'kling-4.0' ? '4k' : (['720p','1080p'].includes(String(input.resolution || '').toLowerCase()) ? String(input.resolution).toLowerCase() : '720p');
+        const requestedResolution=String(input.resolution||'720p').toLowerCase();const resolution=model==='kling-4.5-preview'&&['480p','1080p'].includes(requestedResolution)?requestedResolution:requestedResolution==='4k'&&model==='kling-4.0'?'4k':(['720p','1080p'].includes(requestedResolution)?requestedResolution:'720p');if(model==='kling-4.5-preview'&&!['480p','1080p'].includes(requestedResolution))throw fail('Kling 4.5 Preview aceita 480p Draft ou 1080p.');
         const aspectRatio = ['16:9', '9:16', '1:1'].includes(input.aspectRatio) ? input.aspectRatio : '16:9';
-        const settings = { resolution, duration, audio: input.audioMode === 'with-audio' ? 'native' : 'off', multi_shot: false };
+        const settings = { resolution, duration, multi_shot: false };if(model!=='kling-4.5-preview')settings.audio=input.audioMode==='with-audio'?'native':'off';
         if (!image) settings.aspect_ratio = aspectRatio;
         endpoint = '/' + (mode === 'image-to-video' ? 'image-to-video/' : 'text-to-video/') + model;
         payload = { prompt, settings, options: { watermark_info: { enabled: false }, external_task_id: id } };
