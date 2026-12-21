@@ -2,7 +2,7 @@
 
 ## Estado
 
-**Implementação funcional enviada para validação CI.** A etapa cobre operações de projeto, cenas, personagens, busca lexical e construção de contexto. A conclusão formal depende da aprovação dos testes do backend, build React e lint OpenAPI no commit final.
+**Concluída.** A etapa cobre operações de projeto, cenas, personagens, busca lexical e construção de contexto. A validação web do GitHub Actions (run 2055, commit bca4310) aprovou testes do backend, lint OpenAPI 3.1 e build React.
 
 ## Endpoints externos
 
@@ -71,7 +71,7 @@
 - [x] Contexto narrativo com continuidade/imagens explicitamente opt-in para clientes externos.
 - [x] Atualizar contrato OpenAPI 3.1 e referência da API.
 - [x] Preservar React + Node.js como aplicação principal com acesso direto aos serviços internos.
-- [ ] Aprovar execução final do CI (testes backend, build React e lint OpenAPI).
+- [x] Aprovar execução do CI: testes backend, build React e lint OpenAPI aprovados no run 2055. A verificação desktop do workflow segue independente e não bloqueia a fachada web Node.js.
 
 ## Limitações deliberadas
 
