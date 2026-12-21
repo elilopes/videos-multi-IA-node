@@ -65,6 +65,22 @@ async function inspectVideoMetadata(blob: Blob) {
   } finally { video.pause(); video.removeAttribute('src'); video.load(); URL.revokeObjectURL(url); }
 }
 
+async function createFaceFramePreviews(source: File | string, count = 6) {
+  const url = typeof source === 'string' ? source : URL.createObjectURL(source);
+  const video = document.createElement('video'); video.preload = 'auto'; video.muted = true; video.playsInline = true; video.crossOrigin = 'use-credentials'; video.src = url;
+  try {
+    await new Promise<void>((resolve, reject) => { const timer = window.setTimeout(() => reject(new Error('Tempo limite ao abrir o vídeo para selecionar o rosto.')), 20000); video.onloadedmetadata = () => { window.clearTimeout(timer); resolve(); }; video.onerror = () => { window.clearTimeout(timer); reject(new Error('Não foi possível gerar prévias deste vídeo no navegador.')); }; });
+    const canvas = document.createElement('canvas'); const scale = Math.min(480 / video.videoWidth, 1); canvas.width = Math.max(1, Math.round(video.videoWidth * scale)); canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    const previews: { time: number; dataUrl: string }[] = [];
+    for (let index = 0; index < count; index++) {
+      const time = Math.min(Math.max(0, video.duration * (index + 1) / (count + 1)), Math.max(0, video.duration - 0.05));
+      await new Promise<void>((resolve, reject) => { const timer = window.setTimeout(() => reject(new Error('Tempo limite ao extrair um quadro do vídeo.')), 10000); video.onseeked = () => { window.clearTimeout(timer); resolve(); }; video.currentTime = time; });
+      const context = canvas.getContext('2d'); if (!context) throw new Error('Canvas indisponível para pré-visualização.'); context.drawImage(video, 0, 0, canvas.width, canvas.height); previews.push({ time, dataUrl: canvas.toDataURL('image/jpeg', 0.78) });
+    }
+    return previews;
+  } finally { video.pause(); video.removeAttribute('src'); video.load(); if (typeof source !== 'string') URL.revokeObjectURL(url); }
+}
+
 async function assertFaceSwapNode(base: string, workflow: any, engine: FaceSwapEngine) {
   const names = Object.values(workflow || {}).map((node: any) => String(node?.class_type || '').toLowerCase());
   const match = engine === 'reactor'
@@ -107,6 +123,11 @@ export default function CharacterReplacementPanel({ project, characters, videos,
   const [faceFusionStatus, setFaceFusionStatus] = useState<any>(null);
   const [faceFusionProvider, setFaceFusionProvider] = useState('auto');
   const [faceFusionSelector, setFaceFusionSelector] = useState('reference');
+  const [faceFusionPreviews, setFaceFusionPreviews] = useState<{ time: number; dataUrl: string }[]>([]);
+  const [faceFusionFrameNumber, setFaceFusionFrameNumber] = useState(0);
+  const [faceFusionFps, setFaceFusionFps] = useState('30');
+  const [faceFusionFacePosition, setFaceFusionFacePosition] = useState('0');
+  const [faceFusionFaceOrder, setFaceFusionFaceOrder] = useState('left-right');
   const [faceFusionJobId, setFaceFusionJobId] = useState('');
   const [sourceVideoId, setSourceVideoId] = useState('');
   const [sourceFile, setSourceFile] = useState<File | null>(null);
@@ -135,6 +156,13 @@ export default function CharacterReplacementPanel({ project, characters, videos,
     }).catch(error => { if (alive) setFaceFusionStatus({ installed: false, ready: false, diagnostic: error.message }); });
     return () => { alive = false; };
   }, [replacementMode, faceSwapEngine]);
+
+  useEffect(() => {
+    if (replacementMode !== 'face-only' || faceSwapEngine !== 'facefusion' || (!sourceFile && !selectedVideo?.url)) { setFaceFusionPreviews([]); setFaceFusionFrameNumber(0); return; }
+    let alive = true;
+    void createFaceFramePreviews(sourceFile || selectedVideo!.url!).then(previews => { if (alive) { setFaceFusionPreviews(previews); setFaceFusionFrameNumber(Math.round(previews[0].time * Math.max(1, Number(faceFusionFps) || 30))); } }).catch(error => { if (alive) onNotice('Prévia para seleção manual: ' + (error instanceof Error ? error.message : String(error))); });
+    return () => { alive = false; };
+  }, [replacementMode, faceSwapEngine, sourceFile, selectedVideo?.url]);
 
   const cancelFaceFusion = async () => {
     if (!faceFusionJobId) return;
@@ -210,7 +238,7 @@ export default function CharacterReplacementPanel({ project, characters, videos,
         setProgress('Enviando vídeo e foto de referência ao backend seguro…');
         const sourceObjectId = await uploadProjectFile(source, 'facefusion-source');
         const referenceObjectId = await uploadProjectFile(reference, 'facefusion-reference');
-        const submitted = await fetch('/api/facefusion/jobs', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: project.id, sourceObjectId, referenceObjectId, executionProvider: faceFusionProvider, faceSelectorMode: faceFusionSelector, cleanupInputObjects: true }) });
+        const submitted = await fetch('/api/facefusion/jobs', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: project.id, sourceObjectId, referenceObjectId, executionProvider: faceFusionProvider, faceSelectorMode: faceFusionSelector, faceSelectorOrder: faceFusionFaceOrder, referenceFrameNumber: faceFusionFrameNumber, referenceFacePosition: Number(faceFusionFacePosition), cleanupInputObjects: true }) });
         const submittedData = await submitted.json().catch(() => ({}));
         if (!submitted.ok || !submittedData.job?.id) {
           await Promise.all([sourceObjectId, referenceObjectId].map(id => fetch('/api/storage/objects/' + encodeURIComponent(id) + '?projectId=' + encodeURIComponent(project.id), { method: 'DELETE', credentials: 'same-origin' }).catch(() => null)));
@@ -218,7 +246,7 @@ export default function CharacterReplacementPanel({ project, characters, videos,
         }
         const jobId = String(submittedData.job.id);
         setFaceFusionJobId(jobId);
-        await recordProjectEvent({ id: makeId(), projectId: project.id, type: 'video.face_swap.queued', title: 'Troca facial enviada ao FaceFusion standalone', description: 'Job ' + jobId, entityId: jobId, entityType: 'faceFusionJob', createdAt: now(), metadata: { engine: 'FaceFusion', executionProvider: faceFusionProvider, faceSelectorMode: faceFusionSelector } });
+        await recordProjectEvent({ id: makeId(), projectId: project.id, type: 'video.face_swap.queued', title: 'Troca facial enviada ao FaceFusion standalone', description: 'Job ' + jobId, entityId: jobId, entityType: 'faceFusionJob', createdAt: now(), metadata: { engine: 'FaceFusion', executionProvider: faceFusionProvider, faceSelectorMode: faceFusionSelector, referenceFrameNumber: faceFusionFrameNumber, referenceFacePosition: Number(faceFusionFacePosition), faceSelectorOrder: faceFusionFaceOrder } });
         await syncProjectSnapshot(project.id);
         let completedJob: any = null;
         for (let attempt = 0; attempt < 3600; attempt++) {
@@ -354,6 +382,16 @@ export default function CharacterReplacementPanel({ project, characters, videos,
         {faceFusionStatus?.diagnostic && <small>{faceFusionStatus.diagnostic}</small>}
         <label style={field}>Aceleração<select style={input} value={faceFusionProvider} onChange={event => setFaceFusionProvider(event.target.value)}>{['auto', ...(faceFusionStatus?.executionProviders || [])].filter((value,index,array)=>array.indexOf(value)===index).map(value=><option key={value} value={value}>{value.toUpperCase()}</option>)}</select></label>
         <label style={field}>Seleção do rosto no vídeo<select style={input} value={faceFusionSelector} onChange={event => setFaceFusionSelector(event.target.value)}><option value="reference">Correspondência com rosto de referência (recomendado)</option><option value="one">Um rosto selecionado</option><option value="many">Todos os rostos detectados</option></select></label>
+        <div style={{ display: 'grid', gap: 8, padding: 9, border: '1px solid var(--border,#444)', borderRadius: 8 }}>
+          <strong>Selecionar manualmente o rosto de destino</strong>
+          <small>Escolha um quadro em que a pessoa esteja visível. O FaceFusion usa esse quadro para criar a referência e acompanhar o rosto correspondente ao longo do vídeo.</small>
+          {faceFusionPreviews.length > 0 ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(120px,1fr))', gap: 8 }}>{faceFusionPreviews.map((preview,index) => <button key={index} type="button" className="secondary-button" onClick={() => { setFaceFusionFrameNumber(Math.round(preview.time * Math.max(1, Number(faceFusionFps) || 30))); setFaceFusionSelector('reference'); }} style={{ padding: 4, border: faceFusionFrameNumber === Math.round(preview.time * Math.max(1, Number(faceFusionFps) || 30)) ? '2px solid var(--accent,#7c9cff)' : '1px solid var(--border,#444)' }}><img src={preview.dataUrl} alt={'Quadro de referência ' + (index + 1)} style={{ width: '100%', display: 'block', borderRadius: 4 }} /><small>{preview.time.toFixed(2)} s</small></button>)}</div> : <small>Selecione ou envie um vídeo para gerar os quadros de pré-visualização.</small>}
+          <label style={field}>FPS real do vídeo<input style={input} type="number" min="1" max="240" step="0.001" value={faceFusionFps} onChange={event => setFaceFusionFps(event.target.value)} /></label>
+          <label style={field}>Número do quadro de referência<input style={input} type="number" min="0" step="1" value={faceFusionFrameNumber} onChange={event => setFaceFusionFrameNumber(Math.max(0, Number.parseInt(event.target.value || '0', 10)))} /></label>
+          <label style={field}>Posição do rosto no quadro (índice começando em 0)<input style={input} type="number" min="0" max="100" step="1" value={faceFusionFacePosition} onChange={event => setFaceFusionFacePosition(event.target.value)} /></label>
+          <label style={field}>Ordenar rostos por<select style={input} value={faceFusionFaceOrder} onChange={event => setFaceFusionFaceOrder(event.target.value)}>{[['left-right','Esquerda para direita'],['right-left','Direita para esquerda'],['top-bottom','Cima para baixo'],['bottom-top','Baixo para cima'],['large-small','Maior para menor'],['small-large','Menor para maior'],['best-worst','Maior confiança primeiro'],['worst-best','Menor confiança primeiro']].map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+          <small>O índice do rosto é contado após a ordenação escolhida. A prévia mostra o quadro, mas a identificação/ordenação dos rostos é feita pelo detector do FaceFusion durante a execução.</small>
+        </div>
         <button type="button" className="secondary-button" onClick={() => { setFaceFusionStatus(null); void fetch('/api/facefusion/status',{credentials:'same-origin'}).then(response=>response.json()).then(setFaceFusionStatus).catch(error=>setFaceFusionStatus({installed:false,ready:false,diagnostic:String(error)})); }}>Atualizar diagnóstico</button>
         {!faceFusionStatus?.installed && <small>Configure MULTIAI_FACEFUSION_PATH e MULTIAI_FACEFUSION_PYTHON no ambiente do backend. <a href="https://docs.facefusion.io/installation" target="_blank" rel="noreferrer">Documentação oficial de instalação</a>.</small>}
       </div>}
