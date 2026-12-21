@@ -549,6 +549,7 @@ const projectData = await createProjectDataService({ dataPath: path.resolve(proc
 const buildContext = ({projectId,sceneId,characterIds,environmentId,includeContinuity=true,includeReferenceImages=true}) => buildNarrativeContext(projectData.snapshot(projectId),{sceneId,characterIds,environmentId,includeContinuity,includeReferenceImages});
 const vectorIndex = await createVectorIndexService({ indexPath: path.resolve(process.env.MULTIAI_VECTOR_INDEX_PATH || path.join(ROOT, 'data', 'project-vectors.json')), embed: async input => { const result=await providerCall('openai','/v1/embeddings','POST',{model:'text-embedding-3-small',input}); if(!result.ok) throw new Error('Embedding indisponível (HTTP '+result.status+').'); return (result.body?.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } });
 const objectStorage = createObjectStorageService({ root: path.resolve(process.env.MULTIAI_OBJECT_STORAGE_PATH || path.join(ROOT, 'data', 'object-storage')) });
+const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
 const localVideoRuntime = createLocalVideoRuntime({onGenerate:async(result,input,outputPath)=>{
   const projectId=String(input.projectId||'');
   if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!outputPath)return result;
@@ -676,7 +677,6 @@ const externalApiHttpHandler = createExternalApiHttpHandler({
   readJson: bodyJson,
   grantProjectAccess: externalApiSecurity.grantProjectAccess,
 });
-const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
 const avatarLipSync = createAvatarLipSyncService({ modelsRoot: path.resolve(process.env.MULTIAI_AVATAR_MODELS_PATH || path.join(ROOT, 'models', 'avatar-lipsync')), runtimeRoot: path.resolve(process.env.MULTIAI_AVATAR_RUNTIME_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'venvs')), outputRoot: path.resolve(process.env.MULTIAI_AVATAR_OUTPUT_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'outputs')), jobsPath: path.resolve(process.env.MULTIAI_AVATAR_JOBS_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'jobs.json')), objectStorage, projectData });
 await avatarLipSync.recover().catch(error => process.stderr.write('Avatar/Lip Sync recovery failed: ' + error.message + '\\n'));
 const { createSubtitleRuntime } = await import('./subtitle-runtime.mjs');
