@@ -65,6 +65,10 @@ class MultiAIClient:
         from urllib.parse import quote
         return self._request("GET", "/generation/jobs/" + quote(job_id, safe=""))
 
+    def retry_generation_job(self, job_id):
+        from urllib.parse import quote
+        return self._request("POST", "/generation/jobs/" + quote(job_id, safe="") + "/retry")
+
     def cancel_generation_job(self, job_id):
         from urllib.parse import quote
         return self._request("DELETE", "/generation/jobs/" + quote(job_id, safe=""))
