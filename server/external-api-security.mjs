@@ -37,9 +37,10 @@ function validateProjectAccess(projectAccess) {
   return result;
 }
 
-export function createExternalApiSecurity({ storePath, rateLimit = 120, rateWindowMs = 60_000, clock = Date.now } = {}) {
+export function createExternalApiSecurity({ storePath, rateLimit = 120, ipRateLimit = 300, rateWindowMs = 60_000, clock = Date.now } = {}) {
   if (!storePath) throw new TypeError('storePath obrigatório.');
   if (!Number.isSafeInteger(rateLimit) || rateLimit < 1) throw new TypeError('rateLimit deve ser um inteiro positivo.');
+  if (!Number.isSafeInteger(ipRateLimit) || ipRateLimit < 1) throw new TypeError('ipRateLimit deve ser um inteiro positivo.');
   if (!Number.isFinite(rateWindowMs) || rateWindowMs < 1000) throw new TypeError('rateWindowMs deve ser de ao menos 1000 ms.');
   const clients = new Map();
   const windows = new Map();
@@ -114,25 +115,35 @@ export function createExternalApiSecurity({ storePath, rateLimit = 120, rateWind
 
   async function authenticateClient(req) {
     await load();
+    const current = clock();
+    const route = String(req.url || '*').split('?')[0].slice(0, 256);
+    const ip = String(req.socket?.remoteAddress || req.connection?.remoteAddress || 'unknown').slice(0, 128);
+    const consume = (key, limit, message) => {
+      let window = windows.get(key);
+      if (!window || current - window.startedAt >= rateWindowMs) {
+        window = { startedAt: current, count: 0 };
+        windows.set(key, window);
+      }
+      window.count += 1;
+      if (window.count > limit) {
+        const error = new Error(message);
+        error.status = 429;
+        error.code = 'rate_limit_exceeded';
+        throw error;
+      }
+    };
+    if (windows.size > 10000) {
+      for (const [key, value] of windows) if (current - value.startedAt >= rateWindowMs) windows.delete(key);
+      if (windows.size > 12000) windows.clear();
+    }
+    consume('ip:' + ip + ':' + route, ipRateLimit, 'Limite de requisições por origem excedido.');
     const header = String(req.headers?.authorization || '');
     const match = header.match(/^Bearer (mfs_[A-Za-z0-9_-]{40,})$/);
     if (!match) return null;
     const tokenHash = digest(match[1]);
     const record = [...clients.values()].find(item => safeEqual(item.tokenHash, tokenHash));
-    if (!record || record.revokedAt || (record.expiresAt && Date.parse(record.expiresAt) <= clock())) return null;
-    const current = clock();
-    const window = windows.get(record.clientId);
-    if (!window || current - window.startedAt >= rateWindowMs) {
-      windows.set(record.clientId, { startedAt: current, count: 1 });
-    } else {
-      window.count += 1;
-      if (window.count > rateLimit) {
-        const error = new Error('Limite de requisições da aplicação excedido.');
-        error.status = 429;
-        error.code = 'rate_limit_exceeded';
-        throw error;
-      }
-    }
+    if (!record || record.revokedAt || (record.expiresAt && Date.parse(record.expiresAt) <= current)) return null;
+    consume('client:' + record.clientId, rateLimit, 'Limite de requisições da aplicação excedido.');
     return { clientId: record.clientId, name: record.name, scopes: [...record.scopes] };
   }
 
