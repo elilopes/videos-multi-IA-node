@@ -244,15 +244,26 @@ export function createExternalApiFacade({
         if (resource === 'context' && req.method === 'POST') {
           const input = await readJson(req, 64 * 1024);
           if (!input || typeof input !== 'object' || Array.isArray(input)) return apiError(res, 400, 'invalid_context', 'O corpo deve ser um objeto JSON.', requestId);
-          const characterIds = Array.isArray(input.characterIds) ? input.characterIds.slice(0, 20) : [];
+          if (input.characterIds !== undefined && (!Array.isArray(input.characterIds) || input.characterIds.length > 20)) {
+            return apiError(res, 400, 'invalid_character_ids', 'characterIds deve ser uma lista com até 20 identificadores.', requestId);
+          }
+          const characterIds = Array.isArray(input.characterIds) ? input.characterIds : [];
           if (characterIds.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id))) {
             return apiError(res, 400, 'invalid_character_ids', 'characterIds contém identificadores inválidos.', requestId);
           }
+          const sceneId = input.sceneId === undefined ? '' : input.sceneId;
+          const environmentId = input.environmentId === undefined ? '' : input.environmentId;
+          if ((sceneId !== '' && (typeof sceneId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(sceneId))) ||
+              (environmentId !== '' && (typeof environmentId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(environmentId))) ||
+              (input.includeContinuity !== undefined && typeof input.includeContinuity !== 'boolean') ||
+              (input.includeReferenceImages !== undefined && typeof input.includeReferenceImages !== 'boolean')) {
+            return apiError(res, 400, 'invalid_context', 'sceneId, environmentId e flags de contexto são inválidos.', requestId);
+          }
           const context = buildContext({
             projectId,
-            sceneId: String(input.sceneId || ''),
+            sceneId,
             characterIds,
-            environmentId: String(input.environmentId || ''),
+            environmentId,
             includeContinuity: input.includeContinuity === true,
             includeReferenceImages: input.includeReferenceImages === true,
           });
