@@ -137,7 +137,7 @@ export function createExternalApiFacade({
         return json(res, 200, { projects });
       }
 
-      const projectMatch = url.pathname.match(/^\\/api\\/v1\\/projects\\/([a-zA-Z0-9_-]{1,128})$/);
+      const projectMatch = url.pathname.match(/^\/api\/v1\/projects\/([a-zA-Z0-9_-]{1,128})$/);
       if (projectMatch) {
         const projectId = projectMatch[1];
         if (req.method === 'GET') {
@@ -167,7 +167,7 @@ export function createExternalApiFacade({
         return apiError(res, 405, 'method_not_allowed', 'Método não permitido para este projeto.', requestId);
       }
 
-      let match = url.pathname.match(/^\\/api\\/v1\\/projects\\/([a-zA-Z0-9_-]{1,128})\\/(snapshot|timeline|context|scenes|characters)(?:\\/([a-zA-Z0-9_-]{1,128}))?$/);
+      let match = url.pathname.match(/^\/api\/v1\/projects\/([a-zA-Z0-9_-]{1,128})\/(snapshot|timeline|context|scenes|characters)(?:\/([a-zA-Z0-9_-]{1,128}))?$/);
       if (match) {
         const [, projectId, resource, recordId] = match;
         const isWrite = ['POST', 'PUT', 'DELETE'].includes(req.method) && ['scenes', 'characters'].includes(resource);
@@ -272,7 +272,7 @@ export function createExternalApiFacade({
         return apiError(res, 405, 'method_not_allowed', 'Método não permitido para este recurso.', requestId);
       }
 
-      match = url.pathname.match(/^\\/api\\/v1\\/projects\\/([a-zA-Z0-9_-]{1,128})\\/search$/);
+      match = url.pathname.match(/^\/api\/v1\/projects\/([a-zA-Z0-9_-]{1,128})\/search$/);
       if (match && req.method === 'GET') {
         requireScope(principal, 'projects:read');
         const projectId = match[1];
