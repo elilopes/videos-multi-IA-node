@@ -157,6 +157,12 @@ test('project metadata can be read and updated only with project ACL', async () 
   assert.equal(updated.statusCode, 200);
   assert.equal(updated.json().project.name, 'Atualizado');
   assert.equal(updated.json().project.archived, true);
+  const blockedWrite = await invoke(writer, 'POST', '/api/v1/projects/project_1/scenes', { title: 'Blocked while archived' });
+  assert.equal(blockedWrite.statusCode, 409);
+  assert.equal(blockedWrite.json().error.code, 'project_archived');
+  const restored = await invoke(writer, 'PATCH', '/api/v1/projects/project_1', { archived: false });
+  assert.equal(restored.statusCode, 200);
+  assert.equal(restored.json().project.archived, false);
 
   const noAcl = fixture({ authorizeProject: async () => false, principal: { clientId: 'writer', scopes: ['projects:write'] }, projectData });
   const denied = await invoke(noAcl, 'PATCH', '/api/v1/projects/project_1', { name: 'Não autorizado' });
