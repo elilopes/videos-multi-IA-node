@@ -1,7 +1,7 @@
 import { validateVideoGenerationRequest } from './video-capabilities.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 
 const terminal = new Set(['succeeded','failed','cancelled']);
 const now=()=>new Date().toISOString();
@@ -26,8 +26,8 @@ function pricingFromEnv(raw=process.env.MULTIAI_VIDEO_PRICING_JSON||'{}'){
 export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,getVideoJobs=()=>[],isConfigured,pricing=pricingFromEnv(),maxConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_CONCURRENT||3),maxProjectConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_PROJECT_CONCURRENT||2)}){
   const globalLimit=Number.isFinite(maxConcurrent)?Math.max(1,Math.min(32,Math.floor(maxConcurrent))):3;
   const projectLimit=Number.isFinite(maxProjectConcurrent)?Math.max(1,Math.min(globalLimit,Math.floor(maxProjectConcurrent))):Math.min(2,globalLimit);
-  let jobs=[];let budgets={};let queue=[];let active=0;let timer;let refreshing=false;const activeByProject=new Map();const pendingTasks=new Set();let chain=Promise.resolve();
-  const persist=()=>{chain=chain.then(async()=>{await fs.mkdir(path.dirname(statePath),{recursive:true,mode:0o700});const tmp=statePath+'.'+process.pid+'.tmp';await fs.writeFile(tmp,JSON.stringify({version:1,jobs:jobs.map(safeJob),budgets}),{mode:0o600});await fs.rename(tmp,statePath);await fs.chmod(statePath,0o600).catch(()=>{});});return chain;};
+  let jobs=[];let budgets={};let idempotency={};let queue=[];let active=0;let timer;let refreshing=false;const activeByProject=new Map();const pendingTasks=new Set();let chain=Promise.resolve();
+  const persist=()=>{chain=chain.then(async()=>{await fs.mkdir(path.dirname(statePath),{recursive:true,mode:0o700});const tmp=statePath+'.'+process.pid+'.tmp';await fs.writeFile(tmp,JSON.stringify({version:2,jobs,budgets,idempotency}),{mode:0o600});await fs.rename(tmp,statePath);await fs.chmod(statePath,0o600).catch(()=>{});});return chain;};
   const cost=(provider,model,duration)=>{const rate=pricing?.[provider]?.[model];return Number.isFinite(rate)?Math.round(rate*duration*10000)/10000:null;};
   const candidates=input=>{
     const ids=['kling','veo','runway','replicate','fal'];
@@ -120,12 +120,26 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
     }finally{refreshing=false;}
   };
   const recover=async()=>{
-    try{const data=JSON.parse(await fs.readFile(statePath,'utf8'));jobs=Array.isArray(data.jobs)?data.jobs.filter(j=>j&&validId(j.id)):[];budgets=data.budgets&&typeof data.budgets==='object'?data.budgets:{};for(const j of jobs)if(['queued','submitting'].includes(j.status)){j.status='interrupted';j.error='O processo Node foi reiniciado antes da submissão. Reenvie esta cena para retomar.';j.updatedAt=now();}}
+    try{const data=JSON.parse(await fs.readFile(statePath,'utf8'));jobs=Array.isArray(data.jobs)?data.jobs.filter(j=>j&&validId(j.id)):[];budgets=data.budgets&&typeof data.budgets==='object'?data.budgets:{};idempotency=data.idempotency&&typeof data.idempotency==='object'?data.idempotency:{};for(const j of jobs)if(['queued','submitting'].includes(j.status)){j.status='interrupted';j.error='O processo Node foi reiniciado antes da submissão. Reenvie esta cena para retomar.';j.updatedAt=now();}}
     catch(e){if(e.code!=='ENOENT')throw new Error('Arquivo do orquestrador ilegível; não foi sobrescrito.');}
     active=0;activeByProject.clear();for(const j of jobs)if(['submitted','running','submitting'].includes(j.status)){active++;activeByProject.set(j.projectId,(activeByProject.get(j.projectId)||0)+1);}
     await persist();await refreshRemote();pump();timer=setInterval(()=>{void refreshRemote().then(pump);},5000);timer.unref?.();
   };
-  const enqueue=async input=>{
+  const enqueue=async (input, options={})=>{
+    const idempotencyKey=typeof options.idempotencyKey==='string'?options.idempotencyKey.trim():'';
+    const clientId=typeof options.clientId==='string'?options.clientId:'';
+    let idempotencyRecordKey='';
+    if(idempotencyKey){
+      if(!clientId||idempotencyKey.length>128||!/^[\x21-\x7E]+$/.test(idempotencyKey))throw fail('Idempotency-Key inválida ou sem cliente associado.');
+      idempotencyRecordKey=createHash('sha256').update(clientId+'\\0'+idempotencyKey).digest('hex');
+      const fingerprint=createHash('sha256').update(JSON.stringify(input)).digest('hex');
+      const previous=idempotency[idempotencyRecordKey];
+      if(previous){
+        if(previous.fingerprint!==fingerprint)throw fail('A mesma Idempotency-Key foi usada com um payload diferente.',409);
+        const previousJobs=previous.jobIds.map(id=>jobs.find(job=>job.id===id)).filter(Boolean).map(safeJob);
+        if(previousJobs.length)return {jobs:previousJobs,queuePosition:0,plan:previous.plan,idempotentReplay:true};
+      }
+    }
     if(!validId(input.projectId)||!validId(input.videoId))throw fail('projectId e videoId são obrigatórios.');
     const count=Math.max(1,Math.min(3,Number(input.variantsCount||1)));
     if(!Number.isInteger(count))throw fail('variantsCount deve ser inteiro entre 1 e 3.');
@@ -146,7 +160,26 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
       job.payload={...input,videoId:variantVideoId,variantVideoIds:undefined,variantsCount:undefined};jobs.unshift(job);queue.push({id,projectId:input.projectId,payload:job.payload});
       created.push(safeJob(job));
     }
+    if(idempotencyRecordKey){
+      idempotency[idempotencyRecordKey]={fingerprint:createHash('sha256').update(JSON.stringify(input)).digest('hex'),jobIds:created.map(job=>job.id),plan:selectedPlan,createdAt:now()};
+      const entries=Object.entries(idempotency).sort((a,b)=>String(b[1]?.createdAt||'').localeCompare(String(a[1]?.createdAt||'')));
+      idempotency=Object.fromEntries(entries.slice(0,5000));
+    }
     await persist();pump();return {jobs:created,queuePosition:queue.length,plan:selectedPlan};
+  };
+  const cancel=async id=>{
+    const job=jobs.find(item=>item.id===id);
+    if(!job)throw fail('Job não encontrado.',404);
+    if(terminal.has(job.status))return safeJob(job);
+    if(job.status!=='queued')throw fail('Este job já foi submetido ao provedor ou está em execução; o cancelamento remoto não é garantido por este orquestrador.',409);
+    queue=queue.filter(item=>item.id!==id);
+    job.status='cancelled';
+    job.cancelledAt=now();
+    job.updatedAt=job.cancelledAt;
+    job.error=null;
+    await persist();
+    pump();
+    return safeJob(job);
   };
   const retry=async id=>{
     const job=jobs.find(j=>j.id===id);if(!job)throw fail('Job não encontrado.',404);
@@ -165,5 +198,5 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
     if(match&&req.method==='POST'){try{return io.send(res,202,{result:await retry(match[1])});}catch(e){return io.send(res,e.status||400,{error:e.message});}}
     return false;
   };
-  return {recover,handle,list:()=>jobs.map(safeJob),estimate:input=>plan(input),enqueue,close:async()=>{clearInterval(timer);while(pendingTasks.size||queue.length){pump();if(pendingTasks.size)await Promise.allSettled([...pendingTasks]);else if(queue.length)await new Promise(resolve=>setImmediate(resolve));}await chain.catch(()=>{});}};
+  return {recover,handle,list:()=>jobs.map(safeJob),estimate:input=>plan(input),enqueue,cancel,retry,close:async()=>{clearInterval(timer);while(pendingTasks.size||queue.length){pump();if(pendingTasks.size)await Promise.allSettled([...pendingTasks]);else if(queue.length)await new Promise(resolve=>setImmediate(resolve));}await chain.catch(()=>{});}};
 }
