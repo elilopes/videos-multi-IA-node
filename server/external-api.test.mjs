@@ -23,7 +23,7 @@ function fixture(overrides = {}) {
   const facade = createExternalApiFacade({
     authenticateClient: overrides.authenticateClient || (async () => principal),
     authorizeProject: overrides.authorizeProject || (async (_principal, projectId) => projectId === 'project_1'),
-    projectData: {
+    projectData: overrides.projectData || {
       projectIds: () => ['project_1', 'project_2'],
       snapshot: projectId => ({ projectId, updatedAt: '2026-12-21T00:00:00.000Z', collections: { scenes: [{ id: 'scene_1' }], characters: [{ id: 'character_1' }] } }),
       timeline: (projectId, options) => ({ events: [], nextCursor: null, projectId, options }),
@@ -39,10 +39,10 @@ function fixture(overrides = {}) {
   return facade;
 }
 
-async function invoke(facade, method, path, body) {
+async function invoke(facade, method, path, body, io = {}) {
   const req = { method, headers: {}, readJson: async () => body || {} };
   const res = response();
-  await facade(req, res, new URL(path, 'http://localhost'));
+  await facade(req, res, new URL(path, 'http://localhost'), { readJson: req.readJson, ...io });
   return res;
 }
 
@@ -89,6 +89,96 @@ test('scene and character collection reads require project ACL', async () => {
 
   const denied = await invoke(fixture({ authorizeProject: async () => false }), 'GET', '/api/v1/projects/project_1/characters');
   assert.equal(denied.statusCode, 404);
+});
+
+test('project creation grants the creating client read/write ACL and rolls back on grant failure', async () => {
+  let removed = false;
+  const facade = createExternalApiFacade({
+    authenticateClient: async () => ({ clientId: 'client-writer', scopes: ['projects:write'] }),
+    authorizeProject: async () => true,
+    projectData: {
+      projectIds: () => [],
+      snapshot: () => ({ collections: {} }),
+      timeline: () => ({ events: [] }),
+      createProject: async ({ name, description, ownerClientId }) => ({ projectId: 'new_project', project: { id: 'new_project', name, description, ownerClientId } }),
+      removeProject: async id => { removed = id === 'new_project'; },
+    },
+    buildContext: () => ({}),
+    videoOrchestrator: { enqueue: async () => ({ jobs: [], queuePosition: 0 }), list: () => [] },
+    listVideoModelCapabilities: () => [],
+    estimateVideoGeneration: () => ({}),
+  });
+  const created = await invoke(facade, 'POST', '/api/v1/projects', { name: 'Novo projeto', description: 'Descrição' }, {
+    grantProjectAccess: async (_principal, id, actions) => {
+      assert.equal(id, 'new_project');
+      assert.deepEqual(actions, ['read', 'write']);
+    },
+  });
+  assert.equal(created.statusCode, 201);
+  assert.equal(created.json().project.ownerClientId, 'client-writer');
+
+  const deniedFacade = createExternalApiFacade({
+    authenticateClient: async () => ({ clientId: 'client-writer', scopes: ['projects:write'] }),
+    authorizeProject: async () => true,
+    projectData: {
+      projectIds: () => [],
+      snapshot: () => ({ collections: {} }),
+      timeline: () => ({ events: [] }),
+      createProject: async () => ({ projectId: 'new_project', project: { id: 'new_project' } }),
+      removeProject: async () => { removed = true; },
+    },
+    buildContext: () => ({}),
+    videoOrchestrator: { enqueue: async () => ({ jobs: [], queuePosition: 0 }), list: () => [] },
+    listVideoModelCapabilities: () => [],
+    estimateVideoGeneration: () => ({}),
+  });
+  const failed = await invoke(deniedFacade, 'POST', '/api/v1/projects', { name: 'Rollback' }, {
+    grantProjectAccess: async () => { throw Object.assign(new Error('ACL persistence failed'), { status: 500 }); },
+  });
+  assert.equal(failed.statusCode, 500);
+  assert.equal(removed, true);
+});
+
+test('scene and character writes enforce write scope, project ACL and record validation', async () => {
+  const state = { scenes: [], characters: [] };
+  const projectData = {
+    projectIds: () => ['project_1'],
+    snapshot: () => ({ projectId: 'project_1', collections: { scenes: [...state.scenes], characters: [...state.characters] } }),
+    timeline: () => ({ events: [] }),
+    sync: async ({ projectId, collections = {}, deletions = [] }) => {
+      for (const [name, records] of Object.entries(collections)) for (const record of records) {
+        const list = state[name];
+        const index = list.findIndex(item => item.id === record.id);
+        if (index >= 0) list[index] = record; else list.push(record);
+      }
+      for (const item of deletions) state[item.collection] = state[item.collection].filter(record => record.id !== item.id);
+      return { projectId, accepted: Object.values(collections).reduce((sum, list) => sum + list.length, 0) + deletions.length };
+    },
+  };
+  const facade = fixture({
+    principal: { clientId: 'writer', scopes: ['projects:read', 'projects:write', 'context:read'] },
+    projectData,
+  });
+  const createdScene = await invoke(facade, 'POST', '/api/v1/projects/project_1/scenes', { title: 'Cena 1' });
+  assert.equal(createdScene.statusCode, 201);
+  const sceneId = createdScene.json().scene.id;
+  const listed = await invoke(facade, 'GET', '/api/v1/projects/project_1/scenes?limit=10&offset=0');
+  assert.equal(listed.statusCode, 200);
+  assert.equal(listed.json().page.total, 1);
+  const invalidCharacter = await invoke(facade, 'POST', '/api/v1/projects/project_1/characters', { appearance: 'Sem nome' });
+  assert.equal(invalidCharacter.statusCode, 400);
+  const character = await invoke(facade, 'POST', '/api/v1/projects/project_1/characters', { name: 'Lia', appearance: 'Cabelo preto' });
+  assert.equal(character.statusCode, 201);
+  const updated = await invoke(facade, 'PUT', '/api/v1/projects/project_1/scenes/' + sceneId, { title: 'Cena revisada' });
+  assert.equal(updated.statusCode, 200);
+  const deleted = await invoke(facade, 'DELETE', '/api/v1/projects/project_1/scenes/' + sceneId);
+  assert.equal(deleted.statusCode, 200);
+  const noWrite = fixture({ principal: { clientId: 'reader', scopes: ['projects:read'] }, projectData });
+  const denied = await invoke(noWrite, 'POST', '/api/v1/projects/project_1/scenes', { title: 'Negada' });
+  assert.equal(denied.statusCode, 403);
+  const noAcl = fixture({ authorizeProject: async () => false, principal: { clientId: 'writer', scopes: ['projects:write'] }, projectData });
+  const aclDenied = await invoke(noAcl, 'POST', '/api/v1/projects/project_1/characters', { name: 'Bloqueada' });
+  assert.equal(aclDenied.statusCode, 404);
 });
 
 test('context and timeline adapters validate bounded input', async () => {
