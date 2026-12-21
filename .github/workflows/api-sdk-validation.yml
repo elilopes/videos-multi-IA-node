@@ -1,0 +1,44 @@
+name: API and SDK validation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, "feat/api-stage-7-9-sdk"]
+
+jobs:
+  server-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install application dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Run server and library tests
+        run: node --test server/*.test.mjs src/lib/*.test.mjs
+
+  typescript-sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install SDK dependencies
+        working-directory: sdks/typescript
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Build TypeScript SDK
+        working-directory: sdks/typescript
+        run: npm run build
+
+  python-sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile Python SDK
+        run: python -m compileall -q sdks/python
