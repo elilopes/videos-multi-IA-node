@@ -85,8 +85,13 @@ class MultiAIPersonTrackMasks:
         model_cache = os.path.join(folder_paths.models_dir, "torchvision")
         os.makedirs(model_cache, exist_ok=True)
         torch.hub.set_dir(model_cache)
+        try:
+            import comfy.model_management as model_management
+            device = model_management.get_torch_device()
+        except Exception:
+            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         weights = MaskRCNN_ResNet50_FPN_Weights.DEFAULT
-        detector = maskrcnn_resnet50_fpn(weights=weights).to(frames.device).eval()
+        detector = maskrcnn_resnet50_fpn(weights=weights).to(device).eval()
 
         active_tracks = {}
         next_track_id = 1
@@ -95,7 +100,7 @@ class MultiAIPersonTrackMasks:
 
         with torch.inference_mode():
             for frame_index in range(frame_count):
-                rgb = frames[frame_index, :, :, :3].to(device=frames.device, dtype=torch.float32)
+                rgb = frames[frame_index, :, :, :3].to(device=device, dtype=torch.float32)
                 if float(rgb.max().item()) > 1.0:
                     rgb = rgb / 255.0
                 image = rgb.permute(2, 0, 1).contiguous()
@@ -146,7 +151,7 @@ class MultiAIPersonTrackMasks:
                         "last_seen": frame_index,
                     }
 
-                frame_mask = torch.zeros((mask_height, mask_width), dtype=torch.float32, device=frames.device)
+                frame_mask = torch.zeros((mask_height, mask_width), dtype=torch.float32, device=device)
                 frame_manifest = []
                 for detection in detections:
                     track_id = int(detection["track_id"])
