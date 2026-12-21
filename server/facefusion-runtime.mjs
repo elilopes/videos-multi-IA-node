@@ -132,7 +132,8 @@ export function createFaceFusionRuntime({ root, runtimeRoot, jobsPath, objectSto
         'from facefusion import face_analyser',
         'try:',
         ' from facefusion import state_manager',
-        ' state_manager.set_item("face_analyser_order", sys.argv[3])',
+        ' state_manager.set_item("face_analyser_order", sys.argv[3])
+ state_manager.set_item("face_selector_order", sys.argv[3])',
         'except Exception:',
         ' import facefusion.globals',
         ' facefusion.globals.face_analyser_order = sys.argv[3]',
