@@ -123,6 +123,26 @@ export async function createProjectDataService({ dataPath, encryptData, decryptD
     const events = (p.events||[]).filter(e=>Date.parse(e.createdAt)<before).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).slice(0,limit);
     return { events, nextCursor:events.length===limit?events[events.length-1].createdAt:null };
   }
+  async function createProject({ name, description = '', ownerClientId = '' } = {}) {
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    const cleanDescription = typeof description === 'string' ? description.trim() : '';
+    if (!cleanName || cleanName.length > 160 || cleanDescription.length > 4000) {
+      throw Object.assign(new Error('Nome ou descrição do projeto inválidos.'), { status: 400 });
+    }
+    const id = randomUUID();
+    const createdAt = new Date().toISOString();
+    const record = { id, name: cleanName, description: cleanDescription, ownerClientId: String(ownerClientId || ''), createdAt, updatedAt: createdAt, archived: false };
+    state.projects[id] = { collections: { projects: { [id]: record } }, events: [], updatedAt: createdAt };
+    try { await persist(); } catch (error) { delete state.projects[id]; throw error; }
+    return { projectId: id, project: record };
+  }
+  async function removeProject(projectId) {
+    const existing = project(projectId);
+    if (!existing) return false;
+    delete state.projects[projectId];
+    try { await persist(); } catch (error) { state.projects[projectId] = existing; throw error; }
+    return true;
+  }
   function projectIds(){ return Object.keys(state.projects); }
   function snapshot(projectId) {
     const p = project(projectId);
@@ -146,5 +166,5 @@ export async function createProjectDataService({ dataPath, encryptData, decryptD
     return { results:results.slice(0,limit),total:results.length,strategy:'lexical-bm25-lite',updatedAt:p.updatedAt };
   }
   await load();
-  return { sync, appendEvent, timeline, retrieve, snapshot, projectIds };
+  return { sync, appendEvent, timeline, retrieve, snapshot, projectIds, createProject, removeProject };
 }
