@@ -172,9 +172,9 @@ export function createFaceFusionRuntime({ root, runtimeRoot, jobsPath, objectSto
       const collect = chunk => {
         log = (log + chunk.toString()).slice(-12000);
         const text = chunk.toString().toLowerCase();
-        if (text.includes('extracting frames')) void update(id, { progress: 20, stage: 'Extraindo frames' });
-        else if (text.includes('processing')) void update(id, { progress: 45, stage: 'Aplicando troca facial' });
-        else if (text.includes('merging video')) void update(id, { progress: 85, stage: 'Reconstruindo vídeo e áudio' });
+        if (text.includes('extracting frames') && jobs.get(id)?.stage !== 'Extraindo frames') void update(id, { progress: 20, stage: 'Extraindo frames' });
+        else if (text.includes('processing') && jobs.get(id)?.stage !== 'Aplicando troca facial') void update(id, { progress: 45, stage: 'Aplicando troca facial' });
+        else if (text.includes('merging video') && jobs.get(id)?.stage !== 'Reconstruindo vídeo e áudio') void update(id, { progress: 85, stage: 'Reconstruindo vídeo e áudio' });
       };
       child.stdout.on('data', collect); child.stderr.on('data', collect);
       const exit = await new Promise((resolve, reject) => {
