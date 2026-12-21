@@ -96,13 +96,36 @@ export function createExternalApiFacade({
         return apiError(res, 401, 'unauthorized', 'Credenciais de cliente ausentes ou inválidas.', requestId);
       }
 
-      let match = url.pathname.match(/^\/api\/v1\/projects\/([a-zA-Z0-9_-]{1,128})\/(snapshot|timeline|context)$/);
+      if (url.pathname === '/api/v1/projects' && req.method === 'GET') {
+        requireScope(principal, 'projects:read');
+        if (typeof projectData.projectIds !== 'function') {
+          return apiError(res, 501, 'project_listing_unavailable', 'Listagem de projetos indisponível neste armazenamento.', requestId);
+        }
+        const projects = [];
+        for (const projectId of projectData.projectIds()) {
+          if (await authorizeProject(principal, projectId, 'read') !== true) continue;
+          const snapshot = projectData.snapshot(projectId);
+          projects.push({
+            projectId,
+            updatedAt: snapshot.updatedAt || null,
+            collections: Object.fromEntries(Object.entries(snapshot.collections || {}).map(([name, records]) => [name, Array.isArray(records) ? records.length : 0])),
+          });
+        }
+        return json(res, 200, { projects });
+      }
+
+      let match = url.pathname.match(/^\/api\/v1\/projects\/([a-zA-Z0-9_-]{1,128})\/(snapshot|timeline|context|scenes|characters)$/);
       if (match) {
         const [, projectId, resource] = match;
         const scope = resource === 'context' ? 'context:read' : 'projects:read';
         requireScope(principal, scope);
         await requireProject(principal, projectId, 'read');
 
+        if ((resource === 'scenes' || resource === 'characters') && req.method === 'GET') {
+          const snapshot = projectData.snapshot(projectId);
+          const records = snapshot.collections?.[resource];
+          return json(res, 200, { projectId, [resource]: Array.isArray(records) ? records : [] });
+        }
         if (resource === 'snapshot' && req.method === 'GET') {
           return json(res, 200, projectData.snapshot(projectId));
         }
