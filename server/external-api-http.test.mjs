@@ -24,7 +24,7 @@ test('external API production HTTP mount enforces bearer, scopes, project ACL an
   const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-api-http-'));
   const security = createExternalApiSecurity({ storePath: path.join(dir, 'clients.json'), rateLimit: 50, ipRateLimit: 300 });
   const allScopes = [
-    'projects:read', 'context:read', 'providers:read',
+    'projects:read', 'projects:write', 'context:read', 'providers:read',
     'generation:estimate', 'generation:create', 'generation:read',
   ];
   const authorized = await security.createClient({
@@ -49,14 +49,39 @@ test('external API production HTTP mount enforces bearer, scopes, project ACL an
     providerId: 'veo',
     model: 'veo-3.1',
   };
+  const projectState = {
+    project_1: { collections: { projects: [{ id: 'project_1', name: 'Existing', description: '', createdAt: '2026-12-21T10:00:00.000Z', updatedAt: '2026-12-21T10:00:00.000Z' }], scenes: [{ id: 'scene_1', title: 'Cena inicial' }], characters: [] }, events: [] },
+  };
+  const projectData = {
+    projectIds: () => Object.keys(projectState),
+    snapshot: projectId => projectState[projectId] ? ({ projectId, collections: Object.fromEntries(Object.entries(projectState[projectId].collections).map(([key, records]) => [key, Array.isArray(records) ? records : Object.values(records)])), events: projectState[projectId].events }) : ({ projectId, collections: {} }),
+    timeline: (_projectId, options) => ({ events: [], nextCursor: null, options }),
+    sync: async ({ projectId, collections = {}, deletions = [] }) => {
+      const project = projectState[projectId] ||= { collections: {}, events: [] };
+      for (const [name, records] of Object.entries(collections)) {
+        const current = project.collections[name] ||= [];
+        for (const record of records) {
+          const index = current.findIndex(item => item.id === record.id);
+          if (index >= 0) current[index] = record; else current.push(record);
+        }
+      }
+      for (const deletion of deletions) project.collections[deletion.collection] = (project.collections[deletion.collection] || []).filter(item => item.id !== deletion.id);
+      return { accepted: Object.values(collections).reduce((sum, list) => sum + list.length, 0) + deletions.length };
+    },
+    createProject: async ({ name, description, ownerClientId }) => {
+      const projectId = 'created_project';
+      const createdAt = new Date().toISOString();
+      const project = { id: projectId, name, description, ownerClientId, createdAt, updatedAt: createdAt, archived: false };
+      projectState[projectId] = { collections: { projects: [project] }, events: [] };
+      return { projectId, project };
+    },
+    removeProject: async projectId => { delete projectState[projectId]; },
+  };
   const facade = createExternalApiFacade({
     authenticateClient: security.authenticateClient,
     authorizeProject: security.authorizeProject,
-    projectData: {
-      snapshot: projectId => ({ projectId, collections: { scenes: [{ id: 'scene_1' }] }, events: [] }),
-      timeline: (_projectId, options) => ({ events: [], nextCursor: null, options }),
-    },
-    buildContext: input => ({ projectId: input.projectId, sceneId: input.sceneId, characterIds: input.characterIds, environmentId: input.environmentId }),
+    projectData,
+    buildContext: input => ({ projectId: input.projectId, sceneId: input.sceneId, characterIds: input.characterIds, environmentId: input.environmentId, includeContinuity: input.includeContinuity, includeReferenceImages: input.includeReferenceImages }),
     videoOrchestrator: {
       enqueue: async input => ({
         jobs: [{ ...job, projectId: input.projectId, videoId: input.videoId }],
@@ -68,7 +93,7 @@ test('external API production HTTP mount enforces bearer, scopes, project ACL an
     listVideoModelCapabilities: () => [{ providerId: 'veo', model: 'veo-3.1' }],
     estimateVideoGeneration: input => ({ valid: true, providerId: input.providerId, model: input.model }),
   });
-  const handler = createExternalApiHttpHandler({ facade, readJson });
+  const handler = createExternalApiHttpHandler({ facade, readJson, grantProjectAccess: security.grantProjectAccess });
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://127.0.0.1');
@@ -105,6 +130,25 @@ test('external API production HTTP mount enforces bearer, scopes, project ACL an
     const snapshot = await call('/api/v1/projects/project_1/snapshot', { token: authorized.token });
     assert.equal(snapshot.status, 200);
     assert.equal((await snapshot.json()).projectId, 'project_1');
+
+    const createdProjectResponse = await call('/api/v1/projects', { method: 'POST', token: authorized.token, body: { name: 'Created over HTTP', description: 'API project' } });
+    assert.equal(createdProjectResponse.status, 201);
+    const createdProject = await createdProjectResponse.json();
+    assert.equal(await security.authorizeProject({ clientId: authorized.clientId }, createdProject.projectId, 'write'), true);
+
+    const projectPatch = await call('/api/v1/projects/' + createdProject.projectId, { method: 'PATCH', token: authorized.token, body: { name: 'Renamed over HTTP', archived: true } });
+    assert.equal(projectPatch.status, 200);
+    assert.equal((await projectPatch.json()).project.archived, true);
+
+    const sceneCreated = await call('/api/v1/projects/project_1/scenes', { method: 'POST', token: authorized.token, body: { title: 'New HTTP scene' } });
+    assert.equal(sceneCreated.status, 201);
+    const sceneId = (await sceneCreated.json()).scene.id;
+    const characterCreated = await call('/api/v1/projects/project_1/characters', { method: 'POST', token: authorized.token, body: { name: 'Lia' } });
+    assert.equal(characterCreated.status, 201);
+    const sceneUpdated = await call('/api/v1/projects/project_1/scenes/' + sceneId, { method: 'PUT', token: authorized.token, body: { title: 'Updated HTTP scene' } });
+    assert.equal(sceneUpdated.status, 200);
+    const sceneDeleted = await call('/api/v1/projects/project_1/scenes/' + sceneId, { method: 'DELETE', token: authorized.token });
+    assert.equal(sceneDeleted.status, 200);
 
     const outsideAcl = await call('/api/v1/projects/project_2/snapshot', { token: authorized.token });
     assert.equal(outsideAcl.status, 404);
