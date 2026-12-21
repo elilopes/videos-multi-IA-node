@@ -11,6 +11,8 @@ import { createCipheriv, createDecipheriv, createHmac, createSign, createPrivate
 import { isLocalComfyProxyRequest } from './comfyui-security.mjs';
 import { estimateVideoGeneration, listVideoModelCapabilities } from './video-capabilities.mjs';
 import { getProviderAccountStatuses } from './provider-account-status.mjs';
+import { createExternalApiSecurity } from './external-api-security.mjs';
+import { createExternalApiFacade } from './external-api.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 try {
@@ -553,6 +555,20 @@ const videoRestorationDependencies=createVideoRestorationDependencyManager();
 const submitWithContinuity=async input=>{const context=buildContext({projectId:input.projectId,sceneId:input.sceneId,characterIds:input.characterIds||[],environmentId:input.environmentId||''});return videoJobs.submit(prepareProviderContinuity(input,context));};
 const videoOrchestrator = createVideoOrchestrator({ statePath: path.resolve(process.env.MULTIAI_VIDEO_ORCHESTRATOR_PATH || path.join(ROOT, 'data', 'video-orchestrator.json')), submitVideo: submitWithContinuity, runLocalVideo: input => localVideoRuntime.generate(input), getVideoJobs: () => videoJobs.list(), isConfigured: id => configuredVideoProviders.has(id) });
 await videoOrchestrator.recover().catch(error => process.stderr.write('Video orchestrator recovery failed: ' + error.message + '\\n'));
+const externalApiSecurity = createExternalApiSecurity({
+  storePath: path.resolve(process.env.MULTIAI_EXTERNAL_CLIENTS_PATH || path.join(ROOT, 'data', 'external-api-clients.json')),
+  rateLimit: Number(process.env.MULTIAI_EXTERNAL_API_RATE_LIMIT || 120),
+  rateWindowMs: Number(process.env.MULTIAI_EXTERNAL_API_RATE_WINDOW_MS || 60000),
+});
+const externalApiFacade = createExternalApiFacade({
+  authenticateClient: externalApiSecurity.authenticateClient,
+  authorizeProject: externalApiSecurity.authorizeProject,
+  projectData,
+  buildContext,
+  videoOrchestrator,
+  listVideoModelCapabilities,
+  estimateVideoGeneration,
+});
 const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
 const avatarLipSync = createAvatarLipSyncService({ modelsRoot: path.resolve(process.env.MULTIAI_AVATAR_MODELS_PATH || path.join(ROOT, 'models', 'avatar-lipsync')), runtimeRoot: path.resolve(process.env.MULTIAI_AVATAR_RUNTIME_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'venvs')), outputRoot: path.resolve(process.env.MULTIAI_AVATAR_OUTPUT_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'outputs')), jobsPath: path.resolve(process.env.MULTIAI_AVATAR_JOBS_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'jobs.json')), objectStorage, projectData });
 await avatarLipSync.recover().catch(error => process.stderr.write('Avatar/Lip Sync recovery failed: ' + error.message + '\\n'));
@@ -591,9 +607,42 @@ server.headersTimeout = 60 * 1000;
   try {
     const url = new URL(req.url, APP_ORIGIN);
     if (!url.pathname.startsWith('/api/')) return send(res, 404, { error: 'Não encontrado.' });
+    if (url.pathname.startsWith('/api/v1/')) {
+      return await externalApiFacade(req, res, url, { readJson: bodyJson });
+    }
     const isGoogleCallback = url.pathname === '/api/auth/google/callback' && req.method === 'GET';
     if (!isGoogleCallback && !sameOrigin(req)) return send(res, 403, { error: 'Origem não autorizada. Acesse o sistema por http://localhost:3000.' });
 
+    if (url.pathname === '/api/external-clients' && req.method === 'GET') {
+      if (!authenticated(req)) return send(res, 401, { error: 'Sessão administrativa necessária.' });
+      return send(res, 200, { clients: await externalApiSecurity.listClients(), scopes: externalApiSecurity.scopes });
+    }
+    if (url.pathname === '/api/external-clients' && req.method === 'POST') {
+      if (!authenticated(req)) return send(res, 401, { error: 'Sessão administrativa necessária.' });
+      const input = await bodyJson(req, 64 * 1024);
+      const knownProjects = new Set(projectData.projectIds());
+      const access = input.projectAccess && typeof input.projectAccess === 'object' ? input.projectAccess : {};
+      if (Object.keys(access).some(projectId => !knownProjects.has(projectId))) return send(res, 400, { error: 'ACL contém projeto inexistente.' });
+      try {
+        const client = await externalApiSecurity.createClient({
+          name: input.name,
+          scopes: input.scopes,
+          projectAccess: access,
+          expiresAt: input.expiresAt || null,
+        });
+        return send(res, 201, { client });
+      } catch (error) { return send(res, 400, { error: error.message || 'Não foi possível criar aplicação externa.' }); }
+    }
+    const externalClientMatch = url.pathname.match(/^\\/api\\/external-clients\\/(cli_[a-f0-9]{24})(?:\\/(rotate))?$/);
+    if (externalClientMatch && req.method === 'DELETE') {
+      if (!authenticated(req)) return send(res, 401, { error: 'Sessão administrativa necessária.' });
+      return send(res, 200, { revoked: await externalApiSecurity.revokeClient(externalClientMatch[1]) });
+    }
+    if (externalClientMatch && externalClientMatch[2] === 'rotate' && req.method === 'POST') {
+      if (!authenticated(req)) return send(res, 401, { error: 'Sessão administrativa necessária.' });
+      try { return send(res, 200, { credentials: await externalApiSecurity.rotateClient(externalClientMatch[1]) }); }
+      catch (error) { return send(res, error.status || 404, { error: error.message }); }
+    }
     if (url.pathname === '/api/auth/google/start' && req.method === 'GET') {
       const vault = await readVault();
       if (!vault.googleOAuth) return send(res, 400, { error: 'O login Google ainda não foi configurado em Configurações.' });
