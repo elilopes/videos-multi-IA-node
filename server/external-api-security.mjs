@@ -4,7 +4,7 @@ import path from 'node:path';
 
 const ALLOWED_SCOPES = new Set([
   'projects:read', 'projects:write', 'context:read',
-  'providers:read', 'credentials:read', 'credentials:write', 'generation:estimate', 'generation:create', 'generation:read',
+  'providers:read', 'credentials:read', 'credentials:write', 'generation:estimate', 'generation:create', 'generation:read', 'generation:cancel',
   'media:read', 'media:write', 'postproduction:run',
 ]);
 const PROJECT_ID = /^[a-zA-Z0-9_-]{1,128}$/;
