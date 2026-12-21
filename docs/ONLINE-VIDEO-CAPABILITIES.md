@@ -81,3 +81,14 @@ Primary account-status references:
 - Kling balance deduction reporting and delay notes: https://kling.ai/document-api/api/assets/billing-deduction/balance
 - Runway organization credit balance: https://docs.dev.runwayml.com/api/
 - Runway API credits are distinct from credits in the consumer web app: https://help.runwayml.com/hc/en-us/articles/21668552945171-Runway-API-FAQs
+
+
+## Veo 3.1 video extension
+
+The studio exposes extension only for a completed Veo 3.1 job whose generated MP4 is stored as a `gs://` object. The source must be 1–30 seconds, 24 fps, 720p/1080p/4K and 16:9 or 9:16. Each extension adds exactly 7 seconds and the documented output can reach 37 seconds. The adapter sends a new long-running Veo `:predictLongRunning` operation with the source video URI and a distinct output prefix under the configured GCS destination.
+
+The extension is a separate child job linked to the original job. The original GCS object and project video record are not overwritten; the extension result is registered as a separate generated asset. The UI requires a continuation prompt and exposes progress/cancellation through the existing video-job lifecycle.
+
+This initial integration intentionally does not chain another extension from the 37-second output: the documented Veo input limit for extension is 30 seconds. Imported/local videos, non-GCS URLs, non-MP4 objects, jobs without a successful result, and unsupported metadata are rejected. The provider remains responsible for validating the actual media stream (including frame rate); the studio records the source metadata from its own generation job and does not claim to inspect remote GCS bytes.
+
+Official documentation: https://docs.cloud.google.com/gemini/platform/models/video/extend-videos
