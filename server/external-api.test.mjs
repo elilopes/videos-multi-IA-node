@@ -25,7 +25,7 @@ function fixture(overrides = {}) {
     authorizeProject: overrides.authorizeProject || (async (_principal, projectId) => projectId === 'project_1'),
     projectData: overrides.projectData || {
       projectIds: () => ['project_1', 'project_2'],
-      snapshot: projectId => ({ projectId, updatedAt: '2026-12-21T00:00:00.000Z', collections: { scenes: [{ id: 'scene_1' }], characters: [{ id: 'character_1' }] } }),
+      snapshot: projectId => ({ projectId, updatedAt: '2026-12-21T00:00:00.000Z', collections: { projects: [{ id: projectId, name: 'Projeto ' + projectId, description: 'Descrição', archived: false }], scenes: [{ id: 'scene_1' }], characters: [{ id: 'character_1' }] } }),
       timeline: (projectId, options) => ({ events: [], nextCursor: null, projectId, options }),
     },
     buildContext: input => ({ projectId: input.projectId, sceneId: input.sceneId, characterIds: input.characterIds, environmentId: input.environmentId, includeContinuity: input.includeContinuity, includeReferenceImages: input.includeReferenceImages }),
@@ -75,6 +75,7 @@ test('project listing filters by ACL and returns only collection counts', async 
   assert.equal(res.statusCode, 200);
   assert.deepEqual(res.json().projects.map(item => item.projectId), ['project_1']);
   assert.equal(res.json().projects[0].collections.scenes, 1);
+  assert.equal(res.json().projects[0].name, 'Projeto project_1');
   assert.equal('events' in res.json().projects[0], false);
 });
 
