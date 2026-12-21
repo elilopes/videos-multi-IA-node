@@ -175,7 +175,7 @@ test('manual routing never silently switches to another provider when the chosen
   const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>true,pricing:{kling:{'kling-4.0':0.1},veo:{'veo-3.1-fast-generate-001':0.2}},submitVideo:async()=>({id:'should-not-submit'})});
   await orchestrator.recover();
   const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_manual',videoId:'video_manual',providerId:'runway',strategy:'manual',allowedProviders:['runway'],models:{runway:'Gen-4.5'},durationSeconds:30,resolution:'720p',mode:'text-to-video'}),send:(res,status,data)=>({status,data})});
-  assert.equal(result.status,400);assert.match(result.data.error,/não atende à duração/);assert.equal(orchestrator.list().length,0);
+  assert.equal(result.status,400);assert.match(result.data.error,/Duração incompatível/);assert.equal(orchestrator.list().length,0);
   orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });
