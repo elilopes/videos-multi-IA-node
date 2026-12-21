@@ -31,7 +31,7 @@ function normalizedJob(job) {
     finishedAt: job.finishedAt || null,
     resultUrl: job.resultUrl || null,
     error: job.error || job.providerError || null,
-    cancellable: false,
+    cancellable: job.status === 'queued',
   };
 }
 
@@ -415,8 +415,14 @@ export function createExternalApiFacade({
         requireScope(principal, 'generation:read');
         const projectId = String(url.searchParams.get('projectId') || '');
         await requireProject(principal, projectId, 'read');
-        const jobs = videoOrchestrator.list().filter(job => job.projectId === projectId);
-        return json(res, 200, { jobs: jobs.map(normalizedJob) });
+        const limit = url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : 50;
+        const offset = url.searchParams.has('offset') ? Number(url.searchParams.get('offset')) : 0;
+        if (!Number.isInteger(limit) || limit < 1 || limit > 200 || !Number.isInteger(offset) || offset < 0 || offset > 1000000) {
+          return apiError(res, 400, 'invalid_pagination', 'limit deve ser 1-200 e offset um inteiro não negativo.', requestId);
+        }
+        const allJobs = videoOrchestrator.list().filter(job => job.projectId === projectId);
+        const jobs = allJobs.slice(offset, offset + limit);
+        return json(res, 200, { jobs: jobs.map(normalizedJob), page: { limit, offset, total: allJobs.length, hasMore: offset + limit < allJobs.length } });
       }
 
       match = url.pathname.match(/^\/api\/v1\/generation\/jobs\/([a-f0-9-]{36})$/i);
@@ -426,6 +432,15 @@ export function createExternalApiFacade({
         if (!job) return apiError(res, 404, 'job_not_found', 'Job não encontrado.', requestId);
         await requireProject(principal, job.projectId, 'read');
         return json(res, 200, { job: normalizedJob(job) });
+      }
+      if (match && req.method === 'DELETE') {
+        requireScope(principal, 'generation:cancel');
+        const job = videoOrchestrator.list().find(item => item.id === match[1]);
+        if (!job) return apiError(res, 404, 'job_not_found', 'Job não encontrado.', requestId);
+        await requireProject(principal, job.projectId, 'write');
+        if (typeof videoOrchestrator.cancel !== 'function') return apiError(res, 501, 'job_cancellation_unavailable', 'Cancelamento não disponível neste orquestrador.', requestId);
+        const cancelled = await videoOrchestrator.cancel(match[1]);
+        return json(res, 200, { job: normalizedJob(cancelled) });
       }
 
       return apiError(res, 404, 'not_found', 'Endpoint externo não encontrado.', requestId);
