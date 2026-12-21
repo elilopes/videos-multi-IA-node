@@ -38,7 +38,7 @@ export function prepareProviderContinuity(input,context){
    }
    if(text(mapping.promptField)&&/^[a-zA-Z0-9_]{1,64}$/.test(mapping.promptField))modelInput[mapping.promptField]=output.prompt;
    output.modelInput=modelInput;
-  }else if(candidates.length)warnings.push('Replicate/fal.ai: configure os campos de imagem do modelo em continuityMapping; apenas o contexto textual foi aplicado.');
+  }else {const modelInput={...(input.modelInput||{})};if(Object.prototype.hasOwnProperty.call(modelInput,'prompt'))modelInput.prompt=output.prompt;output.modelInput=modelInput;if(candidates.length)warnings.push('Replicate/fal.ai: configure os campos de imagem do modelo em continuityMapping; apenas o contexto textual foi aplicado.');}
  }
  output.continuityReport={applied:true,providerId,model,characterCount:context.characters?.length||0,environmentId:context.environment?.id||null,referenceImagesApplied:selected.length,referenceImagesAvailable:candidates.length,warnings,scope:'provider-adapter'};
  return output;
