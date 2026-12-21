@@ -379,10 +379,11 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - React + Node.js continua usando diretamente os serviços internos completos; não foi migrado para a fachada externa.
 
 
-## Etapa 6 — provedores, modelos e credenciais (implementação concluída; CI final pendente)
+## Etapa 6 — provedores, modelos e credenciais (concluída)
 
 - Auditoria e estado atual: [docs/API-PROVIDERS-STEP-6.md](./API-PROVIDERS-STEP-6.md).
 - OpenAPI 3.1.0 atualizado para 1.4.0: [docs/openapi/openapi.yaml](./openapi/openapi.yaml).
+- CI web validado no commit `129cdca56982c9ca007a52eea111f94464fb2d22`: 186 testes backend aprovados, lint OpenAPI aprovado e build React aprovado. [Execução #50852051517](https://github.com/elilopes/videos-multi-IA-node/actions/runs/50852051517).
 - A fachada já expõe catálogo de provedores/modelos, modelos por provedor, estado de conta e metadados seguros de credenciais.
 - `credentials:read` autoriza somente metadados. `credentials:write` é alto privilégio e deve ser concedido pelo administrador do workspace; permite substituir/remover credenciais globais do cofre compartilhado. PUT/DELETE nunca retornam segredos.
 - PUT/DELETE e POST `/api/v1/providers/{providerId}/credentials/test` completam o ciclo externo. Testes usam probes sem efeitos colaterais; provedores sem probe seguro retornam `501 not_supported`. Veo valida OAuth da Service Account, sem garantir permissão de geração no Vertex AI.
