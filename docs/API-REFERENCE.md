@@ -294,6 +294,13 @@ Erro:
 
 Este catálogo foi levantado do roteador e dos nomes dos handlers atuais. Rotas delegadas (por exemplo, `video-jobs`, `video-orchestrator`, `local-ai`, `subtitles`, `facefusion` e `avatar-lipsync`) precisam de inspeção individual para documentar com precisão métodos, parâmetros, payloads e estados. Não considerar um nome listado como prova de que todo o fluxo de negócio está implementado.
 
+## Etapa 2 — contratos OpenAPI 3.1 (em andamento)
+
+- Especificação inicial: [docs/openapi/openapi.yaml](./openapi/openapi.yaml), OpenAPI 3.1.0, versão de contrato `1.0.0-draft.1`.
+- Política de schemas e versionamento: [docs/API-CONTRACT-GUIDELINES.md](./API-CONTRACT-GUIDELINES.md).
+- O namespace externo planejado é `/api/v1`; ainda não está montado no servidor. As rotas atuais `/api/*` permanecem inalteradas e exclusivas do fluxo existente do workspace até a fachada ser implementada.
+- Operações estão marcadas como `planned` ou `contract-draft`; não devem ser tratadas como endpoints publicados. Os schemas de projeto, contexto, provedor, geração e mídia ainda exigem revisão dos serviços e testes antes da aprovação.
+
 ## Auditoria da etapa 1
 
 O inventário estático inicial de rotas, handlers, serviços, segurança, testes e lacunas está em [docs/API-AUDIT-STEP-1.md](./API-AUDIT-STEP-1.md). A auditoria confirma que o backend existente deve ser reutilizado, mas não deve ser exposto diretamente a terceiros antes da definição de contratos, identidade de clientes, scopes e isolamento por projeto.
