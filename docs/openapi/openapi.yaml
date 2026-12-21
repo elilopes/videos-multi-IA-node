@@ -1770,7 +1770,1405 @@ components:
       type: string
       minLength: 1
       maxLength: 128
-      pattern: '^[a-zA-Z0-9_-]+$'
+      pattern: '^[a-zA-Z0-9_-]+    OptionalEntityId:
+      type: string
+      maxLength: 128
+      pattern: '^[a-zA-Z0-9_-]*$'
+    NarrativeCharacterContext:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/EntityId'
+        name:
+          type: [string, 'null']
+        identity:
+          type: string
+        appearance:
+          type: string
+        body:
+          type: string
+        wardrobe:
+          type: string
+        personality:
+          type: string
+        behavior:
+          type: string
+        approvedNarrativeEvolution:
+          type: string
+        approvedContinuityNotes:
+          type: string
+        referenceImage:
+          type: [string, 'null']
+          description: Optional data:image PNG/JPEG/WebP base64 URL.
+        referenceImages:
+          type: array
+          maxItems: 12
+          items:
+            type: string
+      additionalProperties: false
+    NarrativeEnvironmentContext:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/EntityId'
+        name:
+          type: [string, 'null']
+        referenceImage:
+          type: [string, 'null']
+        architecturalDescription:
+          type: string
+        geographicDescription:
+          type: string
+        permanentObjects:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        lighting:
+          type: string
+        weather:
+          type: string
+        currentState:
+          type: string
+        approvedStateUpdates:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        visualStyle:
+          type: string
+        notes:
+          type: string
+        match:
+          type: string
+          enum: [explicit, automatic]
+      additionalProperties: false
+    NarrativeContext:
+      type: object
+      required: [projectId, sceneId, characters, environment, promptAppendix, referenceImages, capabilities]
+      properties:
+        projectId:
+          type: string
+        sceneId:
+          type: [string, 'null']
+        characters:
+          type: array
+          items:
+            $ref: '#/components/schemas/NarrativeCharacterContext'
+        environment:
+          oneOf:
+            - $ref: '#/components/schemas/NarrativeEnvironmentContext'
+            - type: 'null'
+        promptAppendix:
+          type: string
+        referenceImages:
+          type: object
+          required: [characters, environment]
+          properties:
+            characters:
+              type: array
+              items:
+                type: object
+                required: [characterId, role, dataUrl]
+                properties:
+                  characterId:
+                    $ref: '#/components/schemas/EntityId'
+                  role:
+                    type: string
+                    enum: [character, character-variant]
+                  dataUrl:
+                    type: string
+            environment:
+              type: array
+              items:
+                type: object
+                required: [environmentId, role, dataUrl]
+                properties:
+                  environmentId:
+                    $ref: '#/components/schemas/EntityId'
+                  role:
+                    type: string
+                    const: environment
+                  dataUrl:
+                    type: string
+        capabilities:
+          type: object
+          required: [characterContext, environmentContext, temporalContinuity, temporalImageConditioningVerified, lastFrameExtraction, providerScope]
+          properties:
+            characterContext:
+              type: string
+            environmentContext:
+              type: string
+            temporalContinuity:
+              type: string
+            temporalImageConditioningVerified:
+              type: boolean
+            lastFrameExtraction:
+              type: string
+            providerScope:
+              type: string
+      additionalProperties: false
+    ExternalProvider:
+      type: object
+      required: [providerId, name, category, configured, adapterReady, modelCount, models]
+      properties:
+        providerId:
+          type: string
+        name:
+          type: string
+        category:
+          type: string
+          enum: [video, offline]
+        configured:
+          type: boolean
+        adapterReady:
+          type: boolean
+        modelCount:
+          type: integer
+          minimum: 0
+        models:
+          type: array
+          items:
+            type: object
+            required: [model, label, adapterReady]
+            properties:
+              model:
+                type: string
+              label:
+                type: string
+              adapterReady:
+                type: boolean
+            additionalProperties: false
+      additionalProperties: false
+    ProviderAccountStatusCollection:
+      type: object
+      required: [checkedAt, providers]
+      properties:
+        checkedAt:
+          type: [string, 'null']
+          format: date-time
+        providers:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProviderAccountStatus'
+      additionalProperties: false
+    ProviderAccountStatus:
+      type: object
+      required: [providerId, status]
+      properties:
+        providerId:
+          type: string
+        status:
+          type: string
+          enum: [available, error, not_supported]
+        balance:
+          type: number
+        unit:
+          type: string
+        packageCount:
+          type: integer
+        checkedAt:
+          type: string
+          format: date-time
+        note:
+          type: string
+        message:
+          type: string
+      additionalProperties: false
+    ProviderCredentialMetadata:
+      type: object
+      required: [providerId, configured]
+      properties:
+        providerId:
+          type: string
+        configured:
+          type: boolean
+        credentialType:
+          type: string
+        model:
+          type: string
+        region:
+          type: string
+      additionalProperties: false
+    ProviderCredentialWrite:
+      anyOf:
+        - $ref: '#/components/schemas/ApiKeyCredentialInput'
+        - $ref: '#/components/schemas/KlingApiKeyCredentialInput'
+        - $ref: '#/components/schemas/KlingAkSkCredentialInput'
+        - $ref: '#/components/schemas/GoogleServiceAccountCredentialInput'
+        - $ref: '#/components/schemas/OpenAICompatibleCredentialInput'
+    ApiKeyCredentialInput:
+      type: object
+      required: [apiKey]
+      properties:
+        apiKey:
+          type: string
+          minLength: 1
+          maxLength: 16384
+          writeOnly: true
+        baseUrl:
+          type: string
+          maxLength: 2048
+        model:
+          type: string
+          maxLength: 256
+      additionalProperties: false
+    KlingApiKeyCredentialInput:
+      type: object
+      required: [kind, apiKey]
+      properties:
+        kind:
+          type: string
+          const: api-key
+        apiKey:
+          type: string
+          minLength: 1
+          maxLength: 16384
+          writeOnly: true
+        model:
+          type: string
+          maxLength: 256
+      additionalProperties: false
+    KlingAkSkCredentialInput:
+      type: object
+      required: [kind, accessKey, secretKey]
+      properties:
+        kind:
+          type: string
+          const: kling-ak-sk
+        accessKey:
+          type: string
+          maxLength: 4096
+          writeOnly: true
+        secretKey:
+          type: string
+          maxLength: 8192
+          writeOnly: true
+        model:
+          type: string
+          maxLength: 256
+      additionalProperties: false
+    GoogleServiceAccountCredentialInput:
+      type: object
+      required: [serviceAccount]
+      properties:
+        serviceAccount:
+          oneOf:
+            - type: string
+            - type: object
+          writeOnly: true
+          description: Google Service Account JSON; accepted only for Veo.
+        location:
+          type: string
+          default: us-central1
+          pattern: '^[a-z0-9-]{2,32}$'
+        model:
+          type: string
+          maxLength: 256
+      additionalProperties: false
+    OpenAICompatibleCredentialInput:
+      type: object
+      required: [baseUrl]
+      properties:
+        baseUrl:
+          type: string
+          maxLength: 2048
+        apiKey:
+          type: string
+          maxLength: 16384
+          writeOnly: true
+        model:
+          type: string
+          maxLength: 256
+      additionalProperties: false
+    ProviderCredentialTestResult:
+      type: object
+      required: [providerId, status]
+      properties:
+        providerId:
+          type: string
+        status:
+          type: string
+          enum: [authenticated, invalid_credentials, error, not_supported]
+        message:
+          type: string
+          maxLength: 300
+        checkedAt:
+          type: string
+          format: date-time
+      additionalProperties: false
+    VideoModelCapability:
+      type: object
+      required: [providerId, model, label, minDuration, maxDuration, durations, resolutions, modes, audio, extension, adapterReady]
+      properties:
+        providerId:
+          type: string
+        model:
+          type: string
+        label:
+          type: string
+        minDuration:
+          type: [number, 'null']
+        maxDuration:
+          type: [number, 'null']
+        durationStep:
+          type: [number, 'null']
+        durations:
+          oneOf:
+            - type: string
+              const: range
+            - type: array
+              items:
+                type: number
+            - type: 'null'
+        imageToVideoDurations:
+          type: array
+          items:
+            type: number
+        resolutions:
+          type: array
+          items:
+            type: string
+        modes:
+          type: array
+          items:
+            type: string
+        audio:
+          type: object
+          required: [supported, optional, native]
+          properties:
+            supported:
+              type: [boolean, 'null']
+            optional:
+              type: [boolean, 'null']
+            native:
+              type: [boolean, 'null']
+            priceIncluded:
+              type: boolean
+          additionalProperties: false
+        extension:
+          type: object
+          properties:
+            supported:
+              type: [boolean, 'null']
+            providerDocumented:
+              type: boolean
+            maxDuration:
+              type: number
+          additionalProperties: false
+        adapterReady:
+          type: boolean
+        pricing:
+          oneOf:
+            - $ref: '#/components/schemas/VideoModelPricing'
+            - type: 'null'
+        pricingSource:
+          type: string
+      additionalProperties: false
+    VideoModelPricing:
+      type: object
+      required: [billing, currency, rates]
+      properties:
+        billing:
+          type: string
+          enum: [per-second, per-second-audio-tier, per-generation]
+        currency:
+          type: string
+        rates:
+          type: object
+          additionalProperties: true
+        audioRates:
+          type: object
+          additionalProperties:
+            type: number
+      additionalProperties: false
+    GenerationEstimateRequest:
+      type: object
+      description: Fields may be omitted to receive a validation estimate with valid=false and explanatory errors.
+      additionalProperties: false
+      properties:
+        providerId:
+          type: string
+          enum: [automatic, kling, veo, runway, replicate, fal]
+        model:
+          type: string
+          maxLength: 256
+        durationSeconds:
+          type: number
+          exclusiveMinimum: 0
+        resolution:
+          type: string
+          enum: [480p, 720p, 1080p, 4k]
+          default: 720p
+        mode:
+          type: string
+          enum: [text-to-video, image-to-video]
+          default: text-to-video
+        transitionMode:
+          type: boolean
+          default: false
+        audioMode:
+          type: string
+          enum: [with-audio, no-audio]
+          default: no-audio
+        variantsCount:
+          type: integer
+          minimum: 1
+          maximum: 3
+          default: 1
+        allowedProviders:
+          type: array
+          maxItems: 5
+          uniqueItems: true
+          items:
+            type: string
+            enum: [kling, veo, runway, replicate, fal]
+        models:
+          type: object
+          maxProperties: 5
+          additionalProperties:
+            type: string
+            maxLength: 256
+    GenerationEstimate:
+      oneOf:
+        - $ref: '#/components/schemas/ValidGenerationEstimate'
+        - $ref: '#/components/schemas/InvalidGenerationEstimate'
+    ValidGenerationEstimate:
+      type: object
+      required: [valid, providerId, model, durationSeconds, resolution, audioMode, variantsCount, capabilityVerified, pricingAvailable, unitPrice, currency, billing, estimatedTotal, formula, warnings]
+      properties:
+        valid:
+          type: boolean
+          const: true
+        providerId:
+          type: string
+        model:
+          type: string
+        durationSeconds:
+          type: number
+        resolution:
+          type: string
+        audioMode:
+          type: string
+        variantsCount:
+          type: integer
+        capabilityVerified:
+          type: boolean
+        maximumDurationSeconds:
+          type: [number, 'null']
+        pricingAvailable:
+          type: boolean
+        unitPrice:
+          type: [number, 'null']
+        currency:
+          type: [string, 'null']
+        billing:
+          type: [string, 'null']
+        estimatedTotal:
+          type: [number, 'null']
+        formula:
+          type: [string, 'null']
+        pricingSource:
+          type: [string, 'null']
+        warnings:
+          type: array
+          items:
+            type: string
+      additionalProperties: false
+    InvalidGenerationEstimate:
+      type: object
+      required: [valid, errors, warnings, capability]
+      properties:
+        valid:
+          type: boolean
+          const: false
+        errors:
+          type: array
+          items:
+            type: string
+        warnings:
+          type: array
+          items:
+            type: string
+        capability:
+          $ref: '#/components/schemas/VideoModelCapability'
+      additionalProperties: false
+    GenerationJobRequest:
+      type: object
+      required: [projectId, videoId]
+      properties:
+        projectId:
+          $ref: '#/components/schemas/ProjectId'
+        videoId:
+          $ref: '#/components/schemas/EntityId'
+        sceneId:
+          $ref: '#/components/schemas/OptionalEntityId'
+        variantsCount:
+          type: integer
+          minimum: 1
+          maximum: 3
+          default: 1
+        variantVideoIds:
+          type: array
+          minItems: 1
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/EntityId'
+        budgetLimit:
+          type: [number, 'null']
+          minimum: 0
+        providerId:
+          type: string
+          enum: [automatic, kling, veo, runway, replicate, fal, local]
+        strategy:
+          type: string
+          enum: [automatic, manual]
+        allowedProviders:
+          type: array
+          maxItems: 5
+          items:
+            type: string
+            enum: [kling, veo, runway, replicate, fal]
+        models:
+          type: object
+          maxProperties: 5
+          additionalProperties:
+            type: string
+            maxLength: 256
+        durationSeconds:
+          type: number
+          exclusiveMinimum: 0
+        resolution:
+          type: string
+        mode:
+          type: string
+          enum: [text-to-video, image-to-video]
+        transitionMode:
+          type: boolean
+        audioMode:
+          type: string
+          enum: [with-audio, no-audio]
+        aspectRatio:
+          type: string
+        prompt:
+          type: string
+        promptText:
+          type: string
+        negativePrompt:
+          type: string
+        sourceImage:
+          type: string
+          description: Optional provider-supported image reference; exact accepted format is adapter-dependent.
+        referenceImages:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        outputGcsUri:
+          type: string
+        localRuntime:
+          type: string
+          enum: [comfyui, diffusers, native]
+        offlineModelId:
+          type: string
+      additionalProperties: true
+    GenerationJob:
+      type: object
+      required: [id, projectId, videoId, status, progress, providerId, model, createdAt, updatedAt, finishedAt, resultUrl, error, cancellable]
+      properties:
+        id:
+          type: string
+          format: uuid
+        projectId:
+          $ref: '#/components/schemas/ProjectId'
+        videoId:
+          $ref: '#/components/schemas/EntityId'
+        sceneId:
+          type: [string, 'null']
+        status:
+          type: string
+          enum: [queued, submitting, submitted, running, succeeded, failed, cancelled, interrupted]
+        progress:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 100
+        providerId:
+          type: [string, 'null']
+        model:
+          type: [string, 'null']
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: [string, 'null']
+          format: date-time
+        resultUrl:
+          type: [string, 'null']
+          description: Result URL or application-relative storage path.
+        error:
+          type: [string, 'null']
+        cancellable:
+          type: boolean
+      additionalProperties: false
+    AcceptedJobs:
+      type: object
+      required: [jobs, queuePosition, selectedPlan]
+      properties:
+        idempotentReplay:
+          type: boolean
+          description: True when an idempotency key replay returned the original jobs.
+        jobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/GenerationJob'
+        queuePosition:
+          type: integer
+          minimum: 0
+        selectedPlan:
+          type: object
+          required: [selected, fallback, estimatedCost]
+          properties:
+            selected:
+              oneOf:
+                - $ref: '#/components/schemas/SelectedPlan'
+                - type: 'null'
+            fallback:
+              oneOf:
+                - $ref: '#/components/schemas/SelectedPlan'
+                - type: 'null'
+            estimatedCost:
+              type: [number, 'null']
+          additionalProperties: false
+      additionalProperties: false
+    SelectedPlan:
+      type: object
+      required: [providerId, model]
+      properties:
+        providerId:
+          type: string
+        model:
+          type: string
+      additionalProperties: false
+
+    Page:
+      type: object
+      required: [limit, offset, total, hasMore]
+      properties:
+        limit: { type: integer }
+        offset: { type: integer }
+        total: { type: integer }
+        hasMore: { type: boolean }
+      additionalProperties: false
+    MediaAsset:
+      type: object
+      required: [id, projectId, kind, filename, mimeType, size, status]
+      properties:
+        id: { $ref: '#/components/schemas/EntityId' }
+        projectId: { $ref: '#/components/schemas/ProjectId' }
+        kind: { type: string, enum: [media, export] }
+        exportId: { type: string, format: uuid }
+        filename: { type: string }
+        mimeType: { type: string }
+        size: { type: integer, minimum: 0 }
+        sha256: { type: [string, 'null'], pattern: '^[a-f0-9]{64}    OptionalEntityId:
+      type: string
+      maxLength: 128
+      pattern: '^[a-zA-Z0-9_-]*$'
+    NarrativeCharacterContext:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/EntityId'
+        name:
+          type: [string, 'null']
+        identity:
+          type: string
+        appearance:
+          type: string
+        body:
+          type: string
+        wardrobe:
+          type: string
+        personality:
+          type: string
+        behavior:
+          type: string
+        approvedNarrativeEvolution:
+          type: string
+        approvedContinuityNotes:
+          type: string
+        referenceImage:
+          type: [string, 'null']
+          description: Optional data:image PNG/JPEG/WebP base64 URL.
+        referenceImages:
+          type: array
+          maxItems: 12
+          items:
+            type: string
+      additionalProperties: false
+    NarrativeEnvironmentContext:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/EntityId'
+        name:
+          type: [string, 'null']
+        referenceImage:
+          type: [string, 'null']
+        architecturalDescription:
+          type: string
+        geographicDescription:
+          type: string
+        permanentObjects:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        lighting:
+          type: string
+        weather:
+          type: string
+        currentState:
+          type: string
+        approvedStateUpdates:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        visualStyle:
+          type: string
+        notes:
+          type: string
+        match:
+          type: string
+          enum: [explicit, automatic]
+      additionalProperties: false
+    NarrativeContext:
+      type: object
+      required: [projectId, sceneId, characters, environment, promptAppendix, referenceImages, capabilities]
+      properties:
+        projectId:
+          type: string
+        sceneId:
+          type: [string, 'null']
+        characters:
+          type: array
+          items:
+            $ref: '#/components/schemas/NarrativeCharacterContext'
+        environment:
+          oneOf:
+            - $ref: '#/components/schemas/NarrativeEnvironmentContext'
+            - type: 'null'
+        promptAppendix:
+          type: string
+        referenceImages:
+          type: object
+          required: [characters, environment]
+          properties:
+            characters:
+              type: array
+              items:
+                type: object
+                required: [characterId, role, dataUrl]
+                properties:
+                  characterId:
+                    $ref: '#/components/schemas/EntityId'
+                  role:
+                    type: string
+                    enum: [character, character-variant]
+                  dataUrl:
+                    type: string
+            environment:
+              type: array
+              items:
+                type: object
+                required: [environmentId, role, dataUrl]
+                properties:
+                  environmentId:
+                    $ref: '#/components/schemas/EntityId'
+                  role:
+                    type: string
+                    const: environment
+                  dataUrl:
+                    type: string
+        capabilities:
+          type: object
+          required: [characterContext, environmentContext, temporalContinuity, temporalImageConditioningVerified, lastFrameExtraction, providerScope]
+          properties:
+            characterContext:
+              type: string
+            environmentContext:
+              type: string
+            temporalContinuity:
+              type: string
+            temporalImageConditioningVerified:
+              type: boolean
+            lastFrameExtraction:
+              type: string
+            providerScope:
+              type: string
+      additionalProperties: false
+    ExternalProvider:
+      type: object
+      required: [providerId, name, category, configured, adapterReady, modelCount, models]
+      properties:
+        providerId:
+          type: string
+        name:
+          type: string
+        category:
+          type: string
+          enum: [video, offline]
+        configured:
+          type: boolean
+        adapterReady:
+          type: boolean
+        modelCount:
+          type: integer
+          minimum: 0
+        models:
+          type: array
+          items:
+            type: object
+            required: [model, label, adapterReady]
+            properties:
+              model:
+                type: string
+              label:
+                type: string
+              adapterReady:
+                type: boolean
+            additionalProperties: false
+      additionalProperties: false
+    ProviderAccountStatusCollection:
+      type: object
+      required: [checkedAt, providers]
+      properties:
+        checkedAt:
+          type: [string, 'null']
+          format: date-time
+        providers:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProviderAccountStatus'
+      additionalProperties: false
+    ProviderAccountStatus:
+      type: object
+      required: [providerId, status]
+      properties:
+        providerId:
+          type: string
+        status:
+          type: string
+          enum: [available, error, not_supported]
+        balance:
+          type: number
+        unit:
+          type: string
+        packageCount:
+          type: integer
+        checkedAt:
+          type: string
+          format: date-time
+        note:
+          type: string
+        message:
+          type: string
+      additionalProperties: false
+    ProviderCredentialMetadata:
+      type: object
+      required: [providerId, configured]
+      properties:
+        providerId:
+          type: string
+        configured:
+          type: boolean
+        credentialType:
+          type: string
+        model:
+          type: string
+        region:
+          type: string
+      additionalProperties: false
+    ProviderCredentialWrite:
+      anyOf:
+        - $ref: '#/components/schemas/ApiKeyCredentialInput'
+        - $ref: '#/components/schemas/KlingApiKeyCredentialInput'
+        - $ref: '#/components/schemas/KlingAkSkCredentialInput'
+        - $ref: '#/components/schemas/GoogleServiceAccountCredentialInput'
+        - $ref: '#/components/schemas/OpenAICompatibleCredentialInput'
+    ApiKeyCredentialInput:
+      type: object
+      required: [apiKey]
+      properties:
+        apiKey:
+          type: string
+          minLength: 1
+          maxLength: 16384
+          writeOnly: true
+        baseUrl:
+          type: string
+          maxLength: 2048
+        model:
+          type: string
+          maxLength: 256
+      additionalProperties: false
+    KlingApiKeyCredentialInput:
+      type: object
+      required: [kind, apiKey]
+      properties:
+        kind:
+          type: string
+          const: api-key
+        apiKey:
+          type: string
+          minLength: 1
+          maxLength: 16384
+          writeOnly: true
+        model:
+          type: string
+          maxLength: 256
+      additionalProperties: false
+    KlingAkSkCredentialInput:
+      type: object
+      required: [kind, accessKey, secretKey]
+      properties:
+        kind:
+          type: string
+          const: kling-ak-sk
+        accessKey:
+          type: string
+          maxLength: 4096
+          writeOnly: true
+        secretKey:
+          type: string
+          maxLength: 8192
+          writeOnly: true
+        model:
+          type: string
+          maxLength: 256
+      additionalProperties: false
+    GoogleServiceAccountCredentialInput:
+      type: object
+      required: [serviceAccount]
+      properties:
+        serviceAccount:
+          oneOf:
+            - type: string
+            - type: object
+          writeOnly: true
+          description: Google Service Account JSON; accepted only for Veo.
+        location:
+          type: string
+          default: us-central1
+          pattern: '^[a-z0-9-]{2,32}$'
+        model:
+          type: string
+          maxLength: 256
+      additionalProperties: false
+    OpenAICompatibleCredentialInput:
+      type: object
+      required: [baseUrl]
+      properties:
+        baseUrl:
+          type: string
+          maxLength: 2048
+        apiKey:
+          type: string
+          maxLength: 16384
+          writeOnly: true
+        model:
+          type: string
+          maxLength: 256
+      additionalProperties: false
+    ProviderCredentialTestResult:
+      type: object
+      required: [providerId, status]
+      properties:
+        providerId:
+          type: string
+        status:
+          type: string
+          enum: [authenticated, invalid_credentials, error, not_supported]
+        message:
+          type: string
+          maxLength: 300
+        checkedAt:
+          type: string
+          format: date-time
+      additionalProperties: false
+    VideoModelCapability:
+      type: object
+      required: [providerId, model, label, minDuration, maxDuration, durations, resolutions, modes, audio, extension, adapterReady]
+      properties:
+        providerId:
+          type: string
+        model:
+          type: string
+        label:
+          type: string
+        minDuration:
+          type: [number, 'null']
+        maxDuration:
+          type: [number, 'null']
+        durationStep:
+          type: [number, 'null']
+        durations:
+          oneOf:
+            - type: string
+              const: range
+            - type: array
+              items:
+                type: number
+            - type: 'null'
+        imageToVideoDurations:
+          type: array
+          items:
+            type: number
+        resolutions:
+          type: array
+          items:
+            type: string
+        modes:
+          type: array
+          items:
+            type: string
+        audio:
+          type: object
+          required: [supported, optional, native]
+          properties:
+            supported:
+              type: [boolean, 'null']
+            optional:
+              type: [boolean, 'null']
+            native:
+              type: [boolean, 'null']
+            priceIncluded:
+              type: boolean
+          additionalProperties: false
+        extension:
+          type: object
+          properties:
+            supported:
+              type: [boolean, 'null']
+            providerDocumented:
+              type: boolean
+            maxDuration:
+              type: number
+          additionalProperties: false
+        adapterReady:
+          type: boolean
+        pricing:
+          oneOf:
+            - $ref: '#/components/schemas/VideoModelPricing'
+            - type: 'null'
+        pricingSource:
+          type: string
+      additionalProperties: false
+    VideoModelPricing:
+      type: object
+      required: [billing, currency, rates]
+      properties:
+        billing:
+          type: string
+          enum: [per-second, per-second-audio-tier, per-generation]
+        currency:
+          type: string
+        rates:
+          type: object
+          additionalProperties: true
+        audioRates:
+          type: object
+          additionalProperties:
+            type: number
+      additionalProperties: false
+    GenerationEstimateRequest:
+      type: object
+      description: Fields may be omitted to receive a validation estimate with valid=false and explanatory errors.
+      additionalProperties: false
+      properties:
+        providerId:
+          type: string
+          enum: [automatic, kling, veo, runway, replicate, fal]
+        model:
+          type: string
+          maxLength: 256
+        durationSeconds:
+          type: number
+          exclusiveMinimum: 0
+        resolution:
+          type: string
+          enum: [480p, 720p, 1080p, 4k]
+          default: 720p
+        mode:
+          type: string
+          enum: [text-to-video, image-to-video]
+          default: text-to-video
+        transitionMode:
+          type: boolean
+          default: false
+        audioMode:
+          type: string
+          enum: [with-audio, no-audio]
+          default: no-audio
+        variantsCount:
+          type: integer
+          minimum: 1
+          maximum: 3
+          default: 1
+        allowedProviders:
+          type: array
+          maxItems: 5
+          uniqueItems: true
+          items:
+            type: string
+            enum: [kling, veo, runway, replicate, fal]
+        models:
+          type: object
+          maxProperties: 5
+          additionalProperties:
+            type: string
+            maxLength: 256
+    GenerationEstimate:
+      oneOf:
+        - $ref: '#/components/schemas/ValidGenerationEstimate'
+        - $ref: '#/components/schemas/InvalidGenerationEstimate'
+    ValidGenerationEstimate:
+      type: object
+      required: [valid, providerId, model, durationSeconds, resolution, audioMode, variantsCount, capabilityVerified, pricingAvailable, unitPrice, currency, billing, estimatedTotal, formula, warnings]
+      properties:
+        valid:
+          type: boolean
+          const: true
+        providerId:
+          type: string
+        model:
+          type: string
+        durationSeconds:
+          type: number
+        resolution:
+          type: string
+        audioMode:
+          type: string
+        variantsCount:
+          type: integer
+        capabilityVerified:
+          type: boolean
+        maximumDurationSeconds:
+          type: [number, 'null']
+        pricingAvailable:
+          type: boolean
+        unitPrice:
+          type: [number, 'null']
+        currency:
+          type: [string, 'null']
+        billing:
+          type: [string, 'null']
+        estimatedTotal:
+          type: [number, 'null']
+        formula:
+          type: [string, 'null']
+        pricingSource:
+          type: [string, 'null']
+        warnings:
+          type: array
+          items:
+            type: string
+      additionalProperties: false
+    InvalidGenerationEstimate:
+      type: object
+      required: [valid, errors, warnings, capability]
+      properties:
+        valid:
+          type: boolean
+          const: false
+        errors:
+          type: array
+          items:
+            type: string
+        warnings:
+          type: array
+          items:
+            type: string
+        capability:
+          $ref: '#/components/schemas/VideoModelCapability'
+      additionalProperties: false
+    GenerationJobRequest:
+      type: object
+      required: [projectId, videoId]
+      properties:
+        projectId:
+          $ref: '#/components/schemas/ProjectId'
+        videoId:
+          $ref: '#/components/schemas/EntityId'
+        sceneId:
+          $ref: '#/components/schemas/OptionalEntityId'
+        variantsCount:
+          type: integer
+          minimum: 1
+          maximum: 3
+          default: 1
+        variantVideoIds:
+          type: array
+          minItems: 1
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/EntityId'
+        budgetLimit:
+          type: [number, 'null']
+          minimum: 0
+        providerId:
+          type: string
+          enum: [automatic, kling, veo, runway, replicate, fal, local]
+        strategy:
+          type: string
+          enum: [automatic, manual]
+        allowedProviders:
+          type: array
+          maxItems: 5
+          items:
+            type: string
+            enum: [kling, veo, runway, replicate, fal]
+        models:
+          type: object
+          maxProperties: 5
+          additionalProperties:
+            type: string
+            maxLength: 256
+        durationSeconds:
+          type: number
+          exclusiveMinimum: 0
+        resolution:
+          type: string
+        mode:
+          type: string
+          enum: [text-to-video, image-to-video]
+        transitionMode:
+          type: boolean
+        audioMode:
+          type: string
+          enum: [with-audio, no-audio]
+        aspectRatio:
+          type: string
+        prompt:
+          type: string
+        promptText:
+          type: string
+        negativePrompt:
+          type: string
+        sourceImage:
+          type: string
+          description: Optional provider-supported image reference; exact accepted format is adapter-dependent.
+        referenceImages:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        outputGcsUri:
+          type: string
+        localRuntime:
+          type: string
+          enum: [comfyui, diffusers, native]
+        offlineModelId:
+          type: string
+      additionalProperties: true
+    GenerationJob:
+      type: object
+      required: [id, projectId, videoId, status, progress, providerId, model, createdAt, updatedAt, finishedAt, resultUrl, error, cancellable]
+      properties:
+        id:
+          type: string
+          format: uuid
+        projectId:
+          $ref: '#/components/schemas/ProjectId'
+        videoId:
+          $ref: '#/components/schemas/EntityId'
+        sceneId:
+          type: [string, 'null']
+        status:
+          type: string
+          enum: [queued, submitting, submitted, running, succeeded, failed, cancelled, interrupted]
+        progress:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 100
+        providerId:
+          type: [string, 'null']
+        model:
+          type: [string, 'null']
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: [string, 'null']
+          format: date-time
+        resultUrl:
+          type: [string, 'null']
+          description: Result URL or application-relative storage path.
+        error:
+          type: [string, 'null']
+        cancellable:
+          type: boolean
+      additionalProperties: false
+    AcceptedJobs:
+      type: object
+      required: [jobs, queuePosition, selectedPlan]
+      properties:
+        idempotentReplay:
+          type: boolean
+          description: True when an idempotency key replay returned the original jobs.
+        jobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/GenerationJob'
+        queuePosition:
+          type: integer
+          minimum: 0
+        selectedPlan:
+          type: object
+          required: [selected, fallback, estimatedCost]
+          properties:
+            selected:
+              oneOf:
+                - $ref: '#/components/schemas/SelectedPlan'
+                - type: 'null'
+            fallback:
+              oneOf:
+                - $ref: '#/components/schemas/SelectedPlan'
+                - type: 'null'
+            estimatedCost:
+              type: [number, 'null']
+          additionalProperties: false
+      additionalProperties: false
+    SelectedPlan:
+      type: object
+      required: [providerId, model]
+      properties:
+        providerId:
+          type: string
+        model:
+          type: string
+      additionalProperties: false
+ }
+        status: { type: string }
+        available: { type: boolean }
+        sourceUrl: { type: string }
+        downloadUrl: { type: string }
+        format: { type: string }
+        codec: { type: string }
+        width: { type: integer }
+        height: { type: integer }
+        durationSeconds: { type: number }
+        audioPresent: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+      additionalProperties: true
     OptionalEntityId:
       type: string
       maxLength: 128
