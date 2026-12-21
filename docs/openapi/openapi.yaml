@@ -39,6 +39,109 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Health'
+  /projects:
+    get:
+      tags: [Projects]
+      operationId: listAuthorizedProjects
+      summary: List projects explicitly accessible to the authenticated application.
+      x-required-scopes: [projects:read]
+      responses:
+        '200':
+          description: Authorized project summaries; inaccessible projects are omitted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projects]
+                properties:
+                  projects:
+                    type: array
+                    items:
+                      type: object
+                      required: [projectId, updatedAt, collections]
+                      properties:
+                        projectId:
+                          $ref: '#/components/schemas/ProjectId'
+                        updatedAt:
+                          type: [string, 'null']
+                          format: date-time
+                        collections:
+                          type: object
+                          additionalProperties:
+                            type: integer
+                            minimum: 0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        default:
+          $ref: '#/components/responses/InternalError'
+  /projects/{projectId}/scenes:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      tags: [Projects]
+      operationId: listProjectScenes
+      summary: List scenes stored in an authorized project.
+      x-required-scopes: [projects:read]
+      responses:
+        '200':
+          description: Project scenes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projectId, scenes]
+                properties:
+                  projectId:
+                    $ref: '#/components/schemas/ProjectId'
+                  scenes:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /projects/{projectId}/characters:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      tags: [Projects]
+      operationId: listProjectCharacters
+      summary: List characters stored in an authorized project.
+      x-required-scopes: [projects:read]
+      responses:
+        '200':
+          description: Project characters.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projectId, characters]
+                properties:
+                  projectId:
+                    $ref: '#/components/schemas/ProjectId'
+                  characters:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
   /projects/{projectId}/snapshot:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
