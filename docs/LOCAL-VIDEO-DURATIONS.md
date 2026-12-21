@@ -6,7 +6,8 @@ Esta matriz distingue o limite documentado do modelo, o preset de workflow e o l
 |---|---:|---|
 | Wan 2.1 | ~5 s | Workflow padrão: 81 frames a 16 FPS. |
 | Wan 2.2 | ~5 s | Preset padrão de 81 frames; confirme o workflow/checkpoint específico. |
-| CogVideoX 2B / 5B / 1.5 5B | 6 s | Model card CogVideoX 5B; 8 FPS. |
+| CogVideoX 2B / 5B | 6 s | CogVideoX 2B/5B padrão; 8 FPS. |
+| CogVideoX 1.5 5B | Até 10 s | 81 ou 161 frames a 16 FPS; T2V/I2V conforme checkpoint. |
 | Stable Video Diffusion XT | ~3,6 s | 25 frames; 7 FPS. SVD base (14 frames) é mais curto. |
 | HunyuanVideo 1.5 | 5–10 s | Relatório técnico indica 5 a 10 segundos; 1080p depende de super-resolução e pode ter limite inferior. |
 | LTX-Video 0.9.8 13B | até 60 s | Requer workflow multi-scale/long-shot compatível; não generalizar para 2B ou qualquer workflow. |
@@ -27,7 +28,7 @@ Para os demais modelos do catálogo (Mochi, SkyReels, MiniMax H3, Pyramid-Flow, 
 ## Fontes técnicas
 
 - [Wan 2.1 no ComfyUI](https://comfy.org/hub/workflows/wan-2-1-text-to-video-105559626c80/) — 81 frames a 16 FPS.
-- [CogVideoX 5B model card](https://huggingface.co/zai-org/CogVideoX-5b) — 6 segundos a 8 FPS.
+- [CogVideoX model cards e código oficial](https://github.com/zai-org/CogVideo) — 2B/5B padrão em 6 segundos; CogVideoX1.5-5B em 5 ou 10 segundos a 16 FPS.
 - [Stable Video Diffusion no Diffusers](https://huggingface.co/docs/diffusers/main/using-diffusers/svd) — 14/25 frames, vídeos de 2–4 segundos.
 - [HunyuanVideo 1.5 technical report](https://openreview.net/pdf/ce1eab30ecce66e8dfe014657c70f2916db22b95.pdf) — 5–10 segundos.
 - [LTX-Video oficial](https://github.com/Lightricks/LTX-Video) — LTXV 0.9.8 long-shot até 60 segundos e LTX-2.5 como geração atual.
