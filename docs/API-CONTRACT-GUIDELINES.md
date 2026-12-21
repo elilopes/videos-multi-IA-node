@@ -21,6 +21,7 @@ A aplicação principal continua sendo React + Node.js. Ela acessa diretamente o
 | GET `/projects/{projectId}/search` | Busca lexical limitada no conteúdo do projeto | `projects:read` | read |
 | GET `/projects/{projectId}/snapshot` | `projectData.snapshot` | `projects:read` | read |
 | GET `/projects/{projectId}/timeline` | `projectData.timeline` | `projects:read` | read |
+| GET `/projects/{projectId}/search` | Busca lexical no conteúdo do projeto | `projects:read` | read |
 | POST `/projects/{projectId}/context` | `buildContext` com continuidade e imagens opt-in | `context:read` | read |
 | GET `/providers` | `listVideoModelCapabilities` | `providers:read` | Não |
 | POST `/generation/estimates` | `estimateVideoGeneration` | `generation:estimate` | Não |
