@@ -165,11 +165,15 @@ export default function CharacterReplacementPanel({ project, characters, videos,
         if (!node?.inputs || !(inputName in node.inputs)) throw new Error('Mapeamento inválido: nó ' + nodeId + ' sem input ' + inputName + '.');
         node.inputs[inputName] = value;
       };
+      const uploadedInputValue = (nodeId: string, inputName: string, upload: { name: string; subfolder: string; type: string }) => {
+        const currentValue = workflow[nodeId]?.inputs?.[inputName];
+        return typeof currentValue === 'string' ? upload.name : upload;
+      };
       setProgress('Enviando vídeo e fotografia de referência ao ComfyUI…');
       const uploadedVideo = await uploadComfy(base, source);
       const uploadedImage = await uploadComfy(base, reference);
-      patch(mapping.videoNodeId, mapping.videoInput, uploadedVideo, true);
-      patch(mapping.imageNodeId, mapping.imageInput, uploadedImage, true);
+      patch(mapping.videoNodeId, mapping.videoInput, uploadedInputValue(mapping.videoNodeId, mapping.videoInput, uploadedVideo), true);
+      patch(mapping.imageNodeId, mapping.imageInput, uploadedInputValue(mapping.imageNodeId, mapping.imageInput, uploadedImage), true);
       if (effectiveMapping.trackingNodeId) {
         const selectedTrackId = target === 'all' ? -1 : target === 'first' ? 1 : Number.parseInt(manualTrackId, 10);
         if (target === 'manual' && (!Number.isInteger(selectedTrackId) || selectedTrackId < 1)) throw new Error('Informe um ID de rastreamento válido (1 ou maior).');
