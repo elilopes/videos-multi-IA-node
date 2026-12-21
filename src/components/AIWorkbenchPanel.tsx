@@ -191,10 +191,12 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
  };
  const decideAgentTask=async(run:AgentRun,item:AgentTask,decision:'approved'|'rejected')=>{const objective=(taskObjectiveDrafts[item.id]??item.objective).trim();if(!objective){onNotice('A tarefa precisa ter um objetivo antes da decisão.');return;}const plan=run.plan.map(t=>t.id===item.id?{...t,objective,status:decision}:t);await db.agentRuns.update(run.id,{plan,updatedAt:now()});setTaskObjectiveDrafts(d=>({...d,[item.id]:objective}));await load();await saveRecords();onNotice(decision==='approved'?'Tarefa aprovada para execução.':'Tarefa rejeitada; ela será ignorada na execução.');};
   const approveAndExecute=async(run:AgentRun)=>{
+  if(run.plan.some(t=>t.status==='pending')){onNotice('Revise cada tarefa e aprove ou rejeite individualmente antes de executar.');return;}if(!run.plan.some(t=>t.status==='approved')){onNotice('Não há tarefas aprovadas para executar.');return;}
   const approved={...run,status:'approved' as const,updatedAt:now()};await db.agentRuns.put(approved);await event('agent.plan.approved','Plano aprovado: '+run.title,'A execução foi autorizada pelo usuário.',run.id,'agent-run');setRunBusy(true);
   const outputs=[...run.outputs];let tasks=[...run.plan];
   try{
    for(let i=0;i<tasks.length;i++){
+    if(tasks[i].status!=='approved')continue;
     tasks[i]={...tasks[i],status:'running'};await db.agentRuns.update(run.id,{plan:[...tasks],status:'running',updatedAt:now()});await load();
     const persona=personas.find(p=>p.id===tasks[i].personaId);if(!persona)throw new Error('Persona removida durante a execução.');
     const prior=outputs.map(o=>o.personaName+' ('+o.providerId+'/'+o.model+'):\n'+o.content).join('\n\n');
