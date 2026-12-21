@@ -94,7 +94,7 @@ export class MultiAIClient {
   listCharacters(projectId, options = {}) { return this.request(`/projects/${encode(projectId)}/characters${queryString(options)}`); }
   createCharacter(projectId, input) { return this.request(`/projects/${encode(projectId)}/characters`, { method: 'POST', body: input }); }
   getCharacter(projectId, characterId) { return this.request(`/projects/${encode(projectId)}/characters/${encode(characterId)}`); }
-  updateCharacter(projectId, characterId, input) { return this.request(`/projects/${encode(projectId)}/characters/${encode(characterId)}`, { method: 'PATCH', body: input }); }
+  updateCharacter(projectId, characterId, input) { return this.request(`/projects/${encode(projectId)}/characters/${encode(characterId)}`, { method: 'PUT', body: input }); }
   deleteCharacter(projectId, characterId) { return this.request(`/projects/${encode(projectId)}/characters/${encode(characterId)}`, { method: 'DELETE' }); }
 
   listProviders() { return this.request('/providers'); }
