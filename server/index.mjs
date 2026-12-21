@@ -455,7 +455,11 @@ async function callPromptReviewModel(selection, input) {
     body = { systemInstruction: { parts: [{ text: PROMPT_REVIEW_SYSTEM }] }, contents: [{ role: 'user', parts: [{ text: JSON.stringify(input) }] }], generationConfig: { temperature: 0.1, maxOutputTokens: 5000, responseMimeType: 'application/json' } };
     extract = result => (result.candidates?.[0]?.content?.parts || []).map(part => part.text || '').join('\\n');
   }
-  const response = await providerCall(id, endpoint, 'POST', body);
+  let response = await providerCall(id, endpoint, 'POST', body);
+  if (id === 'openai-compatible' && !response.ok && [400, 422].includes(response.status)) {
+    const compatibleBody = { ...body }; delete compatibleBody.response_format;
+    response = await providerCall(id, endpoint, 'POST', compatibleBody);
+  }
   if (!response.ok) {
     const detail = response.body?.error?.message || response.body?.message || 'HTTP ' + response.status;
     throw Object.assign(new Error('Falha no provedor ' + id + ': ' + String(detail).slice(0, 500)), { status: response.status >= 400 && response.status < 500 ? response.status : 502 });
