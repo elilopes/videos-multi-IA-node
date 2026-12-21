@@ -212,7 +212,10 @@ export default function CharacterReplacementPanel({ project, characters, videos,
         const referenceObjectId = await uploadProjectFile(reference, 'facefusion-reference');
         const submitted = await fetch('/api/facefusion/jobs', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: project.id, sourceObjectId, referenceObjectId, executionProvider: faceFusionProvider, faceSelectorMode: faceFusionSelector, cleanupInputObjects: true }) });
         const submittedData = await submitted.json().catch(() => ({}));
-        if (!submitted.ok || !submittedData.job?.id) throw new Error(submittedData.error || 'Backend não aceitou o job FaceFusion.');
+        if (!submitted.ok || !submittedData.job?.id) {
+          await Promise.all([sourceObjectId, referenceObjectId].map(id => fetch('/api/storage/objects/' + encodeURIComponent(id) + '?projectId=' + encodeURIComponent(project.id), { method: 'DELETE', credentials: 'same-origin' }).catch(() => null)));
+          throw new Error(submittedData.error || 'Backend não aceitou o job FaceFusion.');
+        }
         const jobId = String(submittedData.job.id);
         setFaceFusionJobId(jobId);
         await recordProjectEvent({ id: makeId(), projectId: project.id, type: 'video.face_swap.queued', title: 'Troca facial enviada ao FaceFusion standalone', description: 'Job ' + jobId, entityId: jobId, entityType: 'faceFusionJob', createdAt: now(), metadata: { engine: 'FaceFusion', executionProvider: faceFusionProvider, faceSelectorMode: faceFusionSelector } });
