@@ -32,7 +32,7 @@ test('FaceFusion CLI uses headless video face swap and preserves reference-based
   assert.equal(args[args.indexOf('--processors') + 1], 'face_swapper');
   assert.equal(args[args.indexOf('--execution-providers') + 1], 'cuda');
   assert.equal(args[args.indexOf('--face-selector-mode') + 1], 'reference');
-  assert.equal(args[args.indexOf('--face-analyser-order') + 1], 'left-right');
+  assert.equal(args[args.indexOf('--face-selector-order') + 1], 'left-right');
   assert.equal(args[args.indexOf('--reference-frame-number') + 1], '120');
   assert.equal(args[args.indexOf('--reference-face-position') + 1], '1');
 });
