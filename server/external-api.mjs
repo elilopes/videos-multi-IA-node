@@ -82,9 +82,11 @@ export function createExternalApiFacade({
     }
   };
 
-  return async function handleExternalApi(req, res, url) {
+  return async function handleExternalApi(req, res, url, io = {}) {
     if (!url.pathname.startsWith('/api/v1/')) return false;
     const requestId = String(req.headers['x-request-id'] || '').slice(0, 128) || undefined;
+    const readJson = io.readJson || req.readJson;
+    if (typeof readJson !== 'function') return apiError(res, 500, 'facade_misconfigured', 'Leitor de JSON não configurado.', requestId);
 
     if (url.pathname === '/api/v1/health' && req.method === 'GET') {
       return json(res, 200, { status: 'ok', apiVersion: 'v1' });
@@ -118,7 +120,7 @@ export function createExternalApiFacade({
           return json(res, 200, projectData.timeline(projectId, { limit, before }));
         }
         if (resource === 'context' && req.method === 'POST') {
-          const input = await req.readJson(64 * 1024);
+          const input = await readJson(req, 64 * 1024);
           const characterIds = Array.isArray(input.characterIds) ? input.characterIds.slice(0, 20) : [];
           if (characterIds.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id))) {
             return apiError(res, 400, 'invalid_character_ids', 'characterIds contém identificadores inválidos.', requestId);
@@ -161,7 +163,7 @@ export function createExternalApiFacade({
       }
 
       if (url.pathname === '/api/v1/generation/jobs' && req.method === 'POST') {
-        const input = await req.readJson(12 * 1024 * 1024);
+        const input = await readJson(req, 12 * 1024 * 1024);
         requireScope(principal, 'generation:create');
         await requireProject(principal, String(input.projectId || ''), 'write');
         const result = await videoOrchestrator.enqueue(input);
