@@ -142,7 +142,7 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       const raw = String(current?.characterReplacementWorkflowJson || settings?.characterReplacementWorkflowJson || '');
       if (!base) throw new Error('Configure a URL do ComfyUI.');
       const workflow = JSON.parse(raw);
-      const effectiveMapping = replacementMode === 'full-character' ? resolveTrackingMapping(workflow, mapping) : mapping;
+      const effectiveMapping = replacementMode === 'full-character' ? resolveTrackingMapping(workflow, mapping) : { ...mapping, trackingNodeId: '', trackingTrackIdInput: '' };
       const count = await validateWorkflow(base, workflow, effectiveMapping);
       if (replacementMode === 'face-only') assertFaceSwapNode(workflow, faceSwapEngine);
       if (effectiveMapping.trackingNodeId && !mapping.trackingNodeId) setMapping(effectiveMapping);
@@ -268,7 +268,7 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       <label style={field}>Personagem cadastrado (opcional)<select style={input} value={referenceCharacterId} onChange={event => { setReferenceCharacterId(event.target.value); setReferenceFile(null); }}><option value="">Usar foto enviada abaixo…</option>{characters.filter(character => character.referenceImage).map(character => <option key={character.id} value={character.id}>{character.name}</option>)}</select></label>
       <label style={field}>Foto de referência (pode conter um elenco; rostos devem estar visíveis)<input type="file" accept="image/*" onChange={event => { setReferenceFile(event.target.files?.[0] || null); setReferenceCharacterId(''); }} /></label>
     </div>
-    {replacementMode === 'full-character' && <label style={field}>Quais personagens substituir?<select style={input} value={target} onChange={event => setTarget(event.target.value as any)}><option value="first">Primeiro personagem detectado (ID de rastreamento 1)</option><option value="all">Todos os personagens (máscara conjunta)</option><option value="manual">Pessoa por ID de rastreamento</option></select></label>
+    {replacementMode === 'full-character' && <label style={field}>Quais personagens substituir?<select style={input} value={target} onChange={event => setTarget(event.target.value as any)}><option value="first">Primeiro personagem detectado (ID de rastreamento 1)</option><option value="all">Todos os personagens (máscara conjunta)</option><option value="manual">Pessoa por ID de rastreamento</option></select></label>}
     {replacementMode === 'full-character' && target === 'all' && <p>Este modo gera uma máscara conjunta. Para substituir cada pessoa por uma identidade fotográfica diferente, configure uma ramificação do workflow para cada ID de rastreamento.</p>}
     {replacementMode === 'full-character' && target === 'manual' && <label style={field}>ID de rastreamento da pessoa a substituir<input style={input} type="number" min="1" step="1" value={manualTrackId} onChange={event => setManualTrackId(event.target.value)} /></label>}
     <label style={field}>Instruções de substituição<textarea style={{ ...input, minHeight: 100 }} value={prompt} onChange={event => setPrompt(event.target.value)} /></label>
