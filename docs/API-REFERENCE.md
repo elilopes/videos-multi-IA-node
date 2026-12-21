@@ -409,11 +409,12 @@ A API externa `/api/v1` possui SDK inicial para TypeScript/JavaScript em `sdks/t
 - `POST /generation/jobs`: enfileira geração.
 - `GET /generation/jobs?projectId=...&limit=50&offset=0`: lista jobs com paginação.
 - `GET /generation/jobs/{jobId}`: consulta estado.
+- `POST /generation/jobs/{jobId}/retry`: reenvia jobs com falha ou interrompidos, usando o payload preservado.
 - `DELETE /generation/jobs/{jobId}`: cancela somente enquanto o job está na fila.
 - O cancelamento exige o escopo `generation:cancel`. Jobs já submetidos ao provedor ou em execução retornam HTTP 409; não há promessa de cancelamento remoto.
 - A listagem retorna `page.limit`, `page.offset`, `page.total` e `page.hasMore`.
 
-O SDK TypeScript encaminha opcionalmente o cabeçalho `Idempotency-Key` para compatibilidade futura; o backend ainda não garante deduplicação idempotente. Não trate esse cabeçalho como garantia contra submissões duplicadas.
+O backend persiste a chave `Idempotency-Key` por cliente, vinculada ao hash do payload. Repetir a mesma chave e o mesmo payload retorna os jobs originais; reutilizar a chave com payload diferente retorna HTTP 409. O histórico mantém até 5.000 chaves mais recentes.
 
 ### Limites da implementação
 
