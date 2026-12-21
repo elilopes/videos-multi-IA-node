@@ -76,3 +76,46 @@ test('invalid scopes and project ACL are rejected', async () => {
     await assert.rejects(() => security.createClient({ name: 'Bad', scopes, projectAccess: { '../escape': ['read'] } }));
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('expired credentials are rejected and malformed persisted records fail closed', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-api-expiry-'));
+  const storePath = path.join(dir, 'clients.json');
+  try {
+    let current = 1_000;
+    const security = createExternalApiSecurity({ storePath, clock: () => current });
+    const created = await security.createClient({
+      name: 'Temporary Client', scopes, projectAccess,
+      expiresAt: new Date(2_000).toISOString(),
+    });
+    const req = { headers: { authorization: 'Bearer ' + created.token } };
+    assert.ok(await security.authenticateClient(req));
+    current = 2_001;
+    assert.equal(await security.authenticateClient(req), null);
+
+    await rm(storePath, { force: true });
+    const malformed = {
+      version: 1,
+      clients: [{
+        clientId: 'cli_' + 'a'.repeat(24),
+        tokenHash: 'not-a-valid-sha256-hash',
+        name: 'Corrupted',
+        scopes: ['projects:read'],
+        projectAccess: {},
+        createdAt: new Date().toISOString(),
+        expiresAt: null,
+        revokedAt: null
+      }]
+    };
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(storePath, JSON.stringify(malformed));
+    await assert.rejects(
+      () => createExternalApiSecurity({ storePath }).listClients(),
+      /Registro de cliente externo inválido/
+    );
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('security configuration rejects unsafe rate-limit values', () => {
+  assert.throws(() => createExternalApiSecurity({ storePath: '/tmp/clients.json', rateLimit: 0 }), /rateLimit/);
+  assert.throws(() => createExternalApiSecurity({ storePath: '/tmp/clients.json', rateWindowMs: 10 }), /rateWindowMs/);
+});
