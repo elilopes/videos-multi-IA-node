@@ -384,3 +384,60 @@ test('Veo extension rejects non-Veo, unfinished, non-MP4 and over-30-second sour
     }
   } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
 });
+
+
+test('Kling O1 creates a separate next-shot job from a completed 3–10 second Kling video', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-kling-continuation-'));
+  const jobsPath = path.join(dir, 'jobs.json');
+  const parentId = '11111111-1111-4111-8111-111111111111';
+  await writeFile(jobsPath, JSON.stringify({ version: 1, jobs: [{
+    id: parentId, projectId: 'project-1', videoId: 'video-1', providerId: 'kling',
+    model: 'kling-3.0', status: 'succeeded', durationSeconds: 8, resolution: '1080p',
+    aspectRatio: '16:9', resultUrl: 'https://cdn.example/source.mp4'
+  }] }));
+  let sent;
+  const service = createVideoJobService({ jobsPath, pollIntervalMs: 60000, callProvider: async (...args) => {
+    sent = args;
+    return { ok: true, status: 200, body: { data: { id: 'kling-o1-next-shot', status: 'submitted' } } };
+  } });
+  try {
+    await service.recover();
+    const response = await request(service, 'POST', '/api/video-jobs/' + parentId + '/continue', {
+      prompt: 'The character turns toward the doorway and walks into the next room.',
+      durationSeconds: 7, resolution: '1080p'
+    });
+    assert.equal(response.status, 202);
+    assert.equal(sent[0], 'kling');
+    assert.equal(sent[1], '/omni-video/kling-o1');
+    assert.deepEqual(sent[3].contents.map(item => item.type), ['prompt', 'feature_video']);
+    assert.equal(sent[3].contents[1].url, 'https://cdn.example/source.mp4');
+    assert.equal(sent[3].settings.duration, 7);
+    assert.equal(sent[3].settings.audio, 'original');
+    assert.equal(response.data.job.model, 'kling-o1');
+    assert.equal(response.data.job.continuationJob, true);
+    assert.equal(response.data.job.parentJobId, parentId);
+    assert.equal(response.data.job.status, 'queued');
+    assert.equal(service.list().length, 2);
+  } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('Kling O1 continuation rejects unsupported sources and chained continuations before provider submission', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-kling-continuation-invalid-'));
+  const jobsPath = path.join(dir, 'jobs.json');
+  const jobs = [
+    { id: '11111111-1111-4111-8111-111111111111', projectId: 'p', videoId: 'v1', providerId: 'kling', status: 'succeeded', durationSeconds: 12, resultUrl: 'https://cdn.example/long.mp4' },
+    { id: '22222222-2222-4222-8222-222222222222', projectId: 'p', videoId: 'v2', providerId: 'kling', status: 'succeeded', durationSeconds: 5, resultUrl: 'https://cdn.example/next.mp4', continuationJob: true, parentJobId: '33333333-3333-4333-8333-333333333333' },
+    { id: '44444444-4444-4444-8444-444444444444', projectId: 'p', videoId: 'v3', providerId: 'veo', status: 'succeeded', durationSeconds: 5, resultUrl: 'https://cdn.example/veo.mp4' }
+  ];
+  await writeFile(jobsPath, JSON.stringify({ version: 1, jobs }));
+  let called = false;
+  const service = createVideoJobService({ jobsPath, callProvider: async () => { called = true; return { ok: true, status: 200, body: { data: { id: 'unexpected' } } }; } });
+  try {
+    await service.recover();
+    for (const id of jobs.map(job => job.id)) {
+      const response = await request(service, 'POST', '/api/video-jobs/' + id + '/continue', { prompt: 'Continue the action.' });
+      assert.notEqual(response.status, 202);
+    }
+    assert.equal(called, false);
+  } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
+});
