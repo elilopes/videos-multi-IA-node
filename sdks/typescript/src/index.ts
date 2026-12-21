@@ -6,6 +6,7 @@ export type GenerationJob = {
   error: string | null; cancellable: boolean;
 };
 export type Page = { limit: number; offset: number; total: number; hasMore: boolean };
+export type ProjectSummary = { projectId: string; name?: string | null; description?: string; archived?: boolean; updatedAt?: string | null; collections?: Record<string, number> };
 export type CreateJobInput = {
   projectId: string; videoId: string; sceneId?: string; prompt?: string;
   variantsCount?: number; [key: string]: unknown;
@@ -40,7 +41,7 @@ export class MultiAIClient {
     return data as T;
   }
   health() { return this.request<{ status: string; apiVersion: string }>('/health'); }
-  listProjects() { return this.request<{ projects: unknown[] }>('/projects'); }
+  listProjects() { return this.request<{ projects: ProjectSummary[] }>('/projects'); }
   getProject(projectId: string) { return this.request<{ project: unknown }>('/projects/' + encodeURIComponent(projectId)); }
   listGenerationJobs(projectId: string, page: { limit?: number; offset?: number } = {}) {
     const query = new URLSearchParams({ projectId, limit: String(page.limit ?? 50), offset: String(page.offset ?? 0) });
