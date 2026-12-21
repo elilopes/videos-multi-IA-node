@@ -343,3 +343,17 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - A fachada normaliza erros e jobs e não expõe payloads internos. Mídia/pós-produção e cancelamento de jobs não foram expostos nesta etapa.
 - O orquestrador agora expõe `estimate` e `enqueue` como casos de uso reutilizáveis, preservando o handler HTTP interno e o acesso direto do React.
 
+
+## Etapa 4 — autenticação, tokens e permissões (implementação inicial)
+
+- Segurança externa: [server/external-api-security.mjs](../server/external-api-security.mjs).
+- Testes: [server/external-api-security.test.mjs](../server/external-api-security.test.mjs).
+- Relatório: [docs/API-AUTH-STEP-4.md](./API-AUTH-STEP-4.md).
+- O listener HTTP conecta a fachada `/api/v1/*` ao autenticador de bearer token; a sessão cookie do workspace não é aceita como credencial externa.
+- Tokens `mfs_` com 256 bits aleatórios são armazenados somente como SHA-256; segredo em texto puro aparece uma vez na criação/rotação.
+- Scopes permitidos são explícitos; ACL por projeto nega por padrão e distingue leitura/escrita.
+- Administração de clientes externos ocorre por rotas locais protegidas por sessão administrativa: GET/POST `/api/external-clients`, POST `/api/external-clients/{clientId}/rotate` e DELETE `/api/external-clients/{clientId}`.
+- Rate limit padrão de 120 chamadas/minuto/cliente, em memória por processo. Não é ainda distribuído entre múltiplas instâncias.
+- A fachada não concede CORS amplo. Interface browser cross-origin e painel React de gerenciamento ficam para incrementos posteriores.
+- Testes unitários foram adicionados, mas a suíte completa e testes end-to-end do listener precisam ser executados antes de considerar a etapa encerrada.
+
