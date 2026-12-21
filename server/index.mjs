@@ -418,6 +418,8 @@ const { createAvatarLipSyncService } = await import('./avatar-lipsync.mjs');
 const { createCharacterMemoryService } = await import('./character-memory.mjs');
 const { createNarrativeDetectionService } = await import('./narrative-detection.mjs');
 const { buildNarrativeContext, validateEnvironment } = await import('./narrative-context.mjs');
+const { prepareProviderContinuity } = await import('./provider-continuity.mjs');
+const { createVideoRestorationDependencyManager } = await import('./video-restoration-dependencies.mjs');
 const { createScriptStudioService } = await import('./script-studio.mjs');
 const { countContextTokens } = await import('./context-tokens.mjs');
 const videoJobs = createVideoJobService({ jobsPath: path.resolve(process.env.MULTIAI_VIDEO_JOBS_PATH || path.join(ROOT, 'data', 'video-jobs.json')), callProvider: providerCall });
@@ -437,7 +439,9 @@ const localVideoRuntime = createLocalVideoRuntime({onGenerate:async(result,input
   catch(error){await objectStorage.remove(projectId,object.id).catch(()=>{});throw error;}
   return {...result,resultUrl:asset.sourceUrl,resultStorageUri:asset.sourceUrl,assetId:asset.id,asset};
 }});
-const videoOrchestrator = createVideoOrchestrator({ statePath: path.resolve(process.env.MULTIAI_VIDEO_ORCHESTRATOR_PATH || path.join(ROOT, 'data', 'video-orchestrator.json')), submitVideo: input => videoJobs.submit(input), runLocalVideo: input => localVideoRuntime.generate(input), getVideoJobs: () => videoJobs.list(), isConfigured: id => configuredVideoProviders.has(id) });
+const videoRestorationDependencies=createVideoRestorationDependencyManager();
+const submitWithContinuity=async input=>{const context=buildContext({projectId:input.projectId,sceneId:input.sceneId,characterIds:input.characterIds||[],environmentId:input.environmentId||''});return videoJobs.submit(prepareProviderContinuity(input,context));};
+const videoOrchestrator = createVideoOrchestrator({ statePath: path.resolve(process.env.MULTIAI_VIDEO_ORCHESTRATOR_PATH || path.join(ROOT, 'data', 'video-orchestrator.json')), submitVideo: submitWithContinuity, runLocalVideo: input => localVideoRuntime.generate(input), getVideoJobs: () => videoJobs.list(), isConfigured: id => configuredVideoProviders.has(id) });
 await videoOrchestrator.recover().catch(error => process.stderr.write('Video orchestrator recovery failed: ' + error.message + '\\n'));
 const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
 const avatarLipSync = createAvatarLipSyncService({ modelsRoot: path.resolve(process.env.MULTIAI_AVATAR_MODELS_PATH || path.join(ROOT, 'models', 'avatar-lipsync')), runtimeRoot: path.resolve(process.env.MULTIAI_AVATAR_RUNTIME_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'venvs')), outputRoot: path.resolve(process.env.MULTIAI_AVATAR_OUTPUT_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'outputs')), jobsPath: path.resolve(process.env.MULTIAI_AVATAR_JOBS_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'jobs.json')), objectStorage, projectData });
@@ -1123,6 +1127,9 @@ server.headersTimeout = 60 * 1000;
       try{const item=await videoPostProduction.get(exportMatch[1]);res.writeHead(200,{'content-type':'video/mp4','content-length':item.size,'content-disposition':'attachment; filename="multiai-export.mp4"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
       catch(error){return send(res,error.status||404,{error:error.message||'Exportação não encontrada.'});}
     }
+    if(url.pathname==='/api/video-restoration-dependencies/catalog'&&req.method==='GET')return send(res,200,{components:videoRestorationDependencies.catalog()});
+    if(url.pathname==='/api/video-restoration-dependencies/status'&&req.method==='GET')return send(res,200,await videoRestorationDependencies.inspect());
+    if(url.pathname==='/api/video-restoration-dependencies/install'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,202,{installation:await videoRestorationDependencies.install(String(input.component||''))});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao preparar dependência de restauração.'});}}
     if (url.pathname === '/api/providers/request' && req.method === 'POST') return await providerRequest(req, res);
     if (url.pathname === '/api/video-orchestrator' || url.pathname.startsWith('/api/video-orchestrator/')) { const handled = await videoOrchestrator.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
     if (url.pathname === '/api/video-jobs' || url.pathname.startsWith('/api/video-jobs/')) { const handled = await videoJobs.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
