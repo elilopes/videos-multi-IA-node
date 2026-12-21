@@ -679,7 +679,6 @@ components:
       properties:
         providerId:
           type: string
-          enum: [kling, veo, runway, replicate, fal]
         model:
           type: string
         label:
@@ -812,7 +811,7 @@ components:
         - $ref: '#/components/schemas/InvalidGenerationEstimate'
     ValidGenerationEstimate:
       type: object
-      required: [valid, providerId, model, durationSeconds, resolution, audioMode, variantsCount, capabilityVerified, maximumDurationSeconds, pricingAvailable, unitPrice, currency, billing, estimatedTotal, formula, pricingSource, warnings]
+      required: [valid, providerId, model, durationSeconds, resolution, audioMode, variantsCount, capabilityVerified, pricingAvailable, unitPrice, currency, billing, estimatedTotal, formula, warnings]
       properties:
         valid:
           type: boolean
