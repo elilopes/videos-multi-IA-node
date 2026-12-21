@@ -123,6 +123,7 @@ class MultiAIPersonTrackMasks:
                         "mask": raw_masks[index],
                     })
 
+                active_tracks = {track_id: state for track_id, state in active_tracks.items() if frame_index - state['last_seen'] <= int(max_gap)}
                 pairs = []
                 for detection_index, detection in enumerate(detections):
                     for track_id, state in active_tracks.items():
