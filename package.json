@@ -37,7 +37,7 @@
     "react-dom": "^18.3.1",
     "js-tiktoken": "^1.0.20",
     "three": "^0.172.0",
-    "nodemailer": "^6.10.1"
+    "nodemailer": "10.6.10"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0",
