@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCipheriv, createDecipheriv, createHmac, createSign, createPrivateKey, createHash, randomBytes, timingSafeEqual, scryptSync } from 'node:crypto';
 import { isLocalComfyProxyRequest } from './comfyui-security.mjs';
+import { estimateVideoGeneration, listVideoModelCapabilities } from './video-capabilities.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 try {
@@ -1128,6 +1129,8 @@ server.headersTimeout = 60 * 1000;
       try{const item=await videoPostProduction.get(exportMatch[1]);res.writeHead(200,{'content-type':'video/mp4','content-length':item.size,'content-disposition':'attachment; filename="multiai-export.mp4"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
       catch(error){return send(res,error.status||404,{error:error.message||'Exportação não encontrada.'});}
     }
+    if(url.pathname==='/api/video-orchestrator/capabilities'&&req.method==='GET')return send(res,200,{models:listVideoModelCapabilities()});
+    if(url.pathname==='/api/video-orchestrator/estimate'&&req.method==='POST'){try{const input=await bodyJson(req,65536);const common={durationSeconds:input.durationSeconds,resolution:input.resolution,mode:input.mode,transitionMode:input.transitionMode,audioMode:input.audioMode,variantsCount:input.variantsCount};if(input.providerId==='automatic'){const ids=['kling','veo','runway','replicate','fal'].filter(id=>configuredVideoProviders.has(id)&&(!Array.isArray(input.allowedProviders)||input.allowedProviders.includes(id)));const defaults={kling:'kling-4.0',veo:'veo-3.1-fast-generate-001',runway:'Gen-4.5'};const estimates=ids.map(providerId=>estimateVideoGeneration({...common,providerId,model:input.models?.[providerId]||defaults[providerId]||input.model||''}));return send(res,200,{estimates});}return send(res,200,{estimate:estimateVideoGeneration({...common,providerId:String(input.providerId||''),model:String(input.model||'')})});}catch(error){return send(res,error.status||400,{error:error.message||'Falha ao estimar geração de vídeo.'});}}
     if(url.pathname==='/api/video-restoration-dependencies/catalog'&&req.method==='GET')return send(res,200,{components:videoRestorationDependencies.catalog()});
     if(url.pathname==='/api/video-restoration-dependencies/status'&&req.method==='GET')return send(res,200,await videoRestorationDependencies.inspect());
     if(url.pathname==='/api/video-restoration-dependencies/install'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,200,{installation:await videoRestorationDependencies.install(String(input.component||''))});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao preparar dependência de restauração.'});}}
