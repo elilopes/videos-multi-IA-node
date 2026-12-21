@@ -36,6 +36,22 @@ function findOutputVideo(outputs: any): OutputVideo | null {
   return visit(outputs);
 }
 
+async function inspectVideoMetadata(blob: Blob) {
+  const url = URL.createObjectURL(blob);
+  const video = document.createElement('video');
+  video.preload = 'metadata'; video.muted = true; video.src = url;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timeout = window.setTimeout(() => reject(new Error('Tempo limite ao ler os metadados do vídeo.')), 20000);
+      const finish = (error?: Error) => { window.clearTimeout(timeout); video.onloadedmetadata = null; video.onerror = null; error ? reject(error) : resolve(); };
+      video.onloadedmetadata = () => finish();
+      video.onerror = () => finish(new Error('O arquivo não é um vídeo decodificável pelo navegador.'));
+    });
+    if (!video.videoWidth || !video.videoHeight || !Number.isFinite(video.duration) || video.duration <= 0) throw new Error('Metadados inválidos no vídeo.');
+    return { width: video.videoWidth, height: video.videoHeight, duration: video.duration };
+  } finally { video.pause(); video.removeAttribute('src'); video.load(); URL.revokeObjectURL(url); }
+}
+
 async function validateWorkflow(base: string, workflow: any, mapping: Mapping) {
   if (!workflow || typeof workflow !== 'object' || Array.isArray(workflow) || !Object.keys(workflow).length) throw new Error('Workflow API vazio ou inválido.');
   const response = await fetch(base + '/object_info');
@@ -121,6 +137,8 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       if (reference.size > 30 * 1024 * 1024) throw new Error('Imagem de referência limitada a 30 MiB.');
       if (!source.type.startsWith('video/')) throw new Error('O arquivo de origem precisa ser um vídeo.');
       if (!reference.type.startsWith('image/')) throw new Error('A referência precisa ser uma imagem.');
+      setProgress('Analisando resolução e duração do vídeo de origem…');
+      const sourceMetadata = await inspectVideoMetadata(source);
       const workflow = JSON.parse(workflowJson);
       setProgress('Validando workflow e nós instalados no ComfyUI…');
       await validateWorkflow(base, workflow, mapping);
@@ -154,6 +172,7 @@ export default function CharacterReplacementPanel({ project, characters, videos,
         if (!response.ok) throw new Error('Falha ao consultar histórico do ComfyUI (HTTP ' + response.status + ').');
         const data = await response.json(); history = data[promptId] || data;
         const status = String(history?.status?.status_str || '').toLowerCase();
+        if (status !== 'error') await db.comfyRuns.update(runId, { status: 'running', updatedAt: now() });
         if (status === 'error' || history?.status?.messages?.some((message: any) => JSON.stringify(message).includes('execution_error'))) throw new Error('Workflow falhou: ' + JSON.stringify(history.status.messages || []).slice(0, 1600));
         output = findOutputVideo(history?.outputs);
         if (output) break;
@@ -166,6 +185,10 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       if (!rendered.ok) throw new Error('Não foi possível baixar o vídeo de saída do ComfyUI.');
       const blob = await rendered.blob();
       if (!blob.size || blob.size > 250 * 1024 * 1024) throw new Error('O resultado está vazio ou excede 250 MiB.');
+      const resultMetadata = await inspectVideoMetadata(blob);
+      if (resultMetadata.width !== sourceMetadata.width || resultMetadata.height !== sourceMetadata.height) throw new Error('Controle de qualidade: o vídeo de saída (' + resultMetadata.width + ' × ' + resultMetadata.height + ') difere da resolução de origem (' + sourceMetadata.width + ' × ' + sourceMetadata.height + '). Ajuste o workflow.');
+      const durationTolerance = Math.max(1, sourceMetadata.duration * 0.02);
+      if (Math.abs(resultMetadata.duration - sourceMetadata.duration) > durationTolerance) throw new Error('Controle de qualidade: a duração de saída (' + resultMetadata.duration.toFixed(2) + ' s) difere da origem (' + sourceMetadata.duration.toFixed(2) + ' s). Ajuste FPS, frame count e trim do workflow.');
       const mimeType = blob.type.startsWith('video/') ? blob.type : ({ mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mkv: 'video/x-matroska' } as Record<string, string>)[output.extension] || 'application/octet-stream';
       const id = makeId();
       const extension = output.extension;
