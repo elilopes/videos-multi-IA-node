@@ -114,7 +114,7 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
   for(const job of next){
    if(job.status==='succeeded'||job.status==='failed'){
     const video=await db.videos.get(job.videoId);
-    if(video&&!job.extensionJob&&video.status!==(job.status==='succeeded'?'ready':'failed')){
+    if(video&&!job.extensionJob&&!job.continuationJob&&video.status!==(job.status==='succeeded'?'ready':'failed')){
      await db.videos.update(job.videoId,{status:job.status==='succeeded'?'ready':'failed',url:job.resultUrl||job.resultStorageUri||undefined});
      await onRefresh();
     }
