@@ -157,7 +157,7 @@ async function installMultiAICharacterNodes(root, python) {
   await fs.rename(staging, target);
   log('Instalando dependências do nó de rastreamento de pessoas no ambiente Python do ComfyUI.');
   await run(python, ['-m', 'pip', 'install', '-r', path.join(target, 'requirements.txt')], { cwd: comfyRoot, track: true });
-  return { installed: true, path: target, dependency: 'ultralytics', restartRequired: true };
+  return { installed: true, path: target, dependency: 'TorchVision (já fornecido pelo ComfyUI)', restartRequired: true };
 }
 
 async function install() {
