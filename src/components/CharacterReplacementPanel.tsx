@@ -346,7 +346,7 @@ export default function CharacterReplacementPanel({ project, characters, videos,
         <strong>FaceFusion standalone · diagnóstico do backend</strong>
         <div>{faceFusionStatus?.installed ? (faceFusionStatus.ready ? 'Instalado e pronto' : 'Instalado, mas sem runtime ONNX válido') : 'Não detectado neste computador'}</div>
         {faceFusionStatus?.version && <small>{faceFusionStatus.version}</small>}
-        <small>GPU: {faceFusionStatus?.gpu?.available ? faceFusionStatus.gpu.devices.map((device: any) => device.name).join(', ') : 'Nenhuma GPU CUDA detectada; CPU ou outro provider ONNX pode estar disponível.'}</small>
+        <small>GPU: {faceFusionStatus?.gpu?.available ? (faceFusionStatus.gpu.devices?.length ? faceFusionStatus.gpu.devices.map((device: any) => device.name).join(', ') : 'Acelerador disponível via ONNX Runtime.') : 'Nenhum acelerador ONNX detectado; execução em CPU disponível se configurada.'}</small>
         <small>Provedores: {(faceFusionStatus?.executionProviders || ['auto']).join(', ')}</small>
         {faceFusionStatus?.diagnostic && <small>{faceFusionStatus.diagnostic}</small>}
         <label style={field}>Aceleração<select style={input} value={faceFusionProvider} onChange={event => setFaceFusionProvider(event.target.value)}>{['auto', ...(faceFusionStatus?.executionProviders || [])].filter((value,index,array)=>array.indexOf(value)===index).map(value=><option key={value} value={value}>{value.toUpperCase()}</option>)}</select></label>
