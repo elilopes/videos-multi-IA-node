@@ -417,6 +417,7 @@ const { createVideoPostProductionService } = await import('./video-post-producti
 const { createAvatarLipSyncService } = await import('./avatar-lipsync.mjs');
 const { createCharacterMemoryService } = await import('./character-memory.mjs');
 const { createNarrativeDetectionService } = await import('./narrative-detection.mjs');
+const { buildNarrativeContext, validateEnvironment } = await import('./narrative-context.mjs');
 const { createScriptStudioService } = await import('./script-studio.mjs');
 const { countContextTokens } = await import('./context-tokens.mjs');
 const videoJobs = createVideoJobService({ jobsPath: path.resolve(process.env.MULTIAI_VIDEO_JOBS_PATH || path.join(ROOT, 'data', 'video-jobs.json')), callProvider: providerCall });
@@ -465,6 +466,7 @@ if(vectorVaultState.openai){
 }
 const suggestCharacterMemory = createCharacterMemoryService({ callProvider: providerCall, projectData });
 const detectNarrativeChanges = createNarrativeDetectionService({ callProvider: providerCall, projectData });
+const buildContext = ({projectId,sceneId,characterIds,environmentId}) => buildNarrativeContext(projectData.snapshot(projectId),{sceneId,characterIds,environmentId});
 const runScriptStudio = createScriptStudioService({ callProvider: providerCall });
 const { createEditDirectorService } = await import('./edit-director.mjs');
 const editDirector = createEditDirectorService({ callProvider: providerCall });
@@ -811,6 +813,21 @@ server.headersTimeout = 60 * 1000;
       });
       const result=await countContextTokens({providerId,model:String(input.model||''),system:String(input.system||''),messages:Array.isArray(input.messages)?input.messages.slice(-30):[],images,callProvider:providerCall});
       return send(res,200,result);
+    }
+    if(url.pathname==='/api/project-data/context/build'&&req.method==='POST'){
+      try{const input=await bodyJson(req,64*1024),projectId=String(input.projectId||'');if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('projectId inválido.'),{status:400});return send(res,200,{context:buildContext({projectId,sceneId:String(input.sceneId||''),characterIds:Array.isArray(input.characterIds)?input.characterIds.slice(0,20):[],environmentId:String(input.environmentId||'')})});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha ao montar contexto narrativo.'});}
+    }
+    if(url.pathname==='/api/project-data/environments'&&req.method==='GET'){
+      const projectId=String(url.searchParams.get('projectId')||'');if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))return send(res,400,{error:'projectId inválido.'});const snapshot=projectData.snapshot(projectId);return send(res,200,{environments:snapshot.collections.environments||[]});
+    }
+    if(url.pathname==='/api/project-data/environments'&&req.method==='POST'){
+      try{const input=await bodyJson(req,12*1024*1024),projectId=String(input.projectId||'');if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('projectId inválido.'),{status:400});const environment=validateEnvironment(input.environment,projectId);await projectData.sync({projectId,collections:{environments:[environment]}});return send(res,200,{environment});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha ao salvar ambiente.'});}
+    }
+    if(url.pathname==='/api/project-data/environments/delete'&&req.method==='POST'){
+      try{const input=await bodyJson(req,16*1024),projectId=String(input.projectId||''),id=String(input.id||'');if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(id))throw Object.assign(new Error('Projeto ou ambiente inválido.'),{status:400});await projectData.sync({projectId,deletions:[{collection:'environments',id}]});return send(res,200,{deleted:true,id});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha ao excluir ambiente.'});}
     }
     if (url.pathname === '/api/project-data/snapshot' && req.method === 'GET') {
       const projectId = url.searchParams.get('projectId') || '';
