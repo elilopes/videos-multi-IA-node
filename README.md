@@ -642,3 +642,15 @@ A máscara é reduzida até o limite configurado (512 px por padrão); o workflo
 **Limitação importante:** o painel é o orquestrador de um workflow real, não um modelo de substituição por si só. Um workflow genérico de image-to-video ou inpainting de objeto não garante troca de identidade humana. O workflow precisa ter nós/modelos compatíveis com vídeo e transferência de identidade. A validação do grafo confirma os nós e inputs mapeados, mas não certifica a qualidade visual, a preservação de identidade, a estabilidade facial ou a consistência temporal. Teste primeiro com um clipe curto e revise o resultado antes de utilizá-lo em uma produção final.
 
 Limites de upload nesta primeira versão: vídeo até 250 MiB e imagem de referência até 30 MiB. A disponibilidade de codecs, nós de vídeo, VRAM e modelos depende da instalação local do ComfyUI.
+
+
+## Troca facial e substituição integral de personagens
+
+A seção **Projeto → Substituir personagens** oferece dois modos independentes:
+
+- **Personagem completo:** workflow de vídeo baseado em Wan2.2 Animate ou outro pipeline compatível. Para vídeos com várias pessoas, a segmentação e o rastreamento por pessoa precisam ser executados antes da etapa generativa; o nó MultiAI Person Tracking fornece máscaras/rastreamento, mas não substitui identidades por si só.
+- **Somente rosto:** workflow de face swap com nó customizado **ReActor** ou **FaceFusion** no ComfyUI. O vídeo deve ser decodificado em frames, os frames devem entrar no socket de destino do nó, a foto enviada deve entrar no socket da face-fonte e a saída deve ser recomposta em vídeo.
+
+A validação consulta `/object_info` e verifica se a classe do nó escolhido está realmente instalada. FaceFusion standalone ainda não é iniciado diretamente pelo Node; nesta etapa, a opção FaceFusion requer um custom node compatível dentro do ComfyUI. O workflow é fornecido/importado pelo usuário, pois os nomes dos sockets e os nós de decodificação/encoding variam entre extensões e versões.
+
+Em ambos os modos, o arquivo original permanece intacto, o resultado é validado quanto à resolução e duração e é salvo na biblioteca/histórico do projeto. A troca facial altera apenas a identidade facial; não substitui cabelo, corpo, roupa ou pose. Use imagens de referência e vídeos para os quais você tenha autorização de uso.
