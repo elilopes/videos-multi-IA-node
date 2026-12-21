@@ -154,3 +154,28 @@ test('local video jobs expose the automatically published project media URL',asy
   orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('manual routing validates Kling 4.5 Preview duration, resolution and audio capability',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-kling45-'));
+ try{
+  const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:id=>id==='kling',maxConcurrent:1,pricing:{kling:{'kling-4.5-preview':0.07}},submitVideo:async()=>({id:'kling45-remote'})});
+  await orchestrator.recover();
+  const base={projectId:'project_k45',videoId:'video_k45',providerId:'kling',strategy:'manual',allowedProviders:['kling'],models:{kling:'kling-4.5-preview'},durationSeconds:45,resolution:'1080p',mode:'text-to-video',audioMode:'with-audio'};
+  const accepted=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>base,send:(res,status,data)=>({status,data})});
+  assert.equal(accepted.status,202);assert.equal(accepted.data.plan.selected.model,'kling-4.5-preview');
+  const invalid=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({...base,videoId:'video_k45_invalid',durationSeconds:46}),send:(res,status,data)=>({status,data})});
+  assert.equal(invalid.status,400);assert.match(invalid.data.error,/Duração incompatível/);
+  orchestrator.close();
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('manual routing never silently switches to another provider when the chosen model is incompatible',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-manual-incompatible-'));
+ try{
+  const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>true,pricing:{kling:{'kling-4.0':0.1},veo:{'veo-3.1-fast-generate-001':0.2}},submitVideo:async()=>({id:'should-not-submit'})});
+  await orchestrator.recover();
+  const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_manual',videoId:'video_manual',providerId:'runway',strategy:'manual',allowedProviders:['runway'],models:{runway:'Gen-4.5'},durationSeconds:30,resolution:'720p',mode:'text-to-video'}),send:(res,status,data)=>({status,data})});
+  assert.equal(result.status,400);assert.match(result.data.error,/não atende à duração/);assert.equal(orchestrator.list().length,0);
+  orchestrator.close();
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
