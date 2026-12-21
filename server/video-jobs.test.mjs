@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createVideoJobService } from './video-jobs.mjs';
@@ -328,4 +328,59 @@ test('direct Veo 3.1 Fast job rejects 4K before calling the provider',async()=>{
   const result=await request(service,'POST','/api/video-jobs',{providerId:'veo',projectId:'project-veo-fast',videoId:'video-veo-fast',model:'veo-3.1-fast-generate-001',prompt:'A cinematic scene',durationSeconds:8,resolution:'4k',audioMode:'with-audio',outputGcsUri:'gs://bucket/output'});
   assert.equal(result.status,400);assert.match(result.data.error,/Resolução 4k não é suportada/);assert.equal(called,false);
  }finally{service.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('Veo 3.1 extends a completed GCS MP4 into a separate seven-second job', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-veo-extension-'));
+  const jobsPath = path.join(dir, 'jobs.json');
+  const parentId = '11111111-1111-4111-8111-111111111111';
+  const calls = [];
+  await writeFile(jobsPath, JSON.stringify({ version: 1, jobs: [{
+    id: parentId, projectId: 'project_ext', videoId: 'video_ext', providerId: 'veo',
+    model: 'veo-3.1-generate-001', status: 'succeeded', durationSeconds: 8,
+    resolution: '1080p', aspectRatio: '16:9', outputGcsUri: 'gs://studio-output/videos/',
+    resultStorageUri: 'gs://studio-output/videos/original.mp4', createdAt: new Date().toISOString(),
+  }] }));
+  const service = createVideoJobService({ jobsPath, callProvider: async (...args) => {
+    calls.push(args);
+    return { ok: true, body: { name: 'projects/demo/locations/us-central1/operations/extend-1' } };
+  }});
+  try {
+    await service.recover();
+    const response = await request(service, 'POST', '/api/video-jobs/' + parentId + '/extend', { prompt: 'A câmera continua acompanhando a personagem pela rua.' });
+    assert.equal(response.status, 202);
+    assert.equal(response.data.job.status, 'queued');
+    assert.equal(response.data.job.extensionSeconds, 7);
+    assert.equal(response.data.job.durationSeconds, 15);
+    assert.equal(response.data.job.parentJobId, parentId);
+    assert.equal(response.data.job.sourceVideoUri, 'gs://studio-output/videos/original.mp4');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][0], 'veo');
+    assert.match(calls[0][1], /veo-3\.1-generate-001:predictLongRunning$/);
+    assert.deepEqual(calls[0][3].instances[0].video, { gcsUri: 'gs://studio-output/videos/original.mp4', mimeType: 'video/mp4' });
+    assert.equal(calls[0][3].parameters.sampleCount, 1);
+    assert.match(calls[0][3].parameters.storageUri, /^gs:\/\/studio-output\/videos\/extensions\//);
+    assert.equal(service.list().find(job => job.id === parentId).status, 'succeeded');
+  } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('Veo extension rejects non-Veo, unfinished, non-MP4 and over-30-second sources', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-veo-extension-invalid-'));
+  const jobsPath = path.join(dir, 'jobs.json');
+  const base = { projectId: 'project_ext', videoId: 'video_ext', providerId: 'veo', model: 'veo-3.1-generate-001', status: 'succeeded', durationSeconds: 8, resolution: '1080p', aspectRatio: '16:9', outputGcsUri: 'gs://studio-output/videos/' };
+  const parents = [
+    { ...base, id: '11111111-1111-4111-8111-111111111111', providerId: 'runway' },
+    { ...base, id: '22222222-2222-4222-8222-222222222222', status: 'running' },
+    { ...base, id: '33333333-3333-4333-8333-333333333333', resultStorageUri: 'https://example.com/video.mp4' },
+    { ...base, id: '44444444-4444-4444-8444-444444444444', durationSeconds: 31, resultStorageUri: 'gs://studio-output/videos/long.mp4' },
+  ];
+  await writeFile(jobsPath, JSON.stringify({ version: 1, jobs: parents }));
+  const service = createVideoJobService({ jobsPath, callProvider: async () => { throw new Error('must not call provider'); } });
+  try {
+    await service.recover();
+    for (const parent of parents) {
+      const response = await request(service, 'POST', '/api/video-jobs/' + parent.id + '/extend', { prompt: 'Continue.' });
+      assert.equal(response.status, 400);
+    }
+  } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
 });
