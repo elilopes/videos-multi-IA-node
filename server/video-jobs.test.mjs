@@ -107,7 +107,7 @@ test('Runway Gen-4 Turbo is rejected for text-to-video before provider submissio
     await service.recover();
     const result = await request(service, 'POST', '/api/video-jobs', { providerId: 'runway', projectId: 'project-1', videoId: 'runway-invalid-model', model: 'Gen-4 Turbo', prompt: 'A text-only scene', mode: 'text-to-video', durationSeconds: 5 });
     assert.equal(result.status, 400);
-    assert.match(result.data.error, /exige imagem inicial/);
+    assert.match(result.data.error, /Modo text-to-video não é suportado/);
     assert.equal(called, false);
   } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
 });
