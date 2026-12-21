@@ -41,6 +41,25 @@ test('project ACL is isolated and write grants read but read does not grant writ
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test('project ACL grants are restricted to projects:write and persist across reload', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-api-acl-grant-'));
+  const storePath = path.join(dir, 'clients.json');
+  try {
+    const security = createExternalApiSecurity({ storePath });
+    const created = await security.createClient({ name: 'Project Creator', scopes: ['projects:write'], projectAccess: {} });
+    const principal = await security.authenticateClient({ headers: { authorization: 'Bearer ' + created.token } });
+    const grant = await security.grantProjectAccess(principal, 'created_project', ['read', 'write']);
+    assert.deepEqual(grant.actions, ['read', 'write']);
+    assert.equal(await security.authorizeProject(principal, 'created_project', 'write'), true);
+    const restored = createExternalApiSecurity({ storePath });
+    assert.equal(await restored.authorizeProject(principal, 'created_project', 'read'), true);
+
+    const readOnly = await security.createClient({ name: 'Read Only', scopes: ['projects:read'], projectAccess: {} });
+    const readPrincipal = await security.authenticateClient({ headers: { authorization: 'Bearer ' + readOnly.token } });
+    await assert.rejects(() => security.grantProjectAccess(readPrincipal, 'created_project', ['read']), error => error.status === 403);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test('revocation and rotation invalidate old tokens and survive reload', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-api-rotate-'));
   const storePath = path.join(dir, 'clients.json');
