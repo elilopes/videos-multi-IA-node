@@ -1877,7 +1877,11 @@ components:
         '403':
           $ref: '#/components/responses/Forbidden'
         '502':
-          $ref: '#/components/responses/UpstreamUnavailable'
+          description: Provider account status is temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
         default:
           $ref: '#/components/responses/InternalError'
   /providers/credentials:
