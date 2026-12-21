@@ -58,7 +58,7 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
       return {selected:{providerId:'local',model:input.offlineModelId,runtime:input.localRuntime,estimatedCost:0},fallback:null,options:[{providerId:'local',model:input.offlineModelId,runtime:input.localRuntime,estimatedCost:0}],pricingAvailable:true,estimatedCost:0};
     }
     const options=candidates(input);
-    if(!options.length)throw fail('Nenhum provedor de vídeo compatível está configurado no cofre.');
+    if(!options.length){if(input.strategy==='manual'&&input.providerId)throw fail('O provedor/modelo selecionado não atende à duração, resolução, áudio ou modo desta geração. Confira os limites do modelo antes de enviar.');throw fail('Nenhum provedor de vídeo compatível está configurado no cofre.');}
     const priced=options.filter(x=>x.estimatedCost!==null).sort((a,b)=>a.estimatedCost-b.estimatedCost);
     const preferred=input.providerId&&options.find(x=>x.providerId===input.providerId);
     if(input.strategy==='manual'&&input.providerId&&!preferred)throw fail('O provedor/modelo selecionado não atende à duração, resolução, áudio ou modo desta geração. Confira os limites do modelo antes de enviar.');
