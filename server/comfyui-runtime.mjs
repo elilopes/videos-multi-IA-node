@@ -167,7 +167,7 @@ async function install() {
     const existing = await detect();
     if (existing.installed) {
       cancelRequested = false;
-      state.phase = 'installing'; state.error = null;
+      state.phase = 'installing'; state.progress = 10; state.error = null;
       state.message = 'Instalando o pacote de rastreamento de personagens no ComfyUI existente';
       try {
         const customNodes = await installMultiAICharacterNodes(existing.root, existing.python);
@@ -176,6 +176,8 @@ async function install() {
       } catch (error) {
         state.phase = 'error'; state.error = error.message; state.message = 'A instalação do nó MultiAI não foi concluída.';
         throw error;
+      } finally {
+        installPromise = null; installProcess = null;
       }
     }
     cancelRequested = false;
