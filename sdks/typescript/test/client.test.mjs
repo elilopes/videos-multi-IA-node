@@ -53,3 +53,11 @@ test('client rejects missing credentials and invalid URLs', () => {
   assert.throws(() => new MultiAIClient({}), /token Bearer obrigatório/);
   assert.throws(() => new MultiAIClient({ token: 'x', baseUrl: 'file:///tmp' }), /URL HTTP/);
 });
+
+test('scene and character updates use the OpenAPI PUT contract', async () => {
+  const methods = [];
+  const client = new MultiAIClient({ token: 'mfs_test', fetch: async (_url, init) => { methods.push(init.method); return response({ ok: true }); } });
+  await client.updateScene('p1', 's1', { title: 'Scene' });
+  await client.updateCharacter('p1', 'c1', { name: 'Character' });
+  assert.deepEqual(methods, ['PUT', 'PUT']);
+});
