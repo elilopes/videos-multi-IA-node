@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
@@ -10,11 +10,6 @@ const ALLOWED_SCOPES = new Set([
 const PROJECT_ID = /^[a-zA-Z0-9_-]{1,128}$/;
 const now = () => new Date().toISOString();
 const digest = token => createHash('sha256').update(token, 'utf8').digest('hex');
-const safeEqual = (a, b) => {
-  const left = Buffer.from(String(a), 'hex');
-  const right = Buffer.from(String(b), 'hex');
-  return left.length === right.length && left.length > 0 && timingSafeEqual(left, right);
-};
 
 function validateScopes(scopes) {
   if (!Array.isArray(scopes) || scopes.length < 1 || scopes.length > ALLOWED_SCOPES.size) throw new TypeError('Informe ao menos um scope válido.');
