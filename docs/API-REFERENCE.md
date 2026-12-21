@@ -401,14 +401,14 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 
 
 
-## Etapa 7 — geração, orquestração e gerenciamento de jobs (implementação concluída; validação pendente)
+## Etapa 7 — geração, orquestração e gerenciamento de jobs (concluída)
 
 - A fachada externa cria jobs de geração, consulta jobs individuais e lista jobs por projeto com paginação `limit`/`offset`.
 - `Idempotency-Key` é persistida por cliente, vinculada ao hash do payload e limitada às 5.000 chaves mais recentes. Repetições idênticas retornam os jobs existentes; payload divergente com a mesma chave retorna HTTP 409.
 - `POST /generation/jobs/{jobId}/retry` permite reexecutar jobs `failed` ou `interrupted` quando o payload original está disponível. O orquestrador persiste payloads localmente com permissões restritas para permitir recuperação.
 - `DELETE /generation/jobs/{jobId}` exige `generation:cancel` e cancela apenas jobs ainda em fila. Jobs já submetidos ao provedor ou em execução retornam HTTP 409; não se promete cancelamento remoto.
 - A resposta normalizada informa `cancellable`; payloads internos do provedor continuam fora da resposta externa.
-- OpenAPI 3.1 e testes específicos foram atualizados. A validação automática está configurada em `.github/workflows/api-sdk-validation.yml`; a conclusão formal depende da execução bem-sucedida desses testes no GitHub Actions e da revisão do contrato.
+- OpenAPI 3.1 atualizado para 1.5.0 e testes específicos adicionados. GitHub Actions: [execução #6 — 186 testes aprovados, build TypeScript aprovado e compilação Python aprovada](https://github.com/elilopes/videos-multi-IA-node/actions/runs/50859883498). Seis testes condicionais de mídia foram ignorados porque FFmpeg/ffprobe não estão instalados no runner.
 
 ## Etapa 9 — SDKs e integração com interfaces externas (iniciada)
 
