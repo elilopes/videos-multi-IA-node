@@ -205,6 +205,8 @@ export function createExternalApiFacade({
             sceneId: String(input.sceneId || ''),
             characterIds,
             environmentId: String(input.environmentId || ''),
+            includeContinuity: input.includeContinuity === true,
+            includeReferenceImages: input.includeReferenceImages === true,
           });
           return json(res, 200, { context });
         }
