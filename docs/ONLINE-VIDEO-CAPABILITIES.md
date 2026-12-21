@@ -11,7 +11,7 @@ The generation planner consumes a server-side capability catalog. The catalog di
 | Kling 4.0 Flash | 3–20 s | 720p | Optional |
 | Kling 3.0 | 3–15 s | 720p, 1080p, 4K | Optional; audio tier changes price |
 | Veo 3.1 | 4, 6 or 8 s; image-to-video is 8 s | 720p, 1080p, 4K | Optional |
-| Veo 3.1 Fast | 4, 6 or 8 s; image-to-video is 8 s | 720p, 1080p, 4K | Optional |
+| Veo 3.1 Fast | 4, 6 or 8 s; image-to-video is 8 s | 720p, 1080p | Optional |
 | Runway Gen-4.5 | 2–10 s | 720p in this adapter | Not exposed by this endpoint |
 | Runway Gen-4 Turbo | 5 or 10 s | 720p in this adapter | Not exposed by this endpoint |
 
@@ -62,6 +62,6 @@ The planner validates model duration/resolution/mode/audio before queueing. For 
 - Kling API prices: https://kling.ai/document-api/pricing/base/video
 - Kling 4.0 / Flash duration and model comparison: https://kling.ai/quickstart/kling-4-model-user-guide
 - Veo 3.1 durations and audio capability: https://docs.cloud.google.com/gemini/platform/models/veo/3-1-generate
-- Google Cloud Veo prices: https://cloud.google.com/model-garden/pricing
+- Google Cloud Veo 3.1 output resolutions (4K only on standard generate-001): https://docs.cloud.google.com/gemini/platform/models/veo/3-1-generate\n- Google Cloud Veo prices: https://cloud.google.com/model-garden/pricing
 - Runway API duration and Gen-4.5 endpoint limits: https://docs.dev.runwayml.com/api/
 - Runway Dev price list: https://docs.dev.runwayml.com/guides/pricing/
