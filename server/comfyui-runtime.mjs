@@ -105,12 +105,79 @@ async function downloadSource(root) {
     await fs.rename(extracted, root);
   } finally { await fs.unlink(zipPath).catch(() => {}); }
 }
+async function installMultiAICharacterNodes(root, python) {
+  const source = path.join(ROOT, 'comfyui', 'custom_nodes', 'ComfyUI-MultiAI-MaskSequenceLoader');
+  const sourceRoot = await fs.realpath(source).catch(() => null);
+  if (!sourceRoot) throw new Error('Pacote oficial de nós MultiAI não encontrado em comfyui/custom_nodes.');
+  const comfyRoot = await fs.realpath(root);
+  const customNodes = path.join(comfyRoot, 'custom_nodes');
+  await fs.mkdir(customNodes, { recursive: true });
+  const realCustomNodes = await fs.realpath(customNodes);
+  if (!realCustomNodes.startsWith(comfyRoot + path.sep)) throw new Error('A pasta custom_nodes aponta para fora da instalação ComfyUI.');
+  const target = path.join(realCustomNodes, 'ComfyUI-MultiAI-MaskSequenceLoader');
+  const managedFiles = ['__init__.py', 'mask_sequence_loader.py', 'person_tracking.py', 'requirements.txt'];
+  const existing = await fs.lstat(target).catch(() => null);
+  if (existing?.isSymbolicLink() || (existing && !existing.isDirectory())) {
+    throw new Error('O destino do nó MultiAI já existe como link ou arquivo; instalação recusada para proteger os dados existentes.');
+  }
+  if (existing) {
+    let managed = false;
+    try {
+      const marker = JSON.parse(await fs.readFile(path.join(target, '.multiai-managed.json'), 'utf8'));
+      managed = marker?.owner === 'MultiAI Film Studio';
+    } catch {}
+    if (!managed) {
+      let identical = true;
+      for (const file of managedFiles) {
+        try {
+          const [sourceBytes, targetBytes] = await Promise.all([
+            fs.readFile(path.join(sourceRoot, file)),
+            fs.readFile(path.join(target, file))
+          ]);
+          if (!sourceBytes.equals(targetBytes)) { identical = false; break; }
+        } catch { identical = false; break; }
+      }
+      if (!identical) {
+        throw new Error('Já existe uma pasta ComfyUI-MultiAI-MaskSequenceLoader com conteúdo diferente. Faça backup e renomeie essa pasta antes de atualizar o nó; nenhum arquivo existente foi sobrescrito.');
+      }
+    }
+  }
+  const staging = target + '.multiai-staging';
+  await fs.rm(staging, { recursive: true, force: true });
+  await fs.cp(sourceRoot, staging, {
+    recursive: true,
+    filter: sourcePath => !sourcePath.includes(path.sep + '__pycache__' + path.sep) && !sourcePath.endsWith('.pyc')
+  });
+  await fs.writeFile(path.join(staging, '.multiai-managed.json'), JSON.stringify({
+    owner: 'MultiAI Film Studio',
+    installedAt: new Date().toISOString(),
+    source: 'repository/comfyui/custom_nodes/ComfyUI-MultiAI-MaskSequenceLoader'
+  }, null, 2), { mode: 0o600 });
+  await fs.rm(target, { recursive: true, force: true });
+  await fs.rename(staging, target);
+  log('Instalando dependências do nó de rastreamento de pessoas no ambiente Python do ComfyUI.');
+  await run(python, ['-m', 'pip', 'install', '-r', path.join(target, 'requirements.txt')], { cwd: comfyRoot, track: true });
+  return { installed: true, path: target, dependency: 'ultralytics', restartRequired: true };
+}
+
 async function install() {
   if (process.platform !== 'win32') throw Object.assign(new Error('A instalação automática solicitada está implementada para Windows. Em outros sistemas, configure MULTIAI_COMFYUI_PATH para uma instalação existente.'), { status: 501 });
   if (installPromise) return installPromise;
   installPromise = (async () => {
     const existing = await detect();
-    if (existing.installed) return { ...existing, alreadyInstalled: true };
+    if (existing.installed) {
+      cancelRequested = false;
+      state.phase = 'installing'; state.error = null;
+      state.message = 'Instalando o pacote de rastreamento de personagens no ComfyUI existente';
+      try {
+        const customNodes = await installMultiAICharacterNodes(existing.root, existing.python);
+        state.phase = 'installed'; state.progress = 100; state.message = 'ComfyUI e nós MultiAI instalados. Reinicie o ComfyUI para carregar os nós.';
+        return { ...existing, alreadyInstalled: true, customNodes };
+      } catch (error) {
+        state.phase = 'error'; state.error = error.message; state.message = 'A instalação do nó MultiAI não foi concluída.';
+        throw error;
+      }
+    }
     cancelRequested = false;
     state.phase = 'installing'; state.progress = 2; state.error = null; state.logs = [];
     state.message = 'Preparando diretório de instalação';
@@ -136,10 +203,12 @@ async function install() {
       await run(pip, ['-m', 'pip', 'install', 'torch', 'torchvision', 'torchaudio'], { cwd: root, track: true });
       state.progress = 65; state.message = 'Instalando dependências do ComfyUI';
       await run(pip, ['-m', 'pip', 'install', '-r', 'requirements.txt'], { cwd: root, track: true });
+      state.progress = 82; state.message = 'Instalando nós MultiAI de rastreamento de personagens';
+      const customNodes = await installMultiAICharacterNodes(root, pip);
       await fs.writeFile(path.join(root, '.multiai-install.json'), JSON.stringify({ source: OFFICIAL_REPO, installedAt: new Date().toISOString(), python: venvPython }, null, 2), { mode: 0o600 });
       state.phase = 'installed'; state.progress = 100; state.message = 'ComfyUI instalado e validado.'; log(state.message);
       try { await start(); } catch (startError) { state.phase = 'installed'; state.error = 'ComfyUI foi instalado, mas não iniciou automaticamente: ' + startError.message; state.message = 'Instalação concluída; inicialização requer atenção.'; log(state.error); }
-      return await status();
+      return { ...(await status()), customNodes };
     } catch (error) {
       state.phase = cancelRequested ? 'cancelled' : 'error'; state.error = cancelRequested ? null : error.message; state.message = cancelRequested ? 'Instalação cancelada.' : 'A instalação não foi concluída.'; log((cancelRequested ? 'CANCELADO: ' : 'ERRO: ') + error.message); throw error;
     } finally { installPromise = null; installProcess = null; }
