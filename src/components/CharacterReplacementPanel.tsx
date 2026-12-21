@@ -11,6 +11,17 @@ const input: React.CSSProperties = { width: '100%', padding: 9, borderRadius: 8,
 const initialMapping: Mapping = { videoNodeId: '', videoInput: 'video', imageNodeId: '', imageInput: 'image', promptNodeId: '', promptInput: 'text', negativeNodeId: '', negativeInput: 'text', trackingNodeId: '', trackingTrackIdInput: 'target_track_id' };
 const cleanBase = (value: string) => value.trim().replace(/\/+$/, '');
 
+function resolveTrackingMapping(workflow: any, mapping: Mapping): Mapping {
+  if (mapping.trackingNodeId && mapping.trackingTrackIdInput) return mapping;
+  const detected = Object.entries(workflow || {}).find(([, node]: [string, any]) => node?.class_type === 'MultiAIPersonTrackMasks');
+  if (!detected) return mapping;
+  return {
+    ...mapping,
+    trackingNodeId: mapping.trackingNodeId || detected[0],
+    trackingTrackIdInput: mapping.trackingTrackIdInput || 'target_track_id'
+  };
+}
+
 async function uploadComfy(base: string, file: File) {
   const form = new FormData(); form.append('image', file, file.name); form.append('type', 'input'); form.append('overwrite', 'true');
   const response = await fetch(base + '/upload/image', { method: 'POST', body: form });
@@ -116,8 +127,11 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       const base = cleanBase(String(current?.baseUrl || settings?.baseUrl || ''));
       const raw = String(current?.characterReplacementWorkflowJson || settings?.characterReplacementWorkflowJson || '');
       if (!base) throw new Error('Configure a URL do ComfyUI.');
-      const count = await validateWorkflow(base, JSON.parse(raw), mapping);
-      onNotice('Workflow de substituição validado: ' + count + ' nós e inputs mapeados. A validação estrutural não garante a qualidade temporal do modelo.');
+      const workflow = JSON.parse(raw);
+      const effectiveMapping = resolveTrackingMapping(workflow, mapping);
+      const count = await validateWorkflow(base, workflow, effectiveMapping);
+      if (effectiveMapping.trackingNodeId && !mapping.trackingNodeId) setMapping(effectiveMapping);
+      onNotice('Workflow de substituição validado: ' + count + ' nós e inputs mapeados.' + (effectiveMapping.trackingNodeId ? ' Nó MultiAI Person Tracking detectado automaticamente.' : '') + ' A validação estrutural não garante a qualidade temporal do modelo.');
     } catch (error) { onNotice('Validação do workflow falhou: ' + (error instanceof Error ? error.message : String(error))); }
   };
 
@@ -141,8 +155,10 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       setProgress('Analisando resolução e duração do vídeo de origem…');
       const sourceMetadata = await inspectVideoMetadata(source);
       const workflow = JSON.parse(workflowJson);
+      const effectiveMapping = resolveTrackingMapping(workflow, mapping);
       setProgress('Validando workflow e nós instalados no ComfyUI…');
-      await validateWorkflow(base, workflow, mapping);
+      await validateWorkflow(base, workflow, effectiveMapping);
+      if (effectiveMapping.trackingNodeId && !mapping.trackingNodeId) setMapping(effectiveMapping);
       const patch = (nodeId: string, inputName: string, value: unknown, required: boolean) => {
         if (!nodeId) { if (required) throw new Error('Mapeie o nó de entrada ' + inputName + '.'); return; }
         const node = workflow[nodeId];
@@ -154,10 +170,10 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       const uploadedImage = await uploadComfy(base, reference);
       patch(mapping.videoNodeId, mapping.videoInput, uploadedVideo, true);
       patch(mapping.imageNodeId, mapping.imageInput, uploadedImage, true);
-      if (mapping.trackingNodeId) {
+      if (effectiveMapping.trackingNodeId) {
         const selectedTrackId = target === 'all' ? -1 : target === 'first' ? 1 : Number.parseInt(manualTrackId, 10);
         if (target === 'manual' && (!Number.isInteger(selectedTrackId) || selectedTrackId < 0)) throw new Error('Informe um ID ByteTrack válido (zero ou maior).');
-        patch(mapping.trackingNodeId, mapping.trackingTrackIdInput, selectedTrackId, false);
+        patch(effectiveMapping.trackingNodeId, effectiveMapping.trackingTrackIdInput, selectedTrackId, false);
       }
       const targetInstruction = target === 'all'
         ? 'Use distinct identities from the reference image and map each one to its matching subject in the source video. Preserve one-to-one identity correspondence; never clone a single identity onto every subject. The workflow must support multi-subject reference mapping.'
