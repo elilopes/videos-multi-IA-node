@@ -37,6 +37,9 @@ function fixture(overrides = {}) {
     listConfiguredProviders: overrides.listConfiguredProviders || (() => ['veo']),
     getProviderAccountStatuses: overrides.getProviderAccountStatuses || (async () => ({ providers: [{ providerId: 'veo', status: 'not_supported' }] })),
     listProviderCredentialMetadata: overrides.listProviderCredentialMetadata || (async () => [{ providerId: 'veo', configured: true, credentialType: 'google-service-account', region: 'us-central1', privateKey: 'never-return' }]),
+    saveProviderCredential: overrides.saveProviderCredential || (async () => ({ configured: true })),
+    deleteProviderCredential: overrides.deleteProviderCredential || (async () => {}),
+    testProviderCredential: overrides.testProviderCredential || (async () => ({ status: 'not_supported', message: 'Not supported.' })),
     estimateVideoGeneration: input => ({ providerId: input.providerId, model: input.model, estimatedCost: 1 }),
   });
   return facade;
