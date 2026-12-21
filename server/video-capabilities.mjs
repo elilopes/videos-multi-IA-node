@@ -32,7 +32,7 @@ export function validateVideoGenerationRequest(input,{requireAdapter=false}={}){
  return {valid:errors.length===0,errors,warnings,capability:cap};
 }
 export function estimateVideoGeneration(input){
- const validation=validateVideoGenerationRequest(input);
+ const validation=validateVideoGenerationRequest(input,{requireAdapter:true});
  if(!validation.valid)return {valid:false,errors:validation.errors,warnings:validation.warnings,capability:validation.capability};
  const cap=validation.capability,variants=Math.max(1,Math.min(3,Math.floor(Number(input.variantsCount)||1))),duration=Number(input.durationSeconds),resolution=String(input.resolution||'720p').toLowerCase(),audio=input.audioMode==='with-audio';
  let unitPrice=null,currency=null,billing=null,total=null,formula=null;
