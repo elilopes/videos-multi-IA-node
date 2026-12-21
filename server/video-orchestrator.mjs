@@ -33,9 +33,9 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
     const ids=['kling','veo','runway','replicate','fal'];
     return ids.filter(providerId=>{
       if(!isConfigured(providerId)||(input.allowedProviders&&!input.allowedProviders.includes(providerId)))return false;
-      const model=input.models?.[providerId]||(providerId==='veo'?'veo-3.1-fast-generate-001':providerId==='runway'?'Gen-4.5':providerId==='kling'?'kling-4.0':'');
-      if((providerId==='replicate'||providerId==='fal')&&(!model||typeof model!=='string'||model.length>256))return false;
       const duration=Number(input.durationSeconds||(providerId==='veo'?8:5));
+      const model=input.models?.[providerId]||(providerId==='veo'?'veo-3.1-fast-generate-001':providerId==='runway'?'Gen-4.5':providerId==='kling'?(duration>30?'kling-4.5-preview':'kling-4.0'):'');
+      if((providerId==='replicate'||providerId==='fal')&&(!model||typeof model!=='string'||model.length>256))return false;
       const validation=validateVideoGenerationRequest({...input,providerId,model,durationSeconds:duration});
       if(!validation.valid||!validation.capability.adapterReady)return false;
       const refs=Array.isArray(input.referenceImages)?input.referenceImages:[];
