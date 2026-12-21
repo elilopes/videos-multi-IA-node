@@ -74,7 +74,7 @@ A janela é em memória por processo; reiniciar o Node reinicia os contadores. P
 - O gerenciamento de clientes externos é separado da administração de credenciais dos provedores.
 - Tokens e hashes nunca são incluídos na listagem administrativa.
 
-## Limitações ainda abertas
+## Reforços aplicados na revisão de conclusão\n\n- Validação fail-closed dos registros persistidos: formato do identificador, hash SHA-256, nome, scopes, ACL, datas e duplicidade. Arquivo inválido é preservado e impede a autenticação, em vez de ser aceito parcialmente.\n- Configuração de rate limit inválida é rejeitada na inicialização.\n- A autorização `generation:create` ocorre antes da leitura do corpo de até 12 MiB, evitando que clientes sem scope consumam o parser de payloads grandes.\n- Teste de integração da fachada com o módulo real de tokens comprova Bearer, ACL, scopes e rejeição do cookie da sessão workspace.\n\n## Limitações ainda abertas
 
 1. Rate limit distribuído para múltiplas instâncias.
 2. Auditoria persistente de cada chamada externa e de alterações administrativas.
