@@ -28,7 +28,7 @@ function fixture(overrides = {}) {
       snapshot: projectId => ({ projectId, updatedAt: '2026-12-21T00:00:00.000Z', collections: { scenes: [{ id: 'scene_1' }], characters: [{ id: 'character_1' }] } }),
       timeline: (projectId, options) => ({ events: [], nextCursor: null, projectId, options }),
     },
-    buildContext: input => ({ projectId: input.projectId, sceneId: input.sceneId, characterIds: input.characterIds, environmentId: input.environmentId }),
+    buildContext: input => ({ projectId: input.projectId, sceneId: input.sceneId, characterIds: input.characterIds, environmentId: input.environmentId, includeContinuity: input.includeContinuity, includeReferenceImages: input.includeReferenceImages }),
     videoOrchestrator: {
       enqueue: async input => ({ jobs: [{ ...job, projectId: input.projectId }], queuePosition: 1, plan: { selected: { providerId: 'veo', model: 'veo-3.1' }, fallback: null, estimatedCost: 0.25 } }),
       list: () => [job],
@@ -139,6 +139,30 @@ test('project creation grants the creating client read/write ACL and rolls back 
   assert.equal(removed, true);
 });
 
+test('project metadata can be read and updated only with project ACL', async () => {
+  let record = { id: 'project_1', name: 'Inicial', description: '', archived: false };
+  const projectData = {
+    projectIds: () => ['project_1'],
+    snapshot: () => ({ projectId: 'project_1', updatedAt: '2026-12-21T00:00:00.000Z', collections: { projects: [record] } }),
+    timeline: () => ({ events: [] }),
+    sync: async ({ collections }) => { record = collections.projects[0]; return { accepted: 1 }; },
+  };
+  const reader = fixture({ projectData });
+  const read = await invoke(reader, 'GET', '/api/v1/projects/project_1');
+  assert.equal(read.statusCode, 200);
+  assert.equal(read.json().project.name, 'Inicial');
+
+  const writer = fixture({ principal: { clientId: 'writer', scopes: ['projects:read', 'projects:write'] }, projectData });
+  const updated = await invoke(writer, 'PATCH', '/api/v1/projects/project_1', { name: 'Atualizado', archived: true });
+  assert.equal(updated.statusCode, 200);
+  assert.equal(updated.json().project.name, 'Atualizado');
+  assert.equal(updated.json().project.archived, true);
+
+  const noAcl = fixture({ authorizeProject: async () => false, principal: { clientId: 'writer', scopes: ['projects:write'] }, projectData });
+  const denied = await invoke(noAcl, 'PATCH', '/api/v1/projects/project_1', { name: 'Não autorizado' });
+  assert.equal(denied.statusCode, 404);
+});
+
 test('scene and character writes enforce write scope, project ACL and record validation', async () => {
   const state = { scenes: [], characters: [] };
   const projectData = {
@@ -185,6 +209,11 @@ test('context and timeline adapters validate bounded input', async () => {
   const context = await invoke(fixture(), 'POST', '/api/v1/projects/project_1/context', { sceneId: 'scene_1', characterIds: ['char_1'] });
   assert.equal(context.statusCode, 200);
   assert.deepEqual(context.json().context.characterIds, ['char_1']);
+  assert.equal(context.json().context.includeContinuity, false);
+  assert.equal(context.json().context.includeReferenceImages, false);
+  const optedIn = await invoke(fixture(), 'POST', '/api/v1/projects/project_1/context', { includeContinuity: true, includeReferenceImages: true });
+  assert.equal(optedIn.json().context.includeContinuity, true);
+  assert.equal(optedIn.json().context.includeReferenceImages, true);
 
   const invalid = await invoke(fixture(), 'GET', '/api/v1/projects/project_1/timeline?limit=999');
   assert.equal(invalid.statusCode, 400);
