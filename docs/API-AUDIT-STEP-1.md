@@ -64,7 +64,7 @@ A estrutura atual é adequada como backend do produto principal, mas ainda não 
 - `GET /api/local/hardware`
 - `GET /api/local-ai/ollama`, `GET /api/local-ai/comfyui-detect`, `POST /api/local-ai/download-model`
 - Handler delegado para prefixo `/api/local-ai/*`.
-- `GET|POST|DELETE /api/storage/objects/:objectId` (upload via PUT no código: confirmar contrato exato na especificação; rota aceita PUT/GET/DELETE).
+- `PUT|GET|DELETE /api/storage/objects/:objectId` (upload binário via PUT; leitura via GET; remoção via DELETE).
 
 ### ComfyUI, processamento e mídia
 - `GET /api/comfyui/runtime`
