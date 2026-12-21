@@ -623,8 +623,8 @@ No Windows 8/8.1, o instalador configura `MULTIAI_ALLOW_LEGACY_WINDOWS=1` e `NOD
 
 A seção **Substituir personagens** fica disponível dentro de cada projeto. Ela aceita:
 - Um vídeo enviado pelo usuário ou um vídeo pronto do projeto.
-- Uma foto de referência enviada pelo usuário ou a imagem de um personagem já cadastrado no elenco.
-- Escopo de substituição: personagem principal, todos os personagens compatíveis com o workflow ou alvo descrito manualmente no prompt.
+- Uma foto de referência enviada pelo usuário (pode conter um elenco) ou a imagem de um personagem já cadastrado no elenco.
+- Escopo de substituição: personagem principal, todos os personagens correspondentes às identidades distintas da foto ou alvo descrito manualmente no prompt. A substituição de vários personagens diferentes exige que o workflow implemente mapeamento de múltiplas identidades.
 - Prompt positivo e negativo editáveis para orientar identidade, aparência, movimento e preservação do cenário.
 
 A execução usa a instância ComfyUI configurada em **Sistema → ComfyUI**. Importe um workflow em formato **API JSON** que implemente de fato detecção/segmentação dos sujeitos, rastreamento temporal, transferência de identidade e composição/inpainting dos quadros. Mapeie os nós de entrada de vídeo, imagem de referência e, opcionalmente, prompt positivo/negativo; valide a estrutura contra `/object_info` antes de executar.
