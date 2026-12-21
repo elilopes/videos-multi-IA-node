@@ -925,6 +925,16 @@ components:
           type: string
         updatedAt:
           type: string
+        name:
+          type: string
+          maxLength: 160
+        description:
+          type: string
+          maxLength: 4000
+        ownerClientId:
+          type: string
+        archived:
+          type: boolean
     TimelineEvent:
       type: object
       required: [id, type]
@@ -1002,35 +1012,11 @@ components:
           type: boolean
           default: false
           description: Include project reference image data URLs in the context response.
-    ProjectRecord:
-      type: object
-      required: [id, name, description, createdAt, updatedAt]
-      properties:
-        id:
-          $ref: '#/components/schemas/ProjectId'
-        projectId:
-          $ref: '#/components/schemas/ProjectId'
-        name:
-          type: string
-          maxLength: 160
-        description:
-          type: string
-          maxLength: 4000
-        ownerClientId:
-          type: string
-          description: External application identifier that created the project.
-        archived:
-          type: boolean
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
-      additionalProperties: true
     SceneWrite:
       type: object
-      required: [title]
+      anyOf:
+        - required: [title]
+        - required: [name]
       properties:
         id:
           $ref: '#/components/schemas/EntityId'
