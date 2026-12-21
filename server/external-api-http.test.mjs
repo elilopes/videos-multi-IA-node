@@ -176,7 +176,16 @@ test('external API production HTTP mount enforces bearer, scopes, project ACL an
       body: { sceneId: 'scene_1', characterIds: ['character_1'] },
     });
     assert.equal(context.status, 200);
-    assert.deepEqual((await context.json()).context.characterIds, ['character_1']);
+    const contextBody = await context.json();
+    assert.deepEqual(contextBody.context.characterIds, ['character_1']);
+    assert.equal(contextBody.context.includeContinuity, false);
+    assert.equal(contextBody.context.includeReferenceImages, false);
+    const contextOptIn = await call('/api/v1/projects/project_1/context', {
+      method: 'POST', token: authorized.token,
+      body: { sceneId: 'scene_1', includeContinuity: true, includeReferenceImages: true },
+    });
+    assert.equal(contextOptIn.status, 200);
+    assert.equal((await contextOptIn.json()).context.includeContinuity, true);
 
     const accepted = await call('/api/v1/generation/jobs', {
       method: 'POST', token: authorized.token,
