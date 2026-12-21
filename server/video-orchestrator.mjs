@@ -148,6 +148,20 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
     }
     await persist();pump();return {jobs:created,queuePosition:queue.length,plan:selectedPlan};
   };
+  const cancel=async id=>{
+    const job=jobs.find(item=>item.id===id);
+    if(!job)throw fail('Job não encontrado.',404);
+    if(terminal.has(job.status))return safeJob(job);
+    if(job.status!=='queued')throw fail('Este job já foi submetido ao provedor ou está em execução; o cancelamento remoto não é garantido por este orquestrador.',409);
+    queue=queue.filter(item=>item.id!==id);
+    job.status='cancelled';
+    job.cancelledAt=now();
+    job.updatedAt=job.cancelledAt;
+    job.error=null;
+    await persist();
+    pump();
+    return safeJob(job);
+  };
   const retry=async id=>{
     const job=jobs.find(j=>j.id===id);if(!job)throw fail('Job não encontrado.',404);
     if(!['failed','interrupted'].includes(job.status))throw fail('Somente jobs com falha ou interrompidos podem ser reexecutados.');
@@ -165,5 +179,5 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
     if(match&&req.method==='POST'){try{return io.send(res,202,{result:await retry(match[1])});}catch(e){return io.send(res,e.status||400,{error:e.message});}}
     return false;
   };
-  return {recover,handle,list:()=>jobs.map(safeJob),estimate:input=>plan(input),enqueue,close:async()=>{clearInterval(timer);while(pendingTasks.size||queue.length){pump();if(pendingTasks.size)await Promise.allSettled([...pendingTasks]);else if(queue.length)await new Promise(resolve=>setImmediate(resolve));}await chain.catch(()=>{});}};
+  return {recover,handle,list:()=>jobs.map(safeJob),estimate:input=>plan(input),enqueue,cancel,close:async()=>{clearInterval(timer);while(pendingTasks.size||queue.length){pump();if(pendingTasks.size)await Promise.allSettled([...pendingTasks]);else if(queue.length)await new Promise(resolve=>setImmediate(resolve));}await chain.catch(()=>{});}};
 }
