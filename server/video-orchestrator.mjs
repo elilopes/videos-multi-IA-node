@@ -61,6 +61,7 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
     if(!options.length)throw fail('Nenhum provedor de vídeo compatível está configurado no cofre.');
     const priced=options.filter(x=>x.estimatedCost!==null).sort((a,b)=>a.estimatedCost-b.estimatedCost);
     const preferred=input.providerId&&options.find(x=>x.providerId===input.providerId);
+    if(input.strategy==='manual'&&input.providerId&&!preferred)throw fail('O provedor/modelo selecionado não atende à duração, resolução, áudio ou modo desta geração. Confira os limites do modelo antes de enviar.');
     if(input.strategy!=='manual'&&!priced.length)throw fail('Seleção automática exige preços por modelo em MULTIAI_VIDEO_PRICING_JSON. Configure os preços antes de usar o roteamento automático.');
     const selected=input.strategy==='manual'&&preferred?preferred:(priced[0]||preferred||options[0]);
     const fallback=['fal','replicate'].includes(selected.providerId)?null:(options.filter(x=>x.providerId!==selected.providerId&&!['fal','replicate'].includes(x.providerId)).sort((a,b)=>(a.estimatedCost??Infinity)-(b.estimatedCost??Infinity))[0]||null);
