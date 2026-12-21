@@ -2,59 +2,74 @@
 
 ## Estado do contrato
 
-O arquivo openapi/openapi.yaml é a primeira versão de trabalho da API externa (1.0.0-draft.1). Não está publicado nem montado no servidor. A existência deste arquivo não cria rotas /api/v1 e não altera os endpoints /api/* usados pela aplicação React + Node.js.
+A especificação `docs/openapi/openapi.yaml` define a versão estável `1.0.0` do contrato externo disponível sob `/api/v1`. O namespace está montado no listener Node.js. A especificação descreve apenas as operações efetivamente expostas pela fachada nesta versão; operações de projetos mais abrangentes, cenas/personagens CRUD, configuração de provedores, credenciais, mídia, storage e pós-produção serão adicionadas nas etapas posteriores.
 
-Os campos de extensão indicam o grau de maturidade:
-- x-implementation-status: planned: contrato-alvo, sem handler externo.
-- x-implementation-status: contract-draft: operação interna correspondente foi localizada, mas o contrato externo ainda precisa ser conferido e aprovado.
-- A ausência de x-implementation-status não deve ser interpretada como prova de implementação. O status será explicitado em cada operação conforme a revisão avançar.
+A aplicação principal continua sendo React + Node.js. Ela acessa diretamente os serviços internos completos e não é obrigada a consumir `/api/v1`. A fachada externa é um adaptador adicional para outras interfaces.
+
+## Operações incluídas na versão 1.0.0
+
+| Método e rota | Caso de uso interno | Scope | Autorização por projeto |
+|---|---|---|---|
+| GET `/health` | Liveness da API | Público | Não |
+| GET `/projects/{projectId}/snapshot` | `projectData.snapshot` | `projects:read` | read |
+| GET `/projects/{projectId}/timeline` | `projectData.timeline` | `projects:read` | read |
+| POST `/projects/{projectId}/context` | `buildContext` | `context:read` | read |
+| GET `/providers` | `listVideoModelCapabilities` | `providers:read` | Não |
+| POST `/generation/estimates` | `estimateVideoGeneration` | `generation:estimate` | Não |
+| POST `/generation/jobs` | `videoOrchestrator.enqueue` | `generation:create` | write |
+| GET `/generation/jobs?projectId=...` | `videoOrchestrator.list` | `generation:read` | read |
+| GET `/generation/jobs/{jobId}` | `videoOrchestrator.list` + lookup | `generation:read` | read |
+
+As rotas administrativas de clientes externos (`/api/external-clients`) pertencem ao workspace autenticado e não são parte da API pública versionada. Elas não devem ser usadas como endpoints de integração por Bearer Token.
 
 ## Política de versionamento
 
-1. O prefixo externo será /api/v1; a API interna existente permanece em /api.
-2. A versão do documento OpenAPI e a versão da API são conceitos separados. info.version identifica a revisão do contrato; a URL /api/v1 identifica a versão major do contrato HTTP.
-3. Mudanças aditivas compatíveis (novos campos opcionais, endpoints ou enumerações extensíveis) podem permanecer em v1.
-4. Remover/renomear campos, alterar semântica, tornar opcional em obrigatório ou mudar formatos incompatíveis exige nova versão major.
+1. O prefixo `/api/v1` identifica a versão major HTTP.
+2. `info.version` identifica a versão do documento/contrato OpenAPI. A versão atual é `1.0.0`.
+3. Mudanças aditivas compatíveis podem permanecer em v1, desde que os schemas declarem corretamente campos opcionais e extensões.
+4. Remover/renomear campos, alterar semântica, tornar campo opcional em obrigatório ou mudar formatos incompatíveis exige nova versão major.
 5. Não remover campos antigos sem período de depreciação e aviso de sunset.
-6. Campos desconhecidos devem ser tolerados somente onde o schema explicitamente permitir; dados de entrada sensíveis devem usar additionalProperties: false quando o contrato estiver fechado.
-7. A API externa deve normalizar erros em { error: { code, message, requestId, details? } }; o adaptador traduz erros internos sem mudar o formato consumido pelo React.
-8. Operações longas devem responder 202 Accepted com identificador de job e consulta/cancelamento documentados. Estados internos distintos serão mapeados por tabela, sem perder detalhes necessários ao cliente.
-9. Autenticação externa será bearer token por aplicação/cliente com scopes; a sessão cookie atual não será descrita como autenticação externa.
-10. Credenciais de provedores nunca aparecem em respostas, logs de cliente ou schemas de leitura. Escritas de credenciais serão operações privilegiadas, com campos secretos write-only e resposta sem segredo.
+6. Campos desconhecidos são aceitos somente nos schemas com `additionalProperties: true`. Requests fechados usam `additionalProperties: false`.
+7. Erros HTTP são normalizados em `{ error: { code, message, requestId? } }`. Mensagens de falhas internas são sanitizadas.
+8. Criação de geração responde `202 Accepted`; os clientes consultam o job por ID ou listam jobs dentro de projeto autorizado.
+9. Autenticação externa usa Bearer Token individual por aplicação com scopes. O cookie de sessão do workspace não autentica aplicações externas.
+10. Segredos de provedores não aparecem em respostas de leitura, logs de cliente ou schemas públicos.
 
-## Regras para schemas
+## Regras dos schemas
 
-- Identificadores: strings limitadas, sem aceitar caminhos ou separadores de diretório.
-- Datas/horas: ISO 8601 em UTC.
-- Paginação: limites máximos explícitos e cursor opaco, quando suportado pelo serviço.
-- Uploads: streaming binário com limite, validação MIME/conteúdo, quota e associação explícita a projeto.
-- Jobs: envelope normalizado com id, type, status, timestamps, progresso opcional, resultado/erro quando disponíveis e metadados de cancelamento.
-- Schemas de request devem declarar limites de tamanho, arrays, strings e enums comprovados pelo código.
-- Não transformar payloads internos genéricos em contratos públicos sem validação de coleção, campos permitidos e autorização no servidor.
+- IDs de projeto/entidade usados em caminhos têm limites de tamanho e caracteres seguros.
+- Datas de cursor e timestamps de saída seguem ISO 8601 quando gerados pelo serviço.
+- Paginação da timeline tem limite de 1 a 200 e cursor `before`.
+- Geração usa jobs assíncronos; o envelope externo não expõe payload interno nem credenciais.
+- O catálogo de provedores expõe metadados de capacidades e preços quando disponíveis, não status de conta ou segredos.
+- O schema de `GenerationJobRequest` documenta campos compartilhados do orquestrador e mantém extensibilidade explícita para campos específicos de adaptadores/provedores. O orquestrador e os adaptadores permanecem responsáveis pelas validações específicas.
+- O schema de estimativa descreve tanto estimativas válidas quanto respostas de validação `valid=false`.
+- O schema de contexto documenta a composição de cenas, personagens, ambientes, imagens de referência e capacidades de continuidade.
+- Não publicar credenciais, conteúdo interno de jobs, payloads privados ou dados de outros projetos.
 
-## Matriz inicial de mapeamento
+## Contratos de autenticação e autorização
 
-| Contrato externo proposto | Serviço/rota interna observada | Maturidade |
-|---|---|---|
-| GET /projects/{projectId}/snapshot | GET /api/project-data/snapshot?projectId=... | Draft; envelope exato a extrair |
-| GET /projects/{projectId}/timeline | GET /api/project-data/timeline | Draft; cursor e evento a extrair |
-| POST /projects/{projectId}/context | POST /api/project-data/context/build | Draft; payload validado no handler |
-| GET /providers | GET /api/video-orchestrator/capabilities | Draft; catálogo real a extrair |
-| POST /generation/estimates | POST /api/video-orchestrator/estimate | Draft; validar campos e formatos |
-| POST /generation/jobs | Handlers /api/video-orchestrator e /api/video-jobs | Draft; revisar ambos módulos |
-| POST /media/objects | PUT /api/storage/objects/{objectId} | Draft; fachada terá streaming e ID controlado pelo servidor |
+- Esquema: HTTP Bearer, token opaco com prefixo `mfs_`.
+- Scopes são declarados por operação via extensão `x-required-scopes`.
+- Operações de projeto exigem ACL adicional no projeto solicitado.
+- `read` permite leitura; `write` permite leitura e escrita.
+- Projeto sem ACL retorna 404 para reduzir enumeração.
+- 401: token ausente/inválido/expirado/revogado.
+- 403: scope insuficiente.
+- 404: recurso ausente ou projeto fora da ACL.
+- 409: conflito de estado/orçamento.
+- 413: body acima do limite.
+- 429: limite de requisições ou capacidade de fila.
+- 5xx: erro interno com mensagem sanitizada.
 
-## Critérios de aprovação de cada operação
+## Critérios de aprovação da etapa 2
 
-Antes de marcar uma operação como pronta:
-1. Ler handler HTTP e serviço chamado.
-2. Capturar exemplos de request/response de sucesso e erro a partir dos testes ou fixtures.
-3. Confirmar limites, status HTTP, autenticação e efeitos colaterais.
-4. Definir schema fechado ou extensível com justificativa.
-5. Adicionar teste de contrato e teste de autorização.
-6. Atualizar o OpenAPI e validar o arquivo no CI.
-7. Confirmar que nenhuma mudança afeta o uso atual do React + Node.js.
+- [x] OpenAPI 3.1 válido e versionado.
+- [x] Todas as rotas externas atualmente montadas estão listadas.
+- [x] Métodos, parâmetros, autenticação, scopes e ACL estão descritos.
+- [x] Schemas de requests/responses e erros refletem os serviços reais, com extensibilidade explicitamente justificada.
+- [x] Versionamento compatível e regras de breaking changes documentados.
+- [x] Lint do OpenAPI executado no GitHub Actions.
+- [x] React + Node.js principal permanece independente da fachada.
 
-## Próxima atividade da etapa 2
-
-A primeira especificação é intencionalmente um esqueleto contratual. O próximo incremento deve detalhar os schemas de projetos/contexto, provedores e jobs, lendo os módulos de serviço e os testes correspondentes. Só depois disso a especificação deve ser usada para gerar SDKs ou handlers.
+A cobertura de testes E2E pelo listener, o refinamento da implementação dos adaptadores e a validação completa da fachada pertencem à etapa 3 e à etapa 10; não são critérios para declarar a especificação contratual da etapa 2 concluída.
