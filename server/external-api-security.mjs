@@ -27,7 +27,9 @@ function validateScopes(scopes) {
 function validateProjectAccess(projectAccess) {
   if (!projectAccess || typeof projectAccess !== 'object' || Array.isArray(projectAccess)) throw new TypeError('projectAccess deve ser um objeto de permissões por projeto.');
   const result = {};
-  for (const [projectId, actions] of Object.entries(projectAccess)) {
+  const entries = Object.entries(projectAccess);
+  if (entries.length > 500) throw new TypeError('Limite de 500 projetos por aplicação excedido.');
+  for (const [projectId, actions] of entries) {
     if (!PROJECT_ID.test(projectId) || !Array.isArray(actions) || !actions.length || actions.some(action => !['read', 'write'].includes(action))) {
       throw new TypeError('ACL de projeto inválida.');
     }
@@ -41,21 +43,26 @@ export function createExternalApiSecurity({ storePath, rateLimit = 120, rateWind
   const clients = new Map();
   const windows = new Map();
   let loaded = false;
+  let loading = null;
   let writeChain = Promise.resolve();
 
   async function load() {
     if (loaded) return;
-    try {
-      const parsed = JSON.parse(await fs.readFile(storePath, 'utf8'));
-      if (parsed?.version !== 1 || !Array.isArray(parsed.clients)) throw new Error('Registro de clientes externos inválido; arquivo preservado.');
-      for (const record of parsed.clients) {
-        if (!record || typeof record.clientId !== 'string' || typeof record.tokenHash !== 'string') throw new Error('Registro de cliente externo inválido.');
-        clients.set(record.clientId, record);
+    if (loading) return loading;
+    loading = (async () => {
+      try {
+        const parsed = JSON.parse(await fs.readFile(storePath, 'utf8'));
+        if (parsed?.version !== 1 || !Array.isArray(parsed.clients)) throw new Error('Registro de clientes externos inválido; arquivo preservado.');
+        for (const record of parsed.clients) {
+          if (!record || typeof record.clientId !== 'string' || typeof record.tokenHash !== 'string') throw new Error('Registro de cliente externo inválido.');
+          clients.set(record.clientId, record);
+        }
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
       }
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-    loaded = true;
+      loaded = true;
+    })();
+    try { await loading; } finally { loading = null; }
   }
 
   async function persist() {
