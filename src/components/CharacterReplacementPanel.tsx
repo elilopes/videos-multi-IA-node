@@ -104,6 +104,10 @@ export default function CharacterReplacementPanel({ project, characters, videos,
   const [mapping, setMapping] = useState<Mapping>(initialMapping);
   const [replacementMode, setReplacementMode] = useState<ReplacementMode>('full-character');
   const [faceSwapEngine, setFaceSwapEngine] = useState<FaceSwapEngine>('reactor');
+  const [faceFusionStatus, setFaceFusionStatus] = useState<any>(null);
+  const [faceFusionProvider, setFaceFusionProvider] = useState('auto');
+  const [faceFusionSelector, setFaceFusionSelector] = useState('reference');
+  const [faceFusionJobId, setFaceFusionJobId] = useState('');
   const [sourceVideoId, setSourceVideoId] = useState('');
   const [sourceFile, setSourceFile] = useState<File | null>(null);
   const [referenceFile, setReferenceFile] = useState<File | null>(null);
@@ -120,6 +124,25 @@ export default function CharacterReplacementPanel({ project, characters, videos,
 
   const selectedVideo = videos.find(video => video.id === sourceVideoId);
   const selectedCharacter = characters.find(character => character.id === referenceCharacterId);
+
+  useEffect(() => {
+    if (replacementMode !== 'face-only' || faceSwapEngine !== 'facefusion') return;
+    let alive = true;
+    void fetch('/api/facefusion/status', { credentials: 'same-origin' }).then(async response => {
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Falha ao consultar FaceFusion.');
+      if (alive) setFaceFusionStatus(data);
+    }).catch(error => { if (alive) setFaceFusionStatus({ installed: false, ready: false, diagnostic: error.message }); });
+    return () => { alive = false; };
+  }, [replacementMode, faceSwapEngine]);
+
+  const cancelFaceFusion = async () => {
+    if (!faceFusionJobId) return;
+    try {
+      await fetch('/api/facefusion/jobs/' + encodeURIComponent(faceFusionJobId), { method: 'DELETE', credentials: 'same-origin' });
+      setProgress('Solicitação de cancelamento enviada ao FaceFusion…');
+    } catch (error) { onNotice('Não foi possível cancelar o FaceFusion: ' + (error instanceof Error ? error.message : String(error))); }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -163,7 +186,8 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       const current: any = await db.comfySettings.get('default');
       const base = cleanBase(String(current?.baseUrl || settings?.baseUrl || ''));
       const workflowJson = String(current?.characterReplacementWorkflowJson || settings?.characterReplacementWorkflowJson || '');
-      if (!base || !workflowJson.trim()) throw new Error('Configure o ComfyUI e importe um workflow API de substituição de personagens.');
+      const standaloneFaceFusion = replacementMode === 'face-only' && faceSwapEngine === 'facefusion';
+      if (!standaloneFaceFusion && (!base || !workflowJson.trim())) throw new Error('Configure o ComfyUI e importe um workflow API de substituição de personagens.');
       const source = sourceFile || (selectedVideo?.url ? await (async () => { const response = await fetch(selectedVideo.url!, { credentials: 'same-origin' }); if (!response.ok) throw new Error('Não foi possível carregar o vídeo selecionado.'); return new File([await response.blob()], selectedVideo.title.replace(/[^a-z0-9._-]/gi, '_') + '.mp4', { type: 'video/mp4' }); })() : null);
       if (!source) throw new Error('Envie um vídeo ou selecione um vídeo pronto do projeto.');
       const reference = referenceFile || (selectedCharacter?.referenceImage ? await (async () => { const response = await fetch(selectedCharacter.referenceImage!); if (!response.ok) throw new Error('Não foi possível carregar a referência do personagem.'); return new File([await response.blob()], 'character-reference.png', { type: 'image/png' }); })() : null);
@@ -174,6 +198,57 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       if (!reference.type.startsWith('image/')) throw new Error('A referência precisa ser uma imagem.');
       setProgress('Analisando resolução e duração do vídeo de origem…');
       const sourceMetadata = await inspectVideoMetadata(source);
+      if (standaloneFaceFusion) {
+        const uploadProjectFile = async (file: File, prefix: string) => {
+          const id = makeId();
+          const filename = prefix + '-' + file.name.replace(/[^a-z0-9._-]/gi, '_');
+          const url = '/api/storage/objects/' + id + '?projectId=' + encodeURIComponent(project.id) + '&filename=' + encodeURIComponent(filename);
+          const response = await fetch(url, { method: 'PUT', credentials: 'same-origin', headers: { 'content-type': file.type || 'application/octet-stream' }, body: file });
+          if (!response.ok) throw new Error('Falha ao enviar ' + filename + ' para o armazenamento Node (HTTP ' + response.status + ').');
+          return id;
+        };
+        setProgress('Enviando vídeo e foto de referência ao backend seguro…');
+        const sourceObjectId = await uploadProjectFile(source, 'facefusion-source');
+        const referenceObjectId = await uploadProjectFile(reference, 'facefusion-reference');
+        const submitted = await fetch('/api/facefusion/jobs', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: project.id, sourceObjectId, referenceObjectId, executionProvider: faceFusionProvider, faceSelectorMode: faceFusionSelector }) });
+        const submittedData = await submitted.json().catch(() => ({}));
+        if (!submitted.ok || !submittedData.job?.id) throw new Error(submittedData.error || 'Backend não aceitou o job FaceFusion.');
+        const jobId = String(submittedData.job.id);
+        setFaceFusionJobId(jobId);
+        await recordProjectEvent({ id: makeId(), projectId: project.id, type: 'video.face_swap.queued', title: 'Troca facial enviada ao FaceFusion standalone', description: 'Job ' + jobId, entityId: jobId, entityType: 'faceFusionJob', createdAt: now(), metadata: { engine: 'FaceFusion', executionProvider: faceFusionProvider, faceSelectorMode: faceFusionSelector } });
+        await syncProjectSnapshot(project.id);
+        let completedJob: any = null;
+        for (let attempt = 0; attempt < 3600; attempt++) {
+          await new Promise(resolve => window.setTimeout(resolve, 2000));
+          const response = await fetch('/api/facefusion/jobs/' + encodeURIComponent(jobId), { credentials: 'same-origin' });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok || !data.job) throw new Error(data.error || 'Falha ao consultar job FaceFusion.');
+          completedJob = data.job;
+          setProgress('FaceFusion · ' + String(completedJob.stage || 'Processando') + ' · ' + Number(completedJob.progress || 0) + '%');
+          if (completedJob.status === 'failed') throw new Error(completedJob.error || 'FaceFusion falhou.');
+          if (completedJob.status === 'cancelled') throw new Error('Processamento FaceFusion cancelado.');
+          if (completedJob.status === 'succeeded') break;
+        }
+        setFaceFusionJobId('');
+        if (completedJob?.status !== 'succeeded' || !completedJob.asset?.id || !completedJob.asset?.sourceUrl) throw new Error('FaceFusion não concluiu o vídeo dentro do tempo limite.');
+        setProgress('Validando vídeo de saída e registrando na biblioteca do projeto…');
+        const outputResponse = await fetch(completedJob.asset.sourceUrl, { credentials: 'same-origin' });
+        if (!outputResponse.ok) throw new Error('Não foi possível baixar o resultado FaceFusion do armazenamento Node.');
+        const blob = await outputResponse.blob();
+        if (!blob.size || blob.size > 250 * 1024 * 1024) throw new Error('O resultado FaceFusion está vazio ou excede 250 MiB.');
+        const resultMetadata = await inspectVideoMetadata(blob);
+        if (resultMetadata.width !== sourceMetadata.width || resultMetadata.height !== sourceMetadata.height) throw new Error('Controle de qualidade: a resolução de saída difere da origem.');
+        const durationTolerance = Math.max(1, sourceMetadata.duration * 0.02);
+        if (Math.abs(resultMetadata.duration - sourceMetadata.duration) > durationTolerance) throw new Error('Controle de qualidade: a duração de saída difere da origem.');
+        const asset = completedJob.asset;
+        const record: GeneratedVideo = { id: asset.id, projectId: project.id, sceneId: selectedVideo?.sceneId, title: 'Troca facial — ' + (selectedVideo?.title || source.name), provider: 'FaceFusion · Standalone', status: 'ready', durationSeconds: resultMetadata.duration, url: asset.sourceUrl, createdAt: now() };
+        await db.videos.add(record);
+        await db.generatedAssets.add({ id: asset.id, projectId: project.id, runId: jobId, filename: asset.filename, mimeType: asset.mimeType, size: asset.size, providerId: 'local', status: 'available', sourceUrl: asset.sourceUrl, createdAt: now() });
+        await recordProjectEvent({ id: makeId(), projectId: project.id, type: 'video.face_swap.completed', title: 'Vídeo com troca facial FaceFusion salvo', description: record.title + ' · ' + blob.size + ' bytes', entityId: asset.id, entityType: 'video', createdAt: now(), metadata: { replacementMode, faceSwapEngine: 'facefusion-standalone', executionProvider: completedJob.executionProvider, faceSelectorMode: faceFusionSelector } });
+        await syncProjectSnapshot(project.id); setResultUrl(asset.sourceUrl); setResultVideo(record); await onRefresh();
+        onNotice('Troca facial concluída pelo FaceFusion standalone. O vídeo original foi preservado e o novo resultado foi salvo no projeto.');
+        return;
+      }
       const workflow = JSON.parse(workflowJson);
       const effectiveMapping = replacementMode === 'full-character' ? resolveTrackingMapping(workflow, mapping) : { ...mapping, trackingNodeId: '', trackingTrackIdInput: '' };
       setProgress('Validando workflow e nós instalados no ComfyUI…');
@@ -260,13 +335,26 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       const message = error instanceof Error ? error.message : String(error);
       if (runId) await db.comfyRuns.update(runId, { status: 'failed', error: message, updatedAt: now() }).catch(() => {});
       onNotice('Substituição de personagens falhou: ' + message);
-    } finally { lock.current = false; setBusy(false); setProgress(''); }
+    } finally { setFaceFusionJobId(''); lock.current = false; setBusy(false); setProgress(''); }
   };
 
   return <section className="planner-panel" style={{ display: 'grid', gap: 12 }}>
-    <div><h2 style={{ margin: 0 }}>Substituir personagens do vídeo</h2><p>Escolha entre substituição integral do personagem (corpo e identidade) ou somente troca facial. O processamento é executado por um workflow real do ComfyUI; o estúdio valida entradas e salva o vídeo resultante sem sobrescrever o original.</p></div>
+    <div><h2 style={{ margin: 0 }}>Substituir personagens do vídeo</h2><p>Escolha entre substituição integral do personagem (corpo e identidade) ou somente troca facial. A troca facial pode usar ReActor no ComfyUI ou FaceFusion standalone no backend Node.js. O vídeo original nunca é sobrescrito.</p></div>
     <label style={field}>Tipo de substituição<select style={input} value={replacementMode} onChange={event => { const mode = event.target.value as ReplacementMode; setReplacementMode(mode); setPrompt(mode === 'face-only' ? 'Replace only the face identity from the reference image. Preserve the original head shape, hair, body, clothing, pose, expression, lighting, camera movement, background and every other person. Keep the face stable across all frames.' : 'Replace the selected person in the source video with the character from the reference image. Preserve the original action, body motion, pose, facial expression, camera movement, framing, scene, lighting, shadows, occlusions and temporal consistency. Keep the replacement identity, face, hairstyle, body proportions and clothing consistent across every frame. Do not alter the background or other people.'); }}><option value="full-character">Personagem completo · Wan2.2 Animate / workflow de vídeo</option><option value="face-only">Somente rosto · Face Swap</option></select></label>
-    {replacementMode === 'face-only' && <div style={{ border: '1px solid var(--border,#444)', borderRadius: 8, padding: 10, display: 'grid', gap: 8 }}><label style={field}>Motor de troca facial<select style={input} value={faceSwapEngine} onChange={event => setFaceSwapEngine(event.target.value as FaceSwapEngine)}><option value="reactor">ReActor · nó customizado do ComfyUI</option><option value="facefusion">FaceFusion · nó customizado do ComfyUI</option></select></label><p style={{ margin: 0 }}>O workflow deve conter um nó de troca facial instalado e ligado ao lote de frames do vídeo e à foto-fonte do rosto. ReActor é validado pelo nome da classe do nó. FaceFusion só será executado quando houver um nó customizado FaceFusion instalado no ComfyUI; o aplicativo não finge que o FaceFusion standalone está conectado.</p></div>}
+    {replacementMode === 'face-only' && <div style={{ border: '1px solid var(--border,#444)', borderRadius: 8, padding: 10, display: 'grid', gap: 8 }}>
+      {faceSwapEngine === 'facefusion' && <div style={{ display: 'grid', gap: 8, padding: 9, borderRadius: 8, background: 'var(--surface,#202020)' }}>
+        <strong>FaceFusion standalone · diagnóstico do backend</strong>
+        <div>{faceFusionStatus?.installed ? (faceFusionStatus.ready ? 'Instalado e pronto' : 'Instalado, mas sem runtime ONNX válido') : 'Não detectado neste computador'}</div>
+        {faceFusionStatus?.version && <small>{faceFusionStatus.version}</small>}
+        <small>GPU: {faceFusionStatus?.gpu?.available ? faceFusionStatus.gpu.devices.map((device: any) => device.name).join(', ') : 'Nenhuma GPU CUDA detectada; CPU ou outro provider ONNX pode estar disponível.'}</small>
+        <small>Provedores: {(faceFusionStatus?.executionProviders || ['auto']).join(', ')}</small>
+        {faceFusionStatus?.diagnostic && <small>{faceFusionStatus.diagnostic}</small>}
+        <label style={field}>Aceleração<select style={input} value={faceFusionProvider} onChange={event => setFaceFusionProvider(event.target.value)}>{['auto', ...(faceFusionStatus?.executionProviders || [])].filter((value,index,array)=>array.indexOf(value)===index).map(value=><option key={value} value={value}>{value.toUpperCase()}</option>)}</select></label>
+        <label style={field}>Seleção do rosto no vídeo<select style={input} value={faceFusionSelector} onChange={event => setFaceFusionSelector(event.target.value)}><option value="reference">Correspondência com rosto de referência (recomendado)</option><option value="one">Um rosto selecionado</option><option value="many">Todos os rostos detectados</option></select></label>
+        <button type="button" className="secondary-button" onClick={() => { setFaceFusionStatus(null); void fetch('/api/facefusion/status',{credentials:'same-origin'}).then(response=>response.json()).then(setFaceFusionStatus).catch(error=>setFaceFusionStatus({installed:false,ready:false,diagnostic:String(error)})); }}>Atualizar diagnóstico</button>
+        {!faceFusionStatus?.installed && <small>Configure MULTIAI_FACEFUSION_PATH e MULTIAI_FACEFUSION_PYTHON no ambiente do backend. <a href="https://docs.facefusion.io/installation" target="_blank" rel="noreferrer">Documentação oficial de instalação</a>.</small>}
+      </div>}
+<label style={field}>Motor de troca facial<select style={input} value={faceSwapEngine} onChange={event => setFaceSwapEngine(event.target.value as FaceSwapEngine)}><option value="reactor">ReActor · nó customizado do ComfyUI</option><option value="facefusion">FaceFusion standalone · backend Node.js</option></select></label><p style={{ margin: 0 }}>ReActor exige um nó customizado no ComfyUI. FaceFusion standalone é detectado e executado pelo backend Node.js; não precisa de nó ComfyUI.</p></div>}
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 10 }}>
       <label style={field}>Vídeo existente do projeto<select style={input} value={sourceVideoId} onChange={event => { setSourceVideoId(event.target.value); setSourceFile(null); }}><option value="">Enviar vídeo abaixo…</option>{videos.filter(video => video.status === 'ready' && video.url).map(video => <option key={video.id} value={video.id}>{video.title}</option>)}</select></label>
       <label style={field}>Enviar vídeo de origem<input type="file" accept="video/*" onChange={event => { setSourceFile(event.target.files?.[0] || null); setSourceVideoId(''); }} /></label>
@@ -286,7 +374,7 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}><button className="secondary-button" onClick={() => void saveWorkflow()}>Salvar workflow</button><button className="secondary-button" onClick={() => void validateSetup()}>Testar conexão e validar workflow</button></div>
     </details>
     <button className="primary-button" disabled={busy || (!sourceFile && !sourceVideoId) || (!referenceFile && !referenceCharacterId) || !prompt.trim()} onClick={() => void run()}>{busy ? 'Processando…' : replacementMode === 'face-only' ? 'Executar troca facial' : 'Substituir personagens'}</button>
-    {progress && <p aria-live="polite">{progress}</p>}
+    {progress && <div><p aria-live="polite">{progress}</p>{faceFusionJobId && <button type="button" className="secondary-button" onClick={() => void cancelFaceFusion()}>Cancelar processamento FaceFusion</button>}</div>}
     {resultUrl && <div style={{ display: 'grid', gap: 8 }}><strong>Prévia do resultado</strong><video controls playsInline src={resultUrl} style={{ width: '100%', maxHeight: 440, background: '#000', borderRadius: 8 }} /><small>O original foi preservado. O resultado está disponível no histórico e na biblioteca de mídia do projeto.</small>{resultVideo && <a href={resultUrl} download={resultVideo.title + '.mp4'} className="text-button">Baixar resultado</a>}</div>}
   </section>;
 }
