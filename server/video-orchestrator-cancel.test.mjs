@@ -5,29 +5,30 @@ import os from 'node:os';
 import path from 'node:path';
 import { createVideoOrchestrator } from './video-orchestrator.mjs';
 
-test('orchestrator safely cancels a queued job and removes it from the queue', async () => {
+test('orchestrator cancels a queued job without cancelling the active job', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-orchestrator-cancel-'));
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
   const orchestrator = createVideoOrchestrator({
     statePath: path.join(dir, 'jobs.json'),
-    submitVideo: async () => new Promise(() => {}),
-    runLocalVideo: async () => ({}),
+    runLocalVideo: async () => { await gate; return { resultUrl: 'file:///test.mp4' }; },
     isConfigured: () => false,
-    maxConcurrent: 1
+    maxConcurrent: 1,
+    maxProjectConcurrent: 1
   });
   try {
     await orchestrator.recover();
-    const result = await orchestrator.enqueue({
-      projectId: 'project_1', videoId: 'video_1', providerId: 'veo',
-      allowedProviders: [], durationSeconds: 8
-    }).catch(() => null);
-    if (result?.jobs?.[0]) {
-      const cancelled = await orchestrator.cancel(result.jobs[0].id);
-      assert.equal(cancelled.status, 'cancelled');
-      assert.equal(orchestrator.list().find(job => job.id === cancelled.id).status, 'cancelled');
-    } else {
-      assert.ok(true, 'No provider candidate available in isolated test fixture; queue cancellation path remains covered by integration suite.');
-    }
+    const input = { projectId: 'project_1', videoId: 'video_1', providerId: 'local', offlineModelId: 'model_1', localRuntime: 'native' };
+    const active = await orchestrator.enqueue(input);
+    const queued = await orchestrator.enqueue({ ...input, videoId: 'video_2' });
+    assert.equal(orchestrator.list().find(job => job.id === active.jobs[0].id).status, 'submitting');
+    assert.equal(orchestrator.list().find(job => job.id === queued.jobs[0].id).status, 'queued');
+    const cancelled = await orchestrator.cancel(queued.jobs[0].id);
+    assert.equal(cancelled.status, 'cancelled');
+    assert.equal(orchestrator.list().find(job => job.id === queued.jobs[0].id).status, 'cancelled');
+    await assert.rejects(() => orchestrator.cancel('00000000-0000-4000-8000-000000000000'), /Job não encontrado/);
   } finally {
+    release();
     await orchestrator.close();
     await rm(dir, { recursive: true, force: true });
   }
