@@ -401,7 +401,7 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - OpenAPI 3.1 atualizado para 1.5.0: [docs/openapi/openapi.yaml](./openapi/openapi.yaml).
 - Validação GitHub Actions #50861873643: 192 testes passaram, zero falhas e zero testes ignorados; validação do contrato OpenAPI aprovada; build web aprovado. [Execução #50861873643](https://github.com/elilopes/videos-multi-IA-node/actions/runs/50861873643).
 
-## Etapa 8 — mídia, armazenamento e pós-produção (implementação em andamento)
+## Etapa 8 — mídia, armazenamento e pós-produção (concluída)
 
 - Fachada externa: rotas de inventário, metadados, upload/download binário, exclusão segura e renderização síncrona.
 - Mídia: GET `/api/v1/projects/{projectId}/media`, GET `/api/v1/projects/{projectId}/media/{assetId}`, PUT/GET `/api/v1/projects/{projectId}/media/{assetId}/content` e DELETE `/api/v1/projects/{projectId}/media/{assetId}`.
@@ -411,4 +411,5 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - Exclusão bloqueada quando há referências em outras coleções. Exportações ficam vinculadas ao projeto e não podem ser apagadas pela rota comum de mídia.
 - Renderização FFmpeg é síncrona; a API não declara fila, progresso ou cancelamento assíncrono.
 - Contrato OpenAPI 3.1 atualizado para 1.6.0. Relatório e critérios: [docs/API-MEDIA-STEP-8.md](./API-MEDIA-STEP-8.md).
-- A etapa 7 foi concluída e validada antes do início desta etapa. A etapa 8 só será marcada como concluída após validação completa de CI.
+- Validação GitHub Actions #50865815457: 197 testes passaram, zero falhas e zero testes ignorados; contrato OpenAPI 3.1 aprovado; build web aprovado. [Execução #50865815457](https://github.com/elilopes/videos-multi-IA-node/actions/runs/50865815457).
+- A etapa 7 foi concluída e validada antes do início desta etapa. A etapa 8 está concluída; a etapa 9 permanece não iniciada.
