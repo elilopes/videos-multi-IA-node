@@ -136,6 +136,35 @@ export function createExternalApiFacade({
         return json(res, 200, { projects });
       }
 
+      const projectMatch = url.pathname.match(/^\\/api\\/v1\\/projects\\/([a-zA-Z0-9_-]{1,128})$/);
+      if (projectMatch) {
+        const projectId = projectMatch[1];
+        if (req.method === 'GET') {
+          requireScope(principal, 'projects:read');
+          await requireProject(principal, projectId, 'read');
+          const snapshot = projectData.snapshot(projectId);
+          return json(res, 200, { project: snapshot.collections?.projects?.[0] || { id: projectId, projectId, updatedAt: snapshot.updatedAt || null } });
+        }
+        if (req.method === 'PATCH') {
+          requireScope(principal, 'projects:write');
+          await requireProject(principal, projectId, 'write');
+          const input = await readJson(req, 64 * 1024);
+          const snapshot = projectData.snapshot(projectId);
+          const current = snapshot.collections?.projects?.[0] || { id: projectId, projectId };
+          const name = input.name === undefined ? current.name : (typeof input.name === 'string' ? input.name.trim() : '');
+          const description = input.description === undefined ? (current.description || '') : (typeof input.description === 'string' ? input.description.trim() : null);
+          if (!name || name.length > 160 || description === null || description.length > 4000 ||
+              (input.archived !== undefined && typeof input.archived !== 'boolean')) {
+            return apiError(res, 400, 'invalid_project', 'Campos do projeto inválidos.', requestId);
+          }
+          const project = { ...current, id: projectId, projectId, name, description, ...(input.archived === undefined ? {} : { archived: input.archived }), updatedAt: new Date().toISOString() };
+          const saved = await projectData.sync({ projectId, collections: { projects: [project] } });
+          if (!saved.accepted) return apiError(res, 409, 'project_not_saved', 'O projeto não foi atualizado.', requestId);
+          return json(res, 200, { project });
+        }
+        return apiError(res, 405, 'method_not_allowed', 'Método não permitido para este projeto.', requestId);
+      }
+
       let match = url.pathname.match(/^\\/api\\/v1\\/projects\\/([a-zA-Z0-9_-]{1,128})\\/(snapshot|timeline|context|scenes|characters)(?:\\/([a-zA-Z0-9_-]{1,128}))?$/);
       if (match) {
         const [, projectId, resource, recordId] = match;
