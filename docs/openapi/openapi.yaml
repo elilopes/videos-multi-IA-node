@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: MultiAI Film Studio External Integration API
-  version: 1.1.0
+  version: 1.2.0
   summary: Stable v1 contract for the currently exposed external integration operations.
   description: |
     This document defines the current /api/v1 external facade. Protected
@@ -78,6 +78,123 @@ paths:
           $ref: '#/components/responses/RateLimited'
         default:
           $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Projects]
+      operationId: createProject
+      summary: Create a project and grant the creating application read/write access.
+      x-required-scopes: [projects:write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 160
+                description:
+                  type: string
+                  maxLength: 4000
+      responses:
+        '201':
+          description: Project created; the application receives project read/write ACL.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projectId, project]
+                properties:
+                  projectId:
+                    $ref: '#/components/schemas/ProjectId'
+                  project:
+                    $ref: '#/components/schemas/ProjectRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        default:
+          $ref: '#/components/responses/InternalError'
+  /projects/{projectId}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      tags: [Projects]
+      operationId: getProject
+      summary: Retrieve project metadata.
+      x-required-scopes: [projects:read]
+      responses:
+        '200':
+          description: Project metadata.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [project]
+                properties:
+                  project:
+                    $ref: '#/components/schemas/ProjectRecord'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Projects]
+      operationId: updateProject
+      summary: Update project metadata or archive state.
+      x-required-scopes: [projects:write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 160
+                description:
+                  type: string
+                  maxLength: 4000
+                archived:
+                  type: boolean
+              minProperties: 1
+      responses:
+        '200':
+          description: Updated project.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [project]
+                properties:
+                  project:
+                    $ref: '#/components/schemas/ProjectRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
   /projects/{projectId}/scenes:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -110,6 +227,129 @@ paths:
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/RateLimited'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 100
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+    post:
+      tags: [Projects]
+      operationId: createProjectScene
+      summary: Create a scene in an authorized project.
+      x-required-scopes: [projects:write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SceneWrite'
+      responses:
+        '201':
+          description: Scene created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projectId, scene]
+                properties:
+                  projectId:
+                    $ref: '#/components/schemas/ProjectId'
+                  scene:
+                    $ref: '#/components/schemas/SceneRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /projects/{projectId}/scenes/{recordId}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: recordId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/EntityId'
+    put:
+      tags: [Projects]
+      operationId: updateProjectScene
+      summary: Replace an existing scene record.
+      x-required-scopes: [projects:write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SceneWrite'
+      responses:
+        '200':
+          description: Scene updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projectId, scene]
+                properties:
+                  projectId:
+                    $ref: '#/components/schemas/ProjectId'
+                  scene:
+                    $ref: '#/components/schemas/SceneRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+    delete:
+      tags: [Projects]
+      operationId: deleteProjectScene
+      summary: Delete a scene record from an authorized project.
+      x-required-scopes: [projects:write]
+      responses:
+        '200':
+          description: Scene deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projectId, deleted, id]
+                properties:
+                  projectId:
+                    $ref: '#/components/schemas/ProjectId'
+                  deleted:
+                    type: boolean
+                    const: true
+                  id:
+                    $ref: '#/components/schemas/EntityId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /projects/{projectId}/characters:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -142,6 +382,127 @@ paths:
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/RateLimited'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 100
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+    post:
+      tags: [Projects]
+      operationId: createProjectCharacter
+      summary: Create a character in an authorized project.
+      x-required-scopes: [projects:write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CharacterWrite'
+      responses:
+        '201':
+          description: Character created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projectId, character]
+                properties:
+                  projectId:
+                    $ref: '#/components/schemas/ProjectId'
+                  character:
+                    $ref: '#/components/schemas/CharacterRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+  /projects/{projectId}/characters/{recordId}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: recordId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/EntityId'
+    put:
+      tags: [Projects]
+      operationId: updateProjectCharacter
+      summary: Replace an existing character record.
+      x-required-scopes: [projects:write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CharacterWrite'
+      responses:
+        '200':
+          description: Character updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projectId, character]
+                properties:
+                  projectId:
+                    $ref: '#/components/schemas/ProjectId'
+                  character:
+                    $ref: '#/components/schemas/CharacterRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+    delete:
+      tags: [Projects]
+      operationId: deleteProjectCharacter
+      summary: Delete a character record from an authorized project.
+      x-required-scopes: [projects:write]
+      responses:
+        '200':
+          description: Character deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projectId, deleted, id]
+                properties:
+                  projectId:
+                    $ref: '#/components/schemas/ProjectId'
+                  deleted:
+                    type: boolean
+                    const: true
+                  id:
+                    $ref: '#/components/schemas/EntityId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /projects/{projectId}/snapshot:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -633,6 +994,119 @@ components:
             $ref: '#/components/schemas/EntityId'
         environmentId:
           $ref: '#/components/schemas/OptionalEntityId'
+        includeContinuity:
+          type: boolean
+          default: false
+          description: Include approved narrative evolution and temporal continuity notes.
+        includeReferenceImages:
+          type: boolean
+          default: false
+          description: Include project reference image data URLs in the context response.
+    ProjectRecord:
+      type: object
+      required: [id, name, description, createdAt, updatedAt]
+      properties:
+        id:
+          $ref: '#/components/schemas/ProjectId'
+        projectId:
+          $ref: '#/components/schemas/ProjectId'
+        name:
+          type: string
+          maxLength: 160
+        description:
+          type: string
+          maxLength: 4000
+        ownerClientId:
+          type: string
+          description: External application identifier that created the project.
+        archived:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      additionalProperties: true
+    SceneWrite:
+      type: object
+      required: [title]
+      properties:
+        id:
+          $ref: '#/components/schemas/EntityId'
+        title:
+          type: string
+          minLength: 1
+          maxLength: 500
+        name:
+          type: string
+          maxLength: 500
+        synopsis:
+          type: string
+          maxLength: 12000
+        characterIds:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/EntityId'
+      additionalProperties: true
+    SceneRecord:
+      allOf:
+        - $ref: '#/components/schemas/SceneWrite'
+        - type: object
+          required: [id, projectId, createdAt, updatedAt]
+          properties:
+            projectId:
+              $ref: '#/components/schemas/ProjectId'
+            createdAt:
+              type: string
+              format: date-time
+            updatedAt:
+              type: string
+              format: date-time
+    CharacterWrite:
+      type: object
+      required: [name]
+      properties:
+        id:
+          $ref: '#/components/schemas/EntityId'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+        visualIdentity:
+          type: string
+          maxLength: 12000
+        appearance:
+          type: string
+          maxLength: 12000
+        bodyDescription:
+          type: string
+          maxLength: 12000
+        wardrobe:
+          type: string
+          maxLength: 12000
+        personality:
+          type: string
+          maxLength: 12000
+        behavior:
+          type: string
+          maxLength: 12000
+      additionalProperties: true
+    CharacterRecord:
+      allOf:
+        - $ref: '#/components/schemas/CharacterWrite'
+        - type: object
+          required: [id, projectId, createdAt, updatedAt]
+          properties:
+            projectId:
+              $ref: '#/components/schemas/ProjectId'
+            createdAt:
+              type: string
+              format: date-time
+            updatedAt:
+              type: string
+              format: date-time
     EntityId:
       type: string
       minLength: 1
