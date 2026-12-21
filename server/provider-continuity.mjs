@@ -20,7 +20,8 @@ export function prepareProviderContinuity(input,context){
  if(providerId==='kling'){
   const modern=['kling-4.0','kling-4.0-flash'].includes(model);
   if(modern){const max=10;selected=fitImages([...sourceFrame,...existing,...candidates],max);output.referenceImages=selected;if(candidates.length>selected.filter(x=>candidates.includes(x)).length)warnings.push('Algumas referências foram omitidas pelo limite do modelo Kling.');}
-  else if(mode==='image-to-video'&&!input.sourceImage&&!existing.length&&candidates.length){selected=[{...candidates[0],role:'first_frame'}];output.referenceImages=selected;}
+  else if(mode==='image-to-video'&&input.sourceImage){output.referenceImages=[];if(candidates.length)warnings.push('O primeiro frame informado foi priorizado; referências adicionais não são aceitas por esta versão Kling.');}
+  else if(mode==='image-to-video'&&!existing.length&&candidates.length){selected=[{...candidates[0],role:'first_frame'}];output.referenceImages=selected;}
   else {if(mode==='text-to-video')output.referenceImages=[];else output.referenceImages=existing.slice(0,1);if(candidates.length)warnings.push('Este modelo Kling recebe contexto textual, mas não referências adicionais de identidade/ambiente neste adaptador.');}
  }else if(providerId==='veo'){
   selected=fitImages([...sourceFrame,...existing,...candidates],3);
