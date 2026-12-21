@@ -159,6 +159,9 @@ test('per-source route limit throttles unauthenticated attempts without trusting
       error => error.status === 429 && error.code === 'rate_limit_exceeded'
     );
     const otherRoute = { ...req, url: '/api/v1/health' };
-    assert.equal(await security.authenticateClient(otherRoute), null);
+    await assert.rejects(
+      () => security.authenticateClient(otherRoute),
+      error => error.status === 429 && error.code === 'rate_limit_exceeded'
+    );
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
