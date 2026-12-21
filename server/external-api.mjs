@@ -183,16 +183,25 @@ export function createExternalApiFacade({
           }
           return json(res, 200, { projectId, [resource]: records.slice(offset, offset + limit), page: { limit, offset, total: records.length, hasMore: offset + limit < records.length } });
         }
+        if ((resource === 'scenes' || resource === 'characters') && req.method === 'POST' && recordId) return apiError(res, 405, 'method_not_allowed', 'Use POST na coleção sem identificador.', requestId);
         if ((resource === 'scenes' || resource === 'characters') && ['POST', 'PUT'].includes(req.method)) {
           const input = await readJson(req, 12 * 1024 * 1024);
+          if (!input || typeof input !== 'object' || Array.isArray(input)) return apiError(res, 400, 'invalid_record', 'O corpo deve ser um objeto JSON.', requestId);
           const id = req.method === 'PUT' ? recordId : (typeof input.id === 'string' ? input.id : randomUUID());
           if (!id || !/^[a-zA-Z0-9_-]{1,128}$/.test(id) || (recordId && input.id && input.id !== recordId)) {
             return apiError(res, 400, 'invalid_record_id', 'Identificador do registro inválido ou divergente.', requestId);
           }
           const name = typeof input.name === 'string' ? input.name.trim() : '';
           const title = typeof input.title === 'string' ? input.title.trim() : '';
-          if (resource === 'characters' && !name) return apiError(res, 400, 'invalid_character', 'Personagem precisa de um nome.', requestId);
-          if (resource === 'scenes' && !title && !name) return apiError(res, 400, 'invalid_scene', 'Cena precisa de título ou nome.', requestId);
+          if (resource === 'characters' && (!name || name.length > 160)) return apiError(res, 400, 'invalid_character', 'Personagem precisa de um nome com até 160 caracteres.', requestId);
+          if (resource === 'scenes' && ((!title && !name) || title.length > 500 || name.length > 500)) return apiError(res, 400, 'invalid_scene', 'Cena precisa de título ou nome com até 500 caracteres.', requestId);
+          if (resource === 'scenes' && input.characterIds !== undefined) {
+            if (!Array.isArray(input.characterIds) || input.characterIds.length > 100 || input.characterIds.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id))) {
+              return apiError(res, 400, 'invalid_character_ids', 'characterIds deve conter até 100 identificadores válidos.', requestId);
+            }
+            const knownCharacters = new Set((projectData.snapshot(projectId).collections?.characters || []).map(item => item.id));
+            if (input.characterIds.some(id => !knownCharacters.has(id))) return apiError(res, 400, 'unknown_character_reference', 'A cena referencia personagens que não existem neste projeto.', requestId);
+          }
           const current = projectData.snapshot(projectId).collections?.[resource] || [];
           const exists = current.some(item => item.id === id);
           if (req.method === 'POST' && exists) return apiError(res, 409, 'record_conflict', 'Já existe um registro com este identificador.', requestId);
@@ -206,6 +215,12 @@ export function createExternalApiFacade({
         if ((resource === 'scenes' || resource === 'characters') && req.method === 'DELETE' && recordId) {
           const current = projectData.snapshot(projectId).collections?.[resource] || [];
           if (!current.some(item => item.id === recordId)) return apiError(res, 404, 'record_not_found', 'Registro não encontrado.', requestId);
+          if (resource === 'characters') {
+            const scenes = projectData.snapshot(projectId).collections?.scenes || [];
+            if (scenes.some(scene => Array.isArray(scene.characterIds) && scene.characterIds.includes(recordId))) {
+              return apiError(res, 409, 'character_in_use', 'O personagem está referenciado por uma ou mais cenas.', requestId);
+            }
+          }
           await projectData.sync({ projectId, deletions: [{ collection: resource, id: recordId }] });
           return json(res, 200, { projectId, deleted: true, id: recordId });
         }
