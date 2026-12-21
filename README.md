@@ -618,3 +618,19 @@ O projeto mantém uma única aplicação para Windows 8/8.1, Windows 10 e Window
 - **32 bits:** não suportado para hospedagem local.
 
 No Windows 8/8.1, o instalador configura `MULTIAI_ALLOW_LEGACY_WINDOWS=1` e `NODE_SKIP_PLATFORM_CHECK=1` somente no processo atual. Para comandos manuais, consulte a documentação. O backend local exige Node.js 22 ou superior; o bypass não torna o Node.js oficialmente compatível com sistemas antigos.
+
+## Substituição de personagens em vídeo
+
+A seção **Substituir personagens** fica disponível dentro de cada projeto. Ela aceita:
+- Um vídeo enviado pelo usuário ou um vídeo pronto do projeto.
+- Uma foto de referência enviada pelo usuário ou a imagem de um personagem já cadastrado no elenco.
+- Escopo de substituição: personagem principal, todos os personagens compatíveis com o workflow ou alvo descrito manualmente no prompt.
+- Prompt positivo e negativo editáveis para orientar identidade, aparência, movimento e preservação do cenário.
+
+A execução usa a instância ComfyUI configurada em **Sistema → ComfyUI**. Importe um workflow em formato **API JSON** que implemente de fato detecção/segmentação dos sujeitos, rastreamento temporal, transferência de identidade e composição/inpainting dos quadros. Mapeie os nós de entrada de vídeo, imagem de referência e, opcionalmente, prompt positivo/negativo; valide a estrutura contra `/object_info` antes de executar.
+
+O workflow recebe o vídeo e a imagem enviados em `/upload/image`, é enfileirado em `/prompt` e acompanhado pelo histórico ComfyUI. O resultado só é considerado concluído quando o histórico disponibiliza um arquivo de vídeo; imagens isoladas não são aceitas. O arquivo final é salvo no Object Storage Node e registrado no histórico de vídeos, biblioteca de mídia, histórico de jobs e linha do tempo do projeto. O vídeo original não é sobrescrito.
+
+**Limitação importante:** o painel é o orquestrador de um workflow real, não um modelo de substituição por si só. Um workflow genérico de image-to-video ou inpainting de objeto não garante troca de identidade humana. O workflow precisa ter nós/modelos compatíveis com vídeo e transferência de identidade. A validação do grafo confirma os nós e inputs mapeados, mas não certifica a qualidade visual, a preservação de identidade, a estabilidade facial ou a consistência temporal. Teste primeiro com um clipe curto e revise o resultado antes de utilizá-lo em uma produção final.
+
+Limites de upload nesta primeira versão: vídeo até 250 MiB e imagem de referência até 30 MiB. A disponibilidade de codecs, nós de vídeo, VRAM e modelos depende da instalação local do ComfyUI.
