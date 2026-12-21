@@ -435,4 +435,6 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - Testes de regressão foram adicionados para rotação/revogação de tokens, limites de cadastro e rate limiting.
 - O servidor permite configurar `MULTIAI_EXTERNAL_API_MAX_CLIENTS` e `MULTIAI_EXTERNAL_API_MAX_RATE_LIMIT_KEYS`; os limites e a restrição do rate limiter em memória estão detalhados no relatório da etapa.
 - Relatório e critérios de liberação: [docs/API-SECURITY-STEP-10.md](./API-SECURITY-STEP-10.md).
+- Login Google ampliado para permitir uma lista de administradores verificados via `MULTIAI_ADMIN_EMAILS`; `liclopes@gmail.com` foi incluído como administrador padrão. A configuração Google anterior (`allowedEmail`) permanece compatível.
+- Testes específicos cobrem normalização da lista, e-mails verificados, rejeição de não autorizados e compatibilidade com a configuração legada.
 - **A etapa permanece em implementação.** A conclusão depende dos resultados reais do GitHub Actions e do cumprimento de todos os critérios do relatório.
