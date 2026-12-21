@@ -301,7 +301,7 @@ export function createExternalApiFacade({
       }
 
       match = url.pathname.match(/^\/api\/v1\/projects\/([a-zA-Z0-9_-]{1,128})\/search$/);
-      if (match && req.method === 'POST' && url.pathname.endsWith('/retry')) {
+      if (match && match[2] === 'retry' && req.method === 'POST') {
         requireScope(principal, 'generation:create');
         const original = videoOrchestrator.list().find(item => item.id === match[1]);
         if (!original) return apiError(res, 404, 'job_not_found', 'Job não encontrado.', requestId);
@@ -435,7 +435,7 @@ export function createExternalApiFacade({
         return json(res, 200, { jobs: jobs.map(normalizedJob), page: { limit, offset, total: allJobs.length, hasMore: offset + limit < allJobs.length } });
       }
 
-      match = url.pathname.match(/^\/api\/v1\/generation\/jobs\/([a-f0-9-]{36})$/i);
+      match = url.pathname.match(/^\\/api\\/v1\\/generation\\/jobs\\/([a-f0-9-]{36})(?:\\/(retry))?$/i);
       if (match && req.method === 'GET') {
         requireScope(principal, 'generation:read');
         const job = videoOrchestrator.list().find(item => item.id === match[1]);
