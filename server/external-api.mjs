@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { buildExternalProviderCatalog, sanitizeProviderAccountStatuses, sanitizeCredentialMetadata } from './external-api-providers.mjs';
 const validProjectId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 
 function json(res, status, value, headers = {}) {
@@ -47,6 +48,9 @@ export function createExternalApiFacade({
   videoOrchestrator,
   listVideoModelCapabilities,
   estimateVideoGeneration,
+  listConfiguredProviders = () => [],
+  getProviderAccountStatuses = async () => ({ providers: [] }),
+  listProviderCredentialMetadata = async () => [],
 }) {
   if (typeof authenticateClient !== 'function' || typeof authorizeProject !== 'function') {
     throw new TypeError('External API requires authenticateClient and authorizeProject callbacks.');
@@ -309,7 +313,32 @@ export function createExternalApiFacade({
 
       if (url.pathname === '/api/v1/providers' && req.method === 'GET') {
         requireScope(principal, 'providers:read');
-        return json(res, 200, { models: listVideoModelCapabilities() });
+        const models = listVideoModelCapabilities();
+        const providers = buildExternalProviderCatalog({ models, configuredProviders: listConfiguredProviders() });
+        return json(res, 200, { providers, models });
+      }
+
+      match = url.pathname.match(/^\\/api\\/v1\\/providers\\/([a-z0-9-]+)\\/models$/);
+      if (match && req.method === 'GET') {
+        requireScope(principal, 'providers:read');
+        const providerId = match[1];
+        const models = listVideoModelCapabilities().filter(item => item.providerId === providerId);
+        return json(res, 200, { providerId, models });
+      }
+
+      if (url.pathname === '/api/v1/providers/accounts' && req.method === 'GET') {
+        requireScope(principal, 'providers:read');
+        try {
+          return json(res, 200, sanitizeProviderAccountStatuses(await getProviderAccountStatuses()));
+        } catch {
+          return apiError(res, 502, 'provider_account_status_unavailable', 'Não foi possível consultar o estado das contas de provedores.', requestId);
+        }
+      }
+
+      if (url.pathname === '/api/v1/providers/credentials' && req.method === 'GET') {
+        requireScope(principal, 'credentials:read');
+        const records = await listProviderCredentialMetadata();
+        return json(res, 200, { credentials: sanitizeCredentialMetadata(records) });
       }
 
       if (url.pathname === '/api/v1/generation/estimates' && req.method === 'POST') {
