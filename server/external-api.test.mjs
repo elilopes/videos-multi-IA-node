@@ -362,7 +362,7 @@ test('generation adapter returns normalized jobs and never leaks internal payloa
   const data = res.json();
   assert.equal(data.jobs[0].id, '123e4567-e89b-42d3-a456-426614174000');
   assert.equal(data.jobs[0].status, 'queued');
-  assert.equal(data.jobs[0].cancellable, false);
+  assert.equal(data.jobs[0].cancellable, true);
   assert.equal('payload' in data.jobs[0], false);
   assert.equal(data.selectedPlan.selected.providerId, 'veo');
 });
