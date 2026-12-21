@@ -257,6 +257,20 @@ export function createExternalApiFacade({
         return apiError(res, 405, 'method_not_allowed', 'Método não permitido para este recurso.', requestId);
       }
 
+      match = url.pathname.match(/^\\/api\\/v1\\/projects\\/([a-zA-Z0-9_-]{1,128})\\/search$/);
+      if (match && req.method === 'GET') {
+        requireScope(principal, 'projects:read');
+        const projectId = match[1];
+        await requireProject(principal, projectId, 'read');
+        if (typeof projectData.retrieve !== 'function') return apiError(res, 501, 'project_search_unavailable', 'Busca de projeto indisponível neste armazenamento.', requestId);
+        const query = String(url.searchParams.get('q') || '').trim();
+        const limit = url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : 12;
+        if (!query || query.length > 500 || !Number.isInteger(limit) || limit < 1 || limit > 30) {
+          return apiError(res, 400, 'invalid_search', 'q é obrigatório (até 500 caracteres) e limit deve ser de 1 a 30.', requestId);
+        }
+        return json(res, 200, projectData.retrieve(projectId, query, { limit }));
+      }
+
       if (url.pathname === '/api/v1/providers' && req.method === 'GET') {
         requireScope(principal, 'providers:read');
         return json(res, 200, { models: listVideoModelCapabilities() });
