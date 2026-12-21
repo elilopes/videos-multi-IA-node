@@ -415,7 +415,7 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - A etapa 7 foi concluída e validada antes do início da etapa 8. A etapa 8 está concluída; a etapa 9 está em implementação.
 
 
-## Etapa 9 — SDKs e integração com interfaces externas (em implementação)
+## Etapa 9 — SDKs e integração com interfaces externas (concluída)
 
 - SDK TypeScript/JavaScript em `sdks/typescript`, pacote ESM com declarações TypeScript, Fetch API e sem dependências de runtime.
 - SDK Python em `sdks/python`, compatível com Python 3.10+ e baseado na biblioteca padrão.
@@ -423,5 +423,6 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - Autenticação Bearer, erros estruturados, codificação segura de IDs, timeout configurável e suporte a `Idempotency-Key` na criação de jobs.
 - Exemplos Node.js/Python, guias de instalação e instruções para obtenção segura de tokens por meio da administração local de clientes externos.
 - O React principal continua utilizando diretamente os serviços internos; não depende dos SDKs nem da fachada externa.
-- CI atualizado com testes próprios para os dois SDKs. A conclusão depende da aprovação do workflow no commit final da etapa.
+- CI atualizado e aprovado no job `web-build` da execução #50867535668: 197 testes do servidor, 6 testes TypeScript e 5 testes Python passaram; 0 falhas; OpenAPI 3.1 validado; build web aprovado. [Execução #50867535668](https://github.com/elilopes/videos-multi-IA-node/actions/runs/50867535668).
+- O job `desktop-check` dessa mesma execução ainda estava em andamento na última consulta; ele não é necessário para validar os SDKs nem o build web.
 - Relatório: [docs/API-SDKS-STEP-9.md](./API-SDKS-STEP-9.md).
