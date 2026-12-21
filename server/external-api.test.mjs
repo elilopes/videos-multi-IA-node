@@ -164,10 +164,10 @@ test('facade exposes rate-limit violations as normalized HTTP 429 responses', as
     });
     const req = { method: 'GET', url: '/api/v1/providers', headers: { authorization: 'Bearer ' + created.token }, socket: { remoteAddress: '127.0.0.1' } };
     const first = response();
-    await facade(req, first, new URL('http://localhost/api/v1/providers'));
+    await facade(req, first, new URL('http://localhost/api/v1/providers'), { readJson: async () => ({}) });
     assert.equal(first.statusCode, 200);
     const second = response();
-    await facade(req, second, new URL('http://localhost/api/v1/providers'));
+    await facade(req, second, new URL('http://localhost/api/v1/providers'), { readJson: async () => ({}) });
     assert.equal(second.statusCode, 429);
     assert.equal(second.json().error.code, 'rate_limit_exceeded');
   } finally { await rm(dir, { recursive: true, force: true }); }
