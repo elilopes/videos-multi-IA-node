@@ -1,0 +1,78 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createExternalApiSecurity } from './external-api-security.mjs';
+
+const scopes = ['projects:read', 'generation:create'];
+const projectAccess = { project_alpha: ['read'], project_beta: ['read', 'write'] };
+
+test('external client tokens are returned once and only hashes are persisted', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-api-auth-'));
+  const storePath = path.join(dir, 'clients.json');
+  try {
+    const security = createExternalApiSecurity({ storePath });
+    const created = await security.createClient({ name: 'Mobile App', scopes, projectAccess });
+    assert.match(created.token, /^mfs_[A-Za-z0-9_-]{40,}$/);
+    const stored = await readFile(storePath, 'utf8');
+    assert.equal(stored.includes(created.token), false);
+    assert.equal(stored.includes('tokenHash'), true);
+
+    const principal = await security.authenticateClient({ headers: { authorization: 'Bearer ' + created.token } });
+    assert.equal(principal.clientId, created.clientId);
+    assert.deepEqual(principal.scopes, scopes);
+    assert.equal(await security.authenticateClient({ headers: {} }), null);
+    assert.equal(await security.authenticateClient({ headers: { authorization: 'Bearer mfs_invalidtoken' } }), null);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('project ACL is isolated and write grants read but read does not grant write', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-api-acl-'));
+  try {
+    const security = createExternalApiSecurity({ storePath: path.join(dir, 'clients.json') });
+    const created = await security.createClient({ name: 'Scoped Client', scopes, projectAccess });
+    const principal = await security.authenticateClient({ headers: { authorization: 'Bearer ' + created.token } });
+    assert.equal(await security.authorizeProject(principal, 'project_alpha', 'read'), true);
+    assert.equal(await security.authorizeProject(principal, 'project_alpha', 'write'), false);
+    assert.equal(await security.authorizeProject(principal, 'project_beta', 'write'), true);
+    assert.equal(await security.authorizeProject(principal, 'project_beta', 'read'), true);
+    assert.equal(await security.authorizeProject(principal, 'project_other', 'read'), false);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('revocation and rotation invalidate old tokens and survive reload', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-api-rotate-'));
+  const storePath = path.join(dir, 'clients.json');
+  try {
+    const security = createExternalApiSecurity({ storePath });
+    const created = await security.createClient({ name: 'Rotating Client', scopes, projectAccess });
+    const rotated = await security.rotateClient(created.clientId);
+    assert.notEqual(rotated.token, created.token);
+    assert.equal(await security.authenticateClient({ headers: { authorization: 'Bearer ' + created.token } }), null);
+    const reloaded = createExternalApiSecurity({ storePath });
+    assert.equal((await reloaded.authenticateClient({ headers: { authorization: 'Bearer ' + rotated.token } })).clientId, created.clientId);
+    assert.equal(await reloaded.revokeClient(created.clientId), true);
+    assert.equal(await createExternalApiSecurity({ storePath }).authenticateClient({ headers: { authorization: 'Bearer ' + rotated.token } }), null);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('rate limit is applied per external client', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-api-rate-'));
+  try {
+    const security = createExternalApiSecurity({ storePath: path.join(dir, 'clients.json'), rateLimit: 1, rateWindowMs: 60_000 });
+    const created = await security.createClient({ name: 'Rate Limited', scopes, projectAccess });
+    const req = { headers: { authorization: 'Bearer ' + created.token } };
+    assert.ok(await security.authenticateClient(req));
+    await assert.rejects(() => security.authenticateClient(req), error => error.status === 429 && error.code === 'rate_limit_exceeded');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('invalid scopes and project ACL are rejected', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-api-invalid-'));
+  try {
+    const security = createExternalApiSecurity({ storePath: path.join(dir, 'clients.json') });
+    await assert.rejects(() => security.createClient({ name: 'Bad', scopes: ['admin:*'], projectAccess }));
+    await assert.rejects(() => security.createClient({ name: 'Bad', scopes, projectAccess: { '../escape': ['read'] } }));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
