@@ -79,6 +79,15 @@ export function createExternalApiFacade({
       error.code = 'project_not_found';
       throw error;
     }
+    if (action === 'write') {
+      const metadata = projectData.snapshot(projectId).collections?.projects?.[0];
+      if (metadata?.archived === true) {
+        const error = new Error('Projeto arquivado; restaure-o antes de realizar alterações.');
+        error.status = 409;
+        error.code = 'project_archived';
+        throw error;
+      }
+    }
   };
 
   return async function handleExternalApi(req, res, url, io = {}) {
@@ -148,14 +157,15 @@ export function createExternalApiFacade({
         }
         if (req.method === 'PATCH') {
           requireScope(principal, 'projects:write');
-          await requireProject(principal, projectId, 'write');
+          await requireProject(principal, projectId, 'read');
+          if (await authorizeProject(principal, projectId, 'write') !== true) return apiError(res, 404, 'project_not_found', 'O cliente não tem acesso a este projeto.', requestId);
           const input = await readJson(req, 64 * 1024);
           if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length === 0) return apiError(res, 400, 'invalid_project', 'Informe ao menos um campo em um objeto JSON.', requestId);
           const snapshot = projectData.snapshot(projectId);
           const current = snapshot.collections?.projects?.[0] || { id: projectId, projectId };
           const name = input.name === undefined ? current.name : (typeof input.name === 'string' ? input.name.trim() : '');
           const description = input.description === undefined ? (current.description || '') : (typeof input.description === 'string' ? input.description.trim() : null);
-          if (Object.keys(input).some(key => !['name', 'description', 'archived'].includes(key)) || !name || name.length > 160 || description === null || description.length > 4000 ||
+          if ((current.archived === true && input.archived !== false) || Object.keys(input).some(key => !['name', 'description', 'archived'].includes(key)) || !name || name.length > 160 || description === null || description.length > 4000 ||
               (input.archived !== undefined && typeof input.archived !== 'boolean')) {
             return apiError(res, 400, 'invalid_project', 'Campos do projeto inválidos.', requestId);
           }
