@@ -161,6 +161,11 @@ test('external API production HTTP mount enforces bearer, scopes, project ACL an
     const missingScope = await call('/api/v1/providers', { token: readOnly.token });
     assert.equal(missingScope.status, 403);
 
+    const deniedCredentialWrite = await call('/api/v1/providers/runway/credentials', {
+      method: 'PUT', token: readOnly.token, body: { apiKey: 'must-not-be-stored' },
+    });
+    assert.equal(deniedCredentialWrite.status, 403);
+
     const providers = await call('/api/v1/providers', { token: authorized.token });
     assert.equal(providers.status, 200);
     assert.equal((await providers.json()).models[0].providerId, 'veo');
