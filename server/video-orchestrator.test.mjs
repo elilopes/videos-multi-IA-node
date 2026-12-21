@@ -184,6 +184,5 @@ test('automatic routing selects Kling 4.5 Preview for 31–45 second requests wh
   await orchestrator.recover();
   const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_auto45',videoId:'video_auto45',strategy:'automatic',allowedProviders:['kling'],durationSeconds:45,resolution:'1080p',mode:'text-to-video',audioMode:'with-audio'}),send:(res,status,data)=>({status,data})});
   assert.equal(result.status,202);assert.equal(result.data.plan.selected.model,'kling-4.5-preview');
-  orchestrator.close();
- }finally{await rm(dir,{recursive:true,force:true});}
+ }finally{await orchestrator.close();await rm(dir,{recursive:true,force:true});}
 });
