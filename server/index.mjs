@@ -15,6 +15,7 @@ import { createExternalApiSecurity } from './external-api-security.mjs';
 import { createExternalApiFacade } from './external-api.mjs';
 import { createExternalApiHttpHandler } from './external-api-http.mjs';
 import { normalizeProviderCredential, providerCredentialMetadata } from './provider-credentials.mjs';
+import { normalizeAdminEmails, isAuthorizedAdminEmail } from './admin-access.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 try {
@@ -36,6 +37,7 @@ const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
 const APP_ORIGIN = new URL(process.env.APP_ORIGIN || 'http://localhost:3000').origin;
 const LOGIN_PASSWORD = process.env.MULTIAI_LOGIN_PASSWORD || '';
+const ADMIN_EMAILS = normalizeAdminEmails(process.env.MULTIAI_ADMIN_EMAILS || 'liclopes@gmail.com');
 const LOGIN_CONFIG_PATH = path.join(ROOT, 'data', 'login-password.json');
 const SESSION_SECRET_PATH = path.join(ROOT, 'data', 'api-session-secret');
 async function loadOrCreateSessionSecret() {
@@ -777,7 +779,7 @@ server.headersTimeout = 60 * 1000;
       if (!tokenResponse.ok || !tokens.access_token) throw Object.assign(new Error('O Google não autorizou o login. Confira as credenciais e a URL de redirecionamento.'), { status: 401 });
       const profileResponse = await fetch('https://openidconnect.googleapis.com/v1/userinfo', { headers: { authorization: 'Bearer ' + tokens.access_token } });
       const profile = await profileResponse.json().catch(() => ({}));
-      if (!profileResponse.ok || !profile.sub || profile.email_verified !== true || String(profile.email || '').toLowerCase() !== String(config.allowedEmail || '').toLowerCase()) throw Object.assign(new Error('Esta conta Google não está autorizada. Use o e-mail cadastrado nas configurações.'), { status: 403 });
+      if (!profileResponse.ok || !profile.sub || !isAuthorizedAdminEmail(profile.email, { verified: profile.email_verified === true, adminEmails: ADMIN_EMAILS, legacyEmail: config.allowedEmail })) throw Object.assign(new Error('Esta conta Google não está autorizada. Use um e-mail verificado cadastrado como administrador.'), { status: 403 });
       const expiry = Math.floor(Date.now() / 1000) + TTL;
       res.writeHead(302, { location: APP_ORIGIN + '/?google_login=success', 'cache-control': 'no-store', 'set-cookie': [cookie(sessionToken(expiry), TTL), 'multiai_google_state=; Path=/api/auth/google/callback; HttpOnly; SameSite=Lax; Max-Age=0'] });
       return res.end();
@@ -786,7 +788,7 @@ server.headersTimeout = 60 * 1000;
     if (url.pathname === '/api/auth/google/config' && ['GET', 'PUT', 'DELETE'].includes(req.method)) {
       if (!authenticated(req)) return send(res, 401, { error: 'Autentique-se para configurar o login Google.' });
       const vault = await readVault();
-      if (req.method === 'GET') { if (!vault.googleOAuth) return send(res, 200, { configured: false }); const saved = JSON.parse(decrypt(vault.googleOAuth)); return send(res, 200, { configured: true, clientId: saved.clientId || '', allowedEmail: saved.allowedEmail || '' }); }
+      if (req.method === 'GET') { if (!vault.googleOAuth) return send(res, 200, { configured: false, adminEmails: ADMIN_EMAILS }); const saved = JSON.parse(decrypt(vault.googleOAuth)); return send(res, 200, { configured: true, clientId: saved.clientId || '', allowedEmail: saved.allowedEmail || '', adminEmails: ADMIN_EMAILS }); }
       if (req.method === 'DELETE') { await mutateVault(current => { delete current.googleOAuth; }); return send(res, 200, { configured: false }); }
       const input = await bodyJson(req, 32768);
       const clientId = String(input.clientId || '').trim();
