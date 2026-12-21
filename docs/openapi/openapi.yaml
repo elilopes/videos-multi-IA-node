@@ -11,8 +11,9 @@ info:
     React + Node.js remains the primary application and retains direct access
     to the complete internal services and advanced controls. It does not
     consume this external facade. This contract covers only the operations
-    listed below; future project-management, provider-configuration, media,
-    storage, and post-production operations will be added in later API stages.
+    listed below; media, storage, and post-production operations will be added
+    in later API stages. Provider catalog, model capabilities, account status,
+    and credential management are included in this contract.
 servers:
   - url: http://127.0.0.1:8787/api/v1
     description: Local Node.js server (default host and port; configurable)
