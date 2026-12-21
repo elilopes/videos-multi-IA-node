@@ -390,7 +390,7 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - Relatório detalhado e limites: [docs/API-PROVIDERS-STEP-6.md](./API-PROVIDERS-STEP-6.md).
 - O React + Node.js mantém acesso direto ao cofre e aos adaptadores internos; nenhum fluxo do frontend foi migrado para a fachada.
 
-## Etapa 7 — geração, orquestração e gerenciamento de jobs (implementada; validação CI pendente)
+## Etapa 7 — geração, orquestração e gerenciamento de jobs (concluída)
 
 - Criação de jobs por `POST /api/v1/generation/jobs`, consulta individual e listagem paginada por projeto.
 - Idempotência opcional por `Idempotency-Key`, com escopo por cliente: repetição do mesmo payload recupera os jobs originais; payload diferente com a mesma chave retorna HTTP 409. O histórico mantém até 5.000 chaves recentes.
@@ -399,7 +399,7 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - Cancelamento por `DELETE /api/v1/generation/jobs/{jobId}`, com scope `generation:cancel` e ACL de escrita. Só é garantido enquanto o job está na fila; jobs submetidos/em execução retornam HTTP 409, sem prometer cancelamento remoto no provedor.
 - Listagem aceita `limit` (1–200, padrão 50) e `offset` (padrão 0), com total e indicador `hasMore`.
 - OpenAPI 3.1 atualizado para 1.5.0: [docs/openapi/openapi.yaml](./openapi/openapi.yaml).
-- Testes adicionados para paginação, autorização, idempotência, persistência, retry e cancelamento. A conclusão definitiva depende do resultado integral do CI após estes commits.
+- Validação GitHub Actions #50861873643: 192 testes passaram, zero falhas e zero testes ignorados; validação do contrato OpenAPI aprovada; build web aprovado. [Execução #50861873643](https://github.com/elilopes/videos-multi-IA-node/actions/runs/50861873643).
 
 ## Etapa 8 — mídia, armazenamento e pós-produção (não iniciada)
 
