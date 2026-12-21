@@ -13,6 +13,10 @@ jobs:
         run: python -m py_compile comfyui/custom_nodes/ComfyUI-MultiAI-MaskSequenceLoader/mask_sequence_loader.py comfyui/custom_nodes/ComfyUI-MultiAI-MaskSequenceLoader/person_tracking.py comfyui/custom_nodes/ComfyUI-MultiAI-MaskSequenceLoader/tracking_association.py server/avatar-face-tracker.py server/subtitle-transcribe.py tools/libras/propose_motion_segments.py tools/libras/train_visual_model.py tools/libras/predict_visual_model.py tools/libras/train_libras_neural.py
       - name: Test temporal person-track association
         run: python -m unittest discover -s comfyui/custom_nodes/ComfyUI-MultiAI-MaskSequenceLoader -p 'test_*.py' -v
+      - name: Test Python API SDK
+        env:
+          PYTHONPATH: sdks/python/src
+        run: python -m unittest discover -s sdks/python/tests -v
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -20,6 +24,8 @@ jobs:
       - name: Install FFmpeg for post-production integration tests
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: npm run test:server
+      - name: Test TypeScript API SDK
+        run: npm run test:sdk:typescript
       - name: Validate external API OpenAPI contract
         run: npx --yes @redocly/cli lint docs/openapi/openapi.yaml
       - run: npm run build
