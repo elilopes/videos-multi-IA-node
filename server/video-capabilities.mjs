@@ -25,7 +25,8 @@ export function validateVideoGenerationRequest(input,{requireAdapter=false}={}){
   if(!cap.resolutions.includes(resolution))errors.push('Resolução '+resolution+' não é suportada por '+cap.label+'. Opções: '+cap.resolutions.join(', ')+'.');
   if(!cap.modes.includes(mode))errors.push('Modo '+mode+' não é suportado por '+cap.label+'.');
   if(mode==='image-to-video'&&Array.isArray(cap.imageToVideoDurations)&&!cap.imageToVideoDurations.includes(duration))errors.push('Image-to-video neste modelo aceita somente '+cap.imageToVideoDurations.join(', ')+' segundos.');
-  if(audio&&!cap.audio.supported)errors.push('O modelo selecionado não gera áudio nativamente neste adaptador.');\n  if(!audio&&cap.audio.supported&&!cap.audio.optional)errors.push('Este modelo gera áudio nativamente e não oferece opção de saída muda neste endpoint.');
+  if(audio&&!cap.audio.supported)errors.push('O modelo selecionado não gera áudio nativamente neste adaptador.');
+  if(!audio&&cap.audio.supported&&!cap.audio.optional)errors.push('Este modelo gera áudio nativamente e não oferece opção de saída muda neste endpoint.');
   if(!audio&&cap.audio.supported===false)warnings.push('Este modelo não oferece geração nativa de áudio; adicione a trilha na pós-produção.');
  }else warnings.push('Limites de duração, resolução e áudio não foram verificados para este modelo dinâmico. O endpoint do agregador fará a validação final.');
  return {valid:errors.length===0,errors,warnings,capability:cap};
