@@ -18,7 +18,7 @@ function response() {
 }
 
 function fixture(overrides = {}) {
-  const principal = overrides.principal || { clientId: 'client-test', scopes: ['projects:read', 'context:read', 'providers:read', 'generation:estimate', 'generation:create', 'generation:read'] };
+  const principal = overrides.principal || { clientId: 'client-test', scopes: ['projects:read', 'context:read', 'providers:read', 'credentials:read', 'generation:estimate', 'generation:create', 'generation:read'] };
   const job = { id: '123e4567-e89b-42d3-a456-426614174000', projectId: 'project_1', videoId: 'video_1', status: 'queued', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
   const facade = createExternalApiFacade({
     authenticateClient: overrides.authenticateClient || (async () => principal),
@@ -33,7 +33,10 @@ function fixture(overrides = {}) {
       enqueue: async input => ({ jobs: [{ ...job, projectId: input.projectId }], queuePosition: 1, plan: { selected: { providerId: 'veo', model: 'veo-3.1' }, fallback: null, estimatedCost: 0.25 } }),
       list: () => [job],
     },
-    listVideoModelCapabilities: () => [{ providerId: 'veo', models: ['veo-3.1'] }],
+    listVideoModelCapabilities: () => [{ providerId: 'veo', model: 'veo-3.1', label: 'Veo 3.1', adapterReady: true }],
+    listConfiguredProviders: overrides.listConfiguredProviders || (() => ['veo']),
+    getProviderAccountStatuses: overrides.getProviderAccountStatuses || (async () => ({ providers: [{ providerId: 'veo', status: 'not_supported' }] })),
+    listProviderCredentialMetadata: overrides.listProviderCredentialMetadata || (async () => [{ providerId: 'veo', configured: true, credentialType: 'google-service-account', region: 'us-central1', privateKey: 'never-return' }]),
     estimateVideoGeneration: input => ({ providerId: input.providerId, model: input.model, estimatedCost: 1 }),
   });
   return facade;
@@ -257,6 +260,43 @@ test('context and timeline adapters validate bounded input', async () => {
   const invalid = await invoke(fixture(), 'GET', '/api/v1/projects/project_1/timeline?limit=999');
   assert.equal(invalid.statusCode, 400);
   assert.equal(invalid.json().error.code, 'invalid_limit');
+});
+
+test('provider catalog, per-provider models and account status are exposed without secrets', async () => {
+  const facade = fixture();
+  const catalog = await invoke(facade, 'GET', '/api/v1/providers');
+  assert.equal(catalog.statusCode, 200);
+  assert.equal(catalog.json().providers.find(item => item.providerId === 'veo').configured, true);
+  assert.equal(catalog.json().models[0].model, 'veo-3.1');
+
+  const models = await invoke(facade, 'GET', '/api/v1/providers/veo/models');
+  assert.equal(models.statusCode, 200);
+  assert.equal(models.json().models[0].model, 'veo-3.1');
+
+  const accounts = await invoke(facade, 'GET', '/api/v1/providers/accounts');
+  assert.equal(accounts.statusCode, 200);
+  assert.equal(accounts.json().providers[0].status, 'not_supported');
+});
+
+test('credential metadata requires credentials:read and never returns secret fields', async () => {
+  const allowed = await invoke(fixture(), 'GET', '/api/v1/providers/credentials');
+  assert.equal(allowed.statusCode, 200);
+  assert.deepEqual(allowed.json().credentials[0], {
+    providerId: 'veo', configured: true, credentialType: 'google-service-account', region: 'us-central1',
+  });
+  assert.equal(JSON.stringify(allowed.json()).includes('never-return'), false);
+
+  const denied = await invoke(fixture({ principal: { clientId: 'reader', scopes: ['providers:read'] } }), 'GET', '/api/v1/providers/credentials');
+  assert.equal(denied.statusCode, 403);
+  assert.equal(denied.json().error.code, 'insufficient_scope');
+});
+
+test('provider account lookup failures are normalized and do not leak provider errors', async () => {
+  const facade = fixture({ getProviderAccountStatuses: async () => { throw new Error('private upstream response'); } });
+  const result = await invoke(facade, 'GET', '/api/v1/providers/accounts');
+  assert.equal(result.statusCode, 502);
+  assert.equal(result.json().error.code, 'provider_account_status_unavailable');
+  assert.equal(JSON.stringify(result.json()).includes('private upstream'), false);
 });
 
 test('generation adapter returns normalized jobs and never leaks internal payload', async () => {
