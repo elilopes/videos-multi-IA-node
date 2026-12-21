@@ -85,7 +85,7 @@ export function buildFaceFusionArgs({ scriptPath, sourcePath, targetPath, output
     '--processors', 'face_swapper',
     '--execution-providers', executionProvider,
     '--face-selector-mode', faceSelectorMode,
-    '--face-analyser-order', faceSelectorOrder,
+    '--face-selector-order', faceSelectorOrder,
     '--reference-frame-number', String(referenceFrameNumber),
     '--reference-face-position', String(referenceFacePosition),
     '--log-level', 'info'
@@ -111,6 +111,57 @@ export function createFaceFusionRuntime({ root, runtimeRoot, jobsPath, objectSto
       await fs.chmod(statePath, 0o600).catch(() => {});
     });
     return persistChain;
+  };
+
+  const analyzeFrame = async ({ projectId, sourceObjectId, frameNumber = 0, faceSelectorOrder = 'left-right' }) => {
+    if (!idPattern.test(String(projectId || '')) || !idPattern.test(String(sourceObjectId || ''))) throw fail('Projeto ou vídeo inválido.');
+    const normalizedFrame = Number(frameNumber);
+    if (!Number.isSafeInteger(normalizedFrame) || normalizedFrame < 0 || normalizedFrame > 10000000) throw fail('Número do quadro inválido.');
+    if (!analyserOrders.has(String(faceSelectorOrder))) throw fail('Ordenação facial inválida.');
+    const runtime = await inspect();
+    if (!runtime.installed || !runtime.ready) throw fail('FaceFusion não está instalado ou não está pronto.', 409);
+    const source = await objectStorage.get(projectId, sourceObjectId);
+    if (!String(source.metadata?.mimeType || '').toLowerCase().startsWith('video/')) throw fail('O arquivo de origem não é um vídeo.', 415);
+    await fs.mkdir(workRoot, { recursive: true, mode: 0o700 });
+    const dir = await fs.mkdtemp(path.join(workRoot, 'analysis-'));
+    try {
+      const videoPath = path.join(dir, 'source' + (path.extname(source.metadata.filename || '') || '.mp4'));
+      await fs.copyFile(source.path, videoPath);
+      const script = [
+        'import json, sys, cv2',
+        'from facefusion import face_analyser',
+        'try:',
+        ' from facefusion import state_manager',
+        ' state_manager.set_item("face_analyser_order", sys.argv[3])',
+        'except Exception:',
+        ' import facefusion.globals',
+        ' facefusion.globals.face_analyser_order = sys.argv[3]',
+        'capture = cv2.VideoCapture(sys.argv[1])',
+        'capture.set(cv2.CAP_PROP_POS_FRAMES, int(sys.argv[2]))',
+        'ok, frame = capture.read()',
+        'capture.release()',
+        'if not ok or frame is None: raise RuntimeError("Não foi possível decodificar o quadro solicitado.")',
+        'frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)',
+        'if not face_analyser.pre_check(): raise RuntimeError("FaceFusion não conseguiu preparar o detector facial.")',
+        'faces = face_analyser.get_many_faces(frame)',
+        'height, width = frame.shape[:2]',
+        'items = []',
+        'for index, face in enumerate(faces):',
+        ' box = getattr(face, "bounding_box", getattr(face, "bbox", None))',
+        ' if box is None: continue',
+        ' x1, y1, x2, y2 = [float(v) for v in box[:4]]',
+        ' score_set = getattr(face, "score_set", {}) or {}',
+        ' score = score_set.get("detector", getattr(face, "det_score", None))',
+        ' items.append({"position": index, "x": max(0.0, x1 / width), "y": max(0.0, y1 / height), "width": max(0.0, min(1.0, (x2-x1) / width)), "height": max(0.0, min(1.0, (y2-y1) / height)), "score": float(score) if score is not None else None})',
+        'print(json.dumps({"width": width, "height": height, "faces": items}, ensure_ascii=False))'
+      ].join('\n');
+      const result = await commandResult(runtime.python, ['-c', script, videoPath, String(normalizedFrame), String(faceSelectorOrder)], { cwd: runtime.installPath, timeout: 120000 });
+      if (result.code !== 0) throw fail('Falha ao detectar rostos com FaceFusion. ' + (result.stderr || result.stdout).slice(-1600), 500);
+      const output = result.stdout.trim().split(/\\r?\\n/).pop() || '{}';
+      let parsed;
+      try { parsed = JSON.parse(output); } catch { throw fail('O detector FaceFusion retornou uma resposta inválida. ' + output.slice(-800), 500); }
+      return { frameNumber: normalizedFrame, width: Number(parsed.width) || 0, height: Number(parsed.height) || 0, faces: Array.isArray(parsed.faces) ? parsed.faces : [] };
+    } finally { await fs.rm(dir, { recursive: true, force: true }).catch(() => {}); }
   };
 
   const inspect = async () => {
@@ -291,5 +342,5 @@ export function createFaceFusionRuntime({ root, runtimeRoot, jobsPath, objectSto
     await persist();
   };
 
-  return { inspect, submit, get, cancel, recover };
+  return { inspect, analyzeFrame, submit, get, cancel, recover };
 }
