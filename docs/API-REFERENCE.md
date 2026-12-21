@@ -331,3 +331,15 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - Testes de regressão comprovam que a implementação da API não remove, simplifica nem quebra funcionalidades do produto principal.
 
 **Estimativa de planejamento:** são 10 etapas macro. Algumas podem ser desenvolvidas em paralelo após a auditoria, mas as etapas 1–4 estabelecem a base necessária para liberar uma API externa segura e estável. O número de etapas não significa que todas as funcionalidades internas já estejam implementadas: o inventário da etapa 1 determinará o que existe, o que precisa ser adaptado e o que ainda precisa ser construído.
+
+## Etapa 3 — fachada externa e adaptadores (implementação inicial)
+
+- Implementação: [server/external-api.mjs](../server/external-api.mjs).
+- Testes adicionados: [server/external-api.test.mjs](../server/external-api.test.mjs).
+- Relatório: [docs/API-FACADE-STEP-3.md](./API-FACADE-STEP-3.md).
+- O módulo adapta projetos, timeline, contexto, catálogo de modelos, estimativas e jobs aos serviços internos existentes.
+- O módulo exige callbacks explícitos de autenticação por cliente e autorização de projeto; sem eles, a fábrica falha. ACL de projeto concede acesso somente quando o callback retorna `true`.
+- A fachada ainda não está montada no listener HTTP. Essa decisão é intencional: a etapa 4 deve fornecer bearer tokens e ACL antes de qualquer rota externa protegida ser publicada.
+- A fachada normaliza erros e jobs e não expõe payloads internos. Mídia/pós-produção e cancelamento de jobs não foram expostos nesta etapa.
+- O orquestrador agora expõe `estimate` e `enqueue` como casos de uso reutilizáveis, preservando o handler HTTP interno e o acesso direto do React.
+
