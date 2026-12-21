@@ -6,6 +6,8 @@ import torch
 import torch.nn.functional as functional
 import folder_paths
 
+from .tracking_association import candidate_pairs, update_track_state
+
 
 class MultiAIPersonTrackMasks:
     """Segment people with TorchVision Mask R-CNN and associate detections over time."""
@@ -32,16 +34,21 @@ class MultiAIPersonTrackMasks:
     CATEGORY = "MultiAI/Video/Tracking"
 
     @staticmethod
-    def _box_iou(first, second):
-        left = max(float(first[0]), float(second[0]))
-        top = max(float(first[1]), float(second[1]))
-        right = min(float(first[2]), float(second[2]))
-        bottom = min(float(first[3]), float(second[3]))
-        intersection = max(0.0, right - left) * max(0.0, bottom - top)
-        first_area = max(0.0, float(first[2]) - float(first[0])) * max(0.0, float(first[3]) - float(first[1]))
-        second_area = max(0.0, float(second[2]) - float(second[0])) * max(0.0, float(second[3]) - float(second[1]))
-        union = first_area + second_area - intersection
-        return intersection / union if union > 0 else 0.0
+    def _appearance_descriptor(image, box):
+        height, width = int(image.shape[0]), int(image.shape[1])
+        x1 = max(0, min(width - 1, int(float(box[0]))))
+        y1 = max(0, min(height - 1, int(float(box[1]))))
+        x2 = max(x1 + 1, min(width, int(float(box[2]))))
+        y2 = max(y1 + 1, min(height, int(float(box[3]))))
+        crop = image[y1:y2, x1:x2, :3]
+        if crop.numel() == 0:
+            return []
+        descriptor = []
+        for channel in range(3):
+            histogram = torch.histc(crop[:, :, channel].float(), bins=8, min=0.0, max=1.0)
+            histogram = histogram / max(1.0, float(histogram.sum().item()))
+            descriptor.extend(float(value) / 3.0 for value in histogram.detach().cpu().tolist())
+        return descriptor
 
     def track(self, frames, confidence=0.65, track_iou=0.25, target_track_id=-1, max_frames=360, mask_max_side=512, max_gap=15):
         if int(target_track_id) < -1:
@@ -117,22 +124,25 @@ class MultiAIPersonTrackMasks:
 
                 detections = []
                 for index in person_indices:
+                    box = boxes[index].astype(np.float32)
                     detections.append({
-                        "box": boxes[index].astype(np.float32),
+                        "box": box,
                         "score": float(scores[index]),
                         "mask": raw_masks[index],
+                        "appearance": self._appearance_descriptor(rgb, box),
                     })
 
-                active_tracks = {track_id: state for track_id, state in active_tracks.items() if frame_index - state['last_seen'] <= int(max_gap)}
-                pairs = []
-                for detection_index, detection in enumerate(detections):
-                    for track_id, state in active_tracks.items():
-                        age = frame_index - state["last_seen"]
-                        if age <= int(max_gap):
-                            overlap = self._box_iou(detection["box"], state["box"])
-                            if overlap >= float(track_iou):
-                                pairs.append((overlap, detection_index, track_id))
-                pairs.sort(reverse=True)
+                active_tracks = {
+                    track_id: state for track_id, state in active_tracks.items()
+                    if frame_index - state["last_seen"] <= int(max_gap)
+                }
+                pairs = candidate_pairs(
+                    detections,
+                    active_tracks,
+                    frame_index,
+                    iou_threshold=float(track_iou),
+                    max_gap=int(max_gap),
+                )
 
                 assigned_detections = set()
                 assigned_tracks = set()
@@ -144,13 +154,20 @@ class MultiAIPersonTrackMasks:
                     assigned_tracks.add(track_id)
 
                 for detection_index, detection in enumerate(detections):
-                    if detection_index not in assigned_detections:
-                        detection["track_id"] = next_track_id
+                    track_id = detection.get("track_id")
+                    if track_id is None:
+                        track_id = next_track_id
                         next_track_id += 1
-                    active_tracks[detection["track_id"]] = {
-                        "box": detection["box"],
-                        "last_seen": frame_index,
-                    }
+                        previous = None
+                    else:
+                        previous = active_tracks.get(track_id)
+                    detection["track_id"] = track_id
+                    active_tracks[track_id] = update_track_state(
+                        previous,
+                        detection["box"],
+                        detection.get("appearance"),
+                        frame_index,
+                    )
 
                 frame_mask = torch.zeros((mask_height, mask_width), dtype=torch.float32, device=device)
                 frame_manifest = []
@@ -193,7 +210,7 @@ class MultiAIPersonTrackMasks:
             },
             "tracking": {
                 "model": "TorchVision Mask R-CNN ResNet-50 FPN (COCO)",
-                "tracker": "greedy IoU association",
+                "tracker": "motion-predicted IoU + RGB histogram appearance association (greedy global score)",
                 "confidence": float(confidence),
                 "track_iou": float(track_iou),
                 "max_gap": int(max_gap),
