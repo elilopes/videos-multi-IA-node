@@ -318,7 +318,7 @@ export function createExternalApiFacade({
         return json(res, 200, { providers, models });
       }
 
-      match = url.pathname.match(/^\\/api\\/v1\\/providers\\/([a-z0-9-]+)\\/models$/);
+      match = url.pathname.match(/^\/api\/v1\/providers\/([a-z0-9-]+)\/models$/);
       if (match && req.method === 'GET') {
         requireScope(principal, 'providers:read');
         const providerId = match[1];
