@@ -412,4 +412,16 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - Renderização FFmpeg é síncrona; a API não declara fila, progresso ou cancelamento assíncrono.
 - Contrato OpenAPI 3.1 atualizado para 1.6.0. Relatório e critérios: [docs/API-MEDIA-STEP-8.md](./API-MEDIA-STEP-8.md).
 - Validação GitHub Actions #50865815457: 197 testes passaram, zero falhas e zero testes ignorados; contrato OpenAPI 3.1 aprovado; build web aprovado. [Execução #50865815457](https://github.com/elilopes/videos-multi-IA-node/actions/runs/50865815457).
-- A etapa 7 foi concluída e validada antes do início desta etapa. A etapa 8 está concluída; a etapa 9 permanece não iniciada.
+- A etapa 7 foi concluída e validada antes do início da etapa 8. A etapa 8 está concluída; a etapa 9 está em implementação.
+
+
+## Etapa 9 — SDKs e integração com interfaces externas (em implementação)
+
+- SDK TypeScript/JavaScript em `sdks/typescript`, pacote ESM com declarações TypeScript, Fetch API e sem dependências de runtime.
+- SDK Python em `sdks/python`, compatível com Python 3.10+ e baseado na biblioteca padrão.
+- Clientes cobrem projetos, cenas, personagens, contexto, provedores, metadados de credenciais, estimativas, jobs, mídia binária e pós-produção.
+- Autenticação Bearer, erros estruturados, codificação segura de IDs, timeout configurável e suporte a `Idempotency-Key` na criação de jobs.
+- Exemplos Node.js/Python, guias de instalação e instruções para obtenção segura de tokens por meio da administração local de clientes externos.
+- O React principal continua utilizando diretamente os serviços internos; não depende dos SDKs nem da fachada externa.
+- CI atualizado com testes próprios para os dois SDKs. A conclusão depende da aprovação do workflow no commit final da etapa.
+- Relatório: [docs/API-SDKS-STEP-9.md](./API-SDKS-STEP-9.md).
