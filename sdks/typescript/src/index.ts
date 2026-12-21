@@ -51,7 +51,7 @@ export class MultiAIClient {
     return this.request<{ job: GenerationJob }>('/generation/jobs/' + encodeURIComponent(jobId));
   }
   createGenerationJob(input: CreateJobInput, idempotencyKey?: string) {
-    const headers = idempotencyKey ? { 'idempotency-key': idempotencyKey } : {};
+    const headers: Record<string, string> = idempotencyKey ? { 'idempotency-key': idempotencyKey } : {};
     return this.request<{ jobs: GenerationJob[]; queuePosition: number; selectedPlan: unknown }>('/generation/jobs', {
       method: 'POST', headers, body: JSON.stringify(input)
     });
