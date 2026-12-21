@@ -47,7 +47,7 @@ export async function submitAggregatorJob({ providerId, model, prompt, mode, mod
   const input = validModelInput(modelInput);
   if (!Object.keys(input).length) input.prompt = prompt;
   else if (!Object.prototype.hasOwnProperty.call(input, 'prompt') && prompt) input.prompt = prompt;
-  if (mode === 'image-to-video' && images.length) {
+  if (images.length) {
     const imageKey = Object.keys(input).find(key => /image|frame|video/i.test(key));
     if (!imageKey) input[providerId === 'replicate' ? 'image' : 'image_url'] = images[0].dataUrl;
     else if (input[imageKey] === null || input[imageKey] === '') input[imageKey] = images[0].dataUrl;
