@@ -15,9 +15,9 @@
 | GET | /api/v1/projects/{projectId}/snapshot | projects:read | read |
 | GET | /api/v1/projects/{projectId}/timeline | projects:read | read |
 | GET/POST | /api/v1/projects/{projectId}/scenes | projects:read / projects:write | read/write |
-| PUT/DELETE | /api/v1/projects/{projectId}/scenes/{recordId} | projects:write | write |
+| GET/PUT/DELETE | /api/v1/projects/{projectId}/scenes/{recordId} | projects:read / projects:write | read/write |
 | GET/POST | /api/v1/projects/{projectId}/characters | projects:read / projects:write | read/write |
-| PUT/DELETE | /api/v1/projects/{projectId}/characters/{recordId} | projects:write | write |
+| GET/PUT/DELETE | /api/v1/projects/{projectId}/characters/{recordId} | projects:read / projects:write | read/write |
 | GET | /api/v1/projects/{projectId}/search?q=... | projects:read | read |
 | POST | /api/v1/projects/{projectId}/context | context:read | read |
 
