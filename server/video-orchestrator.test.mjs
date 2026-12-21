@@ -7,9 +7,10 @@ import { createVideoOrchestrator } from './video-orchestrator.mjs';
 
 test('manual routing can select the configured Runway adapter and keeps its model',async()=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-runway-'));
+ let orchestrator;
  try{
   let submitted;
-  const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:id=>id==='runway',maxConcurrent:1,pricing:{runway:{'Gen-4.5':0.3}},submitVideo:async input=>{submitted=input;return {id:'runway-remote-job'};}});
+  orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:id=>id==='runway',maxConcurrent:1,pricing:{runway:{'Gen-4.5':0.3}},submitVideo:async input=>{submitted=input;return {id:'runway-remote-job'};}});
   await orchestrator.recover();
   const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_runway',videoId:'video_runway',providerId:'runway',allowedProviders:['runway'],strategy:'manual',models:{runway:'Gen-4.5'},durationSeconds:10}),send:(res,status,data)=>({status,data})});
   assert.equal(result.status,202);
@@ -24,9 +25,10 @@ test('manual routing can select the configured Runway adapter and keeps its mode
 
 test('automatic routing compares configured prices and enforces global/project concurrency',async()=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-'));
+ let orchestrator;
  try{
   let active=0,maxActive=0;const submitted=[];
-  const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>true,maxConcurrent:2,maxProjectConcurrent:1,pricing:{kling:{'kling-4.0':0.12},veo:{'veo-3.1-fast-generate-001':0.08}},getVideoJobs:()=>submitted.map((_,i)=>({id:'remote-'+(i+1),status:'succeeded'})),submitVideo:async input=>{active++;maxActive=Math.max(maxActive,active);submitted.push(input.providerId);await new Promise(r=>setTimeout(r,15));active--;return {id:'remote-'+submitted.length};}});
+  orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>true,maxConcurrent:2,maxProjectConcurrent:1,pricing:{kling:{'kling-4.0':0.12},veo:{'veo-3.1-fast-generate-001':0.08}},getVideoJobs:()=>submitted.map((_,i)=>({id:'remote-'+(i+1),status:'succeeded'})),submitVideo:async input=>{active++;maxActive=Math.max(maxActive,active);submitted.push(input.providerId);await new Promise(r=>setTimeout(r,15));active--;return {id:'remote-'+submitted.length};}});
   await orchestrator.recover();
   const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_a',videoId:'video_a',durationSeconds:8,outputGcsUri:'gs://bucket/out',variantsCount:2,variantVideoIds:['video_a1','video_a2']}),send:(res,status,data)=>({status,data})});
   assert.equal(result.status,202);assert.equal(result.data.jobs.length,2);assert.deepEqual(result.data.jobs.map(j=>j.videoId).sort(),['video_a1','video_a2']);assert.equal(result.data.plan.selected.providerId,'veo');
@@ -155,8 +157,9 @@ test('local video jobs expose the automatically published project media URL',asy
 
 test('manual routing validates Kling 4.5 Preview duration, resolution and audio capability',async()=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-kling45-'));
+ let orchestrator;
  try{
-  const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:id=>id==='kling',maxConcurrent:1,pricing:{kling:{'kling-4.5-preview':0.07}},submitVideo:async()=>({id:'kling45-remote'})});
+  orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:id=>id==='kling',maxConcurrent:1,pricing:{kling:{'kling-4.5-preview':0.07}},submitVideo:async()=>({id:'kling45-remote'})});
   await orchestrator.recover();
   const base={projectId:'project_k45',videoId:'video_k45',providerId:'kling',strategy:'manual',allowedProviders:['kling'],models:{kling:'kling-4.5-preview'},durationSeconds:45,resolution:'1080p',mode:'text-to-video',audioMode:'with-audio'};
   const accepted=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>base,send:(res,status,data)=>({status,data})});
@@ -179,8 +182,9 @@ test('manual routing never silently switches to another provider when the chosen
 
 test('automatic routing selects Kling 4.5 Preview for 31–45 second requests when the provider is enabled',async()=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-auto-kling45-'));
+ let orchestrator;
  try{
-  const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:id=>id==='kling',maxConcurrent:1,pricing:{kling:{'kling-4.5-preview':0.07}},submitVideo:async()=>({id:'auto-kling45'})});
+  orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:id=>id==='kling',maxConcurrent:1,pricing:{kling:{'kling-4.5-preview':0.07}},submitVideo:async()=>({id:'auto-kling45'})});
   await orchestrator.recover();
   const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_auto45',videoId:'video_auto45',strategy:'automatic',allowedProviders:['kling'],durationSeconds:45,resolution:'1080p',mode:'text-to-video',audioMode:'with-audio'}),send:(res,status,data)=>({status,data})});
   assert.equal(result.status,202);assert.equal(result.data.plan.selected.model,'kling-4.5-preview');
