@@ -4,11 +4,11 @@ import { recordProjectEvent, syncProjectSnapshot } from '../lib/project-sync';
 import type { Character, GeneratedVideo, Project } from '../lib/types';
 
 type Props = { project: Project; characters: Character[]; videos: GeneratedVideo[]; onNotice: (message: string) => void; onRefresh: () => Promise<void> };
-type Mapping = { videoNodeId: string; videoInput: string; imageNodeId: string; imageInput: string; promptNodeId: string; promptInput: string; negativeNodeId: string; negativeInput: string };
+type Mapping = { videoNodeId: string; videoInput: string; imageNodeId: string; imageInput: string; promptNodeId: string; promptInput: string; negativeNodeId: string; negativeInput: string; trackingNodeId: string; trackingTrackIdInput: string };
 type OutputVideo = { filename: string; subfolder: string; type: string; extension: string };
 const field: React.CSSProperties = { display: 'grid', gap: 5, fontSize: 12 };
 const input: React.CSSProperties = { width: '100%', padding: 9, borderRadius: 8, border: '1px solid var(--border,#444)', background: 'var(--panel,#171717)', color: 'inherit' };
-const initialMapping: Mapping = { videoNodeId: '', videoInput: 'video', imageNodeId: '', imageInput: 'image', promptNodeId: '', promptInput: 'text', negativeNodeId: '', negativeInput: 'text' };
+const initialMapping: Mapping = { videoNodeId: '', videoInput: 'video', imageNodeId: '', imageInput: 'image', promptNodeId: '', promptInput: 'text', negativeNodeId: '', negativeInput: 'text', trackingNodeId: '', trackingTrackIdInput: 'target_track_id' };
 const cleanBase = (value: string) => value.trim().replace(/\/+$/, '');
 
 async function uploadComfy(base: string, file: File) {
@@ -57,7 +57,7 @@ async function validateWorkflow(base: string, workflow: any, mapping: Mapping) {
   const response = await fetch(base + '/object_info');
   if (!response.ok) throw new Error('ComfyUI não respondeu a /object_info (HTTP ' + response.status + ').');
   const info = await response.json();
-  const checks: [string, string, boolean][] = [[mapping.videoNodeId, mapping.videoInput, true], [mapping.imageNodeId, mapping.imageInput, true], [mapping.promptNodeId, mapping.promptInput, false], [mapping.negativeNodeId, mapping.negativeInput, false]];
+  const checks: [string, string, boolean][] = [[mapping.videoNodeId, mapping.videoInput, true], [mapping.imageNodeId, mapping.imageInput, true], [mapping.promptNodeId, mapping.promptInput, false], [mapping.negativeNodeId, mapping.negativeInput, false], [mapping.trackingNodeId, mapping.trackingTrackIdInput, false]];
   for (const [id, name, required] of checks) {
     if (!id) { if (required) throw new Error('Mapeie os nós obrigatórios de vídeo e imagem de referência.'); continue; }
     const node = workflow[id];
@@ -81,6 +81,7 @@ export default function CharacterReplacementPanel({ project, characters, videos,
   const [prompt, setPrompt] = useState('Replace the selected person in the source video with the character from the reference image. Preserve the original action, body motion, pose, facial expression, camera movement, framing, scene, lighting, shadows, occlusions and temporal consistency. Keep the replacement identity, face, hairstyle, body proportions and clothing consistent across every frame. Do not alter the background or other people.');
   const [negativePrompt, setNegativePrompt] = useState('identity drift, face flicker, changing clothes, extra limbs, deformed hands, duplicate person, background changes, ghosting, temporal artifacts, blur');
   const [target, setTarget] = useState<'all' | 'first' | 'manual'>('first');
+  const [manualTrackId, setManualTrackId] = useState('1');
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState('');
   const [resultUrl, setResultUrl] = useState('');
@@ -153,6 +154,11 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       const uploadedImage = await uploadComfy(base, reference);
       patch(mapping.videoNodeId, mapping.videoInput, uploadedVideo, true);
       patch(mapping.imageNodeId, mapping.imageInput, uploadedImage, true);
+      if (mapping.trackingNodeId) {
+        const selectedTrackId = target === 'all' ? -1 : target === 'first' ? 1 : Number.parseInt(manualTrackId, 10);
+        if (target === 'manual' && (!Number.isInteger(selectedTrackId) || selectedTrackId < 0)) throw new Error('Informe um ID ByteTrack válido (zero ou maior).');
+        patch(mapping.trackingNodeId, mapping.trackingTrackIdInput, selectedTrackId, false);
+      }
       const targetInstruction = target === 'all'
         ? 'Use distinct identities from the reference image and map each one to its matching subject in the source video. Preserve one-to-one identity correspondence; never clone a single identity onto every subject. The workflow must support multi-subject reference mapping.'
         : target === 'first'
@@ -223,12 +229,13 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       <label style={field}>Foto de referência (pode conter um elenco; rostos devem estar visíveis)<input type="file" accept="image/*" onChange={event => { setReferenceFile(event.target.files?.[0] || null); setReferenceCharacterId(''); }} /></label>
     </div>
     <label style={field}>Quais personagens substituir?<select style={input} value={target} onChange={event => setTarget(event.target.value as any)}><option value="first">Personagem principal detectado (o workflow decide)</option><option value="all">Todos os personagens compatíveis</option><option value="manual">Alvo definido pelo prompt abaixo</option></select></label>
+    {target === 'manual' && <label style={field}>ID ByteTrack da pessoa a substituir<input style={input} type="number" min="0" step="1" value={manualTrackId} onChange={event => setManualTrackId(event.target.value)} /></label>}
     <label style={field}>Instruções de substituição<textarea style={{ ...input, minHeight: 100 }} value={prompt} onChange={event => setPrompt(event.target.value)} /></label>
     <label style={field}>Prompt negativo (opcional)<textarea style={{ ...input, minHeight: 65 }} value={negativePrompt} onChange={event => setNegativePrompt(event.target.value)} /></label>
-    <details><summary>Workflow ComfyUI e mapeamento dos nós</summary><p>Importe um workflow exportado em formato API. O grafo precisa aceitar vídeo e imagem de referência e produzir um arquivo de vídeo. Inclua nele os modelos/nós de detecção, segmentação, tracking e substituição de identidade; o estúdio não presume que um workflow genérico faça essas etapas.</p>
+    <details><summary>Workflow ComfyUI e mapeamento dos nós</summary><p>Importe um workflow exportado em formato API. O grafo precisa aceitar vídeo e imagem de referência e produzir um arquivo de vídeo. Para usar o nó MultiAI Person Tracking, conecte nele o IMAGE batch do carregador de vídeo e informe seu ID/input ByteTrack abaixo. O grafo também precisa executar substituição de identidade e composição temporal; o rastreador sozinho não faz face swap.</p>
       <label style={field}>Workflow API JSON<textarea style={{ ...input, minHeight: 190, fontFamily: 'monospace' }} value={settings?.characterReplacementWorkflowJson || ''} onChange={event => setSettings((old: any) => ({ ...old, characterReplacementWorkflowJson: event.target.value }))} placeholder="Cole o workflow API JSON do ComfyUI" /></label>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 8 }}>
-        {([['videoNodeId', 'Nó de vídeo'], ['videoInput', 'Input de vídeo'], ['imageNodeId', 'Nó da imagem'], ['imageInput', 'Input da imagem'], ['promptNodeId', 'Nó do prompt'], ['promptInput', 'Input do prompt'], ['negativeNodeId', 'Nó do prompt negativo'], ['negativeInput', 'Input negativo']] as [keyof Mapping, string][]).map(([key, label]) => <label key={key} style={field}>{label}<input style={input} value={mapping[key]} onChange={event => setMapping(old => ({ ...old, [key]: event.target.value }))} /></label>)}
+        {([['videoNodeId', 'Nó de vídeo'], ['videoInput', 'Input de vídeo'], ['imageNodeId', 'Nó da imagem'], ['imageInput', 'Input da imagem'], ['promptNodeId', 'Nó do prompt'], ['promptInput', 'Input do prompt'], ['negativeNodeId', 'Nó do prompt negativo'], ['negativeInput', 'Input negativo'], ['trackingNodeId', 'Nó MultiAI Person Tracking'], ['trackingTrackIdInput', 'Input do ID ByteTrack']] as [keyof Mapping, string][]).map(([key, label]) => <label key={key} style={field}>{label}<input style={input} value={mapping[key]} onChange={event => setMapping(old => ({ ...old, [key]: event.target.value }))} /></label>)}
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}><button className="secondary-button" onClick={() => void saveWorkflow()}>Salvar workflow</button><button className="secondary-button" onClick={() => void validateSetup()}>Testar conexão e validar workflow</button></div>
     </details>
