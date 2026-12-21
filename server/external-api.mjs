@@ -344,7 +344,7 @@ export function createExternalApiFacade({
         return json(res, 200, { credentials: sanitizeCredentialMetadata(records) });
       }
 
-      match = url.pathname.match(/^\\/api\\/v1\\/providers\\/([a-z0-9-]+)\\/credentials\\/test$/);
+      match = url.pathname.match(/^\/api\/v1\/providers\/([a-z0-9-]+)\/credentials\/test$/);
       if (match && req.method === 'POST') {
         requireScope(principal, 'credentials:write');
         const input = await readJson(req, 1024 * 1024);
@@ -361,7 +361,7 @@ export function createExternalApiFacade({
         });
       }
 
-      match = url.pathname.match(/^\\/api\\/v1\\/providers\\/([a-z0-9-]+)\\/credentials$/);
+      match = url.pathname.match(/^\/api\/v1\/providers\/([a-z0-9-]+)\/credentials$/);
       if (match && req.method === 'PUT') {
         requireScope(principal, 'credentials:write');
         const input = await readJson(req, 1024 * 1024);
