@@ -570,6 +570,28 @@ const externalApiFacade = createExternalApiFacade({
   videoOrchestrator,
   listVideoModelCapabilities,
   estimateVideoGeneration,
+  listConfiguredProviders: () => [...configuredVideoProviders],
+  getProviderAccountStatuses: () => getProviderAccountStatuses({
+    providerCall,
+    configuredProviders: [...configuredVideoProviders],
+  }),
+  listProviderCredentialMetadata: async () => {
+    const vault = await readVault();
+    return Object.keys(PROVIDERS).map(providerId => {
+      if (!vault[providerId]) return { providerId, configured: false };
+      let saved = {};
+      try { saved = JSON.parse(decrypt(vault[providerId])); } catch {
+        throw new Error('Metadados de credencial indisponíveis.');
+      }
+      return {
+        providerId,
+        configured: true,
+        credentialType: saved.kind || (saved.serviceAccount ? 'google-service-account' : 'api-key'),
+        ...(typeof saved.model === 'string' && saved.model ? { model: saved.model } : {}),
+        ...(typeof saved.location === 'string' && saved.location ? { region: saved.location } : {}),
+      };
+    });
+  },
 });
 const externalApiHttpHandler = createExternalApiHttpHandler({
   facade: externalApiFacade,
