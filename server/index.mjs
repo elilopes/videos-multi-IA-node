@@ -495,7 +495,7 @@ async function reviewPrompt(req, res) {
   }
   return send(res, 502, { error: 'Todos os modelos selecionados falharam na revisão.', attempts: errors });
 }
-\nasync function providerRequest(req, res) {
+async function providerRequest(req, res) {
   const input = await bodyJson(req);
   const result = await providerCall(String(input.providerId || ''), input.endpoint, input.method, input.body);
   return send(res, 200, { ...result, body: JSON.stringify(result.body) });
