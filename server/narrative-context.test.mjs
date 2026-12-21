@@ -4,3 +4,25 @@ import { buildNarrativeContext, validateEnvironment } from './narrative-context.
 test('builds character context from approved character fields and scene cast',()=>{const result=buildNarrativeContext({projectId:'p',collections:{scenes:[{id:'s',title:'Noite na estação',characterIds:['c']}],characters:[{id:'c',name:'Lia',visualIdentity:'Cabelo curto',bodyDescription:'Atlética',wardrobe:'Casaco azul',personality:'Corajosa',behavior:'Observadora',evolution:'Confia em Rui',continuityNotes:'Ferimento no braço já tratado'}]}},{sceneId:'s'});assert.match(result.promptAppendix,/Evolução narrativa aprovada: Confia em Rui/);assert.match(result.promptAppendix,/Corpo e proporções: Atlética/);assert.equal(result.characters.length,1);});
 test('automatically matches persistent environment and keeps approved state only',()=>{const result=buildNarrativeContext({projectId:'p',collections:{scenes:[{id:'s',title:'Interior da estação ferroviária antiga'}],environments:[{id:'e',name:'Estação ferroviária antiga',architecturalDescription:'Estrutura de ferro e tijolos',geographicDescription:'Centro da cidade',lighting:'Lâmpadas amarelas',weather:'Chuva',currentState:'Janela quebrada',permanentObjects:[{name:'Relógio',position:'parede norte',status:'present'}],approvedStateUpdates:[{id:'a',approved:true,state:'Relógio parado'},{id:'b',approved:false,state:'Incêndio'}]}]}},{sceneId:'s'});assert.equal(result.environment.id,'e');assert.equal(result.environment.approvedStateUpdates.length,1);assert.match(result.promptAppendix,/parede norte/);});
 test('validates environment reference and persistent objects',()=>{const env=validateEnvironment({id:'e',name:'Casa',architecturalDescription:'Casa térrea',permanentObjects:[{name:'Mesa',position:'centro'}]},'p');assert.equal(env.projectId,'p');assert.equal(env.permanentObjects[0].status,'present');assert.throws(()=>validateEnvironment({id:'e',name:'Casa',referenceImage:'not-an-image'},'p'),/Imagem de referência inválida/);});
+
+test('external context can omit continuity and reference images unless explicitly enabled',()=>{
+ const snapshot={projectId:'p',collections:{scenes:[{id:'s',title:'Cena',characterIds:['c']}],characters:[{id:'c',name:'Lia',evolution:'Evolução aprovada',continuityNotes:'Cicatriz no braço',referenceImage:'data:image/png;base64,AAAA',referenceImages:['data:image/webp;base64,AAAA']}],environments:[{id:'e',name:'Casa',referenceImage:'data:image/jpeg;base64,AAAA',approvedStateUpdates:[{id:'u',approved:true,state:'Porta quebrada'}]}]}};
+ const safe=buildNarrativeContext(snapshot,{sceneId:'s',environmentId:'e',includeContinuity:false,includeReferenceImages:false});
+ assert.equal(safe.characters[0].approvedNarrativeEvolution,'');
+ assert.equal(safe.characters[0].approvedContinuityNotes,'');
+ assert.equal(safe.environment.approvedStateUpdates.length,0);
+ assert.equal(safe.characters[0].referenceImage,null);
+ assert.equal(safe.environment.referenceImage,null);
+ assert.equal(safe.referenceImages.characters.length,0);
+ assert.equal(safe.referenceImages.environment.length,0);
+ const opted=buildNarrativeContext(snapshot,{sceneId:'s',environmentId:'e',includeContinuity:true,includeReferenceImages:true});
+ assert.equal(opted.characters[0].approvedNarrativeEvolution,'Evolução aprovada');
+ assert.equal(opted.environment.approvedStateUpdates.length,1);
+ assert.equal(opted.referenceImages.characters.length,2);
+ assert.equal(opted.referenceImages.environment.length,1);
+});
+test('internal context callers retain continuity and image defaults',()=>{
+ const result=buildNarrativeContext({projectId:'p',collections:{characters:[{id:'c',name:'Lia',evolution:'Evolução interna',referenceImage:'data:image/png;base64,AAAA'}]}},{characterIds:['c']});
+ assert.equal(result.characters[0].approvedNarrativeEvolution,'Evolução interna');
+ assert.equal(result.characters[0].referenceImage,'data:image/png;base64,AAAA');
+});
