@@ -1,0 +1,160 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+
+const ALLOWED_SCOPES = new Set([
+  'projects:read', 'projects:write', 'context:read',
+  'providers:read', 'generation:estimate', 'generation:create', 'generation:read',
+  'media:read', 'media:write', 'postproduction:run',
+]);
+const ID = /^[a-zA-Z0-9_-]{1,64}$/;
+const PROJECT_ID = /^[a-zA-Z0-9_-]{1,128}$/;
+const now = () => new Date().toISOString();
+const digest = token => createHash('sha256').update(token, 'utf8').digest('hex');
+const safeEqual = (a, b) => {
+  const left = Buffer.from(String(a), 'hex');
+  const right = Buffer.from(String(b), 'hex');
+  return left.length === right.length && left.length > 0 && timingSafeEqual(left, right);
+};
+
+function validateScopes(scopes) {
+  if (!Array.isArray(scopes) || scopes.length < 1 || scopes.length > ALLOWED_SCOPES.size) throw new TypeError('Informe ao menos um scope válido.');
+  const unique = [...new Set(scopes)];
+  if (unique.some(scope => !ALLOWED_SCOPES.has(scope))) throw new TypeError('Scope desconhecido ou não permitido.');
+  return unique;
+}
+
+function validateProjectAccess(projectAccess) {
+  if (!projectAccess || typeof projectAccess !== 'object' || Array.isArray(projectAccess)) throw new TypeError('projectAccess deve ser um objeto de permissões por projeto.');
+  const result = {};
+  for (const [projectId, actions] of Object.entries(projectAccess)) {
+    if (!PROJECT_ID.test(projectId) || !Array.isArray(actions) || !actions.length || actions.some(action => !['read', 'write'].includes(action))) {
+      throw new TypeError('ACL de projeto inválida.');
+    }
+    result[projectId] = [...new Set(actions)];
+  }
+  return result;
+}
+
+export function createExternalApiSecurity({ storePath, rateLimit = 120, rateWindowMs = 60_000, clock = Date.now } = {}) {
+  if (!storePath) throw new TypeError('storePath obrigatório.');
+  const clients = new Map();
+  const windows = new Map();
+  let loaded = false;
+  let writeChain = Promise.resolve();
+
+  async function load() {
+    if (loaded) return;
+    try {
+      const parsed = JSON.parse(await fs.readFile(storePath, 'utf8'));
+      if (parsed?.version !== 1 || !Array.isArray(parsed.clients)) throw new Error('Registro de clientes externos inválido; arquivo preservado.');
+      for (const record of parsed.clients) {
+        if (!record || typeof record.clientId !== 'string' || typeof record.tokenHash !== 'string') throw new Error('Registro de cliente externo inválido.');
+        clients.set(record.clientId, record);
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    loaded = true;
+  }
+
+  async function persist() {
+    const snapshot = JSON.stringify({ version: 1, updatedAt: now(), clients: [...clients.values()] });
+    writeChain = writeChain.then(async () => {
+      await fs.mkdir(path.dirname(storePath), { recursive: true, mode: 0o700 });
+      const temp = storePath + '.' + process.pid + '.' + randomBytes(6).toString('hex') + '.tmp';
+      await fs.writeFile(temp, snapshot, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      try {
+        await fs.rename(temp, storePath);
+        await fs.chmod(storePath, 0o600).catch(() => {});
+      } catch (error) {
+        await fs.unlink(temp).catch(() => {});
+        throw error;
+      }
+    });
+    return writeChain;
+  }
+
+  async function createClient({ name, scopes, projectAccess, expiresAt = null }) {
+    await load();
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 100) throw new TypeError('Nome de aplicação inválido.');
+    const validScopes = validateScopes(scopes);
+    const acl = validateProjectAccess(projectAccess);
+    if (expiresAt !== null && (!Number.isFinite(Date.parse(expiresAt)) || Date.parse(expiresAt) <= clock())) throw new TypeError('expiresAt deve ser uma data futura.');
+    const clientId = 'cli_' + randomBytes(12).toString('hex');
+    const token = 'mfs_' + randomBytes(32).toString('base64url');
+    const record = {
+      clientId, name: name.trim(), tokenHash: digest(token),
+      scopes: validScopes, projectAccess: acl,
+      createdAt: now(), expiresAt, revokedAt: null,
+    };
+    clients.set(clientId, record);
+    try { await persist(); } catch (error) { clients.delete(clientId); throw error; }
+    return { clientId, name: record.name, token, scopes: [...validScopes], projectAccess: acl, createdAt: record.createdAt, expiresAt };
+  }
+
+  async function authenticateClient(req) {
+    await load();
+    const header = String(req.headers?.authorization || '');
+    const match = header.match(/^Bearer (mfs_[A-Za-z0-9_-]{40,})$/);
+    if (!match) return null;
+    const tokenHash = digest(match[1]);
+    const record = [...clients.values()].find(item => safeEqual(item.tokenHash, tokenHash));
+    if (!record || record.revokedAt || (record.expiresAt && Date.parse(record.expiresAt) <= clock())) return null;
+    const current = clock();
+    const window = windows.get(record.clientId);
+    if (!window || current - window.startedAt >= rateWindowMs) {
+      windows.set(record.clientId, { startedAt: current, count: 1 });
+    } else {
+      window.count += 1;
+      if (window.count > rateLimit) {
+        const error = new Error('Limite de requisições da aplicação excedido.');
+        error.status = 429;
+        error.code = 'rate_limit_exceeded';
+        throw error;
+      }
+    }
+    return { clientId: record.clientId, name: record.name, scopes: [...record.scopes] };
+  }
+
+  async function authorizeProject(principal, projectId, action = 'read') {
+    await load();
+    if (!principal || typeof principal.clientId !== 'string' || !PROJECT_ID.test(projectId) || !['read', 'write'].includes(action)) return false;
+    const record = clients.get(principal.clientId);
+    if (!record || record.revokedAt || (record.expiresAt && Date.parse(record.expiresAt) <= clock())) return false;
+    const actions = record.projectAccess?.[projectId] || [];
+    return actions.includes(action) || (action === 'read' && actions.includes('write'));
+  }
+
+  async function revokeClient(clientId) {
+    await load();
+    const record = clients.get(clientId);
+    if (!record || record.revokedAt) return false;
+    record.revokedAt = now();
+    await persist();
+    windows.delete(clientId);
+    return true;
+  }
+
+  async function rotateClient(clientId) {
+    await load();
+    const record = clients.get(clientId);
+    if (!record || record.revokedAt) throw Object.assign(new Error('Aplicação externa não encontrada ou revogada.'), { status: 404 });
+    const token = 'mfs_' + randomBytes(32).toString('base64url');
+    const previous = record.tokenHash;
+    record.tokenHash = digest(token);
+    record.rotatedAt = now();
+    try { await persist(); } catch (error) { record.tokenHash = previous; throw error; }
+    return { clientId, token, rotatedAt: record.rotatedAt };
+  }
+
+  async function listClients() {
+    await load();
+    return [...clients.values()].map(({ tokenHash, ...record }) => ({ ...record, tokenConfigured: Boolean(tokenHash) }));
+  }
+
+  return {
+    createClient, authenticateClient, authorizeProject, revokeClient, rotateClient, listClients,
+    scopes: [...ALLOWED_SCOPES],
+  };
+}
