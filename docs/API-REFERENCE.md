@@ -293,3 +293,30 @@ Erro:
 ## Observação de implementação
 
 Este catálogo foi levantado do roteador e dos nomes dos handlers atuais. Rotas delegadas (por exemplo, `video-jobs`, `video-orchestrator`, `local-ai`, `subtitles`, `facefusion` e `avatar-lipsync`) precisam de inspeção individual para documentar com precisão métodos, parâmetros, payloads e estados. Não considerar um nome listado como prova de que todo o fluxo de negócio está implementado.
+
+## Plano de implementação completa da API externa — 10 etapas
+
+A API HTTP já possui rotas internas e recursos em diferentes níveis de maturidade. Isso não significa que a fachada externa esteja pronta como produto de integração. A conclusão será acompanhada pelas dez etapas abaixo; uma etapa só será considerada concluída após implementação, testes e documentação do contrato real.
+
+1. **Inventário e auditoria do núcleo existente.** Mapear todas as rotas, handlers delegados, serviços, dependências, payloads, efeitos colaterais e lacunas. Distinguir recursos funcionais, parciais, experimentais e apenas documentados.
+2. **Contratos e versionamento.** Definir OpenAPI 3.1 a partir dos handlers reais, schemas de entrada/saída, erros, paginação, limites, compatibilidade e estratégia de versão externa (por exemplo, `/api/v1`). Não inventar contratos para rotas ainda não verificadas.
+3. **Fachada externa e camada de casos de uso.** Criar adaptadores/controllers externos que chamem os mesmos serviços do núcleo. Preservar o acesso direto do React aos serviços completos; não migrar o React para a API externa.
+4. **Identidade, autenticação e autorização de clientes.** Definir credenciais/tokens por aplicação, escopos, permissões por projeto, revogação, expiração, auditoria e isolamento entre usuários/tenants quando aplicável.
+5. **Projetos, dados e contexto.** Formalizar operações externas para projetos, cenas, personagens, conversas vinculadas a projetos, timeline, memória, busca e contexto, respeitando permissões e continuidade opt-in.
+6. **Provedores, modelos e credenciais.** Expor catálogo/capacidades e operações autorizadas de configuração sem revelar segredos; manter o cofre Node como fronteira de confiança e preservar no React todos os controles avançados.
+7. **Geração, orquestração e jobs.** Padronizar criação, estimativa, consulta, progresso, cancelamento, idempotência, retry, fallback, recuperação e eventos de jobs de vídeo, áudio e tarefas auxiliares.
+8. **Mídia, armazenamento e pós-produção.** Formalizar upload/download, biblioteca, referências, exportações, renderização, legendas, restauração e operações de edição com limites, streaming seguro e URLs temporárias quando aplicável.
+9. **SDKs, exemplos e integração de clientes.** Gerar/validar SDKs tipados e exemplos para clientes externos (web alternativa, mobile e desktop futuro), sem duplicar o motor de IA nem acoplar o React principal à fachada.
+10. **Qualidade, segurança e lançamento.** Cobertura unitária/integração/contrato, testes de autorização e abuso, rate limits, observabilidade, métricas, documentação operacional, migrações compatíveis, testes de carga e verificação de não regressão do React + Node.js.
+
+### Critérios globais de conclusão
+
+- OpenAPI corresponde ao comportamento real e é validado em CI.
+- Nenhum segredo de provedor é retornado aos clientes.
+- Jobs longos são assíncronos, consultáveis, canceláveis e recuperáveis conforme o tipo de tarefa.
+- Escopos e permissões são verificados no servidor em todas as operações protegidas.
+- Clientes externos usam contratos estáveis e não precisam conhecer detalhes internos dos provedores.
+- O React + Node.js continua sendo a aplicação principal, com todos os recursos e controles avançados; a fachada externa é adicional.
+- Testes de regressão comprovam que a implementação da API não remove, simplifica nem quebra funcionalidades do produto principal.
+
+**Estimativa de planejamento:** são 10 etapas macro. Algumas podem ser desenvolvidas em paralelo após a auditoria, mas as etapas 1–4 estabelecem a base necessária para liberar uma API externa segura e estável. O número de etapas não significa que todas as funcionalidades internas já estejam implementadas: o inventário da etapa 1 determinará o que existe, o que precisa ser adaptado e o que ainda precisa ser construído.
