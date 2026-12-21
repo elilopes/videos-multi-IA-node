@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { submitAggregatorJob, pollAggregatorJob, cancelAggregatorJob } from './aggregator-adapters.mjs';
+import { validateVideoGenerationRequest } from './video-capabilities.mjs';
 
 const terminal = new Set(['succeeded', 'failed', 'cancelled', 'cancelled_local']);
 const now = () => new Date().toISOString();
@@ -109,6 +110,11 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     if(providerId==='runway'&&images.length>1)throw fail('Runway aceita somente uma imagem de referência neste adaptador.');
     if(images.reduce((n,x)=>n+Buffer.byteLength(x.base64,'base64'),0)>8*1024*1024)throw fail('O conjunto de imagens excede 8 MiB; reduza o tamanho ou a quantidade.');
     const transitionMode=input.transitionMode===true;
+    const requestedModel=String(input.model||(providerId==='veo'?'veo-3.1-generate-001':providerId==='runway'?'Gen-4 Turbo':'kling-3.0'));
+    const requestedDuration=Number(input.durationSeconds||(providerId==='veo'?8:5));
+    const requestedResolution=String(input.resolution||(requestedModel==='kling-4.5-preview'?'1080p':'720p')).toLowerCase();
+    const capabilityValidation=validateVideoGenerationRequest({...input,providerId,model:requestedModel,durationSeconds:requestedDuration,resolution:requestedResolution,mode:transitionMode?'start-end-transition':mode,audioMode:input.audioMode||(requestedModel==='kling-4.5-preview'?'with-audio':'no-audio')},{requireAdapter:true});
+    if(!capabilityValidation.valid)throw fail(capabilityValidation.errors.join(' '));
     if(transitionMode){const starts=images.filter(x=>x.role==='first_frame'),ends=images.filter(x=>x.role==='last_frame');if(providerId!=='kling')throw fail('A transição Start Frame → End Frame está disponível neste fluxo somente para Kling.');if(starts.length!==1||ends.length!==1||images.length!==2)throw fail('A transição exige exatamente um quadro inicial (first_frame) e um quadro final (last_frame).');if(!['kling-4.0','kling-4.5-preview'].includes(String(input.model||'kling-4.0')))throw fail('A transição entre dois quadros exige Kling 4.0 ou Kling 4.5 Preview. Kling 4.0 Flash não aceita quadro final neste endpoint.');}
     const image=images.find(x=>x.role==='first_frame')||images[0]||null;
     if (providerId === 'kling' && images.some(x=>!['image/png','image/jpeg'].includes(x.mimeType))) throw fail('A Kling aceita somente PNG ou JPEG como quadro/referência.');
