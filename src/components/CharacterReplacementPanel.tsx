@@ -65,7 +65,7 @@ async function inspectVideoMetadata(blob: Blob) {
   } finally { video.pause(); video.removeAttribute('src'); video.load(); URL.revokeObjectURL(url); }
 }
 
-async async function assertFaceSwapNode(base: string, workflow: any, engine: FaceSwapEngine) {
+async function assertFaceSwapNode(base: string, workflow: any, engine: FaceSwapEngine) {
   const names = Object.values(workflow || {}).map((node: any) => String(node?.class_type || '').toLowerCase());
   const match = engine === 'reactor'
     ? names.some(name => name.includes('reactor') && (name.includes('faceswap') || name.includes('face_swap')))
