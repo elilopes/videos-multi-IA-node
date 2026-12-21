@@ -27,7 +27,7 @@
 - A aplicação criadora recebe read e write no projeto criado.
 - Se a persistência da ACL falhar, a fachada tenta remover o projeto recém-criado para não deixar um recurso sem proprietário autorizado.
 - A ACL é persistida no registro da aplicação externa; não há autorização implícita por ID.
-- Metadados podem ser atualizados; arquivamento usa archived=true.
+- Metadados podem ser atualizados; arquivamento usa archived=true. Projetos arquivados ficam somente leitura para operações de escrita; a aplicação com ACL write pode restaurar com archived=false.
 - Não existe exclusão física de projeto pela API externa. Isso evita apagar acidentalmente conversas, mensagens, mídia e histórico.
 
 ## Cenas e personagens
