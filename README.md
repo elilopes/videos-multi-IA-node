@@ -631,6 +631,14 @@ A execução usa a instância ComfyUI configurada em **Sistema → ComfyUI**. Im
 
 O workflow recebe o vídeo e a imagem enviados em `/upload/image`, é enfileirado em `/prompt` e acompanhado pelo histórico ComfyUI. O resultado só é considerado concluído quando o histórico disponibiliza um arquivo de vídeo; imagens isoladas não são aceitas. O arquivo final é salvo no Object Storage Node e registrado no histórico de vídeos, biblioteca de mídia, histórico de jobs e linha do tempo do projeto. O vídeo original não é sobrescrito.
 
+### Detecção e rastreamento de pessoas no ComfyUI
+
+O repositório agora inclui o nó **MultiAI Person Detection + Tracking Masks**, no pacote `comfyui/custom_nodes/ComfyUI-MultiAI-MaskSequenceLoader`. Instale a pasta em `ComfyUI/custom_nodes`, instale `requirements.txt` usando o Python do próprio ComfyUI e reinicie a instância. A primeira execução baixa o checkpoint YOLO de segmentação selecionado.
+
+No workflow API, conecte a saída `IMAGE` do carregador de vídeo (por exemplo, VHS Load Video) à entrada `frames` do nó. Ele gera uma máscara temporal e um manifesto JSON com IDs ByteTrack, caixas e confiança por frame. Use `target_track_id=-1` para a união de todas as pessoas ou um ID específico para isolar uma pessoa. Para substituição de múltiplas identidades, crie ramificações separadas por ID e conecte cada uma à sua própria referência fotográfica.
+
+A máscara é reduzida até o limite configurado (512 px por padrão); o workflow deve redimensioná-la para a resolução do vídeo antes do inpainting. IDs ByteTrack são locais ao clipe e podem mudar em cortes/oclusões. O nó não faz reconhecimento biométrico, face swap nem transferência de identidade: a síntese condicionada pela foto e a reconstrução temporal continuam sendo responsabilidade do modelo/workflow posterior. Consulte `comfyui/custom_nodes/ComfyUI-MultiAI-MaskSequenceLoader/CHARACTER-TRACKING.md`.
+
 **Limitação importante:** o painel é o orquestrador de um workflow real, não um modelo de substituição por si só. Um workflow genérico de image-to-video ou inpainting de objeto não garante troca de identidade humana. O workflow precisa ter nós/modelos compatíveis com vídeo e transferência de identidade. A validação do grafo confirma os nós e inputs mapeados, mas não certifica a qualidade visual, a preservação de identidade, a estabilidade facial ou a consistência temporal. Teste primeiro com um clipe curto e revise o resultado antes de utilizá-lo em uma produção final.
 
 Limites de upload nesta primeira versão: vídeo até 250 MiB e imagem de referência até 30 MiB. A disponibilidade de codecs, nós de vídeo, VRAM e modelos depende da instalação local do ComfyUI.
