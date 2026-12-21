@@ -1,0 +1,265 @@
+# API do MultiAI Film Studio
+
+## Estado e objetivo
+
+O backend HTTP do projeto já disponibiliza uma API em `server/index.mjs`, com base em `/api`. Esta documentação organiza o contrato existente e define as regras para sua evolução. Ela não declara como implementadas rotas que ainda não foram verificadas.
+
+- Runtime: Node.js (ES Modules).
+- Servidor: HTTP nativo do Node.js.
+- Porta padrão: `8787` (configurável por `PORT`).
+- Origem do frontend: `APP_ORIGIN`.
+- Respostas: JSON, salvo endpoints de mídia/streaming e redirecionamentos.
+- Autenticação: sessão HTTP em cookie `HttpOnly`, `SameSite=Strict`; sessão com validade limitada.
+- Proteção de origem: validação de Host/Origin e Fetch Metadata.
+- Prefixo atual: `/api`. Não existe ainda garantia de compatibilidade/versionamento `/api/v1`.
+
+## Princípios arquiteturais
+
+1. **Backend como fronteira de confiança.** Chaves de OpenAI, Gemini, Claude, Kling, Veo, Runway, ElevenLabs, MiniMax e demais provedores permanecem no cofre do backend. O navegador recebe apenas metadados de configuração, nunca os segredos.
+2. **API independente de provedor.** A interface envia uma solicitação normalizada; adaptadores internos traduzem o pedido para o provedor selecionado.
+3. **Jobs assíncronos.** Gerações e renderizações longas devem retornar um identificador de tarefa, estado e meios de consultar/cancelar. Não manter uma requisição HTTP aberta durante uma geração inteira.
+4. **Persistência por projeto.** Cenas, personagens, eventos, conversas e configurações devem sempre carregar o identificador do projeto. Não criar conversas sem projeto.
+5. **Continuidade opt-in.** Memória visual, continuidade de personagem/cenário e quadro anterior só entram no contexto quando habilitados no projeto ou na operação.
+6. **Aprovação humana.** Operações de substituição de rosto/corpo, alterações de identidade e mudanças destrutivas devem suportar prévia e aprovação explícita.
+7. **Idempotência e recuperação.** Operações que criam jobs devem aceitar futuramente `Idempotency-Key`; workers precisam persistir estado e permitir recuperação após reinicialização.
+8. **Erros consistentes.** Evoluir respostas para `{ "error": { "code": "...", "message": "...", "details": {} } }`, preservando status HTTP correto.
+
+## Autenticação e segurança
+
+### Rotas de sessão
+
+| Método | Rota | Finalidade |
+|---|---|---|
+| GET | `/api/session/status` | Verificar configuração inicial e estado da sessão |
+| POST | `/api/session/setup` | Configurar a senha inicial quando ainda não existe |
+| POST | `/api/session` | Autenticar |
+| GET | `/api/session` | Consultar sessão |
+| DELETE | `/api/session` | Encerrar sessão |
+| PUT | `/api/session/password` | Alterar senha |
+| POST | `/api/session/recovery/request` | Solicitar recuperação |
+| POST | `/api/session/recovery/complete` | Concluir recuperação |
+| GET | `/api/session/recovery/methods` | Consultar métodos de recuperação configurados |
+| GET/PUT/DELETE | `/api/session/recovery/config` | Administrar recuperação |
+
+### Login Google
+
+| Método | Rota | Finalidade |
+|---|---|---|
+| GET | `/api/auth/google/status` | Consultar configuração |
+| GET | `/api/auth/google/start` | Iniciar OAuth |
+| GET | `/api/auth/google/callback` | Callback OAuth |
+| GET/PUT/DELETE | `/api/auth/google/config` | Configurar integração |
+
+### Requisitos de segurança
+
+- Manter cookies `HttpOnly`, `SameSite` e `Secure` quando HTTPS estiver ativo.
+- Não habilitar CORS amplo por padrão.
+- Validar autenticação, autorização, origem e tamanho de payload em toda rota protegida.
+- Aplicar rate limit por IP/usuário também a endpoints caros, upload, prompt e criação de jobs.
+- Nunca registrar tokens, senhas, chaves, JSON de Service Account ou conteúdo de credenciais nos logs.
+- Validar caminhos de arquivos, MIME type, tamanho e extensão; impedir path traversal.
+- Proteger operações destrutivas com confirmação/versão e registrar auditoria.
+- Não retornar credenciais salvas em GET. Retornar somente `configured`, metadados não secretos e status de validação.
+- Em implantação remota, exigir HTTPS e configuração explícita de origem confiável.
+
+## Catálogo de rotas existentes
+
+As rotas abaixo foram identificadas no roteador atual. As rotas delegadas a módulos especializados mantêm seus próprios contratos de método e payload; consulte o código do respectivo handler antes de integrar clientes.
+
+### Saúde e sessão
+
+- `GET /api/health`
+- Rotas de sessão e OAuth listadas acima.
+
+### Projetos, contexto e memória
+
+- `GET /api/project-data/snapshot` — snapshot de dados do projeto.
+- `POST /api/project-data/sync` — sincronização de dados.
+- `GET /api/project-data/timeline` — timeline do projeto.
+- `GET /api/project-data/search` — busca no contexto do projeto.
+- `POST /api/project-data/events` — registrar evento.
+- `POST /api/project-data/context/build` — construir contexto para uma operação.
+- `GET /api/project-data/environments` — listar ambientes.
+- `POST /api/project-data/environments/delete` — remover ambiente.
+- `POST /api/project-data/narrative/detect` — detectar eventos narrativos.
+- `GET /api/project-data/vector-index` — estatísticas do índice vetorial.
+- `POST /api/project-data/vector-index/reindex` — reconstruir índice vetorial.
+- `POST /api/context/count` — estimar tokens de contexto.
+- Rotas dinâmicas de personagens: `/api/project-data/characters/{characterId}`.
+
+### Prompts, roteiro e direção
+
+- `POST /api/prompt-quality/review` — revisar e melhorar prompt.
+- `POST /api/script-studio` — operações do estúdio de roteiro.
+- `POST /api/edit-director/plan` — planejar edição.
+- `POST /api/edit-director/shorts` — planejar cortes para vídeos curtos.
+
+### Provedores e orquestração
+
+- `GET /api/provider-accounts/status` — estado das contas de provedores.
+- `POST /api/providers/request` — solicitação encaminhada ao provedor.
+- `/api/provider-credentials/{providerId}` — gerenciar credenciais criptografadas.
+- `/api/video-orchestrator` e subrotas — orquestração de geração.
+- `GET /api/video-orchestrator/capabilities` — capacidades de geração.
+- `GET /api/video-orchestrator/estimate` — estimativa de geração.
+
+### Jobs e geração de vídeo
+
+- `/api/video-jobs` e subrotas — criação, consulta e controle de jobs.
+- O contrato de cada job deve distinguir estados `queued`, `running`, `succeeded`, `failed` e `cancelled`, além de progresso, timestamps, provedor, modelo, custo estimado/real e artefatos.
+- A API não deve baixar automaticamente resultados para o cliente. Deve disponibilizar metadados e ação explícita de download/exportação.
+
+### Substituição de rosto e pessoa
+
+- `GET /api/facefusion/status`
+- `POST /api/facefusion/analyze-frame`
+- `/api/facefusion/jobs`
+- `/api/avatar-lipsync/catalog`
+- `/api/avatar-lipsync/faces`
+- `/api/avatar-lipsync/hardware`
+- `/api/avatar-lipsync/preflight`
+- `/api/avatar-lipsync/status`
+- `/api/avatar-lipsync/install`
+- `/api/avatar-lipsync/jobs` e subrotas por ID.
+
+A evolução deste módulo deve permitir seleção manual do rosto/pessoa de origem e destino, múltiplas substituições no mesmo vídeo, máscaras e tracking por intervalo, prévia, aprovação e reversão. A existência de uma rota de análise/job não significa que todas essas capacidades já estejam concluídas.
+
+### Pós-produção, restauração e mídia
+
+- `POST /api/video-post-production/render`
+- `/api/video-post-production/exports/{exportId}`
+- `GET /api/video-restoration-dependencies/catalog`
+- `GET /api/video-restoration-dependencies/status`
+- `POST /api/video-restoration-dependencies/install`
+- `POST /api/video-restoration-dependencies/validate-pipeline`
+- `POST /api/video-restoration-dependencies/validate-workflow`
+- `POST /api/video-restoration-dependencies/verify-weights`
+- `/api/storage/objects/{objectId}`
+
+### Áudio, avatar e legendas
+
+- `GET /api/subtitles/catalog`
+- `GET /api/subtitles/status`
+- `POST /api/subtitles/install`
+- `/api/subtitles/jobs`
+- Rotas `/api/avatar-lipsync/*` listadas na seção de substituição e avatar.
+
+### LIBRAS
+
+- `/api/libras/status`
+- `/api/libras/translate`
+- `/api/libras/central`
+- `/api/libras/library`
+- `/api/libras/corpus`
+- `/api/libras/animation-manifest`
+- `/api/libras/mms`
+- `/api/libras/neural/status`
+- `/api/libras/neural/translate`
+- `/api/libras/neural/review`
+- `/api/libras/visual/status`
+- `/api/libras/visual/recognize`
+- `/api/libras/segments/extract`
+- `/api/libras/segments/propose`
+- `/api/libras/rig/inspect`
+- `/api/libras/blender/diagnostic-preview`
+- `/api/libras/blender/render`
+
+### IA local e ComfyUI
+
+- `GET /api/local/hardware`
+- `GET /api/local-ai/ollama`
+- `GET /api/local-ai/comfyui-detect`
+- `POST /api/local-ai/download-model`
+- `GET /api/comfyui/runtime`
+- `POST /api/comfyui/runtime/install`
+- `POST /api/comfyui/runtime/cancel`
+- `POST /api/comfyui/runtime/start`
+- `POST /api/comfyui/runtime/stop`
+- `/api/comfyui/credential`
+- `/api/comfyui/proxy/{path}`
+- `/api/local-ai/*` — rotas delegadas ao runtime local.
+- `GET /api/local/videos/{filename}` — servir artefato local validado.
+
+## Convenções recomendadas para novos endpoints
+
+### Criação de job
+
+Requisição ilustrativa:
+
+```http
+POST /api/video-jobs
+Content-Type: application/json
+Idempotency-Key: <uuid>
+```
+
+```json
+{
+  "projectId": "project-id",
+  "sceneId": "scene-id",
+  "providerId": "auto",
+  "modelId": "selected-model",
+  "prompt": {
+    "mode": "natural-language",
+    "content": "Descrição da cena"
+  },
+  "durationSeconds": 8,
+  "continuity": {
+    "enabled": false,
+    "characterMemory": false,
+    "environmentMemory": false,
+    "usePreviousLastFrame": false
+  }
+}
+```
+
+Resposta recomendada: `202 Accepted`, com `jobId`, `status`, `statusUrl` e `createdAt`. Este exemplo descreve o contrato-alvo; os campos efetivamente aceitos devem ser confirmados no handler atual.
+
+### Consulta e cancelamento
+
+- `GET /api/video-jobs/{jobId}` — estado, progresso e resultado.
+- `POST /api/video-jobs/{jobId}/cancel` — solicitar cancelamento.
+- `GET /api/video-jobs/{jobId}/events` — eventos de progresso, preferencialmente SSE ou WebSocket quando suportado.
+
+### Envelope de resposta recomendado
+
+Sucesso:
+
+```json
+{
+  "data": {},
+  "meta": {
+    "requestId": "uuid",
+    "timestamp": "ISO-8601"
+  }
+}
+```
+
+Erro:
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "A solicitação contém campos inválidos.",
+    "details": {}
+  },
+  "meta": {
+    "requestId": "uuid",
+    "timestamp": "ISO-8601"
+  }
+}
+```
+
+## Plano de evolução
+
+1. Congelar e documentar o contrato real de cada handler, incluindo métodos, schemas, códigos HTTP e autenticação.
+2. Criar especificação OpenAPI 3.1 gerada/validada contra os handlers, sem inventar endpoints.
+3. Extrair o roteamento de `server/index.mjs` em módulos por domínio, preservando compatibilidade com as rotas atuais.
+4. Adicionar validação de schemas, limites, rate limiting e envelope de erros consistente.
+5. Adicionar testes de contrato e integração para todos os módulos e fluxos assíncronos.
+6. Integrar os clientes React a um cliente API tipado, removendo chamadas HTTP duplicadas e acesso direto a detalhes internos dos provedores.
+7. Só então publicar uma versão `/api/v1` com política de compatibilidade e migração documentada.
+
+## Observação de implementação
+
+Este catálogo foi levantado do roteador e dos nomes dos handlers atuais. Rotas delegadas (por exemplo, `video-jobs`, `video-orchestrator`, `local-ai`, `subtitles`, `facefusion` e `avatar-lipsync`) precisam de inspeção individual para documentar com precisão métodos, parâmetros, payloads e estados. Não considerar um nome listado como prova de que todo o fluxo de negócio está implementado.
