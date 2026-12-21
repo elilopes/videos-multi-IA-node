@@ -23,7 +23,7 @@ Este documento acompanha os critérios de liberação da API externa `/api/v1`. 
 - O índice em memória associa o hash ao registro do cliente, evitando percorrer linearmente todos os clientes a cada requisição.
 - A rotação substitui o hash e invalida o token anterior.
 - A revogação invalida o token e remove o índice correspondente.
-- O limite padrão de aplicações cadastradas é 5.000; pode ser ajustado ao criar o serviço de segurança por `maxClients`.
+- O limite padrão de aplicações cadastradas é 5.000; pode ser ajustado pelo ambiente `MULTIAI_EXTERNAL_API_MAX_CLIENTS` ou pela opção `maxClients` ao criar o serviço de segurança.
 
 ### Limitação de requisições
 
@@ -32,10 +32,20 @@ Este documento acompanha os critérios de liberação da API externa `/api/v1`. 
 - Janela padrão: 60 segundos.
 - O limite por IP é global para as rotas da API, evitando que a troca de endpoint reinicie a cota.
 - O endereço é obtido do socket da conexão. Cabeçalhos encaminhados, como `X-Forwarded-For`, não são considerados fonte confiável.
-- O mapa interno de janelas é limitado por `maxRateLimitKeys` (padrão 20.000). Ao atingir a capacidade, entradas expiradas são removidas; se ainda não houver espaço, a requisição é recusada com HTTP 429 e código `rate_limit_capacity`. O limitador não limpa todas as janelas para liberar espaço.
+- O mapa interno de janelas é limitado por `MULTIAI_EXTERNAL_API_MAX_RATE_LIMIT_KEYS` / `maxRateLimitKeys` (padrão 20.000). Ao atingir a capacidade, entradas expiradas são removidas; se ainda não houver espaço, a requisição é recusada com HTTP 429 e código `rate_limit_capacity`. O limitador não limpa todas as janelas para liberar espaço.
 - Esses contadores são mantidos em memória no processo. Em implantação com múltiplas instâncias, reinícios ou balanceamento distribuído, é necessário um limitador compartilhado para obter cotas globais consistentes. O comportamento atual não deve ser descrito como rate limiting distribuído.
 
-### Persistência e operação
+### Configuração operacional
+
+O servidor aceita os seguintes parâmetros de ambiente para o controle de capacidade:
+
+- `MULTIAI_EXTERNAL_API_RATE_LIMIT` (padrão `120` por aplicação).
+- `MULTIAI_EXTERNAL_API_IP_RATE_LIMIT` (padrão `300` por endereço IP).
+- `MULTIAI_EXTERNAL_API_RATE_WINDOW_MS` (padrão `60000`).
+- `MULTIAI_EXTERNAL_API_MAX_CLIENTS` (padrão `5000`).
+- `MULTIAI_EXTERNAL_API_MAX_RATE_LIMIT_KEYS` (padrão `20000`; mínimo `2`).
+
+## Persistência e operação
 
 - O arquivo de aplicações é escrito por substituição atômica, com diretório restrito e arquivo com permissão de leitura/escrita do proprietário quando suportado pelo sistema operacional.
 - Tokens são apresentados somente na criação/rotação; a listagem retorna metadados e não o token.
