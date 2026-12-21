@@ -50,7 +50,6 @@ export function prepareProviderContinuity(input,context){
   output.modelInput=modelInput;
   if(candidates.length&&!selected.length)warnings.push('Replicate/fal.ai: o schema do modelo não expõe campos de imagem conhecidos; contexto textual aplicado. Configure continuityMapping para nomes de campo não convencionais.');
  }
- }
  output.continuityReport={applied:true,providerId,model,characterCount:context.characters?.length||0,environmentId:context.environment?.id||null,referenceImagesApplied:selected.length,referenceImagesAvailable:candidates.length,warnings,scope:'provider-adapter'};
  return output;
 }
