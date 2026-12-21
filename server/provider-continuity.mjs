@@ -14,15 +14,16 @@ export function prepareProviderContinuity(input,context){
   ...(context.referenceImages?.environment||[]).map(x=>({...x,role:'refer_image'})),
  ]);
  const existing=Array.isArray(input.referenceImages)?input.referenceImages:[];
+ const sourceFrame=mode==='image-to-video'&&validImage(input.sourceImage)?[{id:'source_frame',role:'first_frame',dataUrl:input.sourceImage}]:[];
  const warnings=[];
  let selected=[];
  if(providerId==='kling'){
-  const max=['kling-4.0','kling-4.0-flash'].includes(model)?10:1;
-  selected=fitImages([...existing,...candidates],max);
-  output.referenceImages=selected;
-  if(candidates.length>selected.filter(x=>candidates.includes(x)).length)warnings.push('Algumas referências foram omitidas pelo limite do modelo Kling.');
+  const modern=['kling-4.0','kling-4.0-flash'].includes(model);
+  if(modern){const max=10;selected=fitImages([...sourceFrame,...existing,...candidates],max);output.referenceImages=selected;if(candidates.length>selected.filter(x=>candidates.includes(x)).length)warnings.push('Algumas referências foram omitidas pelo limite do modelo Kling.');}
+  else if(mode==='image-to-video'&&!input.sourceImage&&!existing.length&&candidates.length){selected=[{...candidates[0],role:'first_frame'}];output.referenceImages=selected;}
+  else if(candidates.length)warnings.push('Este modelo Kling recebe contexto textual, mas não referências adicionais de identidade/ambiente neste adaptador.');
  }else if(providerId==='veo'){
-  selected=fitImages([...existing,...candidates],3);
+  selected=fitImages([...sourceFrame,...existing,...candidates],3);
   output.referenceImages=selected;
   if(candidates.length>Math.max(0,3-existing.length))warnings.push('Veo aceita no máximo três imagens de referência neste adaptador.');
  }else if(providerId==='runway'){
@@ -32,11 +33,11 @@ export function prepareProviderContinuity(input,context){
  }else if(providerId==='replicate'||providerId==='fal'){
   const mapping=input.continuityMapping;
   if(mapping&&typeof mapping==='object'&&Array.isArray(mapping.imageFields)&&mapping.imageFields.length){
-   const modelInput={...(input.modelInput||{})};
-   for(let i=0;i<Math.min(mapping.imageFields.length,candidates.length);i++){
+   const modelInput={...(input.modelInput||{})};const mappedImages=[...sourceFrame,...candidates];
+   for(let i=0;i<Math.min(mapping.imageFields.length,mappedImages.length);i++){
     const field=text(mapping.imageFields[i]);
     if(!/^[a-zA-Z0-9_]{1,64}$/.test(field))continue;
-    if(bytes(candidates[i])+selected.reduce((sum,item)=>sum+bytes(item),0)>8*1024*1024)continue;modelInput[field]=candidates[i].dataUrl;selected.push(candidates[i]);
+    if(bytes(mappedImages[i])+selected.reduce((sum,item)=>sum+bytes(item),0)>8*1024*1024)continue;modelInput[field]=mappedImages[i].dataUrl;selected.push(mappedImages[i]);
    }
    if(text(mapping.promptField)&&/^[a-zA-Z0-9_]{1,64}$/.test(mapping.promptField))modelInput[mapping.promptField]=output.prompt;
    output.modelInput=modelInput;
