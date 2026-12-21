@@ -365,7 +365,7 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 
 
 
-## Etapa 5 — projetos, cenas, personagens e contexto (implementação enviada; validação CI pendente)
+## Etapa 5 — projetos, cenas, personagens e contexto (concluída)
 
 - Relatório de escopo e critérios: [docs/API-PROJECTS-STEP-5.md](./API-PROJECTS-STEP-5.md).
 - Contrato OpenAPI 3.1 atualizado para a versão documental 1.2.0: [docs/openapi/openapi.yaml](./openapi/openapi.yaml).
