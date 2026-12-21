@@ -62,6 +62,12 @@ paths:
                       properties:
                         projectId:
                           $ref: '#/components/schemas/ProjectId'
+                        name:
+                          type: [string, 'null']
+                        description:
+                          type: string
+                        archived:
+                          type: boolean
                         updatedAt:
                           type: [string, 'null']
                           format: date-time
