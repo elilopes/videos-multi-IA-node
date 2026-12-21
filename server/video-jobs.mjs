@@ -208,7 +208,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     if (!['720p','1080p','4k'].includes(parent.resolution)) throw fail('A extensão Veo exige resolução 720p, 1080p ou 4K.');
     if (!['16:9','9:16'].includes(parent.aspectRatio)) throw fail('A extensão Veo exige proporção 16:9 ou 9:16.');
     const prompt = String(input.prompt || '').trim();
-    if (!prompt || prompt.length > 2500) throw fail('Descreva a continuação em um prompt de 1 a 2500 caracteres.');
+    if (!prompt || prompt.length > 2300) throw fail('Descreva a continuação em um prompt de 1 a 2300 caracteres para reservar espaço às instruções de continuidade.');
     const id = randomUUID();
     const baseOutput = String(input.outputGcsUri || parent.outputGcsUri || '').trim();
     const outputGcsUri = baseOutput.replace(/\/+$/, '') + '/extensions/' + id + '/';
@@ -239,6 +239,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     if (!/^https:\/\//i.test(sourceVideoUrl)) throw fail('O resultado Kling precisa ter uma URL HTTPS acessível pela API Kling.');
     const sourceDuration = Number(parent.durationSeconds);
     if (!Number.isInteger(sourceDuration) || sourceDuration < 3 || sourceDuration > 10) throw fail('Kling O1 aceita vídeo de referência entre 3 e 10 segundos neste fluxo.');
+    if (!['720p', '1080p'].includes(String(parent.resolution || ''))) throw fail('Kling O1 exige vídeo de referência em resolução compatível de até 1080p neste fluxo.');
     const prompt = String(input.prompt || '').trim();
     if (!prompt || prompt.length > 2500) throw fail('Descreva a continuação em um prompt de 1 a 2500 caracteres.');
     const duration = Number(input.durationSeconds || 5);
