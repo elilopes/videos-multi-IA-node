@@ -299,6 +299,60 @@ test('provider account lookup failures are normalized and do not leak provider e
   assert.equal(JSON.stringify(result.json()).includes('private upstream'), false);
 });
 
+test('credential write, delete and connection test require credentials:write and never echo secrets', async () => {
+  const calls = [];
+  const facade = fixture({
+    principal: { clientId: 'credential-admin', scopes: ['providers:read', 'credentials:read', 'credentials:write'] },
+    saveProviderCredential: async args => { calls.push(['save', args]); return { configured: true }; },
+    deleteProviderCredential: async args => { calls.push(['delete', args]); },
+    testProviderCredential: async args => { calls.push(['test', args]); return { status: 'authenticated', message: 'Credencial aceita.', checkedAt: '2026-12-21T00:00:00.000Z', secret: 'must-not-leak' }; },
+  });
+  const saved = await invoke(facade, 'PUT', '/api/v1/providers/runway/credentials', { apiKey: 'top-secret' });
+  assert.equal(saved.statusCode, 200);
+  assert.deepEqual(saved.json(), { providerId: 'runway', configured: true });
+  assert.equal(JSON.stringify(saved.json()).includes('top-secret'), false);
+
+  const tested = await invoke(facade, 'POST', '/api/v1/providers/runway/credentials/test', {});
+  assert.equal(tested.statusCode, 200);
+  assert.equal(tested.json().status, 'authenticated');
+  assert.equal(JSON.stringify(tested.json()).includes('must-not-leak'), false);
+
+  const deleted = await invoke(facade, 'DELETE', '/api/v1/providers/runway/credentials');
+  assert.equal(deleted.statusCode, 200);
+  assert.deepEqual(deleted.json(), { providerId: 'runway', configured: false });
+  assert.deepEqual(calls.map(call => call[0]), ['save', 'test', 'delete']);
+});
+
+test('credential mutation and connection test are denied without credentials:write', async () => {
+  const facade = fixture({
+    principal: { clientId: 'read-only', scopes: ['providers:read', 'credentials:read'] },
+    saveProviderCredential: async () => { throw new Error('must not execute'); },
+    deleteProviderCredential: async () => { throw new Error('must not execute'); },
+    testProviderCredential: async () => { throw new Error('must not execute'); },
+  });
+  for (const [method, path, body] of [
+    ['PUT', '/api/v1/providers/runway/credentials', { apiKey: 'x' }],
+    ['DELETE', '/api/v1/providers/runway/credentials'],
+    ['POST', '/api/v1/providers/runway/credentials/test', {}],
+  ]) {
+    const result = await invoke(facade, method, path, body);
+    assert.equal(result.statusCode, 403);
+    assert.equal(result.json().error.code, 'insufficient_scope');
+  }
+});
+
+test('provider connection test rejects unexpected payload fields and normalizes unsupported status', async () => {
+  const facade = fixture({
+    principal: { clientId: 'credential-admin', scopes: ['credentials:write'] },
+    testProviderCredential: async () => ({ status: 'not_supported', message: 'Sem probe seguro.' }),
+  });
+  const invalid = await invoke(facade, 'POST', '/api/v1/providers/fal/credentials/test', { apiKey: 'secret' });
+  assert.equal(invalid.statusCode, 400);
+  const unsupported = await invoke(facade, 'POST', '/api/v1/providers/fal/credentials/test', {});
+  assert.equal(unsupported.statusCode, 501);
+  assert.equal(unsupported.json().status, 'not_supported');
+});
+
 test('generation adapter returns normalized jobs and never leaks internal payload', async () => {
   const res = await invoke(fixture(), 'POST', '/api/v1/generation/jobs', { projectId: 'project_1', videoId: 'video_1' });
   assert.equal(res.statusCode, 202);
