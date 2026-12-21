@@ -1,0 +1,210 @@
+import { useEffect, useRef, useState } from 'react';
+import { db, makeId, now } from '../lib/db';
+import { recordProjectEvent, syncProjectSnapshot } from '../lib/project-sync';
+import type { Character, GeneratedVideo, Project } from '../lib/types';
+
+type Props = { project: Project; characters: Character[]; videos: GeneratedVideo[]; onNotice: (message: string) => void; onRefresh: () => Promise<void> };
+type Mapping = { videoNodeId: string; videoInput: string; imageNodeId: string; imageInput: string; promptNodeId: string; promptInput: string; negativeNodeId: string; negativeInput: string };
+type OutputVideo = { filename: string; subfolder: string; type: string; extension: string };
+const field: React.CSSProperties = { display: 'grid', gap: 5, fontSize: 12 };
+const input: React.CSSProperties = { width: '100%', padding: 9, borderRadius: 8, border: '1px solid var(--border,#444)', background: 'var(--panel,#171717)', color: 'inherit' };
+const initialMapping: Mapping = { videoNodeId: '', videoInput: 'video', imageNodeId: '', imageInput: 'image', promptNodeId: '', promptInput: 'text', negativeNodeId: '', negativeInput: 'text' };
+const cleanBase = (value: string) => value.trim().replace(/\/+$/, '');
+
+async function uploadComfy(base: string, file: File) {
+  const form = new FormData(); form.append('image', file, file.name); form.append('type', 'input'); form.append('overwrite', 'true');
+  const response = await fetch(base + '/upload/image', { method: 'POST', body: form });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || !result.name) throw new Error(result.error?.message || result.error || 'ComfyUI não aceitou o arquivo. Verifique se o nó de vídeo suporta upload pela rota /upload/image.');
+  return { name: result.name, subfolder: result.subfolder || '', type: result.type || 'input' };
+}
+
+function findOutputVideo(outputs: any): OutputVideo | null {
+  const seen = new Set<any>();
+  const visit = (value: any): OutputVideo | null => {
+    if (!value || typeof value !== 'object' || seen.has(value)) return null;
+    seen.add(value);
+    if (typeof value.filename === 'string' && /\.(mp4|webm|mov|mkv)$/i.test(value.filename)) {
+      return { filename: value.filename, subfolder: typeof value.subfolder === 'string' ? value.subfolder : '', type: typeof value.type === 'string' ? value.type : 'output', extension: value.filename.split('.').pop()?.toLowerCase() || 'mp4' };
+    }
+    if (Array.isArray(value)) { for (const child of value) { const found = visit(child); if (found) return found; } return null; }
+    for (const [key, child] of Object.entries(value)) {
+      if (['images', 'gifs', 'videos', 'output', 'outputs'].includes(key) || (child && typeof child === 'object')) { const found = visit(child); if (found) return found; }
+    }
+    return null;
+  };
+  return visit(outputs);
+}
+
+async function validateWorkflow(base: string, workflow: any, mapping: Mapping) {
+  if (!workflow || typeof workflow !== 'object' || Array.isArray(workflow) || !Object.keys(workflow).length) throw new Error('Workflow API vazio ou inválido.');
+  const response = await fetch(base + '/object_info');
+  if (!response.ok) throw new Error('ComfyUI não respondeu a /object_info (HTTP ' + response.status + ').');
+  const info = await response.json();
+  const checks: [string, string, boolean][] = [[mapping.videoNodeId, mapping.videoInput, true], [mapping.imageNodeId, mapping.imageInput, true], [mapping.promptNodeId, mapping.promptInput, false], [mapping.negativeNodeId, mapping.negativeInput, false]];
+  for (const [id, name, required] of checks) {
+    if (!id) { if (required) throw new Error('Mapeie os nós obrigatórios de vídeo e imagem de referência.'); continue; }
+    const node = workflow[id];
+    if (!node?.inputs || typeof node.class_type !== 'string') throw new Error('Nó ' + id + ' não existe no workflow API.');
+    if (!(name in node.inputs)) throw new Error('O nó ' + id + ' não possui o input ' + name + '.');
+    const definition = info[node.class_type];
+    if (!definition) throw new Error('A classe ' + node.class_type + ' não está instalada no ComfyUI.');
+    const declared = [...Object.keys(definition.input?.required || {}), ...Object.keys(definition.input?.optional || {})];
+    if (declared.length && !declared.includes(name)) throw new Error('O input ' + name + ' não é declarado por ' + node.class_type + '.');
+  }
+  return Object.keys(workflow).length;
+}
+
+export default function CharacterReplacementPanel({ project, characters, videos, onNotice, onRefresh }: Props) {
+  const [settings, setSettings] = useState<any>(null);
+  const [mapping, setMapping] = useState<Mapping>(initialMapping);
+  const [sourceVideoId, setSourceVideoId] = useState('');
+  const [sourceFile, setSourceFile] = useState<File | null>(null);
+  const [referenceFile, setReferenceFile] = useState<File | null>(null);
+  const [referenceCharacterId, setReferenceCharacterId] = useState('');
+  const [prompt, setPrompt] = useState('Replace the selected person in the source video with the character from the reference image. Preserve the original action, body motion, pose, facial expression, camera movement, framing, scene, lighting, shadows, occlusions and temporal consistency. Keep the replacement identity, face, hairstyle, body proportions and clothing consistent across every frame. Do not alter the background or other people.');
+  const [negativePrompt, setNegativePrompt] = useState('identity drift, face flicker, changing clothes, extra limbs, deformed hands, duplicate person, background changes, ghosting, temporal artifacts, blur');
+  const [target, setTarget] = useState<'all' | 'first' | 'manual'>('first');
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState('');
+  const [resultUrl, setResultUrl] = useState('');
+  const [resultVideo, setResultVideo] = useState<GeneratedVideo | null>(null);
+  const lock = useRef(false);
+
+  const selectedVideo = videos.find(video => video.id === sourceVideoId);
+  const selectedCharacter = characters.find(character => character.id === referenceCharacterId);
+
+  useEffect(() => {
+    let alive = true;
+    void db.comfySettings.get('default').then(value => {
+      if (!alive || !value) return;
+      setSettings(value);
+      const stored = value.characterReplacementMapping;
+      if (stored) setMapping({ ...initialMapping, ...stored });
+    });
+    return () => { alive = false; };
+  }, [project.id]);
+
+  const saveWorkflow = async () => {
+    const current = await db.comfySettings.get('default');
+    if (!current) { onNotice('Configure primeiro a URL do ComfyUI no painel Sistema → ComfyUI.'); return; }
+    const next = { ...current, characterReplacementWorkflowJson: String(settings?.characterReplacementWorkflowJson || ''), characterReplacementMapping: mapping };
+    await db.comfySettings.put(next as any); setSettings(next);
+    onNotice('Workflow e mapeamento de substituição salvos nas configurações locais do ComfyUI.');
+  };
+
+  const validateSetup = async () => {
+    try {
+      const current = await db.comfySettings.get('default');
+      const base = cleanBase(String(current?.baseUrl || settings?.baseUrl || ''));
+      const raw = String(current?.characterReplacementWorkflowJson || settings?.characterReplacementWorkflowJson || '');
+      if (!base) throw new Error('Configure a URL do ComfyUI.');
+      const count = await validateWorkflow(base, JSON.parse(raw), mapping);
+      onNotice('Workflow de substituição validado: ' + count + ' nós e inputs mapeados. A validação estrutural não garante a qualidade temporal do modelo.');
+    } catch (error) { onNotice('Validação do workflow falhou: ' + (error instanceof Error ? error.message : String(error))); }
+  };
+
+  const run = async () => {
+    if (lock.current) return;
+    lock.current = true; setBusy(true); setResultUrl(''); setResultVideo(null);
+    let runId = '';
+    try {
+      const current: any = await db.comfySettings.get('default');
+      const base = cleanBase(String(current?.baseUrl || settings?.baseUrl || ''));
+      const workflowJson = String(current?.characterReplacementWorkflowJson || settings?.characterReplacementWorkflowJson || '');
+      if (!base || !workflowJson.trim()) throw new Error('Configure o ComfyUI e importe um workflow API de substituição de personagens.');
+      const source = sourceFile || (selectedVideo?.url ? await (async () => { const response = await fetch(selectedVideo.url!, { credentials: 'same-origin' }); if (!response.ok) throw new Error('Não foi possível carregar o vídeo selecionado.'); return new File([await response.blob()], selectedVideo.title.replace(/[^a-z0-9._-]/gi, '_') + '.mp4', { type: 'video/mp4' }); })() : null);
+      if (!source) throw new Error('Envie um vídeo ou selecione um vídeo pronto do projeto.');
+      const reference = referenceFile || (selectedCharacter?.referenceImage ? await (async () => { const response = await fetch(selectedCharacter.referenceImage!); if (!response.ok) throw new Error('Não foi possível carregar a referência do personagem.'); return new File([await response.blob()], 'character-reference.png', { type: 'image/png' }); })() : null);
+      if (!reference) throw new Error('Envie uma foto de referência ou selecione um personagem cadastrado que tenha imagem.');
+      if (source.size > 250 * 1024 * 1024) throw new Error('Vídeo limitado a 250 MiB.');
+      if (reference.size > 30 * 1024 * 1024) throw new Error('Imagem de referência limitada a 30 MiB.');
+      if (!source.type.startsWith('video/')) throw new Error('O arquivo de origem precisa ser um vídeo.');
+      if (!reference.type.startsWith('image/')) throw new Error('A referência precisa ser uma imagem.');
+      const workflow = JSON.parse(workflowJson);
+      setProgress('Validando workflow e nós instalados no ComfyUI…');
+      await validateWorkflow(base, workflow, mapping);
+      const patch = (nodeId: string, inputName: string, value: unknown, required: boolean) => {
+        if (!nodeId) { if (required) throw new Error('Mapeie o nó de entrada ' + inputName + '.'); return; }
+        const node = workflow[nodeId];
+        if (!node?.inputs || !(inputName in node.inputs)) throw new Error('Mapeamento inválido: nó ' + nodeId + ' sem input ' + inputName + '.');
+        node.inputs[inputName] = value;
+      };
+      setProgress('Enviando vídeo e fotografia de referência ao ComfyUI…');
+      const uploadedVideo = await uploadComfy(base, source);
+      const uploadedImage = await uploadComfy(base, reference);
+      patch(mapping.videoNodeId, mapping.videoInput, uploadedVideo, true);
+      patch(mapping.imageNodeId, mapping.imageInput, uploadedImage, true);
+      patch(mapping.promptNodeId, mapping.promptInput, prompt.trim(), false);
+      patch(mapping.negativeNodeId, mapping.negativeInput, negativePrompt.trim(), false);
+      const queuedResponse = await fetch(base + '/prompt', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: workflow, client_id: 'multiai-character-replacement-' + makeId() }) });
+      const queued = await queuedResponse.json().catch(() => ({}));
+      if (!queuedResponse.ok || !queued.prompt_id) throw new Error(queued.error?.message || 'ComfyUI não aceitou o workflow.');
+      const promptId = String(queued.prompt_id);
+      runId = makeId(); const created = now();
+      await db.comfyRuns.add({ id: runId, projectId: project.id, promptId, workflowName: 'Substituição de personagens', status: 'queued', createdAt: created, updatedAt: created, outputs: [], workflowSnapshot: JSON.stringify(workflow), promptText: prompt });
+      await recordProjectEvent({ id: makeId(), projectId: project.id, type: 'video.character_replacement.queued', title: 'Substituição de personagens enviada ao ComfyUI', description: 'Job ' + promptId, entityId: promptId, entityType: 'comfyRun', createdAt: created });
+      await syncProjectSnapshot(project.id);
+      let history: any = null, output: OutputVideo | null = null;
+      for (let attempt = 0; attempt < 360; attempt++) {
+        setProgress('ComfyUI processando a substituição temporal · ' + (attempt * 2) + ' s');
+        await new Promise(resolve => window.setTimeout(resolve, 2000));
+        const response = await fetch(base + '/history/' + encodeURIComponent(promptId));
+        if (!response.ok) throw new Error('Falha ao consultar histórico do ComfyUI (HTTP ' + response.status + ').');
+        const data = await response.json(); history = data[promptId] || data;
+        const status = String(history?.status?.status_str || '').toLowerCase();
+        if (status === 'error' || history?.status?.messages?.some((message: any) => JSON.stringify(message).includes('execution_error'))) throw new Error('Workflow falhou: ' + JSON.stringify(history.status.messages || []).slice(0, 1600));
+        output = findOutputVideo(history?.outputs);
+        if (output) break;
+        if (status === 'success' || status === 'completed') break;
+      }
+      if (!output) throw new Error('O workflow terminou sem publicar um arquivo de vídeo. Verifique o nó de saída e os codecs; imagens isoladas não são resultado final.');
+      setProgress('Baixando e validando o vídeo substituído…');
+      const view = new URL(base + '/view'); view.searchParams.set('filename', output.filename); view.searchParams.set('subfolder', output.subfolder); view.searchParams.set('type', output.type);
+      const rendered = await fetch(view.toString());
+      if (!rendered.ok) throw new Error('Não foi possível baixar o vídeo de saída do ComfyUI.');
+      const blob = await rendered.blob();
+      if (!blob.size || blob.size > 250 * 1024 * 1024 || !blob.type.startsWith('video/')) throw new Error('O resultado não é um vídeo válido ou excede 250 MiB.');
+      const id = makeId();
+      const extension = output.extension;
+      const filename = 'character-replacement-' + (selectedVideo?.title || source.name).replace(/\.[^.]+$/, '').replace(/[^a-z0-9._-]/gi, '_') + '.' + extension;
+      const sourceUrl = '/api/storage/objects/' + id + '?projectId=' + encodeURIComponent(project.id) + '&filename=' + encodeURIComponent(filename);
+      const stored = await fetch(sourceUrl, { method: 'PUT', credentials: 'same-origin', headers: { 'content-type': blob.type || 'video/mp4' }, body: blob });
+      if (!stored.ok) throw new Error('Falha ao salvar o resultado no armazenamento Node (HTTP ' + stored.status + ').');
+      const record: GeneratedVideo = { id, projectId: project.id, sceneId: selectedVideo?.sceneId, title: 'Personagens substituídos — ' + (selectedVideo?.title || source.name), provider: 'ComfyUI · Character Replacement', status: 'ready', durationSeconds: selectedVideo?.durationSeconds, url: sourceUrl, createdAt: now() };
+      await db.videos.add(record);
+      await db.generatedAssets.add({ id, projectId: project.id, runId: String(queued.prompt_id), filename, mimeType: blob.type || 'video/mp4', size: blob.size, providerId: 'local', status: 'available', sourceUrl, createdAt: now() });
+      await db.comfyRuns.update(runId, { status: 'completed', outputs: [sourceUrl], updatedAt: now() });
+      await recordProjectEvent({ id: makeId(), projectId: project.id, type: 'video.character_replacement.completed', title: 'Vídeo com personagens substituídos salvo', description: record.title + ' · ' + blob.size + ' bytes', entityId: id, entityType: 'video', createdAt: now(), metadata: { target, referenceCharacterId: selectedCharacter?.id || null, referenceCharacterName: selectedCharacter?.name || null } });
+      await syncProjectSnapshot(project.id); setResultUrl(sourceUrl); setResultVideo(record); await onRefresh();
+      onNotice('Substituição concluída pelo workflow ComfyUI. O vídeo original foi preservado e o novo resultado foi salvo no projeto.');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (runId) await db.comfyRuns.update(runId, { status: 'failed', error: message, updatedAt: now() }).catch(() => {});
+      onNotice('Substituição de personagens falhou: ' + message);
+    } finally { lock.current = false; setBusy(false); setProgress(''); }
+  };
+
+  return <section className="planner-panel" style={{ display: 'grid', gap: 12 }}>
+    <div><h2 style={{ margin: 0 }}>Substituir personagens do vídeo</h2><p>Envie uma foto de referência e um vídeo. O workflow deve executar detecção/segmentação, rastreamento temporal, substituição de identidade e composição dos quadros. O estúdio valida entradas, executa o grafo real no ComfyUI e salva o arquivo de saída; não inventa resultados quando o modelo não está disponível.</p></div>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 10 }}>
+      <label style={field}>Vídeo existente do projeto<select style={input} value={sourceVideoId} onChange={event => { setSourceVideoId(event.target.value); setSourceFile(null); }}><option value="">Enviar vídeo abaixo…</option>{videos.filter(video => video.status === 'ready' && video.url).map(video => <option key={video.id} value={video.id}>{video.title}</option>)}</select></label>
+      <label style={field}>Enviar vídeo de origem<input type="file" accept="video/*" onChange={event => { setSourceFile(event.target.files?.[0] || null); setSourceVideoId(''); }} /></label>
+      <label style={field}>Personagem cadastrado (opcional)<select style={input} value={referenceCharacterId} onChange={event => { setReferenceCharacterId(event.target.value); setReferenceFile(null); }}><option value="">Usar foto enviada abaixo…</option>{characters.filter(character => character.referenceImage).map(character => <option key={character.id} value={character.id}>{character.name}</option>)}</select></label>
+      <label style={field}>Foto de referência<input type="file" accept="image/*" onChange={event => { setReferenceFile(event.target.files?.[0] || null); setReferenceCharacterId(''); }} /></label>
+    </div>
+    <label style={field}>Quais personagens substituir?<select style={input} value={target} onChange={event => setTarget(event.target.value as any)}><option value="first">Personagem principal detectado (o workflow decide)</option><option value="all">Todos os personagens compatíveis</option><option value="manual">Alvo definido pelo prompt abaixo</option></select></label>
+    <label style={field}>Instruções de substituição<textarea style={{ ...input, minHeight: 100 }} value={prompt} onChange={event => setPrompt(event.target.value)} /></label>
+    <label style={field}>Prompt negativo (opcional)<textarea style={{ ...input, minHeight: 65 }} value={negativePrompt} onChange={event => setNegativePrompt(event.target.value)} /></label>
+    <details><summary>Workflow ComfyUI e mapeamento dos nós</summary><p>Importe um workflow exportado em formato API. O grafo precisa aceitar vídeo e imagem de referência e produzir um arquivo de vídeo. Inclua nele os modelos/nós de detecção, segmentação, tracking e substituição de identidade; o estúdio não presume que um workflow genérico faça essas etapas.</p>
+      <label style={field}>Workflow API JSON<textarea style={{ ...input, minHeight: 190, fontFamily: 'monospace' }} value={settings?.characterReplacementWorkflowJson || ''} onChange={event => setSettings((old: any) => ({ ...old, characterReplacementWorkflowJson: event.target.value }))} placeholder="Cole o workflow API JSON do ComfyUI" /></label>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 8 }}>
+        {([['videoNodeId', 'Nó de vídeo'], ['videoInput', 'Input de vídeo'], ['imageNodeId', 'Nó da imagem'], ['imageInput', 'Input da imagem'], ['promptNodeId', 'Nó do prompt'], ['promptInput', 'Input do prompt'], ['negativeNodeId', 'Nó do prompt negativo'], ['negativeInput', 'Input negativo']] as [keyof Mapping, string][]).map(([key, label]) => <label key={key} style={field}>{label}<input style={input} value={mapping[key]} onChange={event => setMapping(old => ({ ...old, [key]: event.target.value }))} /></label>)}
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}><button className="secondary-button" onClick={() => void saveWorkflow()}>Salvar workflow</button><button className="secondary-button" onClick={() => void validateSetup()}>Testar conexão e validar workflow</button></div>
+    </details>
+    <button className="primary-button" disabled={busy || (!sourceFile && !sourceVideoId) || (!referenceFile && !referenceCharacterId) || !prompt.trim()} onClick={() => void run()}>{busy ? 'Processando substituição…' : 'Substituir personagens'}</button>
+    {progress && <p aria-live="polite">{progress}</p>}
+    {resultUrl && <div style={{ display: 'grid', gap: 8 }}><strong>Prévia do resultado</strong><video controls playsInline src={resultUrl} style={{ width: '100%', maxHeight: 440, background: '#000', borderRadius: 8 }} /><small>O original foi preservado. O resultado está disponível no histórico e na biblioteca de mídia do projeto.</small>{resultVideo && <a href={resultUrl} download={resultVideo.title + '.mp4'} className="text-button">Baixar resultado</a>}</div>}
+  </section>;
+}
