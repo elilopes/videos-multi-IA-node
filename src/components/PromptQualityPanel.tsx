@@ -13,7 +13,6 @@ const providers:{id:ProviderId;name:string;model:string}[]=[
  {id:'claude',name:'Anthropic Claude',model:'claude-3-5-haiku-latest'},
  {id:'openai-compatible',name:'OpenAI-compatible / Ollama / LM Studio',model:'llama3.1:8b'}
 ];
-const clean=(s:string)=>s.replace(/[ \t]+/g,' ').replace(/\n{3,}/g,'\n\n').trim();
 function inspectText(value:string):Finding[]{
  const out:Finding[]=[];const t=value.trim();if(!t)return out;
  if(/\b(?:vários|muitos|alguns)\b/i.test(t)&&!/(?:personagens|pessoas|objetos|elementos)\b/i.test(t))out.push({id:'vague-quantity',level:'warning',title:'Quantidade ambígua',detail:'Especifique quantos sujeitos devem aparecer e quais são eles.',target:'text'});
