@@ -103,6 +103,7 @@ export function createExternalApiFacade({
           return apiError(res, 501, 'project_creation_unavailable', 'Criação de projetos indisponível neste servidor.', requestId);
         }
         const input = await readJson(req, 64 * 1024);
+        if (!input || typeof input !== 'object' || Array.isArray(input)) return apiError(res, 400, 'invalid_project', 'O corpo deve ser um objeto JSON.', requestId);
         const name = typeof input.name === 'string' ? input.name.trim() : '';
         const description = typeof input.description === 'string' ? input.description.trim() : '';
         if (!name || name.length > 160 || description.length > 4000) {
@@ -149,6 +150,7 @@ export function createExternalApiFacade({
           requireScope(principal, 'projects:write');
           await requireProject(principal, projectId, 'write');
           const input = await readJson(req, 64 * 1024);
+          if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length === 0) return apiError(res, 400, 'invalid_project', 'Informe ao menos um campo em um objeto JSON.', requestId);
           const snapshot = projectData.snapshot(projectId);
           const current = snapshot.collections?.projects?.[0] || { id: projectId, projectId };
           const name = input.name === undefined ? current.name : (typeof input.name === 'string' ? input.name.trim() : '');
@@ -173,6 +175,7 @@ export function createExternalApiFacade({
         requireScope(principal, scope);
         await requireProject(principal, projectId, isWrite ? 'write' : 'read');
 
+        if ((resource === 'scenes' || resource === 'characters') && req.method === 'GET' && recordId) return apiError(res, 405, 'method_not_allowed', 'Use a rota da coleção para listar registros.', requestId);
         if ((resource === 'scenes' || resource === 'characters') && req.method === 'GET') {
           const snapshot = projectData.snapshot(projectId);
           const records = Array.isArray(snapshot.collections?.[resource]) ? snapshot.collections[resource] : [];
@@ -240,6 +243,7 @@ export function createExternalApiFacade({
         }
         if (resource === 'context' && req.method === 'POST') {
           const input = await readJson(req, 64 * 1024);
+          if (!input || typeof input !== 'object' || Array.isArray(input)) return apiError(res, 400, 'invalid_context', 'O corpo deve ser um objeto JSON.', requestId);
           const characterIds = Array.isArray(input.characterIds) ? input.characterIds.slice(0, 20) : [];
           if (characterIds.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id))) {
             return apiError(res, 400, 'invalid_character_ids', 'characterIds contém identificadores inválidos.', requestId);
