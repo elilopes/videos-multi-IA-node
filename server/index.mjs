@@ -442,6 +442,15 @@ const localVideoRuntime = createLocalVideoRuntime({onGenerate:async(result,input
   catch(error){await objectStorage.remove(projectId,object.id).catch(()=>{});throw error;}
   return {...result,resultUrl:asset.sourceUrl,resultStorageUri:asset.sourceUrl,assetId:asset.id,asset};
 }});
+const { createFaceFusionRuntime } = await import('./facefusion-runtime.mjs');
+const faceFusionRuntime = createFaceFusionRuntime({
+  root: ROOT,
+  runtimeRoot: path.resolve(process.env.MULTIAI_FACEFUSION_RUNTIME_PATH || path.join(ROOT, 'data', 'facefusion')),
+  jobsPath: path.resolve(process.env.MULTIAI_FACEFUSION_JOBS_PATH || path.join(ROOT, 'data', 'facefusion', 'jobs.json')),
+  objectStorage,
+  projectData
+});
+await faceFusionRuntime.recover().catch(error => process.stderr.write('FaceFusion job recovery failed: ' + error.message + '\\n'));
 const videoRestorationDependencies=createVideoRestorationDependencyManager();
 const submitWithContinuity=async input=>{const context=buildContext({projectId:input.projectId,sceneId:input.sceneId,characterIds:input.characterIds||[],environmentId:input.environmentId||''});return videoJobs.submit(prepareProviderContinuity(input,context));};
 const videoOrchestrator = createVideoOrchestrator({ statePath: path.resolve(process.env.MULTIAI_VIDEO_ORCHESTRATOR_PATH || path.join(ROOT, 'data', 'video-orchestrator.json')), submitVideo: submitWithContinuity, runLocalVideo: input => localVideoRuntime.generate(input), getVideoJobs: () => videoJobs.list(), isConfigured: id => configuredVideoProviders.has(id) });
@@ -1095,6 +1104,11 @@ server.headersTimeout = 60 * 1000;
     const subtitleJobMatch=url.pathname.match(new RegExp('^/api/subtitles/jobs/([a-f0-9-]{36})$'));
     if(subtitleJobMatch&&req.method==='GET'){try{return send(res,200,{job:subtitleRuntime.get(subtitleJobMatch[1])});}catch(error){return send(res,error.status||404,{error:error.message});}}
     if(subtitleJobMatch&&req.method==='DELETE'){try{return send(res,200,{job:await subtitleRuntime.cancel(subtitleJobMatch[1])});}catch(error){return send(res,error.status||404,{error:error.message});}}
+    if(url.pathname==='/api/facefusion/status'&&req.method==='GET'){try{return send(res,200,await faceFusionRuntime.inspect());}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao inspecionar FaceFusion.'});}}
+    if(url.pathname==='/api/facefusion/jobs'&&req.method==='POST'){try{const input=await bodyJson(req,64*1024);return send(res,202,{job:await faceFusionRuntime.submit(input)});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao iniciar FaceFusion.'});}}
+    const faceFusionJobMatch=url.pathname.match(/^\\/api\\/facefusion\\/jobs\\/([a-f0-9-]{36})$/);
+    if(faceFusionJobMatch&&req.method==='GET'){try{return send(res,200,{job:faceFusionRuntime.get(faceFusionJobMatch[1])});}catch(error){return send(res,error.status||404,{error:error.message||'Job FaceFusion não encontrado.'});}}
+    if(faceFusionJobMatch&&req.method==='DELETE'){try{return send(res,200,{job:await faceFusionRuntime.cancel(faceFusionJobMatch[1])});}catch(error){return send(res,error.status||404,{error:error.message||'Falha ao cancelar job FaceFusion.'});}}
     if(url.pathname==='/api/avatar-lipsync/catalog'&&req.method==='GET')return send(res,200,{engines:avatarLipSync.catalog()});
     if(url.pathname==='/api/avatar-lipsync/hardware'&&req.method==='GET')return send(res,200,await avatarLipSync.hardware());
     if(url.pathname==='/api/avatar-lipsync/faces'&&req.method==='POST'){try{const input=await bodyJson(req,16384);const runtime=await avatarLipSync.inspect(String(input.engine||''));if(!runtime.installed||!runtime.faceDetectorInstalled)throw Object.assign(new Error('Instale primeiro o runtime, o OpenCV e o detector YuNet.'),{status:409});return send(res,200,{analysis:await avatarLipSync.scanFaces({projectId:String(input.projectId||''),videoId:String(input.videoId||''),engine:String(input.engine||'')})});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao analisar rostos.'});}}
