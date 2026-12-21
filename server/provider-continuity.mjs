@@ -33,17 +33,23 @@ export function prepareProviderContinuity(input,context){
   else if(mode==='image-to-video'&&existing.length){output.referenceImages=existing.slice(0,1);selected=existing.slice(0,1);if(candidates.length)warnings.push('Uma referência existente foi priorizada; referências adicionais não são aceitas neste endpoint Runway.');}
   else {output.referenceImages=[];if(candidates.length)warnings.push('Runway text-to-video não recebe imagem de referência neste adaptador; contexto textual aplicado.');}
  }else if(providerId==='replicate'||providerId==='fal'){
-  const mapping=input.continuityMapping;
-  if(mapping&&typeof mapping==='object'&&Array.isArray(mapping.imageFields)&&mapping.imageFields.length){
-   const modelInput={...(input.modelInput||{})};const mappedImages=[...sourceFrame,...candidates];
-   for(let i=0;i<Math.min(mapping.imageFields.length,mappedImages.length);i++){
-    const field=text(mapping.imageFields[i]);
-    if(!/^[a-zA-Z0-9_]{1,64}$/.test(field))continue;
-    if(bytes(mappedImages[i])+selected.reduce((sum,item)=>sum+bytes(item),0)>8*1024*1024)continue;modelInput[field]=mappedImages[i].dataUrl;selected.push(mappedImages[i]);
-   }
-   if(text(mapping.promptField)&&/^[a-zA-Z0-9_]{1,64}$/.test(mapping.promptField))modelInput[mapping.promptField]=output.prompt;
-   output.modelInput=modelInput;
-  }else {const modelInput={...(input.modelInput||{})};if(Object.prototype.hasOwnProperty.call(modelInput,'prompt'))modelInput.prompt=output.prompt;output.modelInput=modelInput;if(candidates.length)warnings.push('Replicate/fal.ai: configure os campos de imagem do modelo em continuityMapping; apenas o contexto textual foi aplicado.');}
+  const mapping=input.continuityMapping&&typeof input.continuityMapping==='object'?input.continuityMapping:{};
+  const modelInput={...(input.modelInput||{})};
+  const imageFields=Array.isArray(mapping.imageFields)?mapping.imageFields:Object.keys(modelInput).filter(key=>/(image|frame|reference)/i.test(key));
+  const promptField=text(mapping.promptField)|| (Object.prototype.hasOwnProperty.call(modelInput,'prompt')?'prompt':'prompt');
+  if(/^[a-zA-Z0-9_]{1,64}$/.test(promptField))modelInput[promptField]=output.prompt;
+  const mappedImages=[...sourceFrame,...candidates];let usedBytes=0;
+  for(let i=0;i<Math.min(imageFields.length,mappedImages.length);i++){
+   const field=text(imageFields[i]);if(!/^[a-zA-Z0-9_]{1,64}$/.test(field))continue;
+   const item=mappedImages[i],size=bytes(item);if(!size||usedBytes+size>8*1024*1024)continue;
+   const current=modelInput[field];
+   if(Array.isArray(current)){modelInput[field]=[...current,item.dataUrl];selected.push(item);usedBytes+=size;}
+   else if(current===undefined||current===null||current===''){modelInput[field]=item.dataUrl;selected.push(item);usedBytes+=size;}
+   else if(mapping.imageFields){warnings.push('Campo de imagem '+field+' já contém uma entrada; foi preservado.');}
+  }
+  output.modelInput=modelInput;
+  if(candidates.length&&!selected.length)warnings.push('Replicate/fal.ai: o schema do modelo não expõe campos de imagem conhecidos; contexto textual aplicado. Configure continuityMapping para nomes de campo não convencionais.');
+ }
  }
  output.continuityReport={applied:true,providerId,model,characterCount:context.characters?.length||0,environmentId:context.environment?.id||null,referenceImagesApplied:selected.length,referenceImagesAvailable:candidates.length,warnings,scope:'provider-adapter'};
  return output;
