@@ -5,10 +5,10 @@ import { buildFaceFusionArgs, validateFaceFusionJobInput } from './facefusion-ru
 test('FaceFusion job validation accepts supported providers and reference selector', () => {
   assert.deepEqual(validateFaceFusionJobInput({
     projectId: 'project_1', sourceObjectId: 'source_1', referenceObjectId: 'face_1',
-    executionProvider: 'cuda', faceSelectorMode: 'reference'
+    executionProvider: 'cuda', faceSelectorMode: 'reference', cleanupInputObjects: true
   }), {
     projectId: 'project_1', sourceObjectId: 'source_1', referenceObjectId: 'face_1',
-    executionProvider: 'cuda', faceSelectorMode: 'reference'
+    executionProvider: 'cuda', faceSelectorMode: 'reference', cleanupInputObjects: true
   });
 });
 
