@@ -94,6 +94,7 @@ test('an accepted provider job that fails is automatically resubmitted to its fa
    assert.equal(predicate(), true, 'timed out waiting for the provider fallback state');
   };
   await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_d',videoId:'video_d',durationSeconds:8,outputGcsUri:'gs://bucket/out'}),send:(res,status,data)=>({status,data})});
+  await waitFor(()=>calls.length===1 && orchestrator.list()[0]?.providerId==='kling');
   await orchestrator.handle({method:'GET'},{},new URL('http://local/api/video-orchestrator/jobs?projectId=project_d'),{readJson:async()=>({}),send:(res,status,data)=>({status,data})});
   await waitFor(()=>calls.length===2 && orchestrator.list()[0]?.providerId==='veo');
   await orchestrator.handle({method:'GET'},{},new URL('http://local/api/video-orchestrator/jobs?projectId=project_d'),{readJson:async()=>({}),send:(res,status,data)=>({status,data})});
