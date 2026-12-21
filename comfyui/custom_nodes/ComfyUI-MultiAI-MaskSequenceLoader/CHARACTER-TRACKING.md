@@ -6,7 +6,7 @@ This custom node provides the first executable stage of character replacement: p
 
 When using the MultiAI Film Studio installer, run **Sistema → ComfyUI → Instalar/atualizar nós MultiAI** once. The Studio copies this managed node package into `ComfyUI/custom_nodes`. Restart ComfyUI after installation.
 
-The node uses the `torch` and `torchvision` packages already installed by ComfyUI. No additional pip package is required. The first execution downloads the pretrained TorchVision Mask R-CNN ResNet-50 FPN COCO weights into ComfyUI's Torch Hub model cache.
+The node uses the `torch` and `torchvision` packages already installed by ComfyUI. No additional pip package is required. The first execution downloads the pretrained TorchVision Mask R-CNN ResNet-50 FPN COCO weights into ComfyUI's Torch Hub model cache. The node uses the accelerator selected by ComfyUI; CPU fallback is supported but can be considerably slower.
 
 ## Node
 
