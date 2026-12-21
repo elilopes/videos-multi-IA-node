@@ -192,6 +192,9 @@ test('scene and character writes enforce write scope, project ACL and record val
   const createdScene = await invoke(facade, 'POST', '/api/v1/projects/project_1/scenes', { title: 'Cena 1' });
   assert.equal(createdScene.statusCode, 201);
   const sceneId = createdScene.json().scene.id;
+  const sceneDetail = await invoke(facade, 'GET', '/api/v1/projects/project_1/scenes/' + sceneId);
+  assert.equal(sceneDetail.statusCode, 200);
+  assert.equal(sceneDetail.json().scene.id, sceneId);
   const listed = await invoke(facade, 'GET', '/api/v1/projects/project_1/scenes?limit=10&offset=0');
   assert.equal(listed.statusCode, 200);
   assert.equal(listed.json().page.total, 1);
@@ -200,6 +203,9 @@ test('scene and character writes enforce write scope, project ACL and record val
   const character = await invoke(facade, 'POST', '/api/v1/projects/project_1/characters', { name: 'Lia', appearance: 'Cabelo preto' });
   assert.equal(character.statusCode, 201);
   const characterId = character.json().character.id;
+  const characterDetail = await invoke(facade, 'GET', '/api/v1/projects/project_1/characters/' + characterId);
+  assert.equal(characterDetail.statusCode, 200);
+  assert.equal(characterDetail.json().character.name, 'Lia');
   const updated = await invoke(facade, 'PUT', '/api/v1/projects/project_1/scenes/' + sceneId, { title: 'Cena revisada', characterIds: [characterId] });
   assert.equal(updated.statusCode, 200);
   const referencedDelete = await invoke(facade, 'DELETE', '/api/v1/projects/project_1/characters/' + characterId);
