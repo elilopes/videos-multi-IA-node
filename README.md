@@ -649,9 +649,9 @@ Limites de upload nesta primeira versão: vídeo até 250 MiB e imagem de refer�
 A seção **Projeto → Substituir personagens** oferece dois modos independentes:
 
 - **Personagem completo:** workflow de vídeo baseado em Wan2.2 Animate ou outro pipeline compatível. Para vídeos com várias pessoas, a segmentação e o rastreamento por pessoa precisam ser executados antes da etapa generativa; o nó MultiAI Person Tracking fornece máscaras/rastreamento, mas não substitui identidades por si só.
-- **Somente rosto:** workflow de face swap com nó customizado **ReActor** ou **FaceFusion** no ComfyUI. O vídeo deve ser decodificado em frames, os frames devem entrar no socket de destino do nó, a foto enviada deve entrar no socket da face-fonte e a saída deve ser recomposta em vídeo.
+- **Somente rosto:** pode usar ReActor como nó customizado do ComfyUI ou FaceFusion standalone executado diretamente pelo backend Node.js. ReActor exige workflow importado; FaceFusion standalone usa a CLI oficial e não depende do ComfyUI.
 
-A validação consulta `/object_info` e verifica se a classe do nó escolhido está realmente instalada. FaceFusion standalone ainda não é iniciado diretamente pelo Node; nesta etapa, a opção FaceFusion requer um custom node compatível dentro do ComfyUI. O workflow é fornecido/importado pelo usuário, pois os nomes dos sockets e os nós de decodificação/encoding variam entre extensões e versões.
+A validação consulta `/object_info` para o ReActor e verifica a instalação/ONNX Runtime para o FaceFusion standalone. O workflow ReActor é fornecido/importado pelo usuário, pois os nomes dos sockets e os nós de decodificação/encoding variam entre extensões e versões.
 
 Em ambos os modos, o arquivo original permanece intacto, o resultado é validado quanto à resolução e duração e é salvo na biblioteca/histórico do projeto. A troca facial altera apenas a identidade facial; não substitui cabelo, corpo, roupa ou pose. Use imagens de referência e vídeos para os quais você tenha autorização de uso.
 
@@ -667,8 +667,8 @@ A instalação do FaceFusion e de seus runtimes Python/ONNX é feita conforme a 
 Configure o backend Node com os caminhos da instalação:
 
 ```dotenv
-MULTIAI_FACEFUSION_PATH=C:\\AI\\FaceFusion
-MULTIAI_FACEFUSION_PYTHON=C:\\AI\\FaceFusion\\.venv\\Scripts\\python.exe
+MULTIAI_FACEFUSION_PATH=C:/AI/FaceFusion
+MULTIAI_FACEFUSION_PYTHON=C:/AI/FaceFusion/.venv/Scripts/python.exe
 ```
 
 No Linux/macOS, informe o diretório do repositório e o Python do ambiente virtual correspondente (por exemplo, `.venv/bin/python`). Reinicie o backend após alterar as variáveis. Se os caminhos não forem definidos, o detector procura instalações em diretórios convencionais do projeto e do usuário.
