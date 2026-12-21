@@ -119,3 +119,27 @@ test('security configuration rejects unsafe rate-limit values', () => {
   assert.throws(() => createExternalApiSecurity({ storePath: '/tmp/clients.json', rateLimit: 0 }), /rateLimit/);
   assert.throws(() => createExternalApiSecurity({ storePath: '/tmp/clients.json', rateWindowMs: 10 }), /rateWindowMs/);
 });
+
+test('per-source route limit throttles unauthenticated attempts without trusting forwarded headers', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-api-ip-rate-'));
+  try {
+    const security = createExternalApiSecurity({
+      storePath: path.join(dir, 'clients.json'),
+      ipRateLimit: 1,
+      rateLimit: 100,
+      rateWindowMs: 60_000,
+    });
+    const req = {
+      url: '/api/v1/providers',
+      headers: { authorization: 'Bearer invalid', 'x-forwarded-for': '203.0.113.9' },
+      socket: { remoteAddress: '192.0.2.10' },
+    };
+    assert.equal(await security.authenticateClient(req), null);
+    await assert.rejects(
+      () => security.authenticateClient(req),
+      error => error.status === 429 && error.code === 'rate_limit_exceeded'
+    );
+    const otherRoute = { ...req, url: '/api/v1/health' };
+    assert.equal(await security.authenticateClient(otherRoute), null);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
