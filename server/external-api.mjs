@@ -185,7 +185,12 @@ export function createExternalApiFacade({
         requireScope(principal, scope);
         await requireProject(principal, projectId, isWrite ? 'write' : 'read');
 
-        if ((resource === 'scenes' || resource === 'characters') && req.method === 'GET' && recordId) return apiError(res, 405, 'method_not_allowed', 'Use a rota da coleção para listar registros.', requestId);
+        if ((resource === 'scenes' || resource === 'characters') && req.method === 'GET' && recordId) {
+          const records = projectData.snapshot(projectId).collections?.[resource] || [];
+          const record = records.find(item => item.id === recordId);
+          if (!record) return apiError(res, 404, 'record_not_found', 'Registro não encontrado.', requestId);
+          return json(res, 200, { projectId, [resource === 'scenes' ? 'scene' : 'character']: record });
+        }
         if ((resource === 'scenes' || resource === 'characters') && req.method === 'GET') {
           const snapshot = projectData.snapshot(projectId);
           const records = Array.isArray(snapshot.collections?.[resource]) ? snapshot.collections[resource] : [];
