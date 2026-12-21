@@ -1476,8 +1476,9 @@ components:
           type: string
       additionalProperties: false
     ProviderCredentialWrite:
-      oneOf:
+      anyOf:
         - $ref: '#/components/schemas/ApiKeyCredentialInput'
+        - $ref: '#/components/schemas/KlingApiKeyCredentialInput'
         - $ref: '#/components/schemas/KlingAkSkCredentialInput'
         - $ref: '#/components/schemas/GoogleServiceAccountCredentialInput'
         - $ref: '#/components/schemas/OpenAICompatibleCredentialInput'
@@ -1493,6 +1494,22 @@ components:
         baseUrl:
           type: string
           maxLength: 2048
+        model:
+          type: string
+          maxLength: 256
+      additionalProperties: false
+    KlingApiKeyCredentialInput:
+      type: object
+      required: [kind, apiKey]
+      properties:
+        kind:
+          type: string
+          const: api-key
+        apiKey:
+          type: string
+          minLength: 1
+          maxLength: 16384
+          writeOnly: true
         model:
           type: string
           maxLength: 256
