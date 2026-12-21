@@ -184,6 +184,296 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
   /generation/jobs:
+    get:
+      tags: [Generation]
+      operationId: listGenerationJobs
+      summary: List jobs within one authorized project.
+      x-core-mapping: videoOrchestrator.list
+      x-implementation-status: facade-draft
+      parameters:
+        - name: projectId
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: '^[a-zA-Z0-9_-]+      tags: [Generation]
+      operationId: createGenerationJob
+      summary: Submit a video generation request.
+      description: Async contract. The final request schema and response states will be aligned with video-orchestrator and video-jobs adapters after handler-by-handler review.
+      x-core-mapping: POST /api/video-orchestrator and POST /api/video-jobs
+      x-implementation-status: contract-draft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenerationJobRequest'
+      responses:
+        '202':
+          description: Job accepted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptedJob'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Request conflicts with current runtime/provider state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /generation/jobs/{jobId}:
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+    get:
+      tags: [Generation]
+      operationId: getGenerationJob
+      summary: Get job state and progress.
+      x-implementation-status: facade-draft
+      responses:
+        '200':
+          description: Job state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Job not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+    delete:
+      tags: [Generation]
+      operationId: cancelGenerationJob
+      summary: Request cancellation of a cancellable job.
+      x-implementation-status: planned
+      responses:
+        '200':
+          description: Cancellation result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Job cannot be cancelled in its current state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /media/objects:
+    post:
+      tags: [Media]
+      operationId: uploadMediaObject
+      summary: Upload a media object into an authorized project.
+      description: External facade will use a bounded streaming upload; internal storage currently uses PUT /api/storage/objects/{objectId} with projectId and filename query parameters.
+      x-core-mapping: PUT /api/storage/objects/{objectId}
+      x-implementation-status: contract-draft
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '201':
+          description: Stored object metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MediaObject'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          description: Upload exceeds the configured size limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+components:
+  securitySchemes:
+    clientBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque-token
+      description: Planned per-client token. Not implemented in the current server.
+  parameters:
+    ProjectId:
+      name: projectId
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: '^[a-zA-Z0-9_-]+$'
+  responses:
+    BadRequest:
+      description: Invalid request.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Unauthorized:
+      description: Missing or invalid client credentials.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Forbidden:
+      description: Client is authenticated but lacks the required scope or project access.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+  schemas:
+    Health:
+      type: object
+      required: [status, apiVersion]
+      properties:
+        status:
+          type: string
+          const: ok
+        apiVersion:
+          type: string
+          const: v1
+    ApiError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            requestId:
+              type: string
+            details:
+              type: object
+              additionalProperties: true
+    BuildContextRequest:
+      type: object
+      properties:
+        sceneId:
+          type: string
+          maxLength: 128
+        characterIds:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            maxLength: 128
+        environmentId:
+          type: string
+          maxLength: 128
+    ProjectSnapshot:
+      type: object
+      description: Draft envelope; collection-specific schemas are pending service contract extraction.
+      additionalProperties: true
+    TimelinePage:
+      type: object
+      description: Draft envelope; exact cursor and event fields are pending extraction from project-data.mjs.
+      additionalProperties: true
+    GenerationEstimateRequest:
+      type: object
+      properties:
+        durationSeconds:
+          type: number
+          exclusiveMinimum: 0
+        resolution:
+          type: string
+        mode:
+          type: string
+        transitionMode:
+          type: string
+        audioMode:
+          type: string
+        variantsCount:
+          type: integer
+          minimum: 1
+        providerId:
+          type: string
+        model:
+          type: string
+        allowedProviders:
+          type: array
+          items:
+            type: string
+        models:
+          type: object
+          additionalProperties:
+            type: string
+    GenerationJobRequest:
+      type: object
+      description: Draft only. Must be aligned with actual video-orchestrator/video-jobs accepted payload before release.
+      additionalProperties: true
+    AcceptedJob:
+      type: object
+      required: [job]
+      properties:
+        job:
+          $ref: '#/components/schemas/Job'
+    Job:
+      type: object
+      description: Draft normalized job envelope; provider-specific states must be mapped explicitly.
+      additionalProperties: true
+    MediaObject:
+      type: object
+      description: Draft metadata envelope returned by objectStorage.put.
+      additionalProperties: true
+
+      responses:
+        '200':
+          description: Jobs belonging to the authorized project.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jobs]
+                properties:
+                  jobs:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Job'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Project not found or not accessible.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
     post:
       tags: [Generation]
       operationId: createGenerationJob
