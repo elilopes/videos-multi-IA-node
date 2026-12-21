@@ -398,3 +398,23 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - O armazenamento oferece upload por stream, hash SHA-256 e isolamento de leitura por projeto; ainda não oferece listagem de objetos nem sincronização automática de exclusões com a coleção `assets`.
 - O renderizador FFmpeg suporta composição, transições, áudio, overlays, máscaras, estabilização e melhoria de imagem; atualmente a execução é síncrona e a consulta de exportação não associa o ID ao projeto. A fachada deverá acrescentar ACL e vínculo projeto/exportação antes de expor downloads.
 - A etapa permanece em auditoria/planejamento; endpoints externos, contrato OpenAPI e testes HTTP ainda serão implementados. A etapa 7 também permanece em andamento e será validada separadamente.
+
+
+## SDKs e integração externa
+
+A API externa `/api/v1` possui SDK inicial para TypeScript/JavaScript em `sdks/typescript` e cliente Python de biblioteca padrão em `sdks/python`. Os clientes recebem a URL raiz versionada e um token de aplicação; tokens privilegiados devem permanecer no backend ou em um gerenciador de segredos, nunca em bundles públicos de navegador.
+
+### Jobs de geração
+
+- `POST /generation/jobs`: enfileira geração.
+- `GET /generation/jobs?projectId=...&limit=50&offset=0`: lista jobs com paginação.
+- `GET /generation/jobs/{jobId}`: consulta estado.
+- `DELETE /generation/jobs/{jobId}`: cancela somente enquanto o job está na fila.
+- O cancelamento exige o escopo `generation:cancel`. Jobs já submetidos ao provedor ou em execução retornam HTTP 409; não há promessa de cancelamento remoto.
+- A listagem retorna `page.limit`, `page.offset`, `page.total` e `page.hasMore`.
+
+O SDK TypeScript encaminha opcionalmente o cabeçalho `Idempotency-Key` para compatibilidade futura; o backend ainda não garante deduplicação idempotente. Não trate esse cabeçalho como garantia contra submissões duplicadas.
+
+### Limites da implementação
+
+Os SDKs cobrem a superfície estável disponível nesta etapa e não substituem o acesso completo do React + Node.js aos serviços internos. Operações de mídia, armazenamento e pós-produção permanecem na etapa 8.
