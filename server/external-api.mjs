@@ -310,7 +310,16 @@ export function createExternalApiFacade({
         const result = await videoOrchestrator.retry(match[1]);
         return json(res, 202, { jobs: (result.jobs || []).map(normalizedJob), queuePosition: result.queuePosition, selectedPlan: result.plan || null });
       }
-      if (match && req.method === 'GET') {
+      if (match && match[2] === 'retry' && req.method === 'POST') {
+        requireScope(principal, 'generation:create');
+        const original = videoOrchestrator.list().find(item => item.id === match[1]);
+        if (!original) return apiError(res, 404, 'job_not_found', 'Job não encontrado.', requestId);
+        await requireProject(principal, original.projectId, 'write');
+        if (typeof videoOrchestrator.retry !== 'function') return apiError(res, 501, 'job_retry_unavailable', 'Reexecução não disponível neste orquestrador.', requestId);
+        const result = await videoOrchestrator.retry(match[1]);
+        return json(res, 202, { jobs: (result.jobs || []).map(normalizedJob), queuePosition: result.queuePosition, selectedPlan: result.plan || null });
+      }
+      if (match && !match[2] && req.method === 'GET') {
         requireScope(principal, 'projects:read');
         const projectId = match[1];
         await requireProject(principal, projectId, 'read');
