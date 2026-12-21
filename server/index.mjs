@@ -583,8 +583,9 @@ async function loadProviderCredential(providerId) {
   const vault = await readVault();
   if (!vault[providerId]) throw Object.assign(new Error('Nenhuma credencial cadastrada para este provedor.'), { status: 404, code: 'credential_not_found' });
   try {
-    const value = JSON.parse(decrypt(vault[providerId]));
-    return value;
+    const raw = decrypt(vault[providerId]);
+    if (!raw.startsWith('{')) return { kind: 'api-key', apiKey: raw };
+    return JSON.parse(raw);
   } catch {
     throw Object.assign(new Error('Metadados de credencial indisponíveis.'), { status: 500, code: 'credential_unavailable' });
   }
@@ -639,7 +640,10 @@ const externalApiFacade = createExternalApiFacade({
     return Object.keys(PROVIDERS).map(providerId => {
       if (!vault[providerId]) return { providerId, configured: false };
       let saved;
-      try { saved = JSON.parse(decrypt(vault[providerId])); } catch {
+      try {
+        const raw = decrypt(vault[providerId]);
+        saved = raw.startsWith('{') ? JSON.parse(raw) : { kind: 'api-key' };
+      } catch {
         throw new Error('Metadados de credencial indisponíveis.');
       }
       return providerCredentialMetadata(providerId, saved);
