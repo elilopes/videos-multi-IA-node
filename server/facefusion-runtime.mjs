@@ -161,10 +161,13 @@ export function createFaceFusionRuntime({ root, runtimeRoot, jobsPath, objectSto
       const outputPath = path.join(workDir, 'facefusion-output.mp4');
       await fs.copyFile(source.path, sourcePath);
       await fs.copyFile(reference.path, referencePath);
-      const args = buildFaceFusionArgs({ scriptPath: runtime.installPath + path.sep + 'facefusion.py', sourcePath: referencePath, targetPath: sourcePath, outputPath, executionProvider: job.executionProvider === 'auto' ? (runtime.executionProviders.includes('cuda') ? 'cuda' : runtime.executionProviders.includes('directml') ? 'directml' : 'cpu') : job.executionProvider, faceSelectorMode: job.faceSelectorMode });
+      if (job.cancelRequested) { await update(id, { status: 'cancelled', progress: 0, stage: 'Cancelado' }); return; }
+      const preferredProvider = ['cuda', 'directml', 'coreml', 'rocm', 'tensorrt', 'migraphx', 'cpu'].find(provider => runtime.executionProviders.includes(provider)) || 'cpu';
+      const args = buildFaceFusionArgs({ scriptPath: runtime.installPath + path.sep + 'facefusion.py', sourcePath: referencePath, targetPath: sourcePath, outputPath, executionProvider: job.executionProvider === 'auto' ? preferredProvider : job.executionProvider, faceSelectorMode: job.faceSelectorMode });
       await update(id, { status: 'running', progress: 5, stage: 'Iniciando FaceFusion', runtimeVersion: runtime.version, executionProvider: args[args.indexOf('--execution-providers') + 1] });
       const child = spawn(runtime.python, args, { cwd: runtime.installPath, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       children.set(id, child);
+      if (job.cancelRequested) { child.kill('SIGTERM'); }
       let log = '';
       const collect = chunk => {
         log = (log + chunk.toString()).slice(-12000);
