@@ -132,8 +132,8 @@ export function createFaceFusionRuntime({ root, runtimeRoot, jobsPath, objectSto
         'from facefusion import face_analyser',
         'try:',
         ' from facefusion import state_manager',
-        ' state_manager.set_item("face_analyser_order", sys.argv[3])
- state_manager.set_item("face_selector_order", sys.argv[3])',
+        ' state_manager.set_item("face_analyser_order", sys.argv[3])',
+        ' state_manager.set_item("face_selector_order", sys.argv[3])',
         'except Exception:',
         ' import facefusion.globals',
         ' facefusion.globals.face_analyser_order = sys.argv[3]',
@@ -158,7 +158,7 @@ export function createFaceFusionRuntime({ root, runtimeRoot, jobsPath, objectSto
       ].join('\n');
       const result = await commandResult(runtime.python, ['-c', script, videoPath, String(normalizedFrame), String(faceSelectorOrder)], { cwd: runtime.installPath, timeout: 120000 });
       if (result.code !== 0) throw fail('Falha ao detectar rostos com FaceFusion. ' + (result.stderr || result.stdout).slice(-1600), 500);
-      const output = result.stdout.trim().split(/\\r?\\n/).pop() || '{}';
+      const output = result.stdout.trim().split(/\r?\n/).pop() || '{}';
       let parsed;
       try { parsed = JSON.parse(output); } catch { throw fail('O detector FaceFusion retornou uma resposta inválida. ' + output.slice(-800), 500); }
       return { frameNumber: normalizedFrame, width: Number(parsed.width) || 0, height: Number(parsed.height) || 0, faces: Array.isArray(parsed.faces) ? parsed.faces : [] };
