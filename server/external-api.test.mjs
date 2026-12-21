@@ -139,3 +139,36 @@ test('external facade integrates bearer authentication, scopes and project ACL w
     assert.equal(forbiddenScope.statusCode, 403);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('facade exposes rate-limit violations as normalized HTTP 429 responses', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-api-facade-rate-'));
+  try {
+    const security = createExternalApiSecurity({
+      storePath: path.join(dir, 'clients.json'),
+      rateLimit: 1,
+      ipRateLimit: 20,
+    });
+    const created = await security.createClient({
+      name: 'Rate Limited Integration',
+      scopes: ['providers:read'],
+      projectAccess: {},
+    });
+    const facade = createExternalApiFacade({
+      authenticateClient: security.authenticateClient,
+      authorizeProject: security.authorizeProject,
+      projectData: { snapshot: () => ({}), timeline: () => ({ events: [] }) },
+      buildContext: () => ({}),
+      videoOrchestrator: { enqueue: async () => ({ jobs: [], queuePosition: 0 }), list: () => [] },
+      listVideoModelCapabilities: () => [],
+      estimateVideoGeneration: () => ({}),
+    });
+    const req = { method: 'GET', url: '/api/v1/providers', headers: { authorization: 'Bearer ' + created.token }, socket: { remoteAddress: '127.0.0.1' } };
+    const first = response();
+    await facade(req, first, new URL('http://localhost/api/v1/providers'));
+    assert.equal(first.statusCode, 200);
+    const second = response();
+    await facade(req, second, new URL('http://localhost/api/v1/providers'));
+    assert.equal(second.statusCode, 429);
+    assert.equal(second.json().error.code, 'rate_limit_exceeded');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
