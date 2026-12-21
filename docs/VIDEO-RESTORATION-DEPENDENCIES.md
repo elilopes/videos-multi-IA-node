@@ -6,6 +6,7 @@ O backend expõe:
 - `GET /api/video-restoration-dependencies/status`: detecção de fontes, venv, imports Python, PyTorch, CUDA/GPU, pesos esperados e diretórios de nós ComfyUI.
 - `POST /api/video-restoration-dependencies/install` com `{"component":"sam2"}`, `propainter` ou `e2fgvi`: clona somente o repositório oficial allowlisted e instala dependências Python curadas em um venv isolado por componente.
 - `POST /api/video-restoration-dependencies/validate-workflow` com o grafo API: detecta tipos de nós que mencionam SAM2, ProPainter ou E2FGVI.
+- `POST /api/video-restoration-dependencies/validate-pipeline` com o grafo API: valida a presença e a conectividade dos estágios de entrada de vídeo, máscara/segmentação, inpainting temporal e saída de vídeo.
 - `POST /api/video-restoration-dependencies/verify-weights` com `{\"component\":\"sam2\"}`: calcula SHA-256 dos checkpoints presentes e grava um inventário local; não compara com hashes oficiais do publicador.
 
 A interface está na aba ComfyUI → Restauração IA.
@@ -27,7 +28,7 @@ SAM2, ProPainter e E2FGVI são projetos com interfaces e requisitos diferentes. 
 3. workflow com nós de segmentação, propagação de máscara, inpainting e composição temporal conectados;
 4. teste real em um vídeo de referência, com validação de frames, codec e sincronismo.
 
-A validação atual verifica os tipos de nós declarados no grafo, mas não comprova a semântica das conexões nem a qualidade do inpainting. Não marque o recurso como operacional apenas porque a instalação Python terminou.
+A validação estrutural da cadeia verifica os caminhos de conexão do nó de vídeo até o inpainting, da máscara até o inpainting e do inpainting até a saída final. Ela ainda não comprova compatibilidade de tensores, semântica da máscara, precisão de tracking, VRAM disponível nem qualidade do inpainting. Um teste curto com vídeo real continua obrigatório. Não marque o recurso como operacional apenas porque a instalação Python terminou.
 
 ## Continuidade em provedores online
 
