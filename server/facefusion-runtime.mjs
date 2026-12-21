@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 const idPattern = /^[a-zA-Z0-9_-]{1,128}$/;
 const providers = new Set(['auto', 'cpu', 'cuda', 'directml', 'coreml', 'rocm', 'tensorrt', 'migraphx']);
 const selectors = new Set(['reference', 'one', 'many']);
+const analyserOrders = new Set(['left-right', 'right-left', 'top-bottom', 'bottom-top', 'small-large', 'large-small', 'best-worst', 'worst-best']);
 const now = () => new Date().toISOString();
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 
@@ -64,13 +65,19 @@ export function validateFaceFusionJobInput(input = {}) {
   const referenceObjectId = String(input.referenceObjectId || '');
   const executionProvider = String(input.executionProvider || 'auto').toLowerCase();
   const faceSelectorMode = String(input.faceSelectorMode || 'reference').toLowerCase();
+  const faceSelectorOrder = String(input.faceSelectorOrder || 'left-right').toLowerCase();
+  const referenceFrameNumber = Number(input.referenceFrameNumber ?? 0);
+  const referenceFacePosition = Number(input.referenceFacePosition ?? 0);
   if (!idPattern.test(projectId) || !idPattern.test(sourceObjectId) || !idPattern.test(referenceObjectId)) throw fail('Projeto, vídeo ou imagem de referência inválidos.');
   if (!providers.has(executionProvider)) throw fail('Provedor de execução FaceFusion inválido.');
   if (!selectors.has(faceSelectorMode)) throw fail('Modo de seleção facial inválido.');
-  return { projectId, sourceObjectId, referenceObjectId, executionProvider, faceSelectorMode, cleanupInputObjects: input.cleanupInputObjects === true };
+  if (!analyserOrders.has(faceSelectorOrder)) throw fail('Ordem de análise facial inválida.');
+  if (!Number.isSafeInteger(referenceFrameNumber) || referenceFrameNumber < 0 || referenceFrameNumber > 10000000) throw fail('Número do quadro de referência inválido.');
+  if (!Number.isSafeInteger(referenceFacePosition) || referenceFacePosition < 0 || referenceFacePosition > 100) throw fail('Posição do rosto de referência inválida.');
+  return { projectId, sourceObjectId, referenceObjectId, executionProvider, faceSelectorMode, faceSelectorOrder, referenceFrameNumber, referenceFacePosition, cleanupInputObjects: input.cleanupInputObjects === true };
 }
 
-export function buildFaceFusionArgs({ scriptPath, sourcePath, targetPath, outputPath, executionProvider = 'auto', faceSelectorMode = 'reference' }) {
+export function buildFaceFusionArgs({ scriptPath, sourcePath, targetPath, outputPath, executionProvider = 'auto', faceSelectorMode = 'reference', faceSelectorOrder = 'left-right', referenceFrameNumber = 0, referenceFacePosition = 0 }) {
   return [scriptPath, 'headless-run',
     '--source-paths', sourcePath,
     '--target-path', targetPath,
@@ -78,6 +85,9 @@ export function buildFaceFusionArgs({ scriptPath, sourcePath, targetPath, output
     '--processors', 'face_swapper',
     '--execution-providers', executionProvider,
     '--face-selector-mode', faceSelectorMode,
+    '--face-analyser-order', faceSelectorOrder,
+    '--reference-frame-number', String(referenceFrameNumber),
+    '--reference-face-position', String(referenceFacePosition),
     '--log-level', 'info'
   ];
 }
@@ -163,7 +173,7 @@ export function createFaceFusionRuntime({ root, runtimeRoot, jobsPath, objectSto
       await fs.copyFile(reference.path, referencePath);
       if (job.cancelRequested) { await update(id, { status: 'cancelled', progress: 0, stage: 'Cancelado' }); return; }
       const preferredProvider = ['cuda', 'directml', 'coreml', 'rocm', 'tensorrt', 'migraphx', 'cpu'].find(provider => runtime.executionProviders.includes(provider)) || 'cpu';
-      const args = buildFaceFusionArgs({ scriptPath: runtime.installPath + path.sep + 'facefusion.py', sourcePath: referencePath, targetPath: sourcePath, outputPath, executionProvider: job.executionProvider === 'auto' ? preferredProvider : job.executionProvider, faceSelectorMode: job.faceSelectorMode });
+      const args = buildFaceFusionArgs({ scriptPath: runtime.installPath + path.sep + 'facefusion.py', sourcePath: referencePath, targetPath: sourcePath, outputPath, executionProvider: job.executionProvider === 'auto' ? preferredProvider : job.executionProvider, faceSelectorMode: job.faceSelectorMode, faceSelectorOrder: job.faceSelectorOrder, referenceFrameNumber: job.referenceFrameNumber, referenceFacePosition: job.referenceFacePosition });
       await update(id, { status: 'running', progress: 5, stage: 'Iniciando FaceFusion', runtimeVersion: runtime.version, executionProvider: args[args.indexOf('--execution-providers') + 1] });
       const child = spawn(runtime.python, args, { cwd: runtime.installPath, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       children.set(id, child);
