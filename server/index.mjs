@@ -558,6 +558,7 @@ await videoOrchestrator.recover().catch(error => process.stderr.write('Video orc
 const externalApiSecurity = createExternalApiSecurity({
   storePath: path.resolve(process.env.MULTIAI_EXTERNAL_CLIENTS_PATH || path.join(ROOT, 'data', 'external-api-clients.json')),
   rateLimit: Number(process.env.MULTIAI_EXTERNAL_API_RATE_LIMIT || 120),
+  ipRateLimit: Number(process.env.MULTIAI_EXTERNAL_API_IP_RATE_LIMIT || 300),
   rateWindowMs: Number(process.env.MULTIAI_EXTERNAL_API_RATE_WINDOW_MS || 60000),
 });
 const externalApiFacade = createExternalApiFacade({
