@@ -2,7 +2,7 @@
 
 ## Estado do contrato
 
-A especificação `docs/openapi/openapi.yaml` define a versão `1.0.0` do contrato externo disponível sob `/api/v1`; a versão é aditiva e inclui as operações de leitura de projetos, cenas e personagens iniciadas na etapa 5. O namespace está montado no listener Node.js. A especificação descreve apenas as operações efetivamente expostas pela fachada nesta versão; operações de projetos mais abrangentes, cenas/personagens CRUD, configuração de provedores, credenciais, mídia, storage e pós-produção serão adicionadas nas etapas posteriores.
+A especificação `docs/openapi/openapi.yaml` define a versão `1.1.0` do contrato externo disponível sob `/api/v1`; a versão é aditiva e inclui as operações de leitura de projetos, cenas e personagens iniciadas na etapa 5. O namespace está montado no listener Node.js. A especificação descreve apenas as operações efetivamente expostas pela fachada nesta versão; operações de projetos mais abrangentes, cenas/personagens CRUD, configuração de provedores, credenciais, mídia, storage e pós-produção serão adicionadas nas etapas posteriores.
 
 A aplicação principal continua sendo React + Node.js. Ela acessa diretamente os serviços internos completos e não é obrigada a consumir `/api/v1`. A fachada externa é um adaptador adicional para outras interfaces.
 
