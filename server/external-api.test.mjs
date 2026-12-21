@@ -486,3 +486,79 @@ test('post-production render is project-bound and stores an export record',async
  assert.equal(detail.statusCode,200);assert.equal(detail.json().export.kind,'export');
  const cross=await invoke(facade,'GET','/api/v1/projects/project_2/post-production/exports/123e4567-e89b-42d3-a456-426614174000');assert.equal(cross.statusCode,404);
 });
+
+
+test('external API security uses a bounded token index and rejects excess client registrations', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-api-client-cap-'));
+  try {
+    const storePath = path.join(dir, 'clients.json');
+    const security = createExternalApiSecurity({ storePath, maxClients: 1 });
+    const first = await security.createClient({ name: 'First', scopes: ['projects:read'], projectAccess: {} });
+    assert.equal((await security.authenticateClient({ headers: { authorization: 'Bearer ' + first.token } })).clientId, first.clientId);
+    await assert.rejects(
+      () => security.createClient({ name: 'Second', scopes: ['projects:read'], projectAccess: {} }),
+      error => error.status === 429 && error.code === 'client_capacity_reached'
+    );
+    const rotated = await security.rotateClient(first.clientId);
+    assert.equal(await security.authenticateClient({ headers: { authorization: 'Bearer ' + first.token } }), null);
+    assert.equal((await security.authenticateClient({ headers: { authorization: 'Bearer ' + rotated.token } })).clientId, first.clientId);
+    assert.equal(await security.revokeClient(first.clientId), true);
+    assert.equal(await security.authenticateClient({ headers: { authorization: 'Bearer ' + rotated.token } }), null);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('external API IP rate limit is global per source and does not trust forwarded headers', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-api-ip-global-'));
+  try {
+    const security = createExternalApiSecurity({
+      storePath: path.join(dir, 'clients.json'),
+      ipRateLimit: 1,
+      rateLimit: 20,
+      rateWindowMs: 60_000,
+    });
+    const req = {
+      headers: { 'x-forwarded-for': '203.0.113.77' },
+      socket: { remoteAddress: '192.0.2.15' },
+      url: '/api/v1/projects',
+    };
+    assert.equal(await security.authenticateClient(req), null);
+    await assert.rejects(
+      () => security.authenticateClient({ ...req, url: '/api/v1/providers' }),
+      error => error.status === 429 && error.code === 'rate_limit_exceeded'
+    );
+    assert.equal(await security.authenticateClient({
+      headers: { 'x-forwarded-for': '192.0.2.15' },
+      socket: { remoteAddress: '192.0.2.16' },
+      url: '/api/v1/providers',
+    }), null);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('external API rate limiter fails closed when its bounded key capacity is exhausted', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-api-rate-cap-'));
+  try {
+    const security = createExternalApiSecurity({
+      storePath: path.join(dir, 'clients.json'),
+      maxRateLimitKeys: 2,
+      rateLimit: 20,
+      ipRateLimit: 20,
+    });
+    const first = { headers: {}, socket: { remoteAddress: '192.0.2.20' }, url: '/api/v1/health' };
+    assert.equal(await security.authenticateClient(first), null);
+    await assert.rejects(
+      () => security.authenticateClient({ headers: {}, socket: { remoteAddress: '192.0.2.21' }, url: '/api/v1/health' }),
+      error => error.status === 429 && error.code === 'rate_limit_capacity'
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('external API security rejects invalid resource limits at startup', () => {
+  assert.throws(() => createExternalApiSecurity({ storePath: '/tmp/clients.json', maxClients: 0 }), /maxClients/);
+  assert.throws(() => createExternalApiSecurity({ storePath: '/tmp/clients.json', maxRateLimitKeys: 1 }), /maxRateLimitKeys/);
+});
