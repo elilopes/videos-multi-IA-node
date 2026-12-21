@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ShieldCheck, Sparkles, AlertTriangle, Check, X, RotateCcw, WandSparkles, Copy } from 'lucide-react';
+import { ShieldCheck, Sparkles, AlertTriangle, Check, X, RotateCcw, WandSparkles } from 'lucide-react';
 
 type ProviderId='openai'|'gemini'|'claude'|'openai-compatible';
 type Character={name:string;appearance?:string;visualIdentity?:string;bodyDescription?:string;wardrobe?:string;personality?:string;behavior?:string;continuityNotes?:string};
