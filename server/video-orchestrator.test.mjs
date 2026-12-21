@@ -34,8 +34,7 @@ test('automatic routing compares configured prices and enforces global/project c
   await orchestrator.handle({method:'GET'},{},new URL('http://local/api/video-orchestrator/jobs?projectId=project_a'),{readJson:async()=>({}),send:(res,status,data)=>({status,data})});
   await new Promise(r=>setTimeout(r,40));
   assert.equal(maxActive,1);assert.equal(submitted.length,2);assert.ok(orchestrator.list().some(j=>j.status==='succeeded'));assert.ok(orchestrator.list().some(j=>j.status==='submitted'));
-  orchestrator.close();
- }finally{await rm(dir,{recursive:true,force:true});}
+ }finally{await orchestrator.close();await rm(dir,{recursive:true,force:true});}
 });
 
 test('fallback is attempted after primary provider submission fails',async()=>{
@@ -164,7 +163,7 @@ test('manual routing validates Kling 4.5 Preview duration, resolution and audio 
   assert.equal(accepted.status,202);assert.equal(accepted.data.plan.selected.model,'kling-4.5-preview');
   const invalid=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({...base,videoId:'video_k45_invalid',durationSeconds:46}),send:(res,status,data)=>({status,data})});
   assert.equal(invalid.status,400);assert.match(invalid.data.error,/Duração incompatível/);
- }finally{orchestrator.close();await rm(dir,{recursive:true,force:true});}
+ }finally{await orchestrator.close();await rm(dir,{recursive:true,force:true});}
 });
 
 test('manual routing never silently switches to another provider when the chosen model is incompatible',async()=>{
