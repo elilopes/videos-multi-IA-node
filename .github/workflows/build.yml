@@ -20,6 +20,8 @@ jobs:
       - name: Install FFmpeg for post-production integration tests
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: npm run test:server
+      - name: Validate external API OpenAPI contract
+        run: npx --yes @redocly/cli lint docs/openapi/openapi.yaml
       - run: npm run build
 
   desktop-check:
