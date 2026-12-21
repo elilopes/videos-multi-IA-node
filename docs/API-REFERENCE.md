@@ -297,7 +297,7 @@ Este catálogo foi levantado do roteador e dos nomes dos handlers atuais. Rotas 
 
 ## Etapa 2 — contratos OpenAPI 3.1 (concluída)
 
-- Especificação: [docs/openapi/openapi.yaml](./openapi/openapi.yaml), OpenAPI 3.1.0, contrato `1.0.0`.
+- Especificação: [docs/openapi/openapi.yaml](./openapi/openapi.yaml), OpenAPI 3.1.0, contrato `1.1.0`.
 - Diretrizes e critérios: [docs/API-CONTRACT-GUIDELINES.md](./API-CONTRACT-GUIDELINES.md).
 - A especificação descreve todas as operações atualmente montadas em `/api/v1`, métodos, parâmetros, Bearer auth, scopes, ACL por projeto, limites, erros, schemas de request/response e versionamento.
 - Schemas detalhados cobrem snapshot e timeline de projeto, contexto narrativo, catálogo de capacidades dos modelos, estimativas válidas/inválidas e jobs normalizados.
