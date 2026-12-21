@@ -14,6 +14,7 @@ import { getProviderAccountStatuses } from './provider-account-status.mjs';
 import { createExternalApiSecurity } from './external-api-security.mjs';
 import { createExternalApiFacade } from './external-api.mjs';
 import { createExternalApiHttpHandler } from './external-api-http.mjs';
+import { normalizeProviderCredential, providerCredentialMetadata } from './provider-credentials.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 try {
@@ -268,6 +269,17 @@ async function writeVault(value) {
   await fs.rename(temp, VAULT_PATH);
   await fs.chmod(VAULT_PATH, 0o600).catch(() => {});
 }
+let vaultMutationChain = Promise.resolve();
+async function mutateVault(mutator) {
+  const operation = vaultMutationChain.then(async () => {
+    const current = await readVault();
+    const result = await mutator(current);
+    await writeVault(current);
+    return result;
+  });
+  vaultMutationChain = operation.catch(() => {});
+  return operation;
+}
 function provider(id) {
   const config = PROVIDERS[id];
   if (!config) throw Object.assign(new Error('Provedor sem política de autenticação web aprovada.'), { status: 400 });
@@ -325,17 +337,21 @@ function endpointPath(value) {
   if (parsed.origin !== 'https://internal.invalid') throw Object.assign(new Error('Origem externa bloqueada.'), { status: 400 });
   return parsed;
 }
-async function providerCall(id, endpointValue, method, body) {
+async function providerCall(id, endpointValue, method, body, credentialOverride = null, timeoutMs = 180000) {
   const config = provider(id);
   const endpoint = endpointPath(endpointValue);
   method = String(method || 'POST').toUpperCase();
   if (!['GET', 'POST', 'DELETE'].includes(method) && !(id === 'fal' && method === 'PUT')) throw Object.assign(new Error('Método HTTP não permitido para este provedor.'), { status: 400 });
-  const vault = await readVault();
-  if (!vault[id]) throw Object.assign(new Error('Nenhuma credencial cadastrada para ' + id + '.'), { status: 404 });
-  const storedSecret = decrypt(vault[id]);
   let credential;
-  if (storedSecret.startsWith('{')) { try { credential = JSON.parse(storedSecret); } catch { throw Object.assign(new Error('Credencial criptografada possui formato inválido.'), { status: 500 }); } }
-  else credential = { kind: 'api-key', apiKey: storedSecret };
+  if (credentialOverride && typeof credentialOverride === 'object' && !Array.isArray(credentialOverride)) {
+    credential = credentialOverride;
+  } else {
+    const vault = await readVault();
+    if (!vault[id]) throw Object.assign(new Error('Nenhuma credencial cadastrada para ' + id + '.'), { status: 404 });
+    const storedSecret = decrypt(vault[id]);
+    if (storedSecret.startsWith('{')) { try { credential = JSON.parse(storedSecret); } catch { throw Object.assign(new Error('Credencial criptografada possui formato inválido.'), { status: 500 }); } }
+    else credential = { kind: 'api-key', apiKey: storedSecret };
+  }
   const headers = new Headers({ accept: 'application/json' });
   let origin = config.origin;
   let finalPath = endpoint.pathname;
@@ -382,7 +398,7 @@ async function providerCall(id, endpointValue, method, body) {
   if (payload && Buffer.byteLength(payload) > limit) throw Object.assign(new Error('Payload excede o limite permitido.'), { status: 413 });
   if (payload) headers.set('content-type', 'application/json');
   const target = new URL(finalPath + endpoint.search, origin);
-  const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), 180000);
+  const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), timeoutMs);
   let upstream;
   try { upstream = await fetch(target, { method, headers, body: payload, redirect: 'manual', signal: controller.signal }); }
   catch (error) { throw Object.assign(new Error(error.name === 'AbortError' ? 'Tempo limite excedido no provedor.' : 'Falha de conexão com o provedor.'), { status: 502 }); }
@@ -562,6 +578,49 @@ const externalApiSecurity = createExternalApiSecurity({
   ipRateLimit: Number(process.env.MULTIAI_EXTERNAL_API_IP_RATE_LIMIT || 300),
   rateWindowMs: Number(process.env.MULTIAI_EXTERNAL_API_RATE_WINDOW_MS || 60000),
 });
+const providerOrigins = Object.fromEntries(Object.entries(PROVIDERS).map(([id, config]) => [id, config.origin]));
+async function loadProviderCredential(providerId) {
+  const vault = await readVault();
+  if (!vault[providerId]) throw Object.assign(new Error('Nenhuma credencial cadastrada para este provedor.'), { status: 404, code: 'credential_not_found' });
+  try {
+    const value = JSON.parse(decrypt(vault[providerId]));
+    return value;
+  } catch {
+    throw Object.assign(new Error('Metadados de credencial indisponíveis.'), { status: 500, code: 'credential_unavailable' });
+  }
+}
+async function testProviderConnection(providerId, credential) {
+  const checkedAt = new Date().toISOString();
+  if (providerId === 'veo') {
+    try {
+      await googleAccessToken(validateServiceAccount(credential.serviceAccount));
+      return { status: 'authenticated', checkedAt, message: 'OAuth do Google aceitou a Service Account; a permissão de uso do Vertex AI não foi verificada por uma operação de geração.' };
+    } catch {
+      return { status: 'invalid_credentials', checkedAt, message: 'Não foi possível autenticar a Service Account do Google.' };
+    }
+  }
+  const probes = {
+    kling: '/account/costs?start_time=' + (Date.now() - 60_000) + '&end_time=' + Date.now(),
+    runway: '/v1/organization',
+    openai: '/v1/models',
+    'openai-compatible': '/v1/models',
+    gemini: '/v1beta/models',
+    claude: '/v1/models',
+  };
+  const endpoint = probes[providerId];
+  if (!endpoint) return { status: 'not_supported', checkedAt, message: 'Este adaptador ainda não possui uma operação de verificação de credencial sem efeitos colaterais.' };
+  try {
+    const response = await providerCall(providerId, endpoint, 'GET', undefined, credential, 20_000);
+    const providerAccepted = providerId !== 'kling' || Number(response.body?.code) === 0;
+    if (response.ok && providerAccepted) return { status: 'authenticated', checkedAt, message: 'O provedor aceitou a credencial.' };
+    if (response.status === 401 || response.status === 403 || (providerId === 'kling' && !providerAccepted)) {
+      return { status: 'invalid_credentials', checkedAt, message: 'O provedor recusou a autenticação. Confira a credencial e as permissões da conta.' };
+    }
+    return { status: 'error', checkedAt, message: 'O provedor respondeu, mas não foi possível confirmar a credencial.' };
+  } catch {
+    return { status: 'error', checkedAt, message: 'Não foi possível concluir a verificação de conexão com o provedor.' };
+  }
+}
 const externalApiFacade = createExternalApiFacade({
   authenticateClient: externalApiSecurity.authenticateClient,
   authorizeProject: externalApiSecurity.authorizeProject,
@@ -579,18 +638,31 @@ const externalApiFacade = createExternalApiFacade({
     const vault = await readVault();
     return Object.keys(PROVIDERS).map(providerId => {
       if (!vault[providerId]) return { providerId, configured: false };
-      let saved = {};
+      let saved;
       try { saved = JSON.parse(decrypt(vault[providerId])); } catch {
         throw new Error('Metadados de credencial indisponíveis.');
       }
-      return {
-        providerId,
-        configured: true,
-        credentialType: saved.kind || (saved.serviceAccount ? 'google-service-account' : 'api-key'),
-        ...(typeof saved.model === 'string' && saved.model ? { model: saved.model } : {}),
-        ...(typeof saved.location === 'string' && saved.location ? { region: saved.location } : {}),
-      };
+      return providerCredentialMetadata(providerId, saved);
     });
+  },
+  saveProviderCredential: async ({ providerId, credential: input }) => {
+    const normalized = normalizeProviderCredential(providerId, input, { providerOrigins, validateServiceAccount });
+    await mutateVault(vault => { vault[providerId] = encrypt(JSON.stringify(normalized)); });
+    if (['kling', 'veo', 'runway', 'replicate', 'fal'].includes(providerId)) configuredVideoProviders.add(providerId);
+    if (providerId === 'veo') googleTokenCache.clear();
+    return { configured: true };
+  },
+  deleteProviderCredential: async ({ providerId }) => {
+    if (!providerOrigins[providerId]) throw Object.assign(new Error('Provedor não permitido.'), { status: 404, code: 'provider_not_found' });
+    await mutateVault(vault => { delete vault[providerId]; });
+    configuredVideoProviders.delete(providerId);
+    if (providerId === 'veo') googleTokenCache.clear();
+  },
+  testProviderCredential: async ({ providerId, credential: input }) => {
+    if (!providerOrigins[providerId]) throw Object.assign(new Error('Provedor não permitido.'), { status: 404, code: 'provider_not_found' });
+    const candidate = input === undefined ? await loadProviderCredential(providerId) :
+      normalizeProviderCredential(providerId, input, { providerOrigins, validateServiceAccount });
+    return testProviderConnection(providerId, candidate);
   },
 });
 const externalApiHttpHandler = createExternalApiHttpHandler({
@@ -952,7 +1024,7 @@ server.headersTimeout = 60 * 1000;
         if (vault[id]) { try { const raw = JSON.parse(decrypt(vault[id])); if (typeof raw.baseUrl === 'string' && raw.baseUrl) saved.baseUrl = raw.baseUrl; if (typeof raw.model === 'string' && raw.model) saved.model = raw.model;  } catch {} }
         return send(res, 200, { configured: Boolean(vault[id]), ...saved });
       }
-      if (req.method === 'DELETE') { delete vault[id]; configuredVideoProviders.delete(id); if (id === 'veo') googleTokenCache.clear(); await writeVault(vault); return send(res, 200, { configured: false }); }
+      if (req.method === 'DELETE') { await mutateVault(current => { delete current[id]; }); configuredVideoProviders.delete(id); if (id === 'veo') googleTokenCache.clear(); return send(res, 200, { configured: false }); }
       const input = await bodyJson(req, 1024 * 1024);
       let credential;
       if (id === 'kling') {
@@ -990,7 +1062,7 @@ server.headersTimeout = 60 * 1000;
         if (model.length > 256) return send(res, 400, { error: 'Modelo / Deployment excede 256 caracteres.' });
         credential = { kind: 'api-key', apiKey: input.apiKey.trim(), baseUrl, model };
       }
-      vault[id] = encrypt(JSON.stringify(credential)); await writeVault(vault); if(['kling','veo','runway','replicate','fal'].includes(id))configuredVideoProviders.add(id);
+      await mutateVault(current => { current[id] = encrypt(JSON.stringify(credential)); }); if(['kling','veo','runway','replicate','fal'].includes(id))configuredVideoProviders.add(id);
       return send(res, 200, { configured: true });
     }
     if (url.pathname === '/api/context/count' && req.method === 'POST') {
