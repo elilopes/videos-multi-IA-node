@@ -153,7 +153,11 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       const uploadedImage = await uploadComfy(base, reference);
       patch(mapping.videoNodeId, mapping.videoInput, uploadedVideo, true);
       patch(mapping.imageNodeId, mapping.imageInput, uploadedImage, true);
-      const targetInstruction = target === 'all' ? 'Use the distinct character identities visible in the reference image to replace their corresponding subjects in the source video. Preserve one-to-one identity correspondence; do not clone one person’s identity onto every subject. The workflow must support multi-subject reference mapping.' : target === 'first' ? 'Replace only the main/primary detected character with the supplied reference identity; preserve all other people.' : 'Replace only the person explicitly identified in the user instructions with the supplied reference identity; preserve all other people.';
+      const targetInstruction = target === 'all'
+        ? 'Use distinct identities from the reference image and map each one to its matching subject in the source video. Preserve one-to-one identity correspondence; never clone a single identity onto every subject. The workflow must support multi-subject reference mapping.'
+        : target === 'first'
+          ? 'Replace only the primary detected character with the supplied reference identity; preserve every other person.'
+          : 'Replace only the person identified in the user instructions with the supplied reference identity; preserve every other person.';
       patch(mapping.promptNodeId, mapping.promptInput, targetInstruction + '\\n' + prompt.trim(), false);
       patch(mapping.negativeNodeId, mapping.negativeInput, negativePrompt.trim(), false);
       const queuedResponse = await fetch(base + '/prompt', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: workflow, client_id: 'multiai-character-replacement-' + makeId() }) });
