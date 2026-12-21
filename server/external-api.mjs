@@ -137,9 +137,13 @@ export function createExternalApiFacade({
         for (const projectId of projectData.projectIds()) {
           if (await authorizeProject(principal, projectId, 'read') !== true) continue;
           const snapshot = projectData.snapshot(projectId);
+          const metadata = snapshot.collections?.projects?.[0] || {};
           projects.push({
             projectId,
-            updatedAt: snapshot.updatedAt || null,
+            name: typeof metadata.name === 'string' ? metadata.name : null,
+            description: typeof metadata.description === 'string' ? metadata.description : '',
+            archived: metadata.archived === true,
+            updatedAt: snapshot.updatedAt || metadata.updatedAt || null,
             collections: Object.fromEntries(Object.entries(snapshot.collections || {}).map(([name, records]) => [name, Array.isArray(records) ? records.length : 0])),
           });
         }
