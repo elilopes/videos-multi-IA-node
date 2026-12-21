@@ -55,6 +55,9 @@ export class MultiAIClient {
       method: 'POST', headers, body: JSON.stringify(input)
     });
   }
+  retryGenerationJob(jobId: string) {
+    return this.request<{ jobs: GenerationJob[]; queuePosition: number; selectedPlan: unknown }>('/generation/jobs/' + encodeURIComponent(jobId) + '/retry', { method: 'POST' });
+  }
   cancelGenerationJob(jobId: string) {
     return this.request<{ job: GenerationJob }>('/generation/jobs/' + encodeURIComponent(jobId), { method: 'DELETE' });
   }
