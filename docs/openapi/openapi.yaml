@@ -817,14 +817,209 @@ paths:
           required: true
           schema:
             type: string
-            pattern: '^[a-z0-9-]+  /providers/{providerId}/credentials:
+            pattern: '^[a-z0-9-]+$'
+      responses:
+        '200':
+          description: Model capabilities for the selected provider.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [providerId, models]
+                properties:
+                  providerId:
+                    type: string
+                  models:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/VideoModelCapability'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/InternalError'
+  /providers/accounts:
+    get:
+      tags: [Providers]
+      operationId: getProviderAccountStatuses
+      summary: Read provider account status and supported balances.
+      description: Balance is returned only when an existing provider adapter supplies a verifiable value. Unsupported balances are explicitly marked not_supported.
+      x-required-scopes: [providers:read]
+      responses:
+        '200':
+          description: Provider account status snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProviderAccountStatusCollection'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          description: Provider account status is temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          $ref: '#/components/responses/InternalError'
+  /providers/credentials:
+    get:
+      tags: [Providers]
+      operationId: listProviderCredentialMetadata
+      summary: List safe credential metadata.
+      description: Secret values, service-account JSON, private keys, API keys, tokens and secret references are never returned.
+      x-required-scopes: [credentials:read]
+      responses:
+        '200':
+          description: Write-only credential metadata for configured providers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [credentials]
+                properties:
+                  credentials:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ProviderCredentialMetadata'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/InternalError'
+  /providers/{providerId}/credentials:
     parameters:
       - name: providerId
         in: path
         required: true
         schema:
           type: string
-          pattern: '^[a-z0-9-]+    post:
+          pattern: '^[a-z0-9-]+$'
+    put:
+      tags: [Providers]
+      operationId: saveProviderCredential
+      summary: Create or replace a provider credential.
+      description: Mutates the shared Node.js credential vault. Only applications explicitly granted credentials:write by the workspace administrator may do this. Secret values are write-only.
+      x-required-scopes: [credentials:write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProviderCredentialWrite'
+      responses:
+        '200':
+          description: Credential saved without returning secret values.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [providerId, configured]
+                properties:
+                  providerId:
+                    type: string
+                  configured:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        default:
+          $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [Providers]
+      operationId: deleteProviderCredential
+      summary: Delete a provider credential.
+      description: Removes the credential from the shared Node.js vault; does not revoke the key at the provider.
+      x-required-scopes: [credentials:write]
+      responses:
+        '200':
+          description: Credential removed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [providerId, configured]
+                properties:
+                  providerId:
+                    type: string
+                  configured:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        default:
+          $ref: '#/components/responses/InternalError'
+  /providers/{providerId}/credentials/test:
+    post:
+      tags: [Providers]
+      operationId: testProviderCredential
+      summary: Test a saved or candidate provider credential.
+      description: If credential is omitted, tests the saved credential. If supplied, validates and tests the candidate without persisting it. Unsupported probes return 501. Veo verifies Google OAuth token issuance only; it does not prove Vertex AI model permissions or submit a billable generation.
+      x-required-scopes: [credentials:write]
+      parameters:
+        - name: providerId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z0-9-]+$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                credential:
+                  $ref: '#/components/schemas/ProviderCredentialWrite'
+              additionalProperties: false
+      responses:
+        '200':
+          description: Connection test completed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProviderCredentialTestResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '501':
+          description: No safe connection probe is implemented for this provider.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProviderCredentialTestResult'
+        default:
+          $ref: '#/components/responses/InternalError'
+  /generation/estimates:
+    post:
       tags: [Generation]
       operationId: estimateVideoGeneration
       summary: Estimate video generation cost and validate model constraints.
