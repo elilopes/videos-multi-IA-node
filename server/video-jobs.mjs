@@ -160,7 +160,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
         endpoint = '/' + (mode === 'image-to-video' ? 'image-to-video/' : 'text-to-video/') + model;
         payload = { prompt, settings, options: { watermark_info: { enabled: false }, external_task_id: id } };
         if (image) {
-          if(images.length>1&&!['kling-4.0','kling-4.0-flash'].includes(model))throw fail('Este modelo Kling aceita somente uma imagem neste adaptador. Selecione Kling 4.0 ou 4.0 Flash para múltiplas referências.');
+          if(model==='kling-4.5-preview'&&images.length>2)throw fail('Kling 4.5 Preview aceita no máximo um quadro inicial e um quadro final.');if(images.length>1&&!['kling-4.0','kling-4.0-flash','kling-4.5-preview'].includes(model))throw fail('Este modelo Kling aceita somente uma imagem neste adaptador. Selecione Kling 4.0, 4.0 Flash ou 4.5 Preview para múltiplas referências compatíveis.');
           payload.contents=[{type:'prompt',text:prompt},...images.map((img,i)=>({type:img.role==='last_frame'?'last_frame':img.role==='middle_frame'?'middle_frame':img.role==='refer_image'?'refer_image':i===0?'first_frame':'refer_image',url:img.base64,id:img.id}))];
           delete payload.prompt;
         }
