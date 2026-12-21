@@ -633,7 +633,7 @@ server.headersTimeout = 60 * 1000;
         return send(res, 201, { client });
       } catch (error) { return send(res, 400, { error: error.message || 'Não foi possível criar aplicação externa.' }); }
     }
-    const externalClientMatch = url.pathname.match(/^\\/api\\/external-clients\\/(cli_[a-f0-9]{24})(?:\\/(rotate))?$/);
+    const externalClientMatch = url.pathname.match(/^\/api\/external-clients\/(cli_[a-f0-9]{24})(?:\/(rotate))?$/);
     if (externalClientMatch && req.method === 'DELETE') {
       if (!authenticated(req)) return send(res, 401, { error: 'Sessão administrativa necessária.' });
       return send(res, 200, { revoked: await externalApiSecurity.revokeClient(externalClientMatch[1]) });
