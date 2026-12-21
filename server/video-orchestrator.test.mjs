@@ -19,8 +19,7 @@ test('manual routing can select the configured Runway adapter and keeps its mode
   assert.equal(submitted.providerId,'runway');
   assert.equal(submitted.model,'Gen-4.5');
   assert.equal(orchestrator.list()[0].status,'submitted');
-  orchestrator.close();
- }finally{await rm(dir,{recursive:true,force:true});}
+ }finally{orchestrator.close();await rm(dir,{recursive:true,force:true});}
 });
 
 test('automatic routing compares configured prices and enforces global/project concurrency',async()=>{
@@ -165,8 +164,7 @@ test('manual routing validates Kling 4.5 Preview duration, resolution and audio 
   assert.equal(accepted.status,202);assert.equal(accepted.data.plan.selected.model,'kling-4.5-preview');
   const invalid=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({...base,videoId:'video_k45_invalid',durationSeconds:46}),send:(res,status,data)=>({status,data})});
   assert.equal(invalid.status,400);assert.match(invalid.data.error,/Duração incompatível/);
-  orchestrator.close();
- }finally{await rm(dir,{recursive:true,force:true});}
+ }finally{orchestrator.close();await rm(dir,{recursive:true,force:true});}
 });
 
 test('manual routing never silently switches to another provider when the chosen model is incompatible',async()=>{
