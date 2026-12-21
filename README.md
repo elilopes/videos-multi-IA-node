@@ -688,3 +688,7 @@ No Linux/macOS, informe o diretório do repositório e o Python do ambiente virt
 O modo padrão usa correspondência com o rosto de referência (`reference`). Também estão disponíveis os modos `one` e `many`, conforme a semântica da CLI instalada. Em cenas com várias pessoas, revise o resultado antes de aprová-lo: a troca facial não substitui corpo, cabelo ou roupa e a seleção automática pode exigir ajuste de referência/posição.
 
 A CLI e os argumentos são baseados na documentação oficial de [comandos](https://docs.facefusion.io/usage/cli-commands/general), [caminhos](https://docs.facefusion.io/usage/cli-arguments/paths), [processadores](https://docs.facefusion.io/usage/cli-arguments/processors) e [provedores de execução](https://docs.facefusion.io/usage/cli-arguments/execution).
+
+#### Seleção manual do rosto de destino
+
+No painel **Projeto → Substituir personagens → Somente rosto → FaceFusion standalone**, selecione um vídeo para gerar seis quadros de pré-visualização. Clique no quadro em que o rosto-alvo aparece com maior nitidez, informe o FPS real do vídeo, ajuste o índice do rosto (base zero) e escolha a ordenação usada pelo detector. O backend envia ao FaceFusion `--reference-frame-number`, `--reference-face-position` e `--face-analyser-order`; o modo `reference` acompanha a identidade escolhida ao longo do vídeo. A prévia é extraída localmente no navegador e não substitui a detecção facial do FaceFusion.
