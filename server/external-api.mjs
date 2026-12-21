@@ -51,6 +51,9 @@ export function createExternalApiFacade({
   listConfiguredProviders = () => [],
   getProviderAccountStatuses = async () => ({ providers: [] }),
   listProviderCredentialMetadata = async () => [],
+  saveProviderCredential = async () => { throw Object.assign(new Error('Gerenciamento de credenciais indisponível.'), { status: 501 }); },
+  deleteProviderCredential = async () => { throw Object.assign(new Error('Gerenciamento de credenciais indisponível.'), { status: 501 }); },
+  testProviderCredential = async () => ({ status: 'not_supported', message: 'Teste de conexão não disponível para este provedor.' }),
 }) {
   if (typeof authenticateClient !== 'function' || typeof authorizeProject !== 'function') {
     throw new TypeError('External API requires authenticateClient and authorizeProject callbacks.');
@@ -339,6 +342,36 @@ export function createExternalApiFacade({
         requireScope(principal, 'credentials:read');
         const records = await listProviderCredentialMetadata();
         return json(res, 200, { credentials: sanitizeCredentialMetadata(records) });
+      }
+
+      match = url.pathname.match(/^\\/api\\/v1\\/providers\\/([a-z0-9-]+)\\/credentials\\/test$/);
+      if (match && req.method === 'POST') {
+        requireScope(principal, 'credentials:write');
+        const input = await readJson(req, 1024 * 1024);
+        if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => key !== 'credential')) {
+          return apiError(res, 400, 'invalid_credential_test', 'Informe um objeto JSON opcional chamado credential.', requestId);
+        }
+        const result = await testProviderCredential({ providerId: match[1], credential: input.credential });
+        const status = ['authenticated', 'invalid_credentials', 'error', 'not_supported'].includes(result?.status) ? result.status : 'error';
+        return json(res, status === 'not_supported' ? 501 : 200, {
+          providerId: match[1],
+          status,
+          ...(typeof result?.message === 'string' ? { message: result.message.slice(0, 300) } : {}),
+          ...(typeof result?.checkedAt === 'string' ? { checkedAt: result.checkedAt } : {}),
+        });
+      }
+
+      match = url.pathname.match(/^\\/api\\/v1\\/providers\\/([a-z0-9-]+)\\/credentials$/);
+      if (match && req.method === 'PUT') {
+        requireScope(principal, 'credentials:write');
+        const input = await readJson(req, 1024 * 1024);
+        const result = await saveProviderCredential({ providerId: match[1], credential: input });
+        return json(res, 200, { providerId: match[1], configured: result?.configured === true });
+      }
+      if (match && req.method === 'DELETE') {
+        requireScope(principal, 'credentials:write');
+        await deleteProviderCredential({ providerId: match[1] });
+        return json(res, 200, { providerId: match[1], configured: false });
       }
 
       if (url.pathname === '/api/v1/generation/estimates' && req.method === 'POST') {
