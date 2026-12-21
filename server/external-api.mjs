@@ -197,7 +197,7 @@ export function createExternalApiFacade({
           const name = typeof input.name === 'string' ? input.name.trim() : '';
           const title = typeof input.title === 'string' ? input.title.trim() : '';
           if (resource === 'characters' && (!name || name.length > 160)) return apiError(res, 400, 'invalid_character', 'Personagem precisa de um nome com até 160 caracteres.', requestId);
-          if (resource === 'scenes' && ((!title && !name) || title.length > 500 || name.length > 500)) return apiError(res, 400, 'invalid_scene', 'Cena precisa de título ou nome com até 500 caracteres.', requestId);
+          if (resource === 'scenes' && ((!title && !name) || (input.title !== undefined && !title) || (input.name !== undefined && !name) || title.length > 500 || name.length > 500)) return apiError(res, 400, 'invalid_scene', 'Cena precisa de título ou nome com até 500 caracteres.', requestId);
           if (resource === 'scenes' && input.characterIds !== undefined) {
             if (!Array.isArray(input.characterIds) || input.characterIds.length > 100 || input.characterIds.some(id => typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id))) {
               return apiError(res, 400, 'invalid_character_ids', 'characterIds deve conter até 100 identificadores válidos.', requestId);
