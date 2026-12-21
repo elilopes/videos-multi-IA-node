@@ -53,7 +53,7 @@ This is an administrator-supplied example rate table, not a claim about provider
 - `POST /api/video-orchestrator/estimate`: validates a requested model configuration and returns the estimate. For `providerId: "automatic"`, it returns estimates for currently configured and allowed providers.
 - `POST /api/video-orchestrator/plan`: the existing server-side routing planner. Manual selection now fails explicitly when the selected provider/model cannot satisfy duration, resolution, audio or mode, rather than silently selecting another provider.
 
-The planner validates model duration/resolution/mode/audio before queueing. A manual model incompatibility is rejected before any job is created.
+The planner validates model duration/resolution/mode/audio before queueing. For automatic requests above 30 seconds, the Kling candidate switches to Kling 4.5 Preview (3–45 seconds) when the requested resolution/audio mode is compatible and the provider is enabled. A manual model incompatibility is rejected before any job is created.
 
 ## Primary references
 
