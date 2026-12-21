@@ -179,3 +179,14 @@ test('manual routing never silently switches to another provider when the chosen
   orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('automatic routing selects Kling 4.5 Preview for 31–45 second requests when the provider is enabled',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-auto-kling45-'));
+ try{
+  const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:id=>id==='kling',maxConcurrent:1,pricing:{kling:{'kling-4.5-preview':0.07}},submitVideo:async()=>({id:'auto-kling45'})});
+  await orchestrator.recover();
+  const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_auto45',videoId:'video_auto45',strategy:'automatic',allowedProviders:['kling'],durationSeconds:45,resolution:'1080p',mode:'text-to-video',audioMode:'with-audio'}),send:(res,status,data)=>({status,data})});
+  assert.equal(result.status,202);assert.equal(result.data.plan.selected.model,'kling-4.5-preview');
+  orchestrator.close();
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
