@@ -426,3 +426,12 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - CI atualizado e aprovado no job `web-build` da execução #50867535668: 197 testes do servidor, 6 testes TypeScript e 5 testes Python passaram; 0 falhas; OpenAPI 3.1 validado; build web aprovado. [Execução #50867535668](https://github.com/elilopes/videos-multi-IA-node/actions/runs/50867535668).
 - O job `desktop-check` dessa mesma execução ainda estava em andamento na última consulta; ele não é necessário para validar os SDKs nem o build web.
 - Relatório: [docs/API-SDKS-STEP-9.md](./API-SDKS-STEP-9.md).
+
+
+## Etapa 10 — testes, segurança, documentação e lançamento (em implementação)
+
+- A etapa 10 foi iniciada diretamente na branch `main`; nenhuma branch de trabalho ou Pull Request foi criada.
+- Reforços iniciais: índice de tokens, limite de aplicações externas, rate limiting por IP global e limite de memória com bloqueio fail-closed.
+- Testes de regressão foram adicionados para rotação/revogação de tokens, limites de cadastro e rate limiting.
+- Relatório e critérios de liberação: [docs/API-SECURITY-STEP-10.md](./API-SECURITY-STEP-10.md).
+- **A etapa permanece em implementação.** A conclusão depende dos resultados reais do GitHub Actions e do cumprimento de todos os critérios do relatório.
