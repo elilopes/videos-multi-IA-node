@@ -130,7 +130,7 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
     const clientId=typeof options.clientId==='string'?options.clientId:'';
     let idempotencyRecordKey='';
     if(idempotencyKey){
-      if(!clientId||idempotencyKey.length>128||!/^[\\x21-\\x7E]+$/.test(idempotencyKey))throw fail('Idempotency-Key inválida ou sem cliente associado.');
+      if(!clientId||idempotencyKey.length>128||!/^[\x21-\x7E]+$/.test(idempotencyKey))throw fail('Idempotency-Key inválida ou sem cliente associado.');
       idempotencyRecordKey=createHash('sha256').update(clientId+'\\0'+idempotencyKey).digest('hex');
       const fingerprint=createHash('sha256').update(JSON.stringify(input)).digest('hex');
       const previous=idempotency[idempotencyRecordKey];
