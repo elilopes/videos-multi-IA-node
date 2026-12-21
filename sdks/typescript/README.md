@@ -37,8 +37,9 @@ if (latest.job.cancellable) await api.cancelGenerationJob(latest.job.id);
 - `createGenerationJob(input, idempotencyKey?)`
 - `listGenerationJobs(projectId, { limit, offset })`
 - `getGenerationJob(jobId)`
+- `retryGenerationJob(jobId)`
 - `cancelGenerationJob(jobId)`
 
-The optional idempotency key is forwarded as a request header for forward compatibility; server-side idempotency is not yet guaranteed. Cancellation is guaranteed only while a job remains queued. Once submitted to a provider or running, the API returns HTTP 409 rather than claiming a remote cancellation.
+The optional idempotency key is persisted per client. Replaying the same key and payload returns the original jobs; reusing it with a different payload returns HTTP 409. Cancellation is guaranteed only while a job remains queued. Failed/interrupted jobs can be retried when their original request payload is available. Once submitted to a provider or running, the API returns HTTP 409 rather than claiming a remote cancellation.
 
 Set the API base URL to the full versioned root, for example `http://127.0.0.1:8787/api/v1`. Keep tokens in environment variables or a server-side secret manager; never embed privileged tokens in browser bundles.
