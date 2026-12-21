@@ -597,7 +597,7 @@ async function testProviderConnection(providerId, credential) {
       await googleAccessToken(validateServiceAccount(credential.serviceAccount));
       return { status: 'authenticated', checkedAt, message: 'OAuth do Google aceitou a Service Account; a permissão de uso do Vertex AI não foi verificada por uma operação de geração.' };
     } catch {
-      return { status: 'invalid_credentials', checkedAt, message: 'Não foi possível autenticar a Service Account do Google.' };
+      return { status: 'error', checkedAt, message: 'Não foi possível concluir a verificação OAuth da Service Account do Google.' };
     }
   }
   const probes = {
@@ -614,7 +614,7 @@ async function testProviderConnection(providerId, credential) {
     const response = await providerCall(providerId, endpoint, 'GET', undefined, credential, 20_000);
     const providerAccepted = providerId !== 'kling' || Number(response.body?.code) === 0;
     if (response.ok && providerAccepted) return { status: 'authenticated', checkedAt, message: 'O provedor aceitou a credencial.' };
-    if (response.status === 401 || response.status === 403 || (providerId === 'kling' && !providerAccepted)) {
+    if (response.status === 401 || response.status === 403) {
       return { status: 'invalid_credentials', checkedAt, message: 'O provedor recusou a autenticação. Confira a credencial e as permissões da conta.' };
     }
     return { status: 'error', checkedAt, message: 'O provedor respondeu, mas não foi possível confirmar a credencial.' };
