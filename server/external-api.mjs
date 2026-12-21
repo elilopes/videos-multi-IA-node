@@ -467,14 +467,14 @@ export function createExternalApiFacade({
           const limit=url.searchParams.has('limit')?Number(url.searchParams.get('limit')):50,offset=url.searchParams.has('offset')?Number(url.searchParams.get('offset')):0;
           if(!Number.isInteger(limit)||limit<1||limit>200||!Number.isInteger(offset)||offset<0||offset>1000000)return apiError(res,400,'invalid_pagination','limit deve ser 1-200 e offset não negativo.',requestId);
           const all=assets().filter(a=>a&&a.projectId===projectId),page=all.slice(offset,offset+limit);
-          const media=await Promise.all(page.map(async a=>{let available=false;try{await objectStorage.get(projectId,a.id);available=true;}catch{}return {...a,available};}));
+          const media=await Promise.all(page.map(async a=>{let available=false;try{await objectStorage.get(projectId,a.id);available=true;}catch{}return {...a,kind:a.kind||'media',available};}));
           return json(res,200,{projectId,media,page:{limit,offset,total:all.length,hasMore:offset+limit<all.length}});
         }
         if(assetId&&!contentRoute&&req.method==='GET'){
           requireScope(principal,'media:read');await requireProject(principal,projectId,'read');
           const asset=assets().find(a=>a?.id===assetId);if(!asset)return apiError(res,404,'media_not_found','Ativo não encontrado.',requestId);
           let available=false;try{await objectStorage.get(projectId,assetId);available=true;}catch{}
-          return json(res,200,{media:{...asset,available}});
+          return json(res,200,{media:{...asset,kind:asset.kind||'media',available}});
         }
         if(assetId&&contentRoute==='content'&&req.method==='PUT'){
           requireScope(principal,'media:write');await requireProject(principal,projectId,'write');
