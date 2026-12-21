@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createExternalApiFacade } from './external-api.mjs';
+import { createExternalApiSecurity } from './external-api-security.mjs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 
 function response() {
   return {
@@ -93,4 +97,45 @@ test('invalid or unauthorized clients cannot read protected resources', async ()
 
   const noProviderScope = await invoke(fixture({ principal: { clientId: 'client', scopes: [] } }), 'GET', '/api/v1/providers');
   assert.equal(noProviderScope.statusCode, 403);
+});
+
+test('external facade integrates bearer authentication, scopes and project ACL without workspace cookies', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-api-integration-'));
+  try {
+    const security = createExternalApiSecurity({ storePath: path.join(dir, 'clients.json'), rateLimit: 20 });
+    const created = await security.createClient({
+      name: 'Integration Client',
+      scopes: ['projects:read'],
+      projectAccess: { project_1: ['read'] },
+    });
+    const facade = createExternalApiFacade({
+      authenticateClient: security.authenticateClient,
+      authorizeProject: security.authorizeProject,
+      projectData: {
+        snapshot: projectId => ({ projectId, collections: {} }),
+        timeline: () => ({ events: [], nextCursor: null }),
+      },
+      buildContext: () => ({}),
+      videoOrchestrator: { enqueue: async () => ({ jobs: [], queuePosition: 0 }), list: () => [] },
+      listVideoModelCapabilities: () => [],
+      estimateVideoGeneration: () => ({}),
+    });
+    async function request(headers = {}, pathname = '/api/v1/projects/project_1/snapshot') {
+      const res = response();
+      await facade({ method: 'GET', headers }, res, new URL(pathname, 'http://localhost'), { readJson: async () => ({}) });
+      return res;
+    }
+    const authorized = await request({ authorization: 'Bearer ' + created.token });
+    assert.equal(authorized.statusCode, 200);
+    assert.equal(authorized.json().projectId, 'project_1');
+
+    const cookieOnly = await request({ cookie: 'multiai_session=workspace-session' });
+    assert.equal(cookieOnly.statusCode, 401);
+
+    const outsideAcl = await request({ authorization: 'Bearer ' + created.token }, '/api/v1/projects/project_2/snapshot');
+    assert.equal(outsideAcl.statusCode, 404);
+
+    const forbiddenScope = await request({ authorization: 'Bearer ' + created.token }, '/api/v1/providers');
+    assert.equal(forbiddenScope.statusCode, 403);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
