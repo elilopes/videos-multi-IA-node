@@ -6,6 +6,7 @@ O backend expõe:
 - `GET /api/video-restoration-dependencies/status`: detecção de fontes, venv, imports Python, PyTorch, CUDA/GPU, pesos esperados e diretórios de nós ComfyUI.
 - `POST /api/video-restoration-dependencies/install` com `{"component":"sam2"}`, `propainter` ou `e2fgvi`: clona somente o repositório oficial allowlisted e instala dependências Python curadas em um venv isolado por componente.
 - `POST /api/video-restoration-dependencies/validate-workflow` com o grafo API: detecta tipos de nós que mencionam SAM2, ProPainter ou E2FGVI.
+- `POST /api/video-restoration-dependencies/verify-weights` com `{\"component\":\"sam2\"}`: calcula SHA-256 dos checkpoints presentes e grava um inventário local; não compara com hashes oficiais do publicador.
 
 A interface está na aba ComfyUI → Restauração IA.
 
@@ -13,7 +14,7 @@ A interface está na aba ComfyUI → Restauração IA.
 
 - O Python-base é selecionado por `MULTIAI_PYTHON`; cada componente recebe seu próprio venv com `--system-site-packages`, para reutilizar PyTorch/CUDA já instalado sem substituí-lo.
 - PyTorch e CUDA não são atualizados automaticamente. O diagnóstico testa importação e alocação CUDA, informa versão e GPU.
-- Pesos grandes não são baixados automaticamente. O status lista os nomes esperados e o diretório para que o operador possa baixar o checkpoint oficial e validar a origem.
+- Pesos grandes não são baixados automaticamente. O status lista os nomes esperados e o diretório para que o operador possa baixar o checkpoint oficial. A ação explícita de SHA-256 gera um inventário local de integridade, mas não comprova a origem nem substitui um hash publicado pelo fornecedor.
 - O instalador clona fontes oficiais em `data/video-restoration/sources`, guarda pesos em `data/video-restoration/weights` e cria venvs em `data/video-restoration/venvs` (ou no caminho configurado por `MULTIAI_VIDEO_RESTORATION_PATH`).
 - A instalação de fontes e bibliotecas Python não instala automaticamente wrappers de nós ComfyUI. O status detecta pacotes de nós presentes; a validação do workflow procura os tipos de nó no grafo importado.
 
