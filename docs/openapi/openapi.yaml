@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: MultiAI Film Studio External Integration API
-  version: 1.0.0
+  version: 1.1.0
   summary: Stable v1 contract for the currently exposed external integration operations.
   description: |
     This document defines the current /api/v1 external facade. Protected
