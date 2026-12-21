@@ -236,6 +236,10 @@ test('context and timeline adapters validate bounded input', async () => {
   const optedIn = await invoke(fixture(), 'POST', '/api/v1/projects/project_1/context', { includeContinuity: true, includeReferenceImages: true });
   assert.equal(optedIn.json().context.includeContinuity, true);
   assert.equal(optedIn.json().context.includeReferenceImages, true);
+  const tooManyCharacters = await invoke(fixture(), 'POST', '/api/v1/projects/project_1/context', { characterIds: Array.from({ length: 21 }, (_, i) => 'c' + i) });
+  assert.equal(tooManyCharacters.statusCode, 400);
+  const invalidFlag = await invoke(fixture(), 'POST', '/api/v1/projects/project_1/context', { includeContinuity: 'yes' });
+  assert.equal(invalidFlag.statusCode, 400);
 
   const invalid = await invoke(fixture(), 'GET', '/api/v1/projects/project_1/timeline?limit=999');
   assert.equal(invalid.statusCode, 400);
