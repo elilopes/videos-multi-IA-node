@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 const validProjectId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 
 function json(res, status, value, headers = {}) {
@@ -96,6 +97,27 @@ export function createExternalApiFacade({
         return apiError(res, 401, 'unauthorized', 'Credenciais de cliente ausentes ou inválidas.', requestId);
       }
 
+      if (url.pathname === '/api/v1/projects' && req.method === 'POST') {
+        requireScope(principal, 'projects:write');
+        if (typeof projectData.createProject !== 'function' || typeof io.grantProjectAccess !== 'function') {
+          return apiError(res, 501, 'project_creation_unavailable', 'Criação de projetos indisponível neste servidor.', requestId);
+        }
+        const input = await readJson(req, 64 * 1024);
+        const name = typeof input.name === 'string' ? input.name.trim() : '';
+        const description = typeof input.description === 'string' ? input.description.trim() : '';
+        if (!name || name.length > 160 || description.length > 4000) {
+          return apiError(res, 400, 'invalid_project', 'Informe um nome de até 160 caracteres e uma descrição de até 4000 caracteres.', requestId);
+        }
+        const created = await projectData.createProject({ name, description, ownerClientId: principal.clientId });
+        try {
+          await io.grantProjectAccess(principal, created.projectId, ['read', 'write']);
+        } catch (error) {
+          await projectData.removeProject?.(created.projectId).catch(() => {});
+          throw error;
+        }
+        return json(res, 201, created);
+      }
+
       if (url.pathname === '/api/v1/projects' && req.method === 'GET') {
         requireScope(principal, 'projects:read');
         if (typeof projectData.projectIds !== 'function') {
@@ -114,17 +136,49 @@ export function createExternalApiFacade({
         return json(res, 200, { projects });
       }
 
-      let match = url.pathname.match(/^\/api\/v1\/projects\/([a-zA-Z0-9_-]{1,128})\/(snapshot|timeline|context|scenes|characters)$/);
+      let match = url.pathname.match(/^\\/api\\/v1\\/projects\\/([a-zA-Z0-9_-]{1,128})\\/(snapshot|timeline|context|scenes|characters)(?:\\/([a-zA-Z0-9_-]{1,128}))?$/);
       if (match) {
-        const [, projectId, resource] = match;
-        const scope = resource === 'context' ? 'context:read' : 'projects:read';
+        const [, projectId, resource, recordId] = match;
+        const isWrite = ['POST', 'PUT', 'DELETE'].includes(req.method) && ['scenes', 'characters'].includes(resource);
+        const scope = resource === 'context' ? 'context:read' : (isWrite ? 'projects:write' : 'projects:read');
         requireScope(principal, scope);
-        await requireProject(principal, projectId, 'read');
+        await requireProject(principal, projectId, isWrite ? 'write' : 'read');
 
         if ((resource === 'scenes' || resource === 'characters') && req.method === 'GET') {
           const snapshot = projectData.snapshot(projectId);
-          const records = snapshot.collections?.[resource];
-          return json(res, 200, { projectId, [resource]: Array.isArray(records) ? records : [] });
+          const records = Array.isArray(snapshot.collections?.[resource]) ? snapshot.collections[resource] : [];
+          const limit = url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : 100;
+          const offset = url.searchParams.has('offset') ? Number(url.searchParams.get('offset')) : 0;
+          if (!Number.isInteger(limit) || limit < 1 || limit > 200 || !Number.isInteger(offset) || offset < 0 || offset > 1000000) {
+            return apiError(res, 400, 'invalid_pagination', 'limit deve ser 1-200 e offset um inteiro não negativo.', requestId);
+          }
+          return json(res, 200, { projectId, [resource]: records.slice(offset, offset + limit), page: { limit, offset, total: records.length, hasMore: offset + limit < records.length } });
+        }
+        if ((resource === 'scenes' || resource === 'characters') && ['POST', 'PUT'].includes(req.method)) {
+          const input = await readJson(req, 12 * 1024 * 1024);
+          const id = req.method === 'PUT' ? recordId : (typeof input.id === 'string' ? input.id : randomUUID());
+          if (!id || !/^[a-zA-Z0-9_-]{1,128}$/.test(id) || (recordId && input.id && input.id !== recordId)) {
+            return apiError(res, 400, 'invalid_record_id', 'Identificador do registro inválido ou divergente.', requestId);
+          }
+          const name = typeof input.name === 'string' ? input.name.trim() : '';
+          const title = typeof input.title === 'string' ? input.title.trim() : '';
+          if (resource === 'characters' && !name) return apiError(res, 400, 'invalid_character', 'Personagem precisa de um nome.', requestId);
+          if (resource === 'scenes' && !title && !name) return apiError(res, 400, 'invalid_scene', 'Cena precisa de título ou nome.', requestId);
+          const current = projectData.snapshot(projectId).collections?.[resource] || [];
+          const exists = current.some(item => item.id === id);
+          if (req.method === 'POST' && exists) return apiError(res, 409, 'record_conflict', 'Já existe um registro com este identificador.', requestId);
+          if (req.method === 'PUT' && !exists) return apiError(res, 404, 'record_not_found', 'Registro não encontrado.', requestId);
+          const now = new Date().toISOString();
+          const record = { ...input, id, projectId, updatedAt: now, ...(input.createdAt ? {} : { createdAt: now }) };
+          const result = await projectData.sync({ projectId, collections: { [resource]: [record] } });
+          if (!result.accepted) return apiError(res, 409, 'record_not_saved', 'O registro não foi persistido.', requestId);
+          return json(res, req.method === 'POST' ? 201 : 200, { projectId, [resource === 'scenes' ? 'scene' : 'character']: record });
+        }
+        if ((resource === 'scenes' || resource === 'characters') && req.method === 'DELETE' && recordId) {
+          const current = projectData.snapshot(projectId).collections?.[resource] || [];
+          if (!current.some(item => item.id === recordId)) return apiError(res, 404, 'record_not_found', 'Registro não encontrado.', requestId);
+          await projectData.sync({ projectId, deletions: [{ collection: resource, id: recordId }] });
+          return json(res, 200, { projectId, deleted: true, id: recordId });
         }
         if (resource === 'snapshot' && req.method === 'GET') {
           return json(res, 200, projectData.snapshot(projectId));
