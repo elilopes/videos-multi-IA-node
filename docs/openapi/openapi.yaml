@@ -1120,6 +1120,15 @@ paths:
         provider services; provider-specific constraints are validated by the
         orchestrator and provider adapter.
       x-required-scopes: [generation:create]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional key scoped to the authenticated client. Replays with the same payload return the original jobs; reusing the key with a different payload returns 409.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
       requestBody:
         required: true
         content:
@@ -1208,6 +1217,31 @@ paths:
           $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/RateLimited'
+    post:
+      tags: [Generation]
+      operationId: retryGenerationJob
+      summary: Retry a failed or interrupted generation job.
+      x-required-scopes: [generation:create]
+      responses:
+        '202':
+          description: A new generation job was enqueued from the original request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptedJobs'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
 components:
   securitySchemes:
     clientBearer:
