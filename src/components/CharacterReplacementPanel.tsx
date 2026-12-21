@@ -128,6 +128,8 @@ export default function CharacterReplacementPanel({ project, characters, videos,
   const [faceFusionFps, setFaceFusionFps] = useState('30');
   const [faceFusionFacePosition, setFaceFusionFacePosition] = useState('0');
   const [faceFusionFaceOrder, setFaceFusionFaceOrder] = useState('left-right');
+  const [faceFusionMultiIdentity, setFaceFusionMultiIdentity] = useState(false);
+  const [faceFusionCastMappings, setFaceFusionCastMappings] = useState<{ id: string; name: string; file: File | null; facePosition: string }[]>([]);
   const [faceFusionSourceObjectId, setFaceFusionSourceObjectId] = useState('');
   const [faceFusionFaces, setFaceFusionFaces] = useState<any[]>([]);
   const [faceFusionAnalyzing, setFaceFusionAnalyzing] = useState(false);
@@ -251,12 +253,17 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       if (!standaloneFaceFusion && (!base || !workflowJson.trim())) throw new Error('Configure o ComfyUI e importe um workflow API de substituição de personagens.');
       const source = sourceFile || (selectedVideo?.url ? await (async () => { const response = await fetch(selectedVideo.url!, { credentials: 'same-origin' }); if (!response.ok) throw new Error('Não foi possível carregar o vídeo selecionado.'); return new File([await response.blob()], selectedVideo.title.replace(/[^a-z0-9._-]/gi, '_') + '.mp4', { type: 'video/mp4' }); })() : null);
       if (!source) throw new Error('Envie um vídeo ou selecione um vídeo pronto do projeto.');
+      const multiCast = standaloneFaceFusion && faceFusionMultiIdentity;
       const reference = referenceFile || (selectedCharacter?.referenceImage ? await (async () => { const response = await fetch(selectedCharacter.referenceImage!); if (!response.ok) throw new Error('Não foi possível carregar a referência do personagem.'); return new File([await response.blob()], 'character-reference.png', { type: 'image/png' }); })() : null);
-      if (!reference) throw new Error('Envie uma foto de referência ou selecione um personagem cadastrado que tenha imagem.');
+      if (!reference && !multiCast) throw new Error('Envie uma foto de referência ou selecione um personagem cadastrado que tenha imagem.');
+      if (multiCast && (faceFusionCastMappings.length < 2 || faceFusionCastMappings.length > 8)) throw new Error('Cadastre de 2 a 8 identidades para a substituição múltipla.');
+      if (multiCast && faceFusionCastMappings.some(item => !item.file || !item.name.trim() || !/^\\d+$/.test(item.facePosition))) throw new Error('Cada identidade precisa de nome, foto de referência e índice de rosto válido.');
+      if (multiCast && new Set(faceFusionCastMappings.map(item => Number(item.facePosition))).size !== faceFusionCastMappings.length) throw new Error('Cada identidade precisa apontar para um rosto de destino diferente.');
       if (source.size > 250 * 1024 * 1024) throw new Error('Vídeo limitado a 250 MiB.');
-      if (reference.size > 30 * 1024 * 1024) throw new Error('Imagem de referência limitada a 30 MiB.');
+      if (reference && reference.size > 30 * 1024 * 1024) throw new Error('Imagem de referência limitada a 30 MiB.');
+      if (multiCast && faceFusionCastMappings.some(item => (item.file?.size || 0) > 30 * 1024 * 1024 || !item.file?.type.startsWith('image/'))) throw new Error('Cada referência precisa ser uma imagem de até 30 MiB.');
       if (!source.type.startsWith('video/')) throw new Error('O arquivo de origem precisa ser um vídeo.');
-      if (!reference.type.startsWith('image/')) throw new Error('A referência precisa ser uma imagem.');
+      if (reference && !reference.type.startsWith('image/')) throw new Error('A referência precisa ser uma imagem.');
       setProgress('Analisando resolução e duração do vídeo de origem…');
       const sourceMetadata = await inspectVideoMetadata(source);
       if (standaloneFaceFusion) {
@@ -268,6 +275,69 @@ export default function CharacterReplacementPanel({ project, characters, videos,
           if (!response.ok) throw new Error('Falha ao enviar ' + filename + ' para o armazenamento Node (HTTP ' + response.status + ').');
           return id;
         };
+        if (multiCast) {
+          setProgress('Preparando substituição de múltiplas identidades…');
+          let currentSourceObjectId = faceFusionSourceObjectId || await uploadProjectFile(source, 'facefusion-source');
+          const originalSourceObjectId = currentSourceObjectId;
+          const referenceObjectIds: string[] = [];
+          let completedJob: any = null;
+          let lastJobId = '';
+          try {
+            for (let index = 0; index < faceFusionCastMappings.length; index++) {
+              const mappingItem = faceFusionCastMappings[index];
+              if (!mappingItem.file) throw new Error('A foto de referência da identidade ' + mappingItem.name + ' não foi selecionada.');
+              setProgress('Identidade ' + (index + 1) + '/' + faceFusionCastMappings.length + ' · enviando referência de ' + mappingItem.name + '…');
+              const referenceObjectId = await uploadProjectFile(mappingItem.file, 'facefusion-cast-' + (index + 1));
+              referenceObjectIds.push(referenceObjectId);
+              const submitted = await fetch('/api/facefusion/jobs', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: project.id, sourceObjectId: currentSourceObjectId, referenceObjectId, executionProvider: faceFusionProvider, faceSelectorMode: 'reference', faceSelectorOrder: faceFusionFaceOrder, referenceFrameNumber: faceFusionFrameNumber, referenceFacePosition: Number(mappingItem.facePosition), cleanupInputObjects: false }) });
+              const submittedData = await submitted.json().catch(() => ({}));
+              if (!submitted.ok || !submittedData.job?.id) throw new Error(submittedData.error || 'Backend não aceitou a etapa ' + mappingItem.name + '.');
+              lastJobId = String(submittedData.job.id);
+              setFaceFusionJobId(lastJobId);
+              await recordProjectEvent({ id: makeId(), projectId: project.id, type: 'video.face_swap.identity_queued', title: 'Troca facial de identidade enviada', description: mappingItem.name + ' · etapa ' + (index + 1) + '/' + faceFusionCastMappings.length, entityId: lastJobId, entityType: 'faceFusionJob', createdAt: now(), metadata: { engine: 'FaceFusion', identityName: mappingItem.name, facePosition: Number(mappingItem.facePosition), referenceFrameNumber: faceFusionFrameNumber, faceSelectorOrder: faceFusionFaceOrder } });
+              await syncProjectSnapshot(project.id);
+              completedJob = null;
+              for (let attempt = 0; attempt < 3600; attempt++) {
+                await new Promise(resolve => window.setTimeout(resolve, 2000));
+                const response = await fetch('/api/facefusion/jobs/' + encodeURIComponent(lastJobId), { credentials: 'same-origin' });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !data.job) throw new Error(data.error || 'Falha ao consultar a etapa FaceFusion de ' + mappingItem.name + '.');
+                completedJob = data.job;
+                setProgress('FaceFusion · ' + mappingItem.name + ' · ' + String(completedJob.stage || 'Processando') + ' · ' + Number(completedJob.progress || 0) + '%');
+                if (completedJob.status === 'failed') throw new Error(completedJob.error || 'FaceFusion falhou na identidade ' + mappingItem.name + '.');
+                if (completedJob.status === 'cancelled') throw new Error('Processamento FaceFusion cancelado.');
+                if (completedJob.status === 'succeeded') break;
+              }
+              if (completedJob?.status !== 'succeeded' || !completedJob.asset?.id || !completedJob.asset?.sourceUrl) throw new Error('FaceFusion não concluiu a etapa da identidade ' + mappingItem.name + '.');
+              currentSourceObjectId = completedJob.asset.id;
+              await fetch('/api/storage/objects/' + encodeURIComponent(referenceObjectId) + '?projectId=' + encodeURIComponent(project.id), { method: 'DELETE', credentials: 'same-origin' }).catch(() => null);
+            }
+            setFaceFusionJobId('');
+            setProgress('Validando o vídeo com todas as identidades substituídas…');
+            const asset = completedJob.asset;
+            const outputResponse = await fetch(asset.sourceUrl, { credentials: 'same-origin' });
+            if (!outputResponse.ok) throw new Error('Não foi possível carregar o resultado final FaceFusion.');
+            const blob = await outputResponse.blob();
+            if (!blob.size || blob.size > 250 * 1024 * 1024) throw new Error('O resultado FaceFusion está vazio ou excede 250 MiB.');
+            const resultMetadata = await inspectVideoMetadata(blob);
+            if (resultMetadata.width !== sourceMetadata.width || resultMetadata.height !== sourceMetadata.height) throw new Error('Controle de qualidade: a resolução de saída difere da origem.');
+            const durationTolerance = Math.max(1, sourceMetadata.duration * 0.02);
+            if (Math.abs(resultMetadata.duration - sourceMetadata.duration) > durationTolerance) throw new Error('Controle de qualidade: a duração de saída difere da origem.');
+            const names = faceFusionCastMappings.map(item => item.name.trim()).join(', ');
+            const record: GeneratedVideo = { id: asset.id, projectId: project.id, sceneId: selectedVideo?.sceneId, title: 'Elenco substituído — ' + (selectedVideo?.title || source.name), provider: 'FaceFusion · Multi-identidade', status: 'ready', durationSeconds: selectedVideo?.durationSeconds, url: asset.sourceUrl, createdAt: now() };
+            await db.videos.add(record);
+            await db.generatedAssets.add({ id: asset.id, projectId: project.id, runId: lastJobId, filename: asset.filename, mimeType: asset.mimeType, size: asset.size, providerId: 'local', status: 'available', sourceUrl: asset.sourceUrl, createdAt: now() });
+            await recordProjectEvent({ id: makeId(), projectId: project.id, type: 'video.face_swap.multi_identity.completed', title: 'Vídeo com múltiplas identidades salvo', description: record.title + ' · ' + names + ' · ' + blob.size + ' bytes', entityId: asset.id, entityType: 'video', createdAt: now(), metadata: { engine: 'facefusion-standalone', executionProvider: completedJob.executionProvider, identities: faceFusionCastMappings.map(item => ({ name: item.name.trim(), facePosition: Number(item.facePosition) })), referenceFrameNumber: faceFusionFrameNumber, faceSelectorOrder: faceFusionFaceOrder } });
+            await syncProjectSnapshot(project.id); setResultUrl(asset.sourceUrl); setResultVideo(record); await onRefresh();
+            onNotice('Substituição de ' + faceFusionCastMappings.length + ' identidades concluída em etapas sequenciais. O vídeo original foi preservado.');
+          } finally {
+            await Promise.all([originalSourceObjectId, ...referenceObjectIds].map(id => fetch('/api/storage/objects/' + encodeURIComponent(id) + '?projectId=' + encodeURIComponent(project.id), { method: 'DELETE', credentials: 'same-origin' }).catch(() => null)));
+            setFaceFusionSourceObjectId('');
+            setFaceFusionJobId('');
+          }
+          return;
+        }
+        if (!reference) throw new Error('A foto de referência não foi informada.');
         setProgress('Enviando vídeo e foto de referência ao backend seguro…');
         const sourceObjectId = faceFusionSourceObjectId || await uploadProjectFile(source, 'facefusion-source');
         const referenceObjectId = await uploadProjectFile(reference, 'facefusion-reference');
@@ -417,6 +487,8 @@ export default function CharacterReplacementPanel({ project, characters, videos,
         <label style={field}>Seleção do rosto no vídeo<select style={input} value={faceFusionSelector} onChange={event => setFaceFusionSelector(event.target.value)}><option value="reference">Correspondência com rosto de referência (recomendado)</option><option value="one">Um rosto selecionado</option><option value="many">Todos os rostos detectados</option></select></label>
         <div style={{ display: 'grid', gap: 8, padding: 9, border: '1px solid var(--border,#444)', borderRadius: 8 }}>
           <strong>Selecionar manualmente o rosto de destino</strong>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" checked={faceFusionMultiIdentity} onChange={event => setFaceFusionMultiIdentity(event.target.checked)} /> Substituir várias identidades diferentes no mesmo vídeo</label>
+          {faceFusionMultiIdentity && <div style={{ display: 'grid', gap: 8, padding: 8, border: '1px solid var(--border,#444)', borderRadius: 8 }}><strong>Mapeamento do elenco (2 a 8 pessoas)</strong><small>Cada linha associa uma foto a um índice facial detectado no quadro selecionado. As substituições serão executadas sequencialmente; escolha índices diferentes e verifique o resultado de cada pessoa.</small>{faceFusionCastMappings.map((item,index)=><div key={item.id} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(130px,1fr))', gap: 6, alignItems: 'end' }}><label style={field}>Identidade<input style={input} value={item.name} onChange={event => setFaceFusionCastMappings(old => old.map(row => row.id === item.id ? { ...row, name: event.target.value } : row))} placeholder={'Pessoa ' + (index + 1)} /></label><label style={field}>Rosto de destino<select style={input} value={item.facePosition} onChange={event => setFaceFusionCastMappings(old => old.map(row => row.id === item.id ? { ...row, facePosition: event.target.value } : row))}>{Array.from({ length: Math.max(faceFusionFaces.length, 5) }, (_,i) => i).map(position => <option key={position} value={String(position)}>Rosto #{position + 1} (índice {position})</option>)}</select></label><label style={field}>Foto de referência<input type="file" accept="image/*" onChange={event => setFaceFusionCastMappings(old => old.map(row => row.id === item.id ? { ...row, file: event.target.files?.[0] || null } : row))} /></label><button type="button" className="secondary-button" onClick={() => setFaceFusionCastMappings(old => old.filter(row => row.id !== item.id))}>Remover</button><small>{item.file?.name || 'Nenhuma foto selecionada'}</small></div>)}<button type="button" className="secondary-button" disabled={faceFusionCastMappings.length >= 8} onClick={() => setFaceFusionCastMappings(old => [...old, { id: makeId(), name: 'Pessoa ' + (old.length + 1), file: null, facePosition: String(old.length) }])}>Adicionar identidade</button><small>Os índices correspondem à ordem facial do FaceFusion, não a um rastreamento persistente por pessoa ao longo de todo o vídeo.</small></div>}
           <small>Escolha um quadro em que a pessoa esteja visível. O FaceFusion usa esse quadro para criar a referência e acompanhar o rosto correspondente ao longo do vídeo.</small>
           {faceFusionPreviews.length > 0 ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(120px,1fr))', gap: 8 }}>{faceFusionPreviews.map((preview,index) => { const frame = Math.round(preview.time * Math.max(1, Number(faceFusionFps) || 30)); const active = faceFusionFrameNumber === frame; return <button key={index} type="button" className="secondary-button" onClick={() => { setFaceFusionFrameNumber(frame); setFaceFusionFaces([]); setFaceFusionSelector('reference'); }} style={{ padding: 4, border: active ? '2px solid var(--accent,#7c9cff)' : '1px solid var(--border,#444)' }}><img src={preview.dataUrl} alt={'Quadro de referência ' + (index + 1)} style={{ width: '100%', display: 'block', borderRadius: 4 }} /><small>{preview.time.toFixed(2)} s{active ? ' · selecionado' : ''}</small></button>; })}</div> : <small>Selecione ou envie um vídeo para gerar quadros de pré-visualização.</small>}
           <button type="button" className="secondary-button" disabled={!faceFusionPreviews.length || faceFusionAnalyzing} onClick={() => void analyzeSelectedFaceFrame()}>{faceFusionAnalyzing ? 'Detectando rostos…' : 'Detectar rostos no quadro selecionado'}</button>
@@ -449,7 +521,7 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}><button className="secondary-button" onClick={() => void saveWorkflow()}>Salvar workflow</button><button className="secondary-button" onClick={() => void validateSetup()}>Testar conexão e validar workflow</button></div>
     </details>
-    <button className="primary-button" disabled={busy || (!sourceFile && !sourceVideoId) || (!referenceFile && !referenceCharacterId) || !prompt.trim()} onClick={() => void run()}>{busy ? 'Processando…' : replacementMode === 'face-only' ? 'Executar troca facial' : 'Substituir personagens'}</button>
+    <button className="primary-button" disabled={busy || (!sourceFile && !sourceVideoId) || (replacementMode === 'face-only' && faceSwapEngine === 'facefusion' && faceFusionMultiIdentity ? faceFusionCastMappings.length < 2 || faceFusionCastMappings.some(item => !item.file || !item.name.trim()) : !referenceFile && !referenceCharacterId) || !prompt.trim()} onClick={() => void run()}>{busy ? 'Processando…' : replacementMode === 'face-only' ? 'Executar troca facial' : 'Substituir personagens'}</button>
     {progress && <div><p aria-live="polite">{progress}</p>{faceFusionJobId && <button type="button" className="secondary-button" onClick={() => void cancelFaceFusion()}>Cancelar processamento FaceFusion</button>}</div>}
     {resultUrl && <div style={{ display: 'grid', gap: 8 }}><strong>Prévia do resultado</strong><video controls playsInline src={resultUrl} style={{ width: '100%', maxHeight: 440, background: '#000', borderRadius: 8 }} /><small>O original foi preservado. O resultado está disponível no histórico e na biblioteca de mídia do projeto.</small>{resultVideo && <a href={resultUrl} download={resultVideo.title + '.mp4'} className="text-button">Baixar resultado</a>}</div>}
   </section>;
