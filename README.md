@@ -654,3 +654,37 @@ A seção **Projeto → Substituir personagens** oferece dois modos independente
 A validação consulta `/object_info` e verifica se a classe do nó escolhido está realmente instalada. FaceFusion standalone ainda não é iniciado diretamente pelo Node; nesta etapa, a opção FaceFusion requer um custom node compatível dentro do ComfyUI. O workflow é fornecido/importado pelo usuário, pois os nomes dos sockets e os nós de decodificação/encoding variam entre extensões e versões.
 
 Em ambos os modos, o arquivo original permanece intacto, o resultado é validado quanto à resolução e duração e é salvo na biblioteca/histórico do projeto. A troca facial altera apenas a identidade facial; não substitui cabelo, corpo, roupa ou pose. Use imagens de referência e vídeos para os quais você tenha autorização de uso.
+
+
+## FaceFusion standalone — troca facial sem ComfyUI
+
+O modo **Somente rosto → FaceFusion standalone** executa FaceFusion diretamente pelo backend Node.js, sem exigir nó customizado no ComfyUI. A integração utiliza a CLI oficial em modo `headless-run`, com o processador `face_swapper`, caminho da imagem-fonte, vídeo-alvo e arquivo de saída.
+
+### Instalação e detecção
+
+A instalação do FaceFusion e de seus runtimes Python/ONNX é feita conforme a documentação oficial: https://docs.facefusion.io/installation. O aplicativo não executa `pip install` automático nem substitui pacotes ONNX/CUDA existentes, pois a combinação de Python, driver NVIDIA, CUDA, DirectML e ONNX Runtime depende do hardware e da versão instalada.
+
+Configure o backend Node com os caminhos da instalação:
+
+```dotenv
+MULTIAI_FACEFUSION_PATH=C:\\AI\\FaceFusion
+MULTIAI_FACEFUSION_PYTHON=C:\\AI\\FaceFusion\\.venv\\Scripts\\python.exe
+```
+
+No Linux/macOS, informe o diretório do repositório e o Python do ambiente virtual correspondente (por exemplo, `.venv/bin/python`). Reinicie o backend após alterar as variáveis. Se os caminhos não forem definidos, o detector procura instalações em diretórios convencionais do projeto e do usuário.
+
+### Diagnóstico, aceleração e jobs
+
+- `GET /api/facefusion/status` detecta a CLI e consulta os Execution Providers disponíveis no ONNX Runtime.
+- A interface apresenta os aceleradores detectados e permite escolher `auto`, CUDA, DirectML, CoreML, ROCm, TensorRT, MIGraphX ou CPU, limitados ao que a instalação realmente disponibiliza.
+- O modo automático prioriza CUDA, depois DirectML e, por fim, CPU.
+- `POST /api/facefusion/jobs` cria um job; `GET /api/facefusion/jobs/:id` consulta o progresso; `DELETE /api/facefusion/jobs/:id` solicita cancelamento.
+- Os jobs são persistidos em `data/facefusion/jobs.json`, executados com concorrência limitada e marcados como interrompidos caso o backend reinicie durante a inferência.
+- Vídeo e foto são copiados para uma pasta temporária isolada. Quando `cleanupInputObjects=true`, as cópias temporárias enviadas para o job são removidas ao final; o arquivo original do projeto não é apagado.
+- O resultado é salvo no object storage e registrado na coleção de assets do projeto.
+
+### Seleção de rostos
+
+O modo padrão usa correspondência com o rosto de referência (`reference`). Também estão disponíveis os modos `one` e `many`, conforme a semântica da CLI instalada. Em cenas com várias pessoas, revise o resultado antes de aprová-lo: a troca facial não substitui corpo, cabelo ou roupa e a seleção automática pode exigir ajuste de referência/posição.
+
+A CLI e os argumentos são baseados na documentação oficial de [comandos](https://docs.facefusion.io/usage/cli-commands/general), [caminhos](https://docs.facefusion.io/usage/cli-arguments/paths), [processadores](https://docs.facefusion.io/usage/cli-arguments/processors) e [provedores de execução](https://docs.facefusion.io/usage/cli-arguments/execution).
