@@ -340,12 +340,12 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 
 ## Etapa 3 — fachada externa e adaptadores (em andamento; etapa 2 contratual concluída)
 
-- Implementação: [server/external-api.mjs](../server/external-api.mjs).
-- Testes adicionados: [server/external-api.test.mjs](../server/external-api.test.mjs).
+- Implementação da fachada: [server/external-api.mjs](../server/external-api.mjs); montagem HTTP compartilhada: [server/external-api-http.mjs](../server/external-api-http.mjs).
+- Testes da fachada: [server/external-api.test.mjs](../server/external-api.test.mjs); testes HTTP reais: [server/external-api-http.test.mjs](../server/external-api-http.test.mjs).
 - Relatório: [docs/API-FACADE-STEP-3.md](./API-FACADE-STEP-3.md).
 - O módulo adapta projetos, timeline, contexto, catálogo de modelos, estimativas e jobs aos serviços internos existentes.
 - O módulo exige callbacks explícitos de autenticação por cliente e autorização de projeto; sem eles, a fábrica falha. ACL de projeto concede acesso somente quando o callback retorna `true`.
-- A fachada está montada no listener HTTP após a implementação da autenticação e ACL da etapa 4. Os endpoints expostos estão listados no OpenAPI; mídia/pós-produção e cancelamento de jobs permanecem fora do escopo atual.
+- A fachada está montada no listener HTTP de produção por um adaptador compartilhado com testes de integração HTTP. Os endpoints expostos estão listados no OpenAPI; mídia/pós-produção e cancelamento de jobs permanecem fora do escopo atual.
 - A fachada normaliza erros e jobs e não expõe payloads internos. Mídia/pós-produção e cancelamento de jobs não foram expostos nesta etapa.
 - O orquestrador agora expõe `estimate` e `enqueue` como casos de uso reutilizáveis, preservando o handler HTTP interno e o acesso direto do React.
 
