@@ -41,6 +41,10 @@ const submission = await api.createGenerationJob({
 console.log({ projects, estimate, submission });
 ```
 
+## Obtenção do token
+
+O administrador do workspace cria e gerencia o cliente externo pelas rotas administrativas locais protegidas pela sessão do workspace: `GET/POST /api/external-clients`, `POST /api/external-clients/{clientId}/rotate` e `DELETE /api/external-clients/{clientId}`. O token completo é exibido somente na criação/rotação. Selecione apenas os scopes e as permissões de projeto necessários. Nunca embuta o token em frontend público, aplicativo distribuído sem armazenamento seguro ou repositório.
+
 ## Recursos
 
 - Projetos, cenas, personagens, snapshot, timeline, busca e contexto narrativo.
