@@ -779,14 +779,14 @@ server.headersTimeout = 60 * 1000;
       if (!authenticated(req)) return send(res, 401, { error: 'Autentique-se para configurar o login Google.' });
       const vault = await readVault();
       if (req.method === 'GET') { if (!vault.googleOAuth) return send(res, 200, { configured: false }); const saved = JSON.parse(decrypt(vault.googleOAuth)); return send(res, 200, { configured: true, clientId: saved.clientId || '', allowedEmail: saved.allowedEmail || '' }); }
-      if (req.method === 'DELETE') { delete vault.googleOAuth; await writeVault(vault); return send(res, 200, { configured: false }); }
+      if (req.method === 'DELETE') { await mutateVault(current => { delete current.googleOAuth; }); return send(res, 200, { configured: false }); }
       const input = await bodyJson(req, 32768);
       const clientId = String(input.clientId || '').trim();
       const clientSecret = String(input.clientSecret || '').trim();
       const allowedEmail = String(input.allowedEmail || '').trim().toLowerCase();
       if (!clientId.endsWith('.apps.googleusercontent.com') || clientSecret.length < 8 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(allowedEmail)) return send(res, 400, { error: 'Informe Client ID, Client Secret e o e-mail Google autorizado.' });
-      vault.googleOAuth = encrypt(JSON.stringify({ clientId, clientSecret, allowedEmail }));
-      await writeVault(vault);
+      const encryptedGoogleOAuth = encrypt(JSON.stringify({ clientId, clientSecret, allowedEmail }));
+      await mutateVault(current => { current.googleOAuth = encryptedGoogleOAuth; });
       return send(res, 200, { configured: true });
     }
     if (url.pathname === '/api/session/recovery/methods' && req.method === 'GET') {
@@ -811,7 +811,7 @@ server.headersTimeout = 60 * 1000;
         smtpSecure: Boolean(config.smtpSecure), smtpUser: config.smtpUser || '',
         smtpFrom: config.smtpFrom || '', recoveryEmail: config.recoveryEmail || '',
       });
-      if (req.method === 'DELETE') { delete vault.passwordRecovery; await writeVault(vault); return send(res, 200, { configured: false }); }
+      if (req.method === 'DELETE') { await mutateVault(current => { delete current.passwordRecovery; }); return send(res, 200, { configured: false }); }
       const input = await bodyJson(req, 32768);
       const next = { ...config };
       if (typeof input.resendApiKey === 'string' && input.resendApiKey.trim()) next.resendApiKey = input.resendApiKey.trim();
@@ -832,8 +832,8 @@ server.headersTimeout = 60 * 1000;
         if (!next.smtpHost || !Number.isInteger(next.smtpPort) || next.smtpPort < 1 || next.smtpPort > 65535 || !next.smtpUser || !next.smtpPassword || !next.smtpFrom) return send(res, 400, { error: 'Para habilitar SMTP, informe host, porta, usuário, senha e remetente.' });
       }
       if (!next.resendApiKey && !next.smtpPassword) return send(res, 400, { error: 'Configure pelo menos um método: Resend ou SMTP.' });
-      vault.passwordRecovery = encrypt(JSON.stringify(next));
-      await writeVault(vault);
+      const encryptedRecovery = encrypt(JSON.stringify(next));
+      await mutateVault(current => { current.passwordRecovery = encryptedRecovery; });
       return send(res, 200, { resendConfigured: Boolean(next.resendApiKey && next.resendFrom), smtpConfigured: Boolean(next.smtpHost && next.smtpPort && next.smtpUser && next.smtpPassword && next.smtpFrom) });
     }
     if (url.pathname === '/api/health' && req.method === 'GET') return send(res, 200, { ok: true });
@@ -999,20 +999,18 @@ server.headersTimeout = 60 * 1000;
         }
       }
       if (req.method === 'DELETE') {
-        delete vault.comfyui;
-        await writeVault(vault);
+        await mutateVault(current => { delete current.comfyui; });
         return send(res, 200, { configured: false });
       }
       const input = await bodyJson(req, 32768);
       const apiKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
       if (apiKey.length > 16384) return send(res, 400, { error: 'A API Key ComfyUI excede o limite permitido.' });
       if (!apiKey) {
-        delete vault.comfyui;
-        await writeVault(vault);
+        await mutateVault(current => { delete current.comfyui; });
         return send(res, 200, { configured: false });
       }
-      vault.comfyui = encrypt(JSON.stringify({ apiKey }));
-      await writeVault(vault);
+      const encryptedComfyCredential = encrypt(JSON.stringify({ apiKey }));
+      await mutateVault(current => { current.comfyui = encryptedComfyCredential; });
       return send(res, 200, { configured: true });
     }
     const credentialPrefix = '/api/provider-credentials/';
