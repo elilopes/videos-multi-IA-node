@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createCipheriv, createDecipheriv, createHmac, createSign, createPrivateKey, createHash, randomBytes, timingSafeEqual, scryptSync } from 'node:crypto';
 import { isLocalComfyProxyRequest } from './comfyui-security.mjs';
 import { estimateVideoGeneration, listVideoModelCapabilities } from './video-capabilities.mjs';
+import { getProviderAccountStatuses } from './provider-account-status.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 try {
@@ -1130,6 +1131,7 @@ server.headersTimeout = 60 * 1000;
       catch(error){return send(res,error.status||404,{error:error.message||'Exportação não encontrada.'});}
     }
     if(url.pathname==='/api/video-orchestrator/capabilities'&&req.method==='GET')return send(res,200,{models:listVideoModelCapabilities()});
+    if(url.pathname==='/api/provider-accounts/status'&&req.method==='GET'){try{return send(res,200,await getProviderAccountStatuses({providerCall,configuredProviders:[...configuredVideoProviders]}));}catch(error){return send(res,error.status||502,{error:error.message||'Falha ao consultar saldos dos provedores.'});}}
     if(url.pathname==='/api/video-orchestrator/estimate'&&req.method==='POST'){try{const input=await bodyJson(req,65536);const common={durationSeconds:input.durationSeconds,resolution:input.resolution,mode:input.mode,transitionMode:input.transitionMode,audioMode:input.audioMode,variantsCount:input.variantsCount};if(input.providerId==='automatic'){const ids=['kling','veo','runway','replicate','fal'].filter(id=>configuredVideoProviders.has(id)&&(!Array.isArray(input.allowedProviders)||input.allowedProviders.includes(id)));const defaults={kling:Number(common.durationSeconds)>30?'kling-4.5-preview':'kling-4.0',veo:'veo-3.1-fast-generate-001',runway:'Gen-4.5'};const estimates=ids.map(providerId=>estimateVideoGeneration({...common,providerId,model:input.models?.[providerId]||defaults[providerId]||input.model||''}));return send(res,200,{estimates});}return send(res,200,{estimate:estimateVideoGeneration({...common,providerId:String(input.providerId||''),model:String(input.model||'')})});}catch(error){return send(res,error.status||400,{error:error.message||'Falha ao estimar geração de vídeo.'});}}
     if(url.pathname==='/api/video-restoration-dependencies/catalog'&&req.method==='GET')return send(res,200,{components:videoRestorationDependencies.catalog()});
     if(url.pathname==='/api/video-restoration-dependencies/status'&&req.method==='GET')return send(res,200,await videoRestorationDependencies.inspect());
