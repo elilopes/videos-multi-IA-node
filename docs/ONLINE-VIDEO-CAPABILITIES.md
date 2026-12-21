@@ -92,3 +92,17 @@ The extension is a separate child job linked to the original job. The original G
 This initial integration intentionally does not chain another extension from the 37-second output: the documented Veo input limit for extension is 30 seconds. Imported/local videos, non-GCS URLs, non-MP4 objects, jobs without a successful result, and unsupported metadata are rejected. The provider remains responsible for validating the actual media stream (including frame rate); the studio records the source metadata from its own generation job and does not claim to inspect remote GCS bytes.
 
 Official documentation: https://docs.cloud.google.com/gemini/platform/models/video/extend-videos
+
+
+## Kling O1 next-shot continuation
+
+For a completed Kling job, the panel can submit a separate Kling O1 generation using the original result as a `feature_video` reference at `POST /omni-video/kling-o1`. The prompt asks the model to generate the next shot while preserving character appearance, wardrobe, environment and visual style. The source video must be 3–10 seconds in this adapter; the new generated segment is 3–10 seconds at 720p or 1080p. The request can retain the reference video's original audio or disable it.
+
+This is **video-reference continuation**, not a guaranteed frame-accurate extension. Kling O1 generates a new shot guided by the reference; it does not guarantee that the first output frame matches the final source frame, and the studio does not concatenate the two files automatically. Each continuation is stored as a separate child job and media asset. The original video record is not overwritten, and this initial UI does not allow chaining a continuation from another continuation.
+
+The provider documentation specifies MP4/MOV reference video, up to 200 MB, 3–10 seconds, 24–60 fps, and supported dimensions between 700 and 2160 pixels. The studio checks the known source duration and HTTPS result URL; it does not download or inspect remote media bytes, so Kling remains the final validator for codec, file size, dimensions and frame rate. This flow uses the current `/omni-video/kling-o1` endpoint and `/tasks` polling API. It does not use the legacy V1.0-only video-extension endpoint.
+
+Official references:
+- Kling O1 video generation and feature-video reference: https://kling.ai/document-api/api/video/o1
+- Kling O1 API task polling: https://kling.ai/document-api/apiReference/model/OmniVideo
+- Kling legacy video extension release note (V1.0 only): https://kling.ai/document-api/updates/api
