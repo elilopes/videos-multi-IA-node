@@ -26,7 +26,7 @@ export function prepareProviderContinuity(input,context){
  }else if(providerId==='veo'){
   selected=fitImages([...sourceFrame,...existing,...candidates],3);
   output.referenceImages=selected;
-  if(candidates.length>Math.max(0,3-existing.length))warnings.push('Veo aceita no máximo três imagens de referência neste adaptador.');
+  if(candidates.length>Math.max(0,3-existing.length-sourceFrame.length))warnings.push('Veo aceita no máximo três imagens de referência neste adaptador.');
  }else if(providerId==='runway'){
   if(mode==='image-to-video'&&input.sourceImage){output.referenceImages=[];if(candidates.length)warnings.push('A imagem inicial já informada foi priorizada; referências adicionais de personagem/ambiente não são aceitas neste endpoint Runway.');}
   else if(mode==='image-to-video'&&!existing.length&&candidates.length){output.sourceImage=candidates[0].dataUrl;output.referenceImages=[];selected=[candidates[0]];}
@@ -45,10 +45,11 @@ export function prepareProviderContinuity(input,context){
    const current=modelInput[field];
    if(Array.isArray(current)){modelInput[field]=[...current,item.dataUrl];selected.push(item);usedBytes+=size;}
    else if(current===undefined||current===null||current===''){modelInput[field]=item.dataUrl;selected.push(item);usedBytes+=size;}
-   else if(mapping.imageFields){warnings.push('Campo de imagem '+field+' já contém uma entrada; foi preservado.');}
+   else {warnings.push('Campo de imagem '+field+' já contém uma entrada; foi preservado.');}
   }
   output.modelInput=modelInput;
-  if(candidates.length&&!selected.length)warnings.push('Replicate/fal.ai: o schema do modelo não expõe campos de imagem conhecidos; contexto textual aplicado. Configure continuityMapping para nomes de campo não convencionais.');
+  if(candidates.length&&!imageFields.length)warnings.push('Replicate/fal.ai: o schema do modelo não expõe campos de imagem conhecidos; contexto textual aplicado. Configure continuityMapping para nomes de campo não convencionais.');
+  else if(candidates.length>selected.length)warnings.push('O modelo expõe menos campos de imagem do que as referências disponíveis; algumas referências foram omitidas.');
  }
  output.continuityReport={applied:true,providerId,model,characterCount:context.characters?.length||0,environmentId:context.environment?.id||null,referenceImagesApplied:selected.length,referenceImagesAvailable:candidates.length,warnings,scope:'provider-adapter'};
  return output;
