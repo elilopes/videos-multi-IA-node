@@ -2,7 +2,7 @@ const text=value=>typeof value==='string'?value.trim():'';
 const validImage=value=>typeof value==='string'&&/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value)&&value.length<=11*1024*1024;
 const unique=items=>[...new Map(items.filter(x=>x&&validImage(x.dataUrl)).map(x=>[x.dataUrl,x])).values()];
 const bytes=item=>{const value=typeof item==='string'?item:item?.dataUrl||'';const comma=value.indexOf(',');return comma<0?0:Math.floor((value.length-comma-1)*3/4);};
-const fitImages=(items,maxCount,budget=8*1024*1024)=>{const selected=[];let total=0;for(const item of items){const size=bytes(item);if(selected.length>=maxCount||!size||total+size>budget)continue;selected.push(item);total+=size;}return selected;};
+const fitImages=(items,maxCount,budget=8*1024*1024)=>{const selected=[],seen=new Set();let total=0;for(const item of items){const value=typeof item==='string'?item:item?.dataUrl||'';const size=bytes(item);if(selected.length>=maxCount||!value||seen.has(value)||!size||total+size>budget)continue;selected.push(item);seen.add(value);total+=size;}return selected;};
 const appendPrompt=(prompt,appendix,limit)=>{const base=text(prompt),extra=text(appendix);if(!extra)return base;const suffix='\n\nCONTINUIDADE NARRATIVA APROVADA:\n'+extra;if(base.length>=limit)return base.slice(0,limit);return base+suffix.slice(0,Math.max(0,limit-base.length));};
 export function prepareProviderContinuity(input,context){
  const providerId=text(input?.providerId),model=text(input?.model||input?.models?.[providerId]),mode=input?.mode==='image-to-video'?'image-to-video':'text-to-video';
