@@ -574,6 +574,7 @@ const externalApiFacade = createExternalApiFacade({
 const externalApiHttpHandler = createExternalApiHttpHandler({
   facade: externalApiFacade,
   readJson: bodyJson,
+  grantProjectAccess: externalApiSecurity.grantProjectAccess,
 });
 const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
 const avatarLipSync = createAvatarLipSyncService({ modelsRoot: path.resolve(process.env.MULTIAI_AVATAR_MODELS_PATH || path.join(ROOT, 'models', 'avatar-lipsync')), runtimeRoot: path.resolve(process.env.MULTIAI_AVATAR_RUNTIME_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'venvs')), outputRoot: path.resolve(process.env.MULTIAI_AVATAR_OUTPUT_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'outputs')), jobsPath: path.resolve(process.env.MULTIAI_AVATAR_JOBS_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'jobs.json')), objectStorage, projectData });
