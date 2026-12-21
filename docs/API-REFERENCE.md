@@ -294,6 +294,10 @@ Erro:
 
 Este catálogo foi levantado do roteador e dos nomes dos handlers atuais. Rotas delegadas (por exemplo, `video-jobs`, `video-orchestrator`, `local-ai`, `subtitles`, `facefusion` e `avatar-lipsync`) precisam de inspeção individual para documentar com precisão métodos, parâmetros, payloads e estados. Não considerar um nome listado como prova de que todo o fluxo de negócio está implementado.
 
+## Auditoria da etapa 1
+
+O inventário estático inicial de rotas, handlers, serviços, segurança, testes e lacunas está em [docs/API-AUDIT-STEP-1.md](./API-AUDIT-STEP-1.md). A auditoria confirma que o backend existente deve ser reutilizado, mas não deve ser exposto diretamente a terceiros antes da definição de contratos, identidade de clientes, scopes e isolamento por projeto.
+
 ## Plano de implementação completa da API externa — 10 etapas
 
 A API HTTP já possui rotas internas e recursos em diferentes níveis de maturidade. Isso não significa que a fachada externa esteja pronta como produto de integração. A conclusão será acompanhada pelas dez etapas abaixo; uma etapa só será considerada concluída após implementação, testes e documentação do contrato real.
