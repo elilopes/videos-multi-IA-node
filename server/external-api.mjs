@@ -301,24 +301,6 @@ export function createExternalApiFacade({
       }
 
       match = url.pathname.match(/^\/api\/v1\/projects\/([a-zA-Z0-9_-]{1,128})\/search$/);
-      if (match && match[2] === 'retry' && req.method === 'POST') {
-        requireScope(principal, 'generation:create');
-        const original = videoOrchestrator.list().find(item => item.id === match[1]);
-        if (!original) return apiError(res, 404, 'job_not_found', 'Job não encontrado.', requestId);
-        await requireProject(principal, original.projectId, 'write');
-        if (typeof videoOrchestrator.retry !== 'function') return apiError(res, 501, 'job_retry_unavailable', 'Reexecução não disponível neste orquestrador.', requestId);
-        const result = await videoOrchestrator.retry(match[1]);
-        return json(res, 202, { jobs: (result.jobs || []).map(normalizedJob), queuePosition: result.queuePosition, selectedPlan: result.plan || null });
-      }
-      if (match && match[2] === 'retry' && req.method === 'POST') {
-        requireScope(principal, 'generation:create');
-        const original = videoOrchestrator.list().find(item => item.id === match[1]);
-        if (!original) return apiError(res, 404, 'job_not_found', 'Job não encontrado.', requestId);
-        await requireProject(principal, original.projectId, 'write');
-        if (typeof videoOrchestrator.retry !== 'function') return apiError(res, 501, 'job_retry_unavailable', 'Reexecução não disponível neste orquestrador.', requestId);
-        const result = await videoOrchestrator.retry(match[1]);
-        return json(res, 202, { jobs: (result.jobs || []).map(normalizedJob), queuePosition: result.queuePosition, selectedPlan: result.plan || null });
-      }
       if (match && !match[2] && req.method === 'GET') {
         requireScope(principal, 'projects:read');
         const projectId = match[1];
@@ -445,14 +427,23 @@ export function createExternalApiFacade({
       }
 
       match = url.pathname.match(/^\/api\/v1\/generation\/jobs\/([a-f0-9-]{36})(?:\/(retry))?$/i);
-      if (match && req.method === 'GET') {
+      if (match && match[2] === 'retry' && req.method === 'POST') {
+        requireScope(principal, 'generation:create');
+        const original = videoOrchestrator.list().find(item => item.id === match[1]);
+        if (!original) return apiError(res, 404, 'job_not_found', 'Job não encontrado.', requestId);
+        await requireProject(principal, original.projectId, 'write');
+        if (typeof videoOrchestrator.retry !== 'function') return apiError(res, 501, 'job_retry_unavailable', 'Reexecução não disponível neste orquestrador.', requestId);
+        const result = await videoOrchestrator.retry(match[1]);
+        return json(res, 202, { jobs: (result.jobs || []).map(normalizedJob), queuePosition: result.queuePosition, selectedPlan: result.plan || null });
+      }
+      if (match && !match[2] && req.method === 'GET') {
         requireScope(principal, 'generation:read');
         const job = videoOrchestrator.list().find(item => item.id === match[1]);
         if (!job) return apiError(res, 404, 'job_not_found', 'Job não encontrado.', requestId);
         await requireProject(principal, job.projectId, 'read');
         return json(res, 200, { job: normalizedJob(job) });
       }
-      if (match && req.method === 'DELETE') {
+      if (match && !match[2] && req.method === 'DELETE') {
         requireScope(principal, 'generation:cancel');
         const job = videoOrchestrator.list().find(item => item.id === match[1]);
         if (!job) return apiError(res, 404, 'job_not_found', 'Job não encontrado.', requestId);
