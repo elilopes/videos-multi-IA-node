@@ -49,6 +49,10 @@ class MultiAIPersonTrackMasks:
         if not isinstance(frames, torch.Tensor) or frames.ndim != 4 or frames.shape[-1] < 3:
             raise ValueError("frames must be a ComfyUI IMAGE batch with shape [frames, height, width, channels].")
 
+        model_cache = os.path.join(folder_paths.models_dir, "ultralytics")
+        os.makedirs(model_cache, exist_ok=True)
+        os.environ.setdefault("YOLO_CONFIG_DIR", model_cache)
+
         try:
             import cv2
             from ultralytics import YOLO
