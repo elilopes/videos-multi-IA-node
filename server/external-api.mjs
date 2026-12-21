@@ -106,7 +106,7 @@ export function createExternalApiFacade({
         if (!input || typeof input !== 'object' || Array.isArray(input)) return apiError(res, 400, 'invalid_project', 'O corpo deve ser um objeto JSON.', requestId);
         const name = typeof input.name === 'string' ? input.name.trim() : '';
         const description = typeof input.description === 'string' ? input.description.trim() : '';
-        if (!name || name.length > 160 || description.length > 4000) {
+        if (Object.keys(input).some(key => !['name', 'description'].includes(key)) || !name || name.length > 160 || description.length > 4000) {
           return apiError(res, 400, 'invalid_project', 'Informe um nome de até 160 caracteres e uma descrição de até 4000 caracteres.', requestId);
         }
         const created = await projectData.createProject({ name, description, ownerClientId: principal.clientId });
@@ -155,7 +155,7 @@ export function createExternalApiFacade({
           const current = snapshot.collections?.projects?.[0] || { id: projectId, projectId };
           const name = input.name === undefined ? current.name : (typeof input.name === 'string' ? input.name.trim() : '');
           const description = input.description === undefined ? (current.description || '') : (typeof input.description === 'string' ? input.description.trim() : null);
-          if (!name || name.length > 160 || description === null || description.length > 4000 ||
+          if (Object.keys(input).some(key => !['name', 'description', 'archived'].includes(key)) || !name || name.length > 160 || description === null || description.length > 4000 ||
               (input.archived !== undefined && typeof input.archived !== 'boolean')) {
             return apiError(res, 400, 'invalid_project', 'Campos do projeto inválidos.', requestId);
           }
@@ -210,7 +210,9 @@ export function createExternalApiFacade({
           if (req.method === 'POST' && exists) return apiError(res, 409, 'record_conflict', 'Já existe um registro com este identificador.', requestId);
           if (req.method === 'PUT' && !exists) return apiError(res, 404, 'record_not_found', 'Registro não encontrado.', requestId);
           const now = new Date().toISOString();
-          const record = { ...input, id, projectId, updatedAt: now, ...(input.createdAt ? {} : { createdAt: now }) };
+          const previousRecord = current.find(item => item.id === id);
+          const createdAt = req.method === 'PUT' ? (previousRecord?.createdAt || now) : now;
+          const record = { ...input, id, projectId, createdAt, updatedAt: now };
           const result = await projectData.sync({ projectId, collections: { [resource]: [record] } });
           if (!result.accepted) return apiError(res, 409, 'record_not_saved', 'O registro não foi persistido.', requestId);
           return json(res, req.method === 'POST' ? 201 : 200, { projectId, [resource === 'scenes' ? 'scene' : 'character']: record });
