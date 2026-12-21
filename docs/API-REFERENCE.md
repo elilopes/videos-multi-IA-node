@@ -363,3 +363,8 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - A fachada não concede CORS amplo. Interface browser cross-origin e painel React de gerenciamento ficam para incrementos posteriores.
 - Testes unitários e de integração da fachada cobrem token, hash, expiração, rotação, revogação, scopes, ACL, isolamento do cookie workspace, armazenamento inválido e limites por cliente/origem. O commit final foi validado pelo CI; testes E2E adicionais do deployment permanecem na etapa 10.
 
+
+
+## Etapa 5 — projetos, cenas, personagens e contexto (em andamento)
+
+A primeira fatia de leitura está documentada em [API-PROJECTS-STEP-5.md](./API-PROJECTS-STEP-5.md): listagem de projetos filtrada pela ACL, listagem de cenas e personagens por projeto, além de snapshot, timeline e construção de contexto já existentes. As novas rotas de leitura usam os serviços internos existentes e não alteram o caminho do React. CRUD e operações de escrita ainda não estão disponíveis na fachada externa; serão adicionados após a definição e validação dos schemas do núcleo.
