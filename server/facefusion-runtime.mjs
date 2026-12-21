@@ -31,7 +31,7 @@ function candidateRoots(root) {
     path.join(root, 'tools', 'facefusion'),
     path.join(os.homedir(), 'FaceFusion'),
     path.join(os.homedir(), 'facefusion'),
-    ...(process.platform === 'win32' ? [path.join(os.homedir(), 'AppData', 'Local', 'FaceFusion')] : [])
+    ...(process.platform === 'win32' ? [path.join(os.homedir(), 'AppData', 'Local', 'FaceFusion'), path.join(os.homedir(), 'AppData', 'Local', 'Programs', 'FaceFusion'), process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'FaceFusion') : '', process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'FaceFusion') : ''] : [])
   ].filter(Boolean).map(value => path.resolve(value)))];
 }
 
