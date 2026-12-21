@@ -8,6 +8,7 @@ export function createExternalApiHttpHandler({ facade, readJson }) {
   return async function handleExternalApiHttp(req, res, url) {
     const target = url instanceof URL ? url : new URL(req.url || '/', 'http://localhost');
     if (!target.pathname.startsWith('/api/v1/')) return false;
-    return facade(req, res, target, { readJson });
+    await facade(req, res, target, { readJson });
+    return true;
   };
 }
