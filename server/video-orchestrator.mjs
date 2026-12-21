@@ -165,5 +165,5 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
     if(match&&req.method==='POST'){try{return io.send(res,202,{result:await retry(match[1])});}catch(e){return io.send(res,e.status||400,{error:e.message});}}
     return false;
   };
-  return {recover,handle,list:()=>jobs.map(safeJob),close:async()=>{clearInterval(timer);while(pendingTasks.size||queue.length){pump();if(pendingTasks.size)await Promise.allSettled([...pendingTasks]);else if(queue.length)await new Promise(resolve=>setImmediate(resolve));}await chain.catch(()=>{});}};
+  return {recover,handle,list:()=>jobs.map(safeJob),estimate:input=>plan(input),enqueue,close:async()=>{clearInterval(timer);while(pendingTasks.size||queue.length){pump();if(pendingTasks.size)await Promise.allSettled([...pendingTasks]);else if(queue.length)await new Promise(resolve=>setImmediate(resolve));}await chain.catch(()=>{});}};
 }
