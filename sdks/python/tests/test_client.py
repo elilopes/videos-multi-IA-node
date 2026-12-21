@@ -49,6 +49,18 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, "forbidden")
         self.assertEqual(raised.exception.request_id, "req-1")
 
+    @patch("urllib.request.urlopen")
+    def test_generation_idempotency_and_record_update_method(self, urlopen):
+        urlopen.return_value = FakeResponse()
+        self.client.create_generation_job({"projectId": "p1"}, idempotency_key="stable-key")
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(request.get_header("Idempotency-key"), "stable-key")
+        self.client.update_scene("p1", "scene_1", {"title": "Cena"})
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.get_method(), "PUT")
+        self.assertTrue(request.full_url.endswith("/projects/p1/scenes/scene_1"))
+
     def test_rejects_missing_token(self):
         with self.assertRaises(ValueError):
             MultiAIClient(token="")
