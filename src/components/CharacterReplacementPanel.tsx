@@ -210,7 +210,7 @@ export default function CharacterReplacementPanel({ project, characters, videos,
         setProgress('Enviando vídeo e foto de referência ao backend seguro…');
         const sourceObjectId = await uploadProjectFile(source, 'facefusion-source');
         const referenceObjectId = await uploadProjectFile(reference, 'facefusion-reference');
-        const submitted = await fetch('/api/facefusion/jobs', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: project.id, sourceObjectId, referenceObjectId, executionProvider: faceFusionProvider, faceSelectorMode: faceFusionSelector }) });
+        const submitted = await fetch('/api/facefusion/jobs', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: project.id, sourceObjectId, referenceObjectId, executionProvider: faceFusionProvider, faceSelectorMode: faceFusionSelector, cleanupInputObjects: true }) });
         const submittedData = await submitted.json().catch(() => ({}));
         if (!submitted.ok || !submittedData.job?.id) throw new Error(submittedData.error || 'Backend não aceitou o job FaceFusion.');
         const jobId = String(submittedData.job.id);
