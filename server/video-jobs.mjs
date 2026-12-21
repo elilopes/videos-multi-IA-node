@@ -119,7 +119,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     const image=images.find(x=>x.role==='first_frame')||images[0]||null;
     if (providerId === 'kling' && images.some(x=>!['image/png','image/jpeg'].includes(x.mimeType))) throw fail('A Kling aceita somente PNG ou JPEG como quadro/referência.');
     const id = randomUUID();
-    const job = { id, projectId: input.projectId, videoId: input.videoId, referenceImageCount:images.length, referenceRoles:images.map(x=>x.role), transitionMode, sceneId: validId(input.sceneId) ? input.sceneId : null, providerId, mode, prompt, model: String(input.model || (providerId === 'veo' ? 'veo-3.1-generate-001' : providerId === 'runway' ? 'Gen-4 Turbo' : 'kling-3.0')), status: 'submitting', progress: 0, createdAt: now(), updatedAt: now(), pollAttempts: 0, cancelSupported: ['veo', 'runway', 'replicate', 'fal'].includes(providerId) };
+    const job = { id, projectId: input.projectId, videoId: input.videoId, referenceImageCount:images.length, referenceRoles:images.map(x=>x.role), transitionMode, sceneId: validId(input.sceneId) ? input.sceneId : null, providerId, mode, prompt, model: String(input.model || (providerId === 'veo' ? 'veo-3.1-generate-001' : providerId === 'runway' ? 'Gen-4 Turbo' : 'kling-3.0')), durationSeconds: requestedDuration, resolution: requestedResolution, aspectRatio: ['16:9','9:16'].includes(input.aspectRatio)?input.aspectRatio:'16:9', outputGcsUri: providerId==='veo' ? String(input.outputGcsUri||'') : null, status: 'submitting', progress: 0, createdAt: now(), updatedAt: now(), pollAttempts: 0, cancelSupported: ['veo', 'runway', 'replicate', 'fal'].includes(providerId) };
     jobs.unshift(job); await persist();
     try {
       let endpoint, payload;
@@ -195,6 +195,40 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
       throw error;
     }
   };
+  const extendVeoVideo = async (parentId, input = {}) => {
+    const parent = jobs.find(job => job.id === parentId);
+    if (!parent) throw fail('Vídeo original não encontrado.', 404);
+    if (parent.providerId !== 'veo' || !String(parent.model || '').startsWith('veo-3.1-')) throw fail('A extensão está disponível somente para vídeos gerados pelo Veo 3.1 neste adaptador.');
+    if (parent.status !== 'succeeded') throw fail('O vídeo original precisa estar concluído antes da extensão.');
+    if (parent.extensionJob || parent.parentJobId) throw fail('A API Veo aceita somente uma extensão deste vídeo neste fluxo; não é possível encadear extensões aqui.');
+    const sourceVideoUri = String(parent.resultStorageUri || '').trim();
+    if (!/^gs:\/\/[a-z0-9._-]{3,222}\/[A-Za-z0-9_./=-]+\.mp4$/i.test(sourceVideoUri)) throw fail('O vídeo original precisa estar armazenado como arquivo MP4 em um URI gs:// acessível pelo Vertex AI.');
+    const sourceDuration = Number(parent.durationSeconds);
+    if (!Number.isFinite(sourceDuration) || sourceDuration < 1 || sourceDuration > 30) throw fail('A extensão Veo exige vídeo original com duração entre 1 e 30 segundos.');
+    if (!['720p','1080p','4k'].includes(parent.resolution)) throw fail('A extensão Veo exige resolução 720p, 1080p ou 4K.');
+    if (!['16:9','9:16'].includes(parent.aspectRatio)) throw fail('A extensão Veo exige proporção 16:9 ou 9:16.');
+    const prompt = String(input.prompt || '').trim();
+    if (!prompt || prompt.length > 2500) throw fail('Descreva a continuação em um prompt de 1 a 2500 caracteres.');
+    const id = randomUUID();
+    const baseOutput = String(input.outputGcsUri || parent.outputGcsUri || '').trim();
+    const outputGcsUri = baseOutput.replace(/\/+$/, '') + '/extensions/' + id + '/';
+    if (!/^gs:\/\/[a-z0-9._-]{3,222}\/[A-Za-z0-9_./=-]*\/$/.test(outputGcsUri) || outputGcsUri.split('/').includes('..')) throw fail('O destino GCS original é inválido; configure um bucket/prefixo de saída para o Veo.');
+    const endpoint = '/v1/projects/_/locations/_/publishers/google/models/' + parent.model + ':predictLongRunning';
+    const payload = { instances: [{ prompt, video: { gcsUri: sourceVideoUri, mimeType: 'video/mp4' } }], parameters: { storageUri: outputGcsUri, sampleCount: 1 } };
+    const job = { id, projectId: parent.projectId, videoId: parent.videoId, sceneId: parent.sceneId || null, providerId: 'veo', mode: 'video-extension', prompt, model: parent.model, parentJobId: parent.id, extensionJob: true, sourceVideoUri, sourceDurationSeconds: sourceDuration, extensionSeconds: 7, durationSeconds: sourceDuration + 7, resolution: parent.resolution, aspectRatio: parent.aspectRatio, outputGcsUri, status: 'submitting', progress: 0, createdAt: now(), updatedAt: now(), pollAttempts: 0, cancelSupported: true };
+    jobs.unshift(job);
+    await persist();
+    try {
+      const result = await callProvider('veo', endpoint, 'POST', payload);
+      if (!result.ok) throw fail('O Veo rejeitou a extensão (HTTP ' + result.status + '). ' + (result.body?.message || result.body?.error?.message || ''), 502);
+      const operationName = result.body?.name;
+      if (typeof operationName !== 'string' || !operationName) throw fail('O Veo respondeu sem identificador da operação de extensão.', 502);
+      return await update(id, { status: 'queued', operationName, modelEndpoint: endpoint.replace(':predictLongRunning', ':fetchPredictOperation'), providerStatus: 'submitted' });
+    } catch (error) {
+      await update(id, { status: 'failed', error: error.message || 'Falha ao solicitar extensão Veo.' });
+      throw error;
+    }
+  };
   const cancel = async id => {
     const job = jobs.find(j => j.id === id);
     if (!job) throw fail('Job não encontrado.', 404);
@@ -223,6 +257,11 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
       const filtered = jobs.filter(j => !projectId || j.projectId === projectId).map(cleanJob);
       return io.send(res, 200, { jobs: filtered });
     }
+    const extensionMatch = url.pathname.match(/^\/api\/video-jobs\/([a-f0-9-]{36})\/extend$/);
+    if (extensionMatch && req.method === 'POST') {
+      try { const input = await io.readJson(req, 64 * 1024); return io.send(res, 202, { job: await extendVeoVideo(extensionMatch[1], input) }); }
+      catch (error) { return io.send(res, error.status || 502, { error: error.message || 'Falha ao estender vídeo.' }); }
+    }
     const match = url.pathname.match(/^\/api\/video-jobs\/([a-f0-9-]{36})(?:\/(cancel))?$/);
     if (!match) return false;
     const [, id, action] = match;
@@ -237,5 +276,5 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     }
     return false;
   };
-  return { handle, recover, submit, cancel, close: () => clearInterval(timer), list: () => jobs.map(cleanJob) };
+  return { handle, recover, submit, cancel, extendVeoVideo, close: () => clearInterval(timer), list: () => jobs.map(cleanJob) };
 }
