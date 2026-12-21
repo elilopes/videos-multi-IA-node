@@ -210,6 +210,23 @@ test('scene and character writes enforce write scope, project ACL and record val
   assert.equal(aclDenied.statusCode, 404);
 });
 
+test('project context search is scoped to authorized project and bounded', async () => {
+  const projectData = {
+    projectIds: () => ['project_1'],
+    snapshot: projectId => ({ projectId, collections: {} }),
+    timeline: () => ({ events: [] }),
+    retrieve: (projectId, query, options) => ({ results: [{ collection: 'characters', record: { id: 'c1', name: 'Lia' }, relevance: 2 }], total: 1, strategy: 'lexical-bm25-lite', projectId, query, options }),
+  };
+  const ok = await invoke(fixture({ projectData }), 'GET', '/api/v1/projects/project_1/search?q=Lia&limit=5');
+  assert.equal(ok.statusCode, 200);
+  assert.equal(ok.json().strategy, 'lexical-bm25-lite');
+  assert.equal(ok.json().options.limit, 5);
+  const invalid = await invoke(fixture({ projectData }), 'GET', '/api/v1/projects/project_1/search?q=');
+  assert.equal(invalid.statusCode, 400);
+  const denied = await invoke(fixture({ projectData, authorizeProject: async () => false }), 'GET', '/api/v1/projects/project_1/search?q=Lia');
+  assert.equal(denied.statusCode, 404);
+});
+
 test('context and timeline adapters validate bounded input', async () => {
   const context = await invoke(fixture(), 'POST', '/api/v1/projects/project_1/context', { sceneId: 'scene_1', characterIds: ['char_1'] });
   assert.equal(context.statusCode, 200);
