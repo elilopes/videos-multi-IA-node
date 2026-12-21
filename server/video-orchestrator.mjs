@@ -26,7 +26,7 @@ function pricingFromEnv(raw=process.env.MULTIAI_VIDEO_PRICING_JSON||'{}'){
 export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,getVideoJobs=()=>[],isConfigured,pricing=pricingFromEnv(),maxConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_CONCURRENT||3),maxProjectConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_PROJECT_CONCURRENT||2)}){
   const globalLimit=Number.isFinite(maxConcurrent)?Math.max(1,Math.min(32,Math.floor(maxConcurrent))):3;
   const projectLimit=Number.isFinite(maxProjectConcurrent)?Math.max(1,Math.min(globalLimit,Math.floor(maxProjectConcurrent))):Math.min(2,globalLimit);
-  let jobs=[];let budgets={};let queue=[];let active=0;let timer;let refreshing=false;const activeByProject=new Map();let chain=Promise.resolve();
+  let jobs=[];let budgets={};let queue=[];let active=0;let timer;let refreshing=false;const activeByProject=new Map();const pendingTasks=new Set();let chain=Promise.resolve();
   const persist=()=>{chain=chain.then(async()=>{await fs.mkdir(path.dirname(statePath),{recursive:true,mode:0o700});const tmp=statePath+'.'+process.pid+'.tmp';await fs.writeFile(tmp,JSON.stringify({version:1,jobs:jobs.map(safeJob),budgets}),{mode:0o600});await fs.rename(tmp,statePath);await fs.chmod(statePath,0o600).catch(()=>{});});return chain;};
   const cost=(provider,model,duration)=>{const rate=pricing?.[provider]?.[model];return Number.isFinite(rate)?Math.round(rate*duration*10000)/10000:null;};
   const candidates=input=>{
@@ -73,7 +73,7 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
       const index=queue.findIndex(item=>(activeByProject.get(item.projectId)||0)<projectLimit);
       if(index<0)return;
       const item=queue.splice(index,1)[0];active++;activeByProject.set(item.projectId,(activeByProject.get(item.projectId)||0)+1);
-      void (async()=>{
+      const task=(async()=>{
         const job=jobs.find(j=>j.id===item.id);if(!job)return;
         job.status='submitting';job.startedAt=now();await persist();
         let current=job.plan.selected;let result;let keepSlot=false;
@@ -93,6 +93,8 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
         }catch(error){job.status='failed';job.error=String(error.message||error).slice(0,1000);job.finishedAt=now();}
         finally{job.updatedAt=now();if(!keepSlot){active--;activeByProject.set(item.projectId,Math.max(0,(activeByProject.get(item.projectId)||1)-1));}await persist();pump();}
       })();
+      pendingTasks.add(task);
+      void task.finally(()=>pendingTasks.delete(task));
     }
   };
   const refreshRemote=async()=>{
@@ -163,5 +165,5 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
     if(match&&req.method==='POST'){try{return io.send(res,202,{result:await retry(match[1])});}catch(e){return io.send(res,e.status||400,{error:e.message});}}
     return false;
   };
-  return {recover,handle,list:()=>jobs.map(safeJob),close:async()=>{clearInterval(timer);await chain.catch(()=>{});}};
+  return {recover,handle,list:()=>jobs.map(safeJob),close:async()=>{clearInterval(timer);while(pendingTasks.size||queue.length){pump();if(pendingTasks.size)await Promise.allSettled([...pendingTasks]);else if(queue.length)await new Promise(resolve=>setImmediate(resolve));}await chain.catch(()=>{});}};
 }
