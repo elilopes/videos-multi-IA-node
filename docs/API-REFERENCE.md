@@ -13,10 +13,31 @@ O backend HTTP do projeto já disponibiliza uma API em `server/index.mjs`, com b
 - Proteção de origem: validação de Host/Origin e Fetch Metadata.
 - Prefixo atual: `/api`. Não existe ainda garantia de compatibilidade/versionamento `/api/v1`.
 
+## Arquitetura: núcleo completo e API de encapsulamento externo
+
+**Regra obrigatória: o modo principal React + Node.js não deve ser simplificado, limitado, reestruturado ou obrigado a consumir a API externa.** O sistema React + Node.js continua sendo a aplicação principal e mantém acesso integral à complexidade, aos controles avançados, aos serviços internos, aos provedores, aos modelos, aos parâmetros, aos diagnósticos e às ferramentas de orquestração.
+
+A API descrita neste documento tem como objetivo oferecer uma fachada de integração para outras interfaces e aplicações: mobile, desktop futuro, interfaces web alternativas e clientes de terceiros autorizados. Ela encapsula a complexidade interna em operações de alto nível e contratos estáveis. Não substitui o núcleo, não se torna a única porta de entrada do próprio React e não determina quais controles o sistema principal pode oferecer.
+
+O núcleo interno pode continuar expondo serviços especializados e controles detalhados ao React. A fachada externa chama esses mesmos serviços por adaptadores/casos de uso, aplica autorização e validação, e apresenta contratos adequados ao cliente externo. Não duplicar lógica de negócio dentro dos controladores da API.
+
+```text
+React + Node.js (produto principal, acesso completo)
+       │ acesso direto aos serviços internos
+       ▼
+Núcleo de domínio e serviços completos ◄── Fachada/API de integração
+       │                                      │
+       ▼                                      ▼
+Provedores, modelos, jobs, banco,        Mobile / desktop futuro /
+armazenamento, edição e IA local        interfaces alternativas / terceiros
+```
+
+A implementação da fachada não deve exigir migração do frontend React para consumir novos endpoints, nem remover funcionalidades, configurações ou opções avançadas já disponíveis no modo principal. Mudanças internas só podem ocorrer quando forem necessárias para reutilização segura de serviços e sem regressão funcional; devem preservar comportamento e contratos existentes.
+
 ## Princípios arquiteturais
 
 1. **Backend como fronteira de confiança.** Chaves de OpenAI, Gemini, Claude, Kling, Veo, Runway, ElevenLabs, MiniMax e demais provedores permanecem no cofre do backend. O navegador recebe apenas metadados de configuração, nunca os segredos.
-2. **API independente de provedor.** A interface envia uma solicitação normalizada; adaptadores internos traduzem o pedido para o provedor selecionado.
+2. **Fachada externa independente de provedor.** Clientes externos enviam solicitações de alto nível; a fachada e os adaptadores internos traduzem o pedido para os serviços e provedores apropriados. O React principal conserva seus controles avançados e acesso integral à seleção/configuração.
 3. **Jobs assíncronos.** Gerações e renderizações longas devem retornar um identificador de tarefa, estado e meios de consultar/cancelar. Não manter uma requisição HTTP aberta durante uma geração inteira.
 4. **Persistência por projeto.** Cenas, personagens, eventos, conversas e configurações devem sempre carregar o identificador do projeto. Não criar conversas sem projeto.
 5. **Continuidade opt-in.** Memória visual, continuidade de personagem/cenário e quadro anterior só entram no contexto quando habilitados no projeto ou na operação.
@@ -253,12 +274,21 @@ Erro:
 ## Plano de evolução
 
 1. Congelar e documentar o contrato real de cada handler, incluindo métodos, schemas, códigos HTTP e autenticação.
-2. Criar especificação OpenAPI 3.1 gerada/validada contra os handlers, sem inventar endpoints.
-3. Extrair o roteamento de `server/index.mjs` em módulos por domínio, preservando compatibilidade com as rotas atuais.
-4. Adicionar validação de schemas, limites, rate limiting e envelope de erros consistente.
-5. Adicionar testes de contrato e integração para todos os módulos e fluxos assíncronos.
-6. Integrar os clientes React a um cliente API tipado, removendo chamadas HTTP duplicadas e acesso direto a detalhes internos dos provedores.
-7. Só então publicar uma versão `/api/v1` com política de compatibilidade e migração documentada.
+2. Criar especificação OpenAPI 3.1 para a fachada externa, validada contra os serviços reais e sem inventar capacidades.
+3. Implementar adaptadores/casos de uso reutilizáveis sobre o núcleo existente, sem duplicar regras de negócio.
+4. Expor na fachada somente as operações, parâmetros e permissões apropriados para clientes externos; preservar controles avançados no React principal.
+5. Adicionar validação de schemas, limites, rate limiting, auditoria e testes de contrato e integração.
+6. Criar clientes/SDKs para interfaces externas. **Não migrar nem restringir o React + Node.js para consumir a fachada externa.**
+7. Publicar uma versão `/api/v1` da fachada com política de compatibilidade e migração documentada.
+
+## Garantia de não regressão do sistema principal
+
+- O React + Node.js permanece o produto principal e a referência funcional do sistema.
+- A fachada/API é uma camada adicional de integração para outros clientes, não uma substituição do fluxo interno.
+- Nenhum recurso, parâmetro avançado, painel, configuração ou diagnóstico do React deve ser removido ou ocultado para caber no contrato externo.
+- Não introduzir uma dependência obrigatória do frontend principal em SDK, gateway ou versão pública da API.
+- Compartilhar serviços internos entre React e fachada quando apropriado, mantendo os níveis de acesso distintos: completo no produto principal e explicitamente autorizado/limitado nos clientes externos.
+- Testes de regressão devem verificar que as funcionalidades do modo React + Node.js continuam disponíveis após cada alteração na API.
 
 ## Observação de implementação
 
