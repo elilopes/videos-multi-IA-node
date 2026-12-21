@@ -297,7 +297,7 @@ Este catálogo foi levantado do roteador e dos nomes dos handlers atuais. Rotas 
 
 ## Etapa 2 — contratos OpenAPI 3.1 (concluída)
 
-- Especificação: [docs/openapi/openapi.yaml](./openapi/openapi.yaml), OpenAPI 3.1.0, contrato `1.1.0`.
+- Especificação: [docs/openapi/openapi.yaml](./openapi/openapi.yaml), OpenAPI 3.1.0, contrato `1.3.0`.
 - Diretrizes e critérios: [docs/API-CONTRACT-GUIDELINES.md](./API-CONTRACT-GUIDELINES.md).
 - A especificação descreve todas as operações atualmente montadas em `/api/v1`, métodos, parâmetros, Bearer auth, scopes, ACL por projeto, limites, erros, schemas de request/response e versionamento.
 - Schemas detalhados cobrem snapshot e timeline de projeto, contexto narrativo, catálogo de capacidades dos modelos, estimativas válidas/inválidas e jobs normalizados.
@@ -377,3 +377,12 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - Contexto narrativo: POST `/api/v1/projects/{projectId}/context`. Continuidade aprovada e imagens de referência são explicitamente opt-in e desativadas por padrão na API externa. Chamadas internas existentes mantêm os padrões anteriores.
 - Criação e escrita exigem `projects:write` e ACL write; leitura exige scope e ACL read. Projetos fora da ACL permanecem indistinguíveis de recursos inexistentes.
 - React + Node.js continua usando diretamente os serviços internos completos; não foi migrado para a fachada externa.
+
+
+## Etapa 6 — provedores, modelos e credenciais (em andamento)
+
+- Auditoria e estado atual: [docs/API-PROVIDERS-STEP-6.md](./API-PROVIDERS-STEP-6.md).
+- OpenAPI 3.1.0 atualizado para 1.3.0: [docs/openapi/openapi.yaml](./openapi/openapi.yaml).
+- A fachada já expõe catálogo de provedores/modelos, modelos por provedor, estado de conta e metadados seguros de credenciais.
+- O scope adicional `credentials:read` autoriza somente metadados. Escrita/rotação/teste de credenciais ainda não foi exposta; o cofre atual é compartilhado pelo workspace e exige uma fronteira de autorização explícita antes de aceitar mutações externas.
+- O React + Node.js mantém acesso direto ao cofre e aos adaptadores internos; nenhum fluxo do frontend foi migrado para a fachada.
