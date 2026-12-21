@@ -14,22 +14,23 @@ export function prepareProviderContinuity(input,context){
   ...(context.referenceImages?.environment||[]).map(x=>({...x,role:'refer_image'})),
  ]);
  const existing=Array.isArray(input.referenceImages)?input.referenceImages:[];
- const sourceFrame=mode==='image-to-video'&&validImage(input.sourceImage)?[{id:'source_frame',role:'first_frame',dataUrl:input.sourceImage}]:[];
+ const sourceFrame=mode==='image-to-video'&&validImage(input.sourceImage)&&!existing.some(x=>x?.role==='first_frame')?[{id:'source_frame',role:'first_frame',dataUrl:input.sourceImage}]:[];
  const warnings=[];
  let selected=[];
  if(providerId==='kling'){
   const modern=['kling-4.0','kling-4.0-flash'].includes(model);
   if(modern){const max=10;selected=fitImages([...sourceFrame,...existing,...candidates],max);output.referenceImages=selected;if(candidates.length>selected.filter(x=>candidates.includes(x)).length)warnings.push('Algumas referências foram omitidas pelo limite do modelo Kling.');}
   else if(mode==='image-to-video'&&!input.sourceImage&&!existing.length&&candidates.length){selected=[{...candidates[0],role:'first_frame'}];output.referenceImages=selected;}
-  else if(candidates.length)warnings.push('Este modelo Kling recebe contexto textual, mas não referências adicionais de identidade/ambiente neste adaptador.');
+  else {if(mode==='text-to-video')output.referenceImages=[];else output.referenceImages=existing.slice(0,1);if(candidates.length)warnings.push('Este modelo Kling recebe contexto textual, mas não referências adicionais de identidade/ambiente neste adaptador.');}
  }else if(providerId==='veo'){
   selected=fitImages([...sourceFrame,...existing,...candidates],3);
   output.referenceImages=selected;
   if(candidates.length>Math.max(0,3-existing.length))warnings.push('Veo aceita no máximo três imagens de referência neste adaptador.');
  }else if(providerId==='runway'){
-  if(mode==='image-to-video'&&!input.sourceImage&&!existing.length&&candidates.length){output.sourceImage=candidates[0].dataUrl;selected=[candidates[0]];}else if(mode==='image-to-video'&&(input.sourceImage||existing.length)&&candidates.length)warnings.push('A imagem inicial já informada foi priorizada; referências adicionais de personagem/ambiente não são aceitas neste endpoint Runway.');
-  else if(candidates.length&&mode==='text-to-video')warnings.push('Runway text-to-video não recebe imagem de referência neste adaptador; contexto textual aplicado.');
-  if(existing.length)selected=existing.slice(0,1);
+  if(mode==='image-to-video'&&input.sourceImage){output.referenceImages=[];if(candidates.length)warnings.push('A imagem inicial já informada foi priorizada; referências adicionais de personagem/ambiente não são aceitas neste endpoint Runway.');}
+  else if(mode==='image-to-video'&&!existing.length&&candidates.length){output.sourceImage=candidates[0].dataUrl;output.referenceImages=[];selected=[candidates[0]];}
+  else if(mode==='image-to-video'&&existing.length){output.referenceImages=existing.slice(0,1);selected=existing.slice(0,1);if(candidates.length)warnings.push('Uma referência existente foi priorizada; referências adicionais não são aceitas neste endpoint Runway.');}
+  else {output.referenceImages=[];if(candidates.length)warnings.push('Runway text-to-video não recebe imagem de referência neste adaptador; contexto textual aplicado.');}
  }else if(providerId==='replicate'||providerId==='fal'){
   const mapping=input.continuityMapping;
   if(mapping&&typeof mapping==='object'&&Array.isArray(mapping.imageFields)&&mapping.imageFields.length){
