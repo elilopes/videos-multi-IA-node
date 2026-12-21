@@ -1,0 +1,67 @@
+# Online video capabilities, duration and cost estimates
+
+The generation planner consumes a server-side capability catalog. The catalog distinguishes documented model limits from models whose schemas are controlled by Replicate/fal.ai.
+
+## Current catalog
+
+| Provider / model | One generation | Output tiers in this adapter | Native audio |
+|---|---:|---|---|
+| Kling 4.5 Preview | 3–45 s | 480p Draft, 1080p | Yes; this endpoint is treated as audio-native |
+| Kling 4.0 | 3–30 s | 720p, 1080p, 4K | Optional |
+| Kling 4.0 Flash | 3–20 s | 720p | Optional |
+| Kling 3.0 | 3–15 s | 720p, 1080p, 4K | Optional; audio tier changes price |
+| Veo 3.1 | 4, 6 or 8 s; image-to-video is 8 s | 720p, 1080p, 4K | Optional |
+| Veo 3.1 Fast | 4, 6 or 8 s; image-to-video is 8 s | 720p, 1080p, 4K | Optional |
+| Runway Gen-4.5 | 2–10 s | 720p in this adapter | Not exposed by this endpoint |
+| Runway Gen-4 Turbo | 5 or 10 s | 720p in this adapter | Not exposed by this endpoint |
+
+Extension capabilities may exist at provider level, but are marked as not integrated until the studio implements and tests the relevant extension API. The catalog does not claim that a provider feature is already wired into the studio.
+
+Replicate and fal.ai use model-specific input schemas. Unless a model is explicitly registered, the studio marks duration/audio/resolution limits as unverified and does not invent a maximum or a price. The aggregator endpoint remains the final validator.
+
+## Cost estimate rules
+
+The estimate is an advisory preview, not a quote or a credit-balance lookup.
+
+- Kling 4.5 Preview: Kling API Units per output second, tiered by 480p/1080p.
+- Kling 4.0 and 4.0 Flash: Kling API Units per output second, tiered by resolution.
+- Kling 3.0: per-second rate differs with native audio.
+- Veo 3.1 / Fast / Lite: Google Cloud published USD price per generated output, tiered by resolution and audio. Duration does not multiply this per-output price.
+- Runway Gen-4.5: Runway Dev credits per second; verify that the billing product/endpoint attached to the key uses this tariff.
+
+Prices are read from the public provider price pages at the time this catalog was authored and can change. A provider may expose different pricing in its consumer app, API, reseller or aggregator. The UI displays the pricing source and unit next to each estimate. Do not compare Kling Units, Runway credits and USD as if they were the same currency.
+
+### Project budget enforcement
+
+The existing project-budget reservation remains based on `MULTIAI_VIDEO_PRICING_JSON` configured by the administrator. Numeric entries are interpreted as a per-second rate in one common configured accounting currency. Configure comparable rates for every provider that participates in automatic routing. The public estimate shown in the UI is not silently converted into that accounting currency.
+
+Example:
+
+```json
+{
+  "kling": { "kling-4.0": 0.10, "kling-4.5-preview": 0.07 },
+  "veo": { "veo-3.1-fast-generate-001": 0.12 },
+  "runway": { "Gen-4.5": 0.12 }
+}
+```
+
+This is an administrator-supplied example rate table, not a claim about provider prices. Use rates expressed in the same accounting currency before enabling automatic cost comparison and budget enforcement.
+
+## API
+
+- `GET /api/video-orchestrator/capabilities`: model capabilities and pricing metadata.
+- `POST /api/video-orchestrator/estimate`: validates a requested model configuration and returns the estimate. For `providerId: "automatic"`, it returns estimates for currently configured and allowed providers.
+- `POST /api/video-orchestrator/plan`: the existing server-side routing planner. Manual selection now fails explicitly when the selected provider/model cannot satisfy duration, resolution, audio or mode, rather than silently selecting another provider.
+
+The planner validates model duration/resolution/mode/audio before queueing. A manual model incompatibility is rejected before any job is created.
+
+## Primary references
+
+- Kling 4.5 Preview limits and native audio: https://kling.ai/release-note/release-notes/Kling_4_5_Preview
+- Kling 4.5 Preview API and 3–45 s image-to-video schema: https://kling.ai/document-api/api/video/4-5-preview/image-to-video
+- Kling API prices: https://kling.ai/document-api/pricing/base/video
+- Kling 4.0 / Flash duration and model comparison: https://kling.ai/quickstart/kling-4-model-user-guide
+- Veo 3.1 durations and audio capability: https://docs.cloud.google.com/gemini/platform/models/veo/3-1-generate
+- Google Cloud Veo prices: https://cloud.google.com/model-garden/pricing
+- Runway API duration and Gen-4.5 endpoint limits: https://docs.dev.runwayml.com/api/
+- Runway Dev price list: https://docs.dev.runwayml.com/guides/pricing/
