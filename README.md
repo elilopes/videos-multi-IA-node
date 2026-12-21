@@ -718,3 +718,14 @@ O painel também permite ativar **Substituir várias identidades diferentes no m
 O nó **MultiAI Person Detection + Tracking Masks** foi aprimorado para associar detecções com três sinais: caixa prevista pela velocidade suavizada, IoU da caixa prevista e histograma RGB da região da pessoa. A associação também considera a distância normalizada entre centros e mantém IDs durante pequenas falhas de detecção limitadas por `max_gap`. Os testes unitários dessa associação são executados no CI.
 
 Isso reduz a dependência de IoU entre quadros consecutivos, mas não equivale a reidentificação biométrica nem garante IDs sem trocas em oclusões, cortes de cena ou pessoas visualmente semelhantes. O workflow ainda exige revisão do manifesto e das máscaras; a geração de corpo inteiro por identidade e a composição temporal continuam dependendo do modelo de vídeo conectado.
+
+
+## SDKs para integrações externas
+
+O repositório inclui clientes oficiais para integrações externas:
+
+- [SDK TypeScript/JavaScript](./sdks/typescript/README.md) — Node.js e runtimes com Fetch API.
+- [SDK Python](./sdks/python/README.md) — Python 3.10+, sem dependências externas.
+- [Relatório da etapa 9](./docs/API-SDKS-STEP-9.md).
+
+Os SDKs usam tokens Bearer de aplicação e os scopes/ACLs concedidos pelo administrador. Não exponha tokens em aplicações web públicas. O frontend React principal permanece integrado diretamente aos serviços internos e não depende desses SDKs.
