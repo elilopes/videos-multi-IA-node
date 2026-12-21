@@ -578,6 +578,8 @@ const externalApiSecurity = createExternalApiSecurity({
   rateLimit: Number(process.env.MULTIAI_EXTERNAL_API_RATE_LIMIT || 120),
   ipRateLimit: Number(process.env.MULTIAI_EXTERNAL_API_IP_RATE_LIMIT || 300),
   rateWindowMs: Number(process.env.MULTIAI_EXTERNAL_API_RATE_WINDOW_MS || 60000),
+  maxClients: Number(process.env.MULTIAI_EXTERNAL_API_MAX_CLIENTS || 5000),
+  maxRateLimitKeys: Number(process.env.MULTIAI_EXTERNAL_API_MAX_RATE_LIMIT_KEYS || 20000),
 });
 const providerOrigins = Object.fromEntries(Object.entries(PROVIDERS).map(([id, config]) => [id, config.origin]));
 async function loadProviderCredential(providerId) {
