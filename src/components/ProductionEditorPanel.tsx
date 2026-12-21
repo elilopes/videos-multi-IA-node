@@ -79,7 +79,7 @@ export default function ProductionEditorPanel({project,scenes,characters,videos,
    const blob=await response.blob();if(!blob.size)throw Error('O vídeo '+item.title+' está vazio.');
    const objectId=makeId(),filename=(item.title||'clip-'+(i+1)).replace(/[^a-z0-9._-]+/gi,'-')+'.mp4';
    const stored=await fetch('/api/storage/objects/'+objectId+'?projectId='+encodeURIComponent(project.id)+'&filename='+encodeURIComponent(filename),{method:'PUT',credentials:'same-origin',headers:{'content-type':blob.type||'video/mp4'},body:blob});
-   if(!stored.ok){const data=await stored.json().catch(()=>({}));throw Error(data.error||'Falha ao armazenar o vídeo '+video.title+'.');}
+   if(!stored.ok){const data=await stored.json().catch(()=>({}));throw Error(data.error||'Falha ao armazenar o vídeo '+item.title+'.');}
    temporaryObjectIds.push(objectId);uploaded.push({...clip,objectId});
   }
   const payload={projectId:project.id,format:exportFormat,fps:30,crf:exportQuality==='ultra'?15:exportQuality==='standard'?23:18,clips:uploaded,audioTracks:(active.audioTracks||[]).filter(t=>!t.muted).map(t=>({assetId:t.assetId,name:t.name,startAt:t.startAt,duration:t.duration,gain:t.gain,fadeIn:t.fadeIn,fadeOut:t.fadeOut,muted:t.muted})),visualEdits:(active.visualEdits||[]).map(edit=>({...edit}))};
