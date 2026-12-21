@@ -112,6 +112,17 @@ test('external API production HTTP mount enforces bearer, scopes, project ACL an
     const missingScope = await call('/api/v1/providers', { token: readOnly.token });
     assert.equal(missingScope.status, 403);
 
+    const providers = await call('/api/v1/providers', { token: authorized.token });
+    assert.equal(providers.status, 200);
+    assert.equal((await providers.json()).models[0].providerId, 'veo');
+
+    const estimate = await call('/api/v1/generation/estimates', {
+      method: 'POST', token: authorized.token,
+      body: { providerId: 'veo', model: 'veo-3.1', durationSeconds: 8 },
+    });
+    assert.equal(estimate.status, 200);
+    assert.equal((await estimate.json()).estimate.valid, true);
+
     const timeline = await call('/api/v1/projects/project_1/timeline?limit=10', { token: authorized.token });
     assert.equal(timeline.status, 200);
     assert.equal((await timeline.json()).options.limit, 10);
@@ -132,6 +143,10 @@ test('external API production HTTP mount enforces bearer, scopes, project ACL an
     assert.equal(acceptedBody.jobs[0].id, job.id);
     assert.equal('payload' in acceptedBody.jobs[0], false);
     assert.equal(acceptedBody.selectedPlan.selected.providerId, 'veo');
+
+    const listedJobs = await call('/api/v1/generation/jobs?projectId=project_1', { token: authorized.token });
+    assert.equal(listedJobs.status, 200);
+    assert.equal((await listedJobs.json()).jobs[0].id, job.id);
 
     const fetchedJob = await call('/api/v1/generation/jobs/' + job.id, { token: authorized.token });
     assert.equal(fetchedJob.status, 200);
