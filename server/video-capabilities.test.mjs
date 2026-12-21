@@ -37,3 +37,9 @@ test('does not present a cost estimate as actionable for models without an integ
  const estimate=estimateVideoGeneration({providerId:'veo',model:'veo-3.1-lite-generate-001',durationSeconds:8,resolution:'720p',mode:'text-to-video',audioMode:'with-audio'});
  assert.equal(estimate.valid,false);assert.match(estimate.errors.join(' '),/adaptador ainda não está habilitado/);
 });
+
+test('Veo 3.1 Fast rejects 4K while standard Veo 3.1 accepts it',()=>{
+ const fast=validateVideoGenerationRequest({providerId:'veo',model:'veo-3.1-fast-generate-001',durationSeconds:8,resolution:'4k',mode:'text-to-video',audioMode:'with-audio'});
+ const standard=validateVideoGenerationRequest({providerId:'veo',model:'veo-3.1-generate-001',durationSeconds:8,resolution:'4k',mode:'text-to-video',audioMode:'with-audio'});
+ assert.equal(fast.valid,false);assert.equal(standard.valid,true);
+});
