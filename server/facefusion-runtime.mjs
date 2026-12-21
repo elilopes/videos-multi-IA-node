@@ -245,6 +245,10 @@ export function createFaceFusionRuntime({ root, runtimeRoot, jobsPath, objectSto
     if (job.status === 'queued') {
       queue = queue.filter(item => item !== id);
       await update(id, { status: 'cancelled', stage: 'Cancelado', progress: 0 });
+      if (job.cleanupInputObjects) {
+        await objectStorage.remove(job.projectId, job.sourceObjectId).catch(() => {});
+        await objectStorage.remove(job.projectId, job.referenceObjectId).catch(() => {});
+      }
     } else if (job.status === 'running') {
       job.cancelRequested = true;
       const child = children.get(id);
@@ -264,7 +268,13 @@ export function createFaceFusionRuntime({ root, runtimeRoot, jobsPath, objectSto
       const parsed = JSON.parse(await fs.readFile(statePath, 'utf8'));
       for (const item of Array.isArray(parsed.jobs) ? parsed.jobs : []) {
         if (!item?.id || !idPattern.test(item.id)) continue;
-        if (item.status === 'running' || item.status === 'queued') Object.assign(item, { status: 'failed', stage: 'Interrompido pelo reinício do backend', error: 'O backend foi reiniciado durante o processamento; reenvie o job.', updatedAt: now() });
+        if (item.status === 'running' || item.status === 'queued') {
+          Object.assign(item, { status: 'failed', stage: 'Interrompido pelo reinício do backend', error: 'O backend foi reiniciado durante o processamento; reenvie o job.', updatedAt: now() });
+          if (item.cleanupInputObjects) {
+            await objectStorage.remove(item.projectId, item.sourceObjectId).catch(() => {});
+            await objectStorage.remove(item.projectId, item.referenceObjectId).catch(() => {});
+          }
+        }
         jobs.set(item.id, item);
       }
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
