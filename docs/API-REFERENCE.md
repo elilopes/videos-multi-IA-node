@@ -43,7 +43,7 @@ A implementação da fachada não deve exigir migração do frontend React para 
 4. **Persistência por projeto.** Cenas, personagens, eventos, conversas e configurações devem sempre carregar o identificador do projeto. Não criar conversas sem projeto.
 5. **Continuidade opt-in.** Memória visual, continuidade de personagem/cenário e quadro anterior só entram no contexto quando habilitados no projeto ou na operação.
 6. **Aprovação humana.** Operações de substituição de rosto/corpo, alterações de identidade e mudanças destrutivas devem suportar prévia e aprovação explícita.
-7. **Idempotência e recuperação.** Operações que criam jobs devem aceitar futuramente `Idempotency-Key`; workers precisam persistir estado e permitir recuperação após reinicialização.
+7. **Idempotência e recuperação.** Operações de criação de jobs aceitam `Idempotency-Key` persistida por cliente; payloads de retry são mantidos no estado local protegido e jobs interrompidos podem ser reexecutados quando o payload original estiver disponível.
 8. **Erros consistentes.** Evoluir respostas para `{ "error": { "code": "...", "message": "...", "details": {} } }`, preservando status HTTP correto.
 
 ## Autenticação e segurança
@@ -345,8 +345,8 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - Relatório: [docs/API-FACADE-STEP-3.md](./API-FACADE-STEP-3.md).
 - O módulo adapta projetos, timeline, contexto, catálogo de modelos, estimativas e jobs aos serviços internos existentes.
 - O módulo exige callbacks explícitos de autenticação por cliente e autorização de projeto; sem eles, a fábrica falha. ACL de projeto concede acesso somente quando o callback retorna `true`.
-- A fachada está montada no listener HTTP de produção por um adaptador compartilhado com testes de integração HTTP. Os endpoints expostos estão listados no OpenAPI; mídia/pós-produção e cancelamento de jobs permanecem fora do escopo atual.
-- A fachada normaliza erros e jobs e não expõe payloads internos. Mídia/pós-produção e cancelamento de jobs não foram expostos nesta etapa.
+- A fachada está montada no listener HTTP de produção por um adaptador compartilhado com testes de integração HTTP. Os endpoints expostos estão listados no OpenAPI; mídia/pós-produção permanecem fora do escopo atual.
+- A fachada normaliza erros e jobs e não expõe payloads internos. Mídia/pós-produção permanecem para a etapa 8; operações de jobs foram ampliadas na etapa 7.
 - O orquestrador agora expõe `estimate` e `enqueue` como casos de uso reutilizáveis, preservando o handler HTTP interno e o acesso direto do React.
 
 
@@ -397,8 +397,26 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - A fachada externa ainda não expõe rotas de mídia/armazenamento/pós-produção. Os scopes `media:read`, `media:write` e `postproduction:run` já estão cadastrados, mas ainda não autorizam operações não implementadas.
 - O armazenamento oferece upload por stream, hash SHA-256 e isolamento de leitura por projeto; ainda não oferece listagem de objetos nem sincronização automática de exclusões com a coleção `assets`.
 - O renderizador FFmpeg suporta composição, transições, áudio, overlays, máscaras, estabilização e melhoria de imagem; atualmente a execução é síncrona e a consulta de exportação não associa o ID ao projeto. A fachada deverá acrescentar ACL e vínculo projeto/exportação antes de expor downloads.
-- A etapa permanece em auditoria/planejamento; endpoints externos, contrato OpenAPI e testes HTTP ainda serão implementados. A etapa 7 também permanece em andamento e será validada separadamente.
+- A etapa permanece em auditoria/planejamento; endpoints externos, contrato OpenAPI e testes HTTP ainda serão implementados.
 
+
+
+## Etapa 7 — geração, orquestração e gerenciamento de jobs (implementação concluída; validação pendente)
+
+- A fachada externa cria jobs de geração, consulta jobs individuais e lista jobs por projeto com paginação `limit`/`offset`.
+- `Idempotency-Key` é persistida por cliente, vinculada ao hash do payload e limitada às 5.000 chaves mais recentes. Repetições idênticas retornam os jobs existentes; payload divergente com a mesma chave retorna HTTP 409.
+- `POST /generation/jobs/{jobId}/retry` permite reexecutar jobs `failed` ou `interrupted` quando o payload original está disponível. O orquestrador persiste payloads localmente com permissões restritas para permitir recuperação.
+- `DELETE /generation/jobs/{jobId}` exige `generation:cancel` e cancela apenas jobs ainda em fila. Jobs já submetidos ao provedor ou em execução retornam HTTP 409; não se promete cancelamento remoto.
+- A resposta normalizada informa `cancellable`; payloads internos do provedor continuam fora da resposta externa.
+- OpenAPI 3.1 e testes específicos foram atualizados. A validação automática está configurada em `.github/workflows/api-sdk-validation.yml`; a conclusão formal depende da execução bem-sucedida desses testes no GitHub Actions e da revisão do contrato.
+
+## Etapa 9 — SDKs e integração com interfaces externas (iniciada)
+
+- SDK TypeScript/JavaScript: `sdks/typescript`, baseado em Fetch e sem dependência de runtime adicional.
+- Cliente Python: `sdks/python`, baseado exclusivamente na biblioteca padrão.
+- Ambos cobrem saúde, projetos, criação/listagem/consulta de jobs, retry e cancelamento de jobs enfileirados.
+- O SDK aceita URL base versionada e token de aplicação. Tokens privilegiados não devem ser embutidos em aplicações web públicas; interfaces web/mobile devem intermediar operações privilegiadas por backend seguro.
+- A etapa permanece em evolução: exemplos de integração por plataforma, geração automatizada a partir do OpenAPI, publicação versionada e validação em ambientes reais ainda serão feitos.
 
 ## SDKs e integração externa
 
