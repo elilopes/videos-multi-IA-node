@@ -244,7 +244,7 @@ export default function CharacterReplacementPanel({ project, characters, videos,
         const durationTolerance = Math.max(1, sourceMetadata.duration * 0.02);
         if (Math.abs(resultMetadata.duration - sourceMetadata.duration) > durationTolerance) throw new Error('Controle de qualidade: a duração de saída difere da origem.');
         const asset = completedJob.asset;
-        const record: GeneratedVideo = { id: asset.id, projectId: project.id, sceneId: selectedVideo?.sceneId, title: 'Troca facial — ' + (selectedVideo?.title || source.name), provider: 'FaceFusion · Standalone', status: 'ready', durationSeconds: resultMetadata.duration, url: asset.sourceUrl, createdAt: now() };
+        const record: GeneratedVideo = { id: asset.id, projectId: project.id, sceneId: selectedVideo?.sceneId, title: 'Troca facial — ' + (selectedVideo?.title || source.name), provider: 'FaceFusion · Standalone', status: 'ready', durationSeconds: selectedVideo?.durationSeconds, url: asset.sourceUrl, createdAt: now() };
         await db.videos.add(record);
         await db.generatedAssets.add({ id: asset.id, projectId: project.id, runId: jobId, filename: asset.filename, mimeType: asset.mimeType, size: asset.size, providerId: 'local', status: 'available', sourceUrl: asset.sourceUrl, createdAt: now() });
         await recordProjectEvent({ id: makeId(), projectId: project.id, type: 'video.face_swap.completed', title: 'Vídeo com troca facial FaceFusion salvo', description: record.title + ' · ' + blob.size + ' bytes', entityId: asset.id, entityType: 'video', createdAt: now(), metadata: { replacementMode, faceSwapEngine: 'facefusion-standalone', executionProvider: completedJob.executionProvider, faceSelectorMode: faceFusionSelector } });
