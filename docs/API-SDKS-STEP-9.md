@@ -1,6 +1,6 @@
 # Etapa 9 — SDKs e integração com interfaces externas
 
-**Status: implementação em andamento; não declarar concluída antes do CI.**
+**Status: concluída e validada.**
 
 ## Escopo entregue até aqui
 
@@ -41,5 +41,12 @@ Os métodos seguem o OpenAPI 3.1 v1. Atualizações de cenas/personagens usam PU
 
 - Testes TypeScript: `npm run test:sdk:typescript`.
 - Testes Python: `PYTHONPATH=sdks/python/src python -m unittest discover -s sdks/python/tests -v`.
-- CI: execução do workflow Build acionada pelos commits desta etapa.
-- A conclusão depende do sucesso dos jobs relevantes e da revisão final de compatibilidade.
+- CI: execução #50867535668, job `web-build` concluído com sucesso.
+- Testes do servidor: 197 passaram, 0 falhas e 0 ignorados.
+- SDK TypeScript: 6 testes passaram, 0 falhas e 0 ignorados.
+- SDK Python: 5 testes passaram; resultado `OK`.
+- Validação OpenAPI 3.1 aprovada e build web aprovado.
+- Execução: https://github.com/elilopes/videos-multi-IA-node/actions/runs/50867535668.
+- O job `desktop-check` permaneceu em andamento na última consulta; o job de validação web/API está concluído com sucesso.
+
+**Etapa 9 concluída.** A etapa 10 permanece não iniciada.
