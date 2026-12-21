@@ -25,7 +25,7 @@ jobs:
           node-version: 22
       - run: npm install
       - name: Audit npm dependency tree (diagnostic)
-        run: npm audit --json || true
+        run: npm audit --audit-level=high
       - name: Install FFmpeg for post-production integration tests
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: npm run test:server
