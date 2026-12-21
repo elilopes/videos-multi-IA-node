@@ -1,5 +1,7 @@
 # Matriz de runtimes offline
 
+Consulte também [duração máxima por geração](LOCAL-VIDEO-DURATIONS.md) e [gerenciador de restauração/inpainting](VIDEO-RESTORATION-DEPENDENCIES.md).
+
 O estúdio não exige ComfyUI para os modelos que possuem adaptador Diffusers ou adaptador nativo oficial. O runtime selecionado deve estar instalado, os pesos da variante correspondente devem estar presentes e o preflight deve passar antes da geração.
 
 | Família / modelo | Runtime independente do ComfyUI | Tarefas confirmadas pelo adaptador |
