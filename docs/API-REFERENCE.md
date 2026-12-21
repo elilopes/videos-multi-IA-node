@@ -389,3 +389,12 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - PUT/DELETE e POST `/api/v1/providers/{providerId}/credentials/test` completam o ciclo externo. Testes usam probes sem efeitos colaterais; provedores sem probe seguro retornam `501 not_supported`. Veo valida OAuth da Service Account, sem garantir permissão de geração no Vertex AI.
 - Relatório detalhado e limites: [docs/API-PROVIDERS-STEP-6.md](./API-PROVIDERS-STEP-6.md).
 - O React + Node.js mantém acesso direto ao cofre e aos adaptadores internos; nenhum fluxo do frontend foi migrado para a fachada.
+
+## Etapa 8 — mídia, armazenamento e pós-produção (iniciada)
+
+- Auditoria inicial e plano de integração: [docs/API-MEDIA-STEP-8.md](./API-MEDIA-STEP-8.md).
+- Serviços internos existentes: `server/object-storage.mjs` e `server/video-post-production.mjs`; ambos já possuem testes próprios.
+- A fachada externa ainda não expõe rotas de mídia/armazenamento/pós-produção. Os scopes `media:read`, `media:write` e `postproduction:run` já estão cadastrados, mas ainda não autorizam operações não implementadas.
+- O armazenamento oferece upload por stream, hash SHA-256 e isolamento de leitura por projeto; ainda não oferece listagem de objetos nem sincronização automática de exclusões com a coleção `assets`.
+- O renderizador FFmpeg suporta composição, transições, áudio, overlays, máscaras, estabilização e melhoria de imagem; atualmente a execução é síncrona e a consulta de exportação não associa o ID ao projeto. A fachada deverá acrescentar ACL e vínculo projeto/exportação antes de expor downloads.
+- A etapa permanece em auditoria/planejamento; endpoints externos, contrato OpenAPI e testes HTTP ainda serão implementados. A etapa 7 também permanece em andamento e será validada separadamente.
