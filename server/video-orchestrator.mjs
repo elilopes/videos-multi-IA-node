@@ -41,7 +41,7 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
       const refs=Array.isArray(input.referenceImages)?input.referenceImages:[];
       const images=input.mode==='image-to-video'?(refs.length||(input.sourceImage?1:0)):0;
       const transition=input.transitionMode===true||refs.some(x=>x?.role==='last_frame');
-      if(transition&&(providerId!=='kling'||!['kling-4.0','kling-4.0-flash'].includes(model)||refs.filter(x=>x?.role==='first_frame').length!==1||refs.filter(x=>x?.role==='last_frame').length!==1||refs.length!==2))return false;
+      if(transition&&(providerId!=='kling'||!['kling-4.0','kling-4.0-flash','kling-4.5-preview'].includes(model)||refs.filter(x=>x?.role==='first_frame').length!==1||refs.filter(x=>x?.role==='last_frame').length!==1||refs.length!==2))return false;
       if(providerId==='veo'&&(![4,6,8].includes(duration)||images>3||!String(input.outputGcsUri||'').startsWith('gs://')))return false;
       if(providerId==='runway'&&(!Number.isInteger(duration)||duration<2||duration>10||images>1||(model==='Gen-4 Turbo'&&input.mode!=='image-to-video')||(input.mode==='text-to-video'&&input.aspectRatio==='1:1')))return false;
       if(providerId==='kling'&&(duration<3||duration>(model==='kling-4.5-preview'?45:model==='kling-4.0'?30:model==='kling-4.0-flash'?20:15)||(images>1&&!['kling-4.0','kling-4.0-flash','kling-4.5-preview'].includes(model))))return false;
