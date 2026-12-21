@@ -1,6 +1,4 @@
 const validProjectId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
-const validJobId = value => typeof value === 'string' && /^[a-f0-9-]{36}$/i.test(value);
-const terminal = new Set(['succeeded', 'failed', 'cancelled']);
 
 function json(res, status, value, headers = {}) {
   res.writeHead(status, {
@@ -143,7 +141,7 @@ export function createExternalApiFacade({
 
       if (url.pathname === '/api/v1/generation/estimates' && req.method === 'POST') {
         requireScope(principal, 'generation:estimate');
-        const input = await req.readJson(64 * 1024);
+        const input = await readJson(req, 64 * 1024);
         const common = {
           durationSeconds: input.durationSeconds,
           resolution: input.resolution,
