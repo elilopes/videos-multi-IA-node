@@ -2,21 +2,26 @@
 
 ## Estado do contrato
 
-A especificação `docs/openapi/openapi.yaml` define a versão `1.1.0` do contrato externo disponível sob `/api/v1`; a versão é aditiva e inclui as operações de leitura de projetos, cenas e personagens iniciadas na etapa 5. O namespace está montado no listener Node.js. A especificação descreve apenas as operações efetivamente expostas pela fachada nesta versão; operações de projetos mais abrangentes, cenas/personagens CRUD, configuração de provedores, credenciais, mídia, storage e pós-produção serão adicionadas nas etapas posteriores.
+A especificação `docs/openapi/openapi.yaml` define a versão `1.2.0` do contrato externo disponível sob `/api/v1`; a versão é aditiva e inclui as operações de criação e atualização de projetos, CRUD de cenas e personagens, busca lexical e contexto narrativo com opções explícitas de continuidade/imagens. O namespace está montado no listener Node.js. Configuração de provedores, credenciais, mídia, storage e pós-produção serão adicionadas nas etapas posteriores.
 
 A aplicação principal continua sendo React + Node.js. Ela acessa diretamente os serviços internos completos e não é obrigada a consumir `/api/v1`. A fachada externa é um adaptador adicional para outras interfaces.
 
-## Operações incluídas na versão 1.0.0
+## Operações incluídas na versão 1.2.0
 
 | Método e rota | Caso de uso interno | Scope | Autorização por projeto |
 |---|---|---|---|
 | GET `/health` | Liveness da API | Público | Não |
 | GET `/projects` | Listagem de projetos filtrada pela ACL | `projects:read` | read por projeto |
-| GET `/projects/{projectId}/scenes` | Listagem de cenas | `projects:read` | read |
-| GET `/projects/{projectId}/characters` | Listagem de personagens | `projects:read` | read |
+| POST `/projects` | Criar projeto e conceder ACL read/write à aplicação criadora | `projects:write` | ACL concedida após criação |
+| GET/PATCH `/projects/{projectId}` | Consultar/atualizar metadados e arquivar projeto | read / `projects:write` | read/write |
+| GET/POST `/projects/{projectId}/scenes` | Listar/criar cenas | read / `projects:write` | read/write |
+| PUT/DELETE `/projects/{projectId}/scenes/{recordId}` | Atualizar/remover cenas | `projects:write` | write |
+| GET/POST `/projects/{projectId}/characters` | Listar/criar personagens | read / `projects:write` | read/write |
+| PUT/DELETE `/projects/{projectId}/characters/{recordId}` | Atualizar/remover personagens | `projects:write` | write |
+| GET `/projects/{projectId}/search` | Busca lexical limitada no conteúdo do projeto | `projects:read` | read |
 | GET `/projects/{projectId}/snapshot` | `projectData.snapshot` | `projects:read` | read |
 | GET `/projects/{projectId}/timeline` | `projectData.timeline` | `projects:read` | read |
-| POST `/projects/{projectId}/context` | `buildContext` | `context:read` | read |
+| POST `/projects/{projectId}/context` | `buildContext` com continuidade e imagens opt-in | `context:read` | read |
 | GET `/providers` | `listVideoModelCapabilities` | `providers:read` | Não |
 | POST `/generation/estimates` | `estimateVideoGeneration` | `generation:estimate` | Não |
 | POST `/generation/jobs` | `videoOrchestrator.enqueue` | `generation:create` | write |
@@ -47,7 +52,9 @@ As rotas administrativas de clientes externos (`/api/external-clients`) pertence
 - O catálogo de provedores expõe metadados de capacidades e preços quando disponíveis, não status de conta ou segredos.
 - O schema de `GenerationJobRequest` documenta campos compartilhados do orquestrador e mantém extensibilidade explícita para campos específicos de adaptadores/provedores. O orquestrador e os adaptadores permanecem responsáveis pelas validações específicas.
 - O schema de estimativa descreve tanto estimativas válidas quanto respostas de validação `valid=false`.
-- O schema de contexto documenta a composição de cenas, personagens, ambientes, imagens de referência e capacidades de continuidade.
+- O schema de contexto documenta a composição de cenas, personagens e ambientes; continuidade aprovada e imagens de referência são opcionais e desativadas por padrão na fachada externa.
+- A API não oferece exclusão física de projetos: use `archived=true` para arquivar sem destruir conversas, mídias ou histórico.
+- Cenas e personagens usam o armazenamento central do projeto, validação de IDs e referências de personagem em cenas; personagens referenciados por cenas não podem ser excluídos.
 - Não publicar credenciais, conteúdo interno de jobs, payloads privados ou dados de outros projetos.
 
 ## Contratos de autenticação e autorização
