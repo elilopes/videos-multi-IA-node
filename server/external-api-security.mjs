@@ -156,6 +156,31 @@ export function createExternalApiSecurity({ storePath, rateLimit = 120, ipRateLi
     return actions.includes(action) || (action === 'read' && actions.includes('write'));
   }
 
+  async function grantProjectAccess(principal, projectId, actions = ['read', 'write']) {
+    await load();
+    if (!principal || typeof principal.clientId !== 'string' || !PROJECT_ID.test(projectId) ||
+        !Array.isArray(actions) || !actions.length || actions.some(action => !['read', 'write'].includes(action))) {
+      throw new TypeError('Concessão de ACL de projeto inválida.');
+    }
+    const record = clients.get(principal.clientId);
+    if (!record || record.revokedAt || (record.expiresAt && Date.parse(record.expiresAt) <= clock())) {
+      throw Object.assign(new Error('Aplicação externa não encontrada ou expirada.'), { status: 401 });
+    }
+    if (!record.scopes.includes('projects:write')) {
+      throw Object.assign(new Error('A aplicação não possui projects:write.'), { status: 403, code: 'insufficient_scope' });
+    }
+    const previous = record.projectAccess[projectId];
+    const next = [...new Set([...(previous || []), ...actions])];
+    if (!previous && Object.keys(record.projectAccess).length >= 500) throw new TypeError('Limite de 500 projetos por aplicação excedido.');
+    record.projectAccess[projectId] = next;
+    try { await persist(); } catch (error) {
+      if (previous) record.projectAccess[projectId] = previous;
+      else delete record.projectAccess[projectId];
+      throw error;
+    }
+    return { projectId, actions: [...next] };
+  }
+
   async function revokeClient(clientId) {
     await load();
     const record = clients.get(clientId);
@@ -184,7 +209,7 @@ export function createExternalApiSecurity({ storePath, rateLimit = 120, ipRateLi
   }
 
   return {
-    createClient, authenticateClient, authorizeProject, revokeClient, rotateClient, listClients,
+    createClient, authenticateClient, authorizeProject, grantProjectAccess, revokeClient, rotateClient, listClients,
     scopes: [...ALLOWED_SCOPES],
   };
 }
