@@ -24,7 +24,7 @@ test('external API production HTTP mount enforces bearer, scopes, project ACL an
   const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-api-http-'));
   const security = createExternalApiSecurity({ storePath: path.join(dir, 'clients.json'), rateLimit: 50, ipRateLimit: 300 });
   const allScopes = [
-    'projects:read', 'projects:write', 'context:read', 'providers:read',
+    'projects:read', 'projects:write', 'context:read', 'providers:read', 'credentials:read', 'credentials:write',
     'generation:estimate', 'generation:create', 'generation:read',
   ];
   const authorized = await security.createClient({
@@ -92,6 +92,11 @@ test('external API production HTTP mount enforces bearer, scopes, project ACL an
     },
     listVideoModelCapabilities: () => [{ providerId: 'veo', model: 'veo-3.1' }],
     estimateVideoGeneration: input => ({ valid: true, providerId: input.providerId, model: input.model }),
+    listConfiguredProviders: () => ['veo'],
+    listProviderCredentialMetadata: async () => [{ providerId: 'veo', configured: true, credentialType: 'google-service-account', region: 'us-central1' }],
+    saveProviderCredential: async ({ providerId }) => ({ configured: true, providerId }),
+    deleteProviderCredential: async () => {},
+    testProviderCredential: async ({ providerId }) => ({ status: 'authenticated', checkedAt: '2026-12-21T10:00:00.000Z', message: 'Probe de teste aceito.' }),
   });
   const handler = createExternalApiHttpHandler({ facade, readJson, grantProjectAccess: security.grantProjectAccess });
   const server = http.createServer(async (req, res) => {
@@ -159,6 +164,28 @@ test('external API production HTTP mount enforces bearer, scopes, project ACL an
     const providers = await call('/api/v1/providers', { token: authorized.token });
     assert.equal(providers.status, 200);
     assert.equal((await providers.json()).models[0].providerId, 'veo');
+
+    const credentialMetadata = await call('/api/v1/providers/credentials', { token: authorized.token });
+    assert.equal(credentialMetadata.status, 200);
+    assert.equal((await credentialMetadata.json()).credentials[0].configured, true);
+
+    const credentialSaved = await call('/api/v1/providers/runway/credentials', {
+      method: 'PUT', token: authorized.token, body: { apiKey: 'http-secret-must-not-echo' },
+    });
+    assert.equal(credentialSaved.status, 200);
+    assert.equal((await credentialSaved.text()).includes('http-secret-must-not-echo'), false);
+
+    const credentialTest = await call('/api/v1/providers/runway/credentials/test', {
+      method: 'POST', token: authorized.token, body: {},
+    });
+    assert.equal(credentialTest.status, 200);
+    assert.equal((await credentialTest.json()).status, 'authenticated');
+
+    const credentialDelete = await call('/api/v1/providers/runway/credentials', {
+      method: 'DELETE', token: authorized.token,
+    });
+    assert.equal(credentialDelete.status, 200);
+    assert.equal((await credentialDelete.json()).configured, false);
 
     const estimate = await call('/api/v1/generation/estimates', {
       method: 'POST', token: authorized.token,
