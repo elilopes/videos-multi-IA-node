@@ -7,7 +7,6 @@ const ALLOWED_SCOPES = new Set([
   'providers:read', 'generation:estimate', 'generation:create', 'generation:read',
   'media:read', 'media:write', 'postproduction:run',
 ]);
-const ID = /^[a-zA-Z0-9_-]{1,64}$/;
 const PROJECT_ID = /^[a-zA-Z0-9_-]{1,128}$/;
 const now = () => new Date().toISOString();
 const digest = token => createHash('sha256').update(token, 'utf8').digest('hex');
@@ -40,6 +39,8 @@ function validateProjectAccess(projectAccess) {
 
 export function createExternalApiSecurity({ storePath, rateLimit = 120, rateWindowMs = 60_000, clock = Date.now } = {}) {
   if (!storePath) throw new TypeError('storePath obrigatório.');
+  if (!Number.isSafeInteger(rateLimit) || rateLimit < 1) throw new TypeError('rateLimit deve ser um inteiro positivo.');
+  if (!Number.isFinite(rateWindowMs) || rateWindowMs < 1000) throw new TypeError('rateWindowMs deve ser de ao menos 1000 ms.');
   const clients = new Map();
   const windows = new Map();
   let loaded = false;
@@ -54,7 +55,18 @@ export function createExternalApiSecurity({ storePath, rateLimit = 120, rateWind
         const parsed = JSON.parse(await fs.readFile(storePath, 'utf8'));
         if (parsed?.version !== 1 || !Array.isArray(parsed.clients)) throw new Error('Registro de clientes externos inválido; arquivo preservado.');
         for (const record of parsed.clients) {
-          if (!record || typeof record.clientId !== 'string' || typeof record.tokenHash !== 'string') throw new Error('Registro de cliente externo inválido.');
+          if (!record || typeof record !== 'object' || !/^cli_[a-f0-9]{24}$/.test(record.clientId || '') ||
+              !/^[a-f0-9]{64}$/.test(record.tokenHash || '') ||
+              typeof record.name !== 'string' || !record.name.trim() || record.name.length > 100 ||
+              !Array.isArray(record.scopes) || !record.projectAccess || typeof record.projectAccess !== 'object' ||
+              (record.expiresAt !== null && !Number.isFinite(Date.parse(record.expiresAt))) ||
+              (record.revokedAt !== null && !Number.isFinite(Date.parse(record.revokedAt))) ||
+              !Number.isFinite(Date.parse(record.createdAt))) {
+            throw new Error('Registro de cliente externo inválido; arquivo preservado.');
+          }
+          validateScopes(record.scopes);
+          validateProjectAccess(record.projectAccess);
+          if (clients.has(record.clientId)) throw new Error('Identificador de cliente externo duplicado; arquivo preservado.');
           clients.set(record.clientId, record);
         }
       } catch (error) {
