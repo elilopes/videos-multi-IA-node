@@ -48,7 +48,7 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
       if((providerId==='fal'||providerId==='replicate')&&transition)return false;
       return true;
     }).map(providerId=>{
-      const model=input.models?.[providerId]||(providerId==='veo'?'veo-3.1-fast-generate-001':providerId==='runway'?'Gen-4.5':providerId==='kling'?'kling-4.0':'');
+      const duration=Number(input.durationSeconds||(providerId==='veo'?8:5));const model=input.models?.[providerId]||(providerId==='veo'?'veo-3.1-fast-generate-001':providerId==='runway'?'Gen-4.5':providerId==='kling'?(duration>30?'kling-4.5-preview':'kling-4.0'):'');
       return {providerId,model,estimatedCost:cost(providerId,model,Number(input.durationSeconds||(providerId==='veo'?8:5)))};
     });
   };
