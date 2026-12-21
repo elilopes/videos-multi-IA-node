@@ -65,7 +65,7 @@ async function inspectVideoMetadata(blob: Blob) {
   } finally { video.pause(); video.removeAttribute('src'); video.load(); URL.revokeObjectURL(url); }
 }
 
-function assertFaceSwapNode(workflow: any, engine: FaceSwapEngine) {
+async function assertFaceSwapNode(base: string, workflow: any, engine: FaceSwapEngine) {
   const names = Object.values(workflow || {}).map((node: any) => String(node?.class_type || '').toLowerCase());
   const match = engine === 'reactor'
     ? names.some(name => name.includes('reactor') && (name.includes('faceswap') || name.includes('face_swap')))
@@ -73,6 +73,11 @@ function assertFaceSwapNode(workflow: any, engine: FaceSwapEngine) {
   if (!match) throw new Error(engine === 'reactor'
     ? 'O workflow não contém um nó ReActor Face Swap. Instale o custom node ReActor, reinicie o ComfyUI e importe um workflow com esse nó.'
     : 'O workflow não contém um nó FaceFusion. O FaceFusion standalone não é executado diretamente por esta integração; instale um custom node compatível com FaceFusion ou selecione ReActor.');
+  const response = await fetch(base + '/object_info');
+  if (!response.ok) throw new Error('Não foi possível verificar os nós instalados no ComfyUI.');
+  const info = await response.json();
+  const installed = Object.keys(info || {}).some(className => engine === 'reactor' ? className.toLowerCase().includes('reactor') && (className.toLowerCase().includes('faceswap') || className.toLowerCase().includes('face_swap')) : className.toLowerCase().includes('facefusion'));
+  if (!installed) throw new Error('O nó ' + (engine === 'reactor' ? 'ReActor' : 'FaceFusion') + ' está no JSON, mas não aparece em /object_info. Instale o nó customizado e reinicie o ComfyUI.');
 }
 
 async function validateWorkflow(base: string, workflow: any, mapping: Mapping) {
@@ -144,7 +149,7 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       const workflow = JSON.parse(raw);
       const effectiveMapping = replacementMode === 'full-character' ? resolveTrackingMapping(workflow, mapping) : { ...mapping, trackingNodeId: '', trackingTrackIdInput: '' };
       const count = await validateWorkflow(base, workflow, effectiveMapping);
-      if (replacementMode === 'face-only') assertFaceSwapNode(workflow, faceSwapEngine);
+      if (replacementMode === 'face-only') await assertFaceSwapNode(base, workflow, faceSwapEngine);
       if (effectiveMapping.trackingNodeId && !mapping.trackingNodeId) setMapping(effectiveMapping);
       onNotice('Workflow validado: ' + count + ' nós. ' + (replacementMode === 'face-only' ? 'Nó ' + (faceSwapEngine === 'reactor' ? 'ReActor' : 'FaceFusion') + ' detectado.' : (effectiveMapping.trackingNodeId ? 'Nó MultiAI Person Tracking detectado automaticamente.' : '')) + ' A validação estrutural não garante a qualidade temporal do modelo.');
     } catch (error) { onNotice('Validação do workflow falhou: ' + (error instanceof Error ? error.message : String(error))); }
@@ -170,7 +175,7 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       setProgress('Analisando resolução e duração do vídeo de origem…');
       const sourceMetadata = await inspectVideoMetadata(source);
       const workflow = JSON.parse(workflowJson);
-      const effectiveMapping = replacementMode === 'full-character' ? resolveTrackingMapping(workflow, mapping) : mapping;
+      const effectiveMapping = replacementMode === 'full-character' ? resolveTrackingMapping(workflow, mapping) : { ...mapping, trackingNodeId: '', trackingTrackIdInput: '' };
       setProgress('Validando workflow e nós instalados no ComfyUI…');
       await validateWorkflow(base, workflow, effectiveMapping);
       if (replacementMode === 'face-only') assertFaceSwapNode(workflow, faceSwapEngine);
