@@ -304,3 +304,18 @@ test('start-to-end transition rejects missing final frame before provider call',
   assert.equal(response.status,400);assert.equal(called,false);
  }finally{service.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test('Kling 4.5 Preview submits 45-second 1080p native-audio text-to-video and first/last-frame image-to-video',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-kling45-'));const calls=[];
+ const service=createVideoJobService({jobsPath:path.join(dir,'jobs.json'),pollIntervalMs:60000,callProvider:async(...args)=>{calls.push(args);return {ok:true,status:200,body:{data:{id:'kling45-task-'+calls.length,status:'submitted'}}};}});
+ try{
+  await service.recover();
+  const textJob=await request(service,'POST','/api/video-jobs',{providerId:'kling',projectId:'project-k45',videoId:'kling45-text',model:'kling-4.5-preview',prompt:'A cinematic Brazilian coastal scene',mode:'text-to-video',durationSeconds:45,resolution:'1080p',audioMode:'with-audio'});
+  assert.equal(textJob.status,202);assert.equal(calls[0][1],'/text-to-video/kling-4.5-preview');assert.equal(calls[0][3].settings.duration,45);assert.equal(calls[0][3].settings.resolution,'1080p');assert.equal(Object.hasOwn(calls[0][3].settings,'audio'),false);
+  const image='data:image/png;base64,'+Buffer.from('frame').toString('base64');
+  const imageJob=await request(service,'POST','/api/video-jobs',{providerId:'kling',projectId:'project-k45',videoId:'kling45-image',model:'kling-4.5-preview',prompt:'Move naturally from the first composition to the last',mode:'image-to-video',transitionMode:true,durationSeconds:10,resolution:'480p',audioMode:'with-audio',referenceImages:[{dataUrl:image,role:'first_frame',id:'start'},{dataUrl:image,role:'last_frame',id:'end'}]});
+  assert.equal(imageJob.status,202);assert.equal(calls[1][1],'/image-to-video/kling-4.5-preview');assert.deepEqual(calls[1][3].contents.map(item=>item.type),['prompt','first_frame','last_frame']);assert.equal(calls[1][3].settings.resolution,'480p');
+  const invalid=await request(service,'POST','/api/video-jobs',{providerId:'kling',projectId:'project-k45',videoId:'kling45-invalid',model:'kling-4.5-preview',prompt:'Too long',durationSeconds:46,resolution:'1080p',audioMode:'with-audio'});
+  assert.equal(invalid.status,400);
+ }finally{service.close();await rm(dir,{recursive:true,force:true});}
+});
