@@ -178,7 +178,7 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       const effectiveMapping = replacementMode === 'full-character' ? resolveTrackingMapping(workflow, mapping) : { ...mapping, trackingNodeId: '', trackingTrackIdInput: '' };
       setProgress('Validando workflow e nós instalados no ComfyUI…');
       await validateWorkflow(base, workflow, effectiveMapping);
-      if (replacementMode === 'face-only') assertFaceSwapNode(workflow, faceSwapEngine);
+      if (replacementMode === 'face-only') await assertFaceSwapNode(base, workflow, faceSwapEngine);
       if (effectiveMapping.trackingNodeId && !mapping.trackingNodeId) setMapping(effectiveMapping);
       const patch = (nodeId: string, inputName: string, value: unknown, required: boolean) => {
         if (!nodeId) { if (required) throw new Error('Mapeie o nó de entrada ' + inputName + '.'); return; }
