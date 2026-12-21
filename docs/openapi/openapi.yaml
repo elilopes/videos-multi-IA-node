@@ -369,7 +369,6 @@ components:
               additionalProperties: true
     BuildContextRequest:
       type: object
-      required: [sceneId]
       properties:
         sceneId:
           type: string
@@ -393,7 +392,6 @@ components:
       additionalProperties: true
     GenerationEstimateRequest:
       type: object
-      required: [durationSeconds, resolution, providerId, model]
       properties:
         durationSeconds:
           type: number
