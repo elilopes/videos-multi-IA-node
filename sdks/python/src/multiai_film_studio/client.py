@@ -99,13 +99,13 @@ class MultiAIClient:
     def list_scenes(self, project_id: str, **options): return self.request(f"/projects/{self._segment(project_id)}/scenes{self._query(options)}")
     def create_scene(self, project_id: str, body: dict): return self.request(f"/projects/{self._segment(project_id)}/scenes", method="POST", body=body)
     def get_scene(self, project_id: str, scene_id: str): return self.request(f"/projects/{self._segment(project_id)}/scenes/{self._segment(scene_id)}")
-    def update_scene(self, project_id: str, scene_id: str, body: dict): return self.request(f"/projects/{self._segment(project_id)}/scenes/{self._segment(scene_id)}", method="PATCH", body=body)
+    def update_scene(self, project_id: str, scene_id: str, body: dict): return self.request(f"/projects/{self._segment(project_id)}/scenes/{self._segment(scene_id)}", method="PUT", body=body)
     def delete_scene(self, project_id: str, scene_id: str): return self.request(f"/projects/{self._segment(project_id)}/scenes/{self._segment(scene_id)}", method="DELETE")
 
     def list_characters(self, project_id: str, **options): return self.request(f"/projects/{self._segment(project_id)}/characters{self._query(options)}")
     def create_character(self, project_id: str, body: dict): return self.request(f"/projects/{self._segment(project_id)}/characters", method="POST", body=body)
     def get_character(self, project_id: str, character_id: str): return self.request(f"/projects/{self._segment(project_id)}/characters/{self._segment(character_id)}")
-    def update_character(self, project_id: str, character_id: str, body: dict): return self.request(f"/projects/{self._segment(project_id)}/characters/{self._segment(character_id)}", method="PATCH", body=body)
+    def update_character(self, project_id: str, character_id: str, body: dict): return self.request(f"/projects/{self._segment(project_id)}/characters/{self._segment(character_id)}", method="PUT", body=body)
     def delete_character(self, project_id: str, character_id: str): return self.request(f"/projects/{self._segment(project_id)}/characters/{self._segment(character_id)}", method="DELETE")
 
     def list_providers(self): return self.request("/providers")
