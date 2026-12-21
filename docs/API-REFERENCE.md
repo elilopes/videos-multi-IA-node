@@ -433,5 +433,6 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - A etapa 10 foi iniciada diretamente na branch `main`; nenhuma branch de trabalho ou Pull Request foi criada.
 - Reforços iniciais: índice de tokens, limite de aplicações externas, rate limiting por IP global e limite de memória com bloqueio fail-closed.
 - Testes de regressão foram adicionados para rotação/revogação de tokens, limites de cadastro e rate limiting.
+- O servidor permite configurar `MULTIAI_EXTERNAL_API_MAX_CLIENTS` e `MULTIAI_EXTERNAL_API_MAX_RATE_LIMIT_KEYS`; os limites e a restrição do rate limiter em memória estão detalhados no relatório da etapa.
 - Relatório e critérios de liberação: [docs/API-SECURITY-STEP-10.md](./API-SECURITY-STEP-10.md).
 - **A etapa permanece em implementação.** A conclusão depende dos resultados reais do GitHub Actions e do cumprimento de todos os critérios do relatório.
