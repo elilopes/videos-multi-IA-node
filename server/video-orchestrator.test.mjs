@@ -128,7 +128,7 @@ test('offline jobs use the selected local runtime without requiring online provi
   await orchestrator.recover();
   const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_local',videoId:'video_local',providerId:'local',strategy:'manual',offlineModelId:'cog5',localRuntime:'diffusers',prompt:'A test shot',durationSeconds:5}),send:(res,status,data)=>({status,data})});
   assert.equal(result.status,202);assert.equal(result.data.plan.selected.providerId,'local');assert.equal(result.data.plan.selected.runtime,'diffusers');
-  await new Promise(resolve=>setTimeout(resolve,35));
+  for(let attempt=0;attempt<100&&(!executed||orchestrator.list()[0]?.status!=='succeeded');attempt++)await new Promise(resolve=>setTimeout(resolve,10));
   const job=orchestrator.list()[0];
   assert.equal(executed.modelId,'cog5');assert.equal(executed.runtime,'diffusers');assert.equal(job.status,'succeeded');assert.equal(job.providerId,'local');assert.equal(job.resultUrl,'/api/local/videos/test.mp4');
   orchestrator.close();
