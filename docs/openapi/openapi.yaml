@@ -64,6 +64,10 @@ paths:
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/RateLimited'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        default:
+          $ref: '#/components/responses/InternalError'
   /projects/{projectId}/timeline:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -106,6 +110,10 @@ paths:
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/RateLimited'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        default:
+          $ref: '#/components/responses/InternalError'
   /projects/{projectId}/context:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -148,6 +156,10 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        default:
+          $ref: '#/components/responses/InternalError'
   /providers:
     get:
       tags: [Providers]
@@ -174,6 +186,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/RateLimited'
+        default:
+          $ref: '#/components/responses/InternalError'
   /generation/estimates:
     post:
       tags: [Generation]
@@ -294,6 +308,8 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
+        default:
+          $ref: '#/components/responses/InternalError'
   /generation/jobs/{jobId}:
     parameters:
       - name: jobId
@@ -380,7 +396,19 @@ components:
           schema:
             $ref: '#/components/schemas/ApiError'
     RateLimited:
-      description: Per-client or per-source request limit exceeded.
+      description: Per-client/per-source request limit or queue-capacity limit exceeded.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    MethodNotAllowed:
+      description: HTTP method is not supported for this project resource.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    InternalError:
+      description: Unexpected internal error. The response message is sanitized.
       content:
         application/json:
           schema:
@@ -431,10 +459,8 @@ components:
           $ref: '#/components/schemas/ProjectId'
         createdAt:
           type: string
-          format: date-time
         updatedAt:
           type: string
-          format: date-time
     TimelineEvent:
       type: object
       required: [id, type]
@@ -457,7 +483,6 @@ components:
           type: string
         createdAt:
           type: string
-          format: date-time
       additionalProperties: true
     ProjectSnapshot:
       type: object
@@ -650,7 +675,7 @@ components:
       additionalProperties: false
     VideoModelCapability:
       type: object
-      required: [providerId, model, label, minDuration, maxDuration, durationStep, durations, resolutions, modes, audio, extension, adapterReady]
+      required: [providerId, model, label, minDuration, maxDuration, durations, resolutions, modes, audio, extension, adapterReady]
       properties:
         providerId:
           type: string
@@ -736,8 +761,8 @@ components:
       additionalProperties: false
     GenerationEstimateRequest:
       type: object
+      description: Fields may be omitted to receive a validation estimate with valid=false and explanatory errors.
       additionalProperties: false
-      required: [durationSeconds]
       properties:
         providerId:
           type: string
@@ -782,21 +807,16 @@ components:
             type: string
             maxLength: 256
     GenerationEstimate:
+      oneOf:
+        - $ref: '#/components/schemas/ValidGenerationEstimate'
+        - $ref: '#/components/schemas/InvalidGenerationEstimate'
+    ValidGenerationEstimate:
       type: object
-      required: [valid, errors, warnings, capability]
+      required: [valid, providerId, model, durationSeconds, resolution, audioMode, variantsCount, capabilityVerified, maximumDurationSeconds, pricingAvailable, unitPrice, currency, billing, estimatedTotal, formula, pricingSource, warnings]
       properties:
         valid:
           type: boolean
-        errors:
-          type: array
-          items:
-            type: string
-        warnings:
-          type: array
-          items:
-            type: string
-        capability:
-          $ref: '#/components/schemas/VideoModelCapability'
+          const: true
         providerId:
           type: string
         model:
@@ -827,7 +847,29 @@ components:
           type: [string, 'null']
         pricingSource:
           type: [string, 'null']
-      additionalProperties: true
+        warnings:
+          type: array
+          items:
+            type: string
+      additionalProperties: false
+    InvalidGenerationEstimate:
+      type: object
+      required: [valid, errors, warnings, capability]
+      properties:
+        valid:
+          type: boolean
+          const: false
+        errors:
+          type: array
+          items:
+            type: string
+        warnings:
+          type: array
+          items:
+            type: string
+        capability:
+          $ref: '#/components/schemas/VideoModelCapability'
+      additionalProperties: false
     GenerationJobRequest:
       type: object
       required: [projectId, videoId]
@@ -854,7 +896,7 @@ components:
           minimum: 0
         providerId:
           type: string
-          enum: [automatic, manual, kling, veo, runway, replicate, fal, local]
+          enum: [automatic, kling, veo, runway, replicate, fal, local]
         strategy:
           type: string
           enum: [automatic, manual]
@@ -942,7 +984,7 @@ components:
           format: date-time
         resultUrl:
           type: [string, 'null']
-          format: uri
+          description: Result URL or application-relative storage path.
         error:
           type: [string, 'null']
         cancellable:
