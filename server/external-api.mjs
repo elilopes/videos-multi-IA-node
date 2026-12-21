@@ -435,7 +435,7 @@ export function createExternalApiFacade({
         return json(res, 200, { jobs: jobs.map(normalizedJob), page: { limit, offset, total: allJobs.length, hasMore: offset + limit < allJobs.length } });
       }
 
-      match = url.pathname.match(/^\\/api\\/v1\\/generation\\/jobs\\/([a-f0-9-]{36})(?:\\/(retry))?$/i);
+      match = url.pathname.match(/^\/api\/v1\/generation\/jobs\/([a-f0-9-]{36})(?:\/(retry))?$/i);
       if (match && req.method === 'GET') {
         requireScope(principal, 'generation:read');
         const job = videoOrchestrator.list().find(item => item.id === match[1]);
