@@ -88,7 +88,7 @@ export class MultiAIClient {
   listScenes(projectId, options = {}) { return this.request(`/projects/${encode(projectId)}/scenes${queryString(options)}`); }
   createScene(projectId, input) { return this.request(`/projects/${encode(projectId)}/scenes`, { method: 'POST', body: input }); }
   getScene(projectId, sceneId) { return this.request(`/projects/${encode(projectId)}/scenes/${encode(sceneId)}`); }
-  updateScene(projectId, sceneId, input) { return this.request(`/projects/${encode(projectId)}/scenes/${encode(sceneId)}`, { method: 'PATCH', body: input }); }
+  updateScene(projectId, sceneId, input) { return this.request(`/projects/${encode(projectId)}/scenes/${encode(sceneId)}`, { method: 'PUT', body: input }); }
   deleteScene(projectId, sceneId) { return this.request(`/projects/${encode(projectId)}/scenes/${encode(sceneId)}`, { method: 'DELETE' }); }
 
   listCharacters(projectId, options = {}) { return this.request(`/projects/${encode(projectId)}/characters${queryString(options)}`); }
