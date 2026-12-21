@@ -1,19 +1,21 @@
 openapi: 3.1.0
 info:
   title: MultiAI Film Studio External Integration API
-  version: 1.0.0-draft.2
-  summary: External integration contract for authorized applications.
+  version: 1.0.0
+  summary: Stable v1 contract for the currently exposed external integration operations.
   description: |
-    The /api/v1 facade is mounted by the Node.js server. Protected endpoints
-    require an application bearer token and the required scope. Project
-    operations additionally enforce an explicit per-client project ACL.
-    React + Node.js remains the primary application and continues to use the
-    complete internal services and advanced controls; it does not consume this
-    external API. This contract describes only the currently implemented
-    external routes. Media endpoints remain planned.
+    This document defines the current /api/v1 external facade. Protected
+    operations require an application Bearer token, the declared scope, and
+    project ACL authorization where a project is involved.
+
+    React + Node.js remains the primary application and retains direct access
+    to the complete internal services and advanced controls. It does not
+    consume this external facade. This contract covers only the operations
+    listed below; future project-management, provider-configuration, media,
+    storage, and post-production operations will be added in later API stages.
 servers:
   - url: http://127.0.0.1:8787/api/v1
-    description: Local Node.js server
+    description: Local Node.js server (default host and port; configurable)
 tags:
   - name: System
   - name: Projects
@@ -28,6 +30,7 @@ paths:
       tags: [System]
       operationId: getApiHealth
       summary: Check external API availability.
+      description: Public liveness endpoint. It does not disclose provider or project information.
       security: []
       responses:
         '200':
@@ -42,7 +45,7 @@ paths:
     get:
       tags: [Projects]
       operationId: getProjectSnapshot
-      summary: Retrieve a project snapshot.
+      summary: Retrieve the project collections and event snapshot.
       x-required-scopes: [projects:read]
       responses:
         '200':
@@ -73,6 +76,7 @@ paths:
         - name: limit
           in: query
           required: false
+          description: Maximum number of events returned.
           schema:
             type: integer
             minimum: 1
@@ -81,13 +85,13 @@ paths:
         - name: before
           in: query
           required: false
-          description: ISO 8601 date cursor.
+          description: Date/time cursor; events at or after this value are excluded.
           schema:
             type: string
             format: date-time
       responses:
         '200':
-          description: Timeline page.
+          description: Timeline page ordered newest first.
           content:
             application/json:
               schema:
@@ -109,6 +113,11 @@ paths:
       tags: [Context]
       operationId: buildProjectContext
       summary: Build narrative context from selected project entities.
+      description: |
+        The operation reads the project snapshot and assembles selected scene,
+        character, and environment continuity. Character and environment
+        reference images may be returned as data URLs; clients should treat
+        them as sensitive project content.
       x-required-scopes: [context:read]
       requestBody:
         required: true
@@ -118,7 +127,7 @@ paths:
               $ref: '#/components/schemas/BuildContextRequest'
       responses:
         '200':
-          description: Constructed project context.
+          description: Constructed narrative context.
           content:
             application/json:
               schema:
@@ -126,8 +135,7 @@ paths:
                 required: [context]
                 properties:
                   context:
-                    type: object
-                    additionalProperties: true
+                    $ref: '#/components/schemas/NarrativeContext'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -136,6 +144,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
   /providers:
@@ -143,10 +153,11 @@ paths:
       tags: [Providers]
       operationId: listProviderCapabilities
       summary: List video model capabilities.
+      description: Returns public model capability metadata, not provider credentials or account secrets.
       x-required-scopes: [providers:read]
       responses:
         '200':
-          description: Video model capabilities.
+          description: Video model capability catalog.
           content:
             application/json:
               schema:
@@ -156,8 +167,7 @@ paths:
                   models:
                     type: array
                     items:
-                      type: object
-                      additionalProperties: true
+                      $ref: '#/components/schemas/VideoModelCapability'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -168,7 +178,12 @@ paths:
     post:
       tags: [Generation]
       operationId: estimateVideoGeneration
-      summary: Estimate video generation.
+      summary: Estimate video generation cost and validate model constraints.
+      description: |
+        A specific provider returns an estimate object. providerId=automatic
+        returns an estimates array for the allowed providers. An estimate may
+        have valid=false with validation errors; this is a successful estimate
+        operation response, not an HTTP error.
       x-required-scopes: [generation:estimate]
       requestBody:
         required: true
@@ -182,34 +197,44 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                oneOf:
+                  - type: object
+                    required: [estimate]
+                    properties:
+                      estimate:
+                        $ref: '#/components/schemas/GenerationEstimate'
+                  - type: object
+                    required: [estimates]
+                    properties:
+                      estimates:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/GenerationEstimate'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
   /generation/jobs:
     get:
       tags: [Generation]
       operationId: listGenerationJobs
-      summary: List jobs belonging to an authorized project.
+      summary: List generation jobs belonging to an authorized project.
       x-required-scopes: [generation:read]
       parameters:
         - name: projectId
           in: query
           required: true
           schema:
-            type: string
-            minLength: 1
-            maxLength: 128
-            pattern: '^[a-zA-Z0-9_-]+$'
+            $ref: '#/components/schemas/ProjectId'
       responses:
         '200':
-          description: Jobs belonging to the project.
+          description: Normalized jobs belonging to the project.
           content:
             application/json:
               schema:
@@ -219,7 +244,7 @@ paths:
                   jobs:
                     type: array
                     items:
-                      $ref: '#/components/schemas/Job'
+                      $ref: '#/components/schemas/GenerationJob'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -234,6 +259,13 @@ paths:
       tags: [Generation]
       operationId: createGenerationJob
       summary: Submit a video generation request.
+      description: |
+        Enqueues one to three variants through the existing video orchestrator.
+        The request schema documents the shared fields consumed by the facade
+        and orchestrator. additionalProperties remains enabled intentionally
+        for provider-adapter payload fields that are forwarded to the existing
+        provider services; provider-specific constraints are validated by the
+        orchestrator and provider adapter.
       x-required-scopes: [generation:create]
       requestBody:
         required: true
@@ -256,6 +288,10 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
   /generation/jobs/{jobId}:
@@ -281,7 +317,7 @@ paths:
                 required: [job]
                 properties:
                   job:
-                    $ref: '#/components/schemas/Job'
+                    $ref: '#/components/schemas/GenerationJob'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -305,13 +341,10 @@ components:
       in: path
       required: true
       schema:
-        type: string
-        minLength: 1
-        maxLength: 128
-        pattern: '^[a-zA-Z0-9_-]+$'
+        $ref: '#/components/schemas/ProjectId'
   responses:
     BadRequest:
-      description: Invalid request.
+      description: Invalid request or request parameters.
       content:
         application/json:
           schema:
@@ -329,25 +362,38 @@ components:
           schema:
             $ref: '#/components/schemas/ApiError'
     NotFound:
-      description: Resource not found or project not accessible.
+      description: Resource not found or project not accessible to this client.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Conflict:
+      description: Project generation budget or other state conflict.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    PayloadTooLarge:
+      description: Request body exceeds the endpoint body-size limit.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ApiError'
     RateLimited:
       description: Per-client or per-source request limit exceeded.
-      headers:
-        Retry-After:
-          schema:
-            type: integer
-          description: Seconds until the current rate window expires, when supplied.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ApiError'
   schemas:
+    ProjectId:
+      type: string
+      minLength: 1
+      maxLength: 128
+      pattern: '^[a-zA-Z0-9_-]+$'
     Health:
       type: object
+      additionalProperties: false
       required: [status, apiVersion]
       properties:
         status:
@@ -358,10 +404,12 @@ components:
           const: v1
     ApiError:
       type: object
+      additionalProperties: false
       required: [error]
       properties:
         error:
           type: object
+          additionalProperties: false
           required: [code, message]
           properties:
             code:
@@ -370,35 +418,458 @@ components:
               type: string
             requestId:
               type: string
+              maxLength: 128
+    ProjectRecord:
+      type: object
+      description: Project collection record. Collection-specific fields are owned by the project-data service.
+      additionalProperties: true
+      properties:
+        id:
+          type: string
+          maxLength: 128
+        projectId:
+          $ref: '#/components/schemas/ProjectId'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    TimelineEvent:
+      type: object
+      required: [id, type]
+      properties:
+        id:
+          type: string
+          maxLength: 256
+        type:
+          type: string
+          maxLength: 256
+        projectId:
+          $ref: '#/components/schemas/ProjectId'
+        title:
+          type: string
+        description:
+          type: string
+        entityId:
+          type: string
+        entityType:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+      additionalProperties: true
+    ProjectSnapshot:
+      type: object
+      required: [projectId, collections]
+      properties:
+        projectId:
+          $ref: '#/components/schemas/ProjectId'
+        collections:
+          type: object
+          description: Map of collection name to an array of project records.
+          additionalProperties:
+            type: array
+            items:
+              $ref: '#/components/schemas/ProjectRecord'
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/TimelineEvent'
+        updatedAt:
+          type: string
+          format: date-time
+      additionalProperties: false
+    TimelinePage:
+      type: object
+      required: [events, nextCursor]
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/TimelineEvent'
+        nextCursor:
+          type: [string, 'null']
+          format: date-time
+      additionalProperties: true
     BuildContextRequest:
       type: object
       additionalProperties: false
       properties:
         sceneId:
-          type: string
-          maxLength: 128
+          $ref: '#/components/schemas/OptionalEntityId'
         characterIds:
           type: array
           maxItems: 20
           items:
-            type: string
-            maxLength: 128
-            pattern: '^[a-zA-Z0-9_-]+$'
+            $ref: '#/components/schemas/EntityId'
         environmentId:
+          $ref: '#/components/schemas/OptionalEntityId'
+    EntityId:
+      type: string
+      minLength: 1
+      maxLength: 128
+      pattern: '^[a-zA-Z0-9_-]+$'
+    OptionalEntityId:
+      type: string
+      maxLength: 128
+      pattern: '^[a-zA-Z0-9_-]*$'
+    NarrativeCharacterContext:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/EntityId'
+        name:
+          type: [string, 'null']
+        identity:
           type: string
-          maxLength: 128
-    ProjectSnapshot:
+        appearance:
+          type: string
+        body:
+          type: string
+        wardrobe:
+          type: string
+        personality:
+          type: string
+        behavior:
+          type: string
+        approvedNarrativeEvolution:
+          type: string
+        approvedContinuityNotes:
+          type: string
+        referenceImage:
+          type: [string, 'null']
+          description: Optional data:image PNG/JPEG/WebP base64 URL.
+        referenceImages:
+          type: array
+          maxItems: 12
+          items:
+            type: string
+      additionalProperties: false
+    NarrativeEnvironmentContext:
       type: object
-      description: Snapshot envelope; collection-specific fields follow the project-data service.
-      additionalProperties: true
-    TimelinePage:
+      properties:
+        id:
+          $ref: '#/components/schemas/EntityId'
+        name:
+          type: [string, 'null']
+        referenceImage:
+          type: [string, 'null']
+        architecturalDescription:
+          type: string
+        geographicDescription:
+          type: string
+        permanentObjects:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        lighting:
+          type: string
+        weather:
+          type: string
+        currentState:
+          type: string
+        approvedStateUpdates:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        visualStyle:
+          type: string
+        notes:
+          type: string
+        match:
+          type: string
+          enum: [explicit, automatic]
+      additionalProperties: false
+    NarrativeContext:
       type: object
-      description: Timeline envelope returned by projectData.timeline.
-      additionalProperties: true
+      required: [projectId, sceneId, characters, environment, promptAppendix, referenceImages, capabilities]
+      properties:
+        projectId:
+          type: string
+        sceneId:
+          type: [string, 'null']
+        characters:
+          type: array
+          items:
+            $ref: '#/components/schemas/NarrativeCharacterContext'
+        environment:
+          oneOf:
+            - $ref: '#/components/schemas/NarrativeEnvironmentContext'
+            - type: 'null'
+        promptAppendix:
+          type: string
+        referenceImages:
+          type: object
+          required: [characters, environment]
+          properties:
+            characters:
+              type: array
+              items:
+                type: object
+                required: [characterId, role, dataUrl]
+                properties:
+                  characterId:
+                    $ref: '#/components/schemas/EntityId'
+                  role:
+                    type: string
+                    enum: [character, character-variant]
+                  dataUrl:
+                    type: string
+            environment:
+              type: array
+              items:
+                type: object
+                required: [environmentId, role, dataUrl]
+                properties:
+                  environmentId:
+                    $ref: '#/components/schemas/EntityId'
+                  role:
+                    type: string
+                    const: environment
+                  dataUrl:
+                    type: string
+        capabilities:
+          type: object
+          required: [characterContext, environmentContext, temporalContinuity, temporalImageConditioningVerified, lastFrameExtraction, providerScope]
+          properties:
+            characterContext:
+              type: string
+            environmentContext:
+              type: string
+            temporalContinuity:
+              type: string
+            temporalImageConditioningVerified:
+              type: boolean
+            lastFrameExtraction:
+              type: string
+            providerScope:
+              type: string
+      additionalProperties: false
+    VideoModelCapability:
+      type: object
+      required: [providerId, model, label, minDuration, maxDuration, durationStep, durations, resolutions, modes, audio, extension, adapterReady]
+      properties:
+        providerId:
+          type: string
+          enum: [kling, veo, runway, replicate, fal]
+        model:
+          type: string
+        label:
+          type: string
+        minDuration:
+          type: [number, 'null']
+        maxDuration:
+          type: [number, 'null']
+        durationStep:
+          type: [number, 'null']
+        durations:
+          oneOf:
+            - type: string
+              const: range
+            - type: array
+              items:
+                type: number
+            - type: 'null'
+        imageToVideoDurations:
+          type: array
+          items:
+            type: number
+        resolutions:
+          type: array
+          items:
+            type: string
+        modes:
+          type: array
+          items:
+            type: string
+        audio:
+          type: object
+          required: [supported, optional, native]
+          properties:
+            supported:
+              type: [boolean, 'null']
+            optional:
+              type: [boolean, 'null']
+            native:
+              type: [boolean, 'null']
+            priceIncluded:
+              type: boolean
+          additionalProperties: false
+        extension:
+          type: object
+          properties:
+            supported:
+              type: [boolean, 'null']
+            providerDocumented:
+              type: boolean
+            maxDuration:
+              type: number
+          additionalProperties: false
+        adapterReady:
+          type: boolean
+        pricing:
+          oneOf:
+            - $ref: '#/components/schemas/VideoModelPricing'
+            - type: 'null'
+        pricingSource:
+          type: string
+      additionalProperties: false
+    VideoModelPricing:
+      type: object
+      required: [billing, currency, rates]
+      properties:
+        billing:
+          type: string
+          enum: [per-second, per-second-audio-tier, per-generation]
+        currency:
+          type: string
+        rates:
+          type: object
+          additionalProperties: true
+        audioRates:
+          type: object
+          additionalProperties:
+            type: number
+      additionalProperties: false
     GenerationEstimateRequest:
       type: object
-      additionalProperties: true
+      additionalProperties: false
+      required: [durationSeconds]
       properties:
+        providerId:
+          type: string
+          enum: [automatic, kling, veo, runway, replicate, fal]
+        model:
+          type: string
+          maxLength: 256
+        durationSeconds:
+          type: number
+          exclusiveMinimum: 0
+        resolution:
+          type: string
+          enum: [480p, 720p, 1080p, 4k]
+          default: 720p
+        mode:
+          type: string
+          enum: [text-to-video, image-to-video]
+          default: text-to-video
+        transitionMode:
+          type: boolean
+          default: false
+        audioMode:
+          type: string
+          enum: [with-audio, no-audio]
+          default: no-audio
+        variantsCount:
+          type: integer
+          minimum: 1
+          maximum: 3
+          default: 1
+        allowedProviders:
+          type: array
+          maxItems: 5
+          uniqueItems: true
+          items:
+            type: string
+            enum: [kling, veo, runway, replicate, fal]
+        models:
+          type: object
+          maxProperties: 5
+          additionalProperties:
+            type: string
+            maxLength: 256
+    GenerationEstimate:
+      type: object
+      required: [valid, errors, warnings, capability]
+      properties:
+        valid:
+          type: boolean
+        errors:
+          type: array
+          items:
+            type: string
+        warnings:
+          type: array
+          items:
+            type: string
+        capability:
+          $ref: '#/components/schemas/VideoModelCapability'
+        providerId:
+          type: string
+        model:
+          type: string
+        durationSeconds:
+          type: number
+        resolution:
+          type: string
+        audioMode:
+          type: string
+        variantsCount:
+          type: integer
+        capabilityVerified:
+          type: boolean
+        maximumDurationSeconds:
+          type: [number, 'null']
+        pricingAvailable:
+          type: boolean
+        unitPrice:
+          type: [number, 'null']
+        currency:
+          type: [string, 'null']
+        billing:
+          type: [string, 'null']
+        estimatedTotal:
+          type: [number, 'null']
+        formula:
+          type: [string, 'null']
+        pricingSource:
+          type: [string, 'null']
+      additionalProperties: true
+    GenerationJobRequest:
+      type: object
+      required: [projectId, videoId]
+      properties:
+        projectId:
+          $ref: '#/components/schemas/ProjectId'
+        videoId:
+          $ref: '#/components/schemas/EntityId'
+        sceneId:
+          $ref: '#/components/schemas/OptionalEntityId'
+        variantsCount:
+          type: integer
+          minimum: 1
+          maximum: 3
+          default: 1
+        variantVideoIds:
+          type: array
+          minItems: 1
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/EntityId'
+        budgetLimit:
+          type: [number, 'null']
+          minimum: 0
+        providerId:
+          type: string
+          enum: [automatic, manual, kling, veo, runway, replicate, fal, local]
+        strategy:
+          type: string
+          enum: [automatic, manual]
+        allowedProviders:
+          type: array
+          maxItems: 5
+          items:
+            type: string
+            enum: [kling, veo, runway, replicate, fal]
+        models:
+          type: object
+          maxProperties: 5
+          additionalProperties:
+            type: string
+            maxLength: 256
         durationSeconds:
           type: number
           exclusiveMinimum: 0
@@ -406,58 +877,37 @@ components:
           type: string
         mode:
           type: string
+          enum: [text-to-video, image-to-video]
         transitionMode:
-          type: string
+          type: boolean
         audioMode:
           type: string
-        variantsCount:
-          type: integer
-          minimum: 1
-        providerId:
+          enum: [with-audio, no-audio]
+        aspectRatio:
           type: string
-        model:
+        prompt:
           type: string
-        allowedProviders:
+        promptText:
+          type: string
+        negativePrompt:
+          type: string
+        sourceImage:
+          type: string
+          description: Optional provider-supported image reference; exact accepted format is adapter-dependent.
+        referenceImages:
           type: array
           items:
-            type: string
-        models:
-          type: object
-          additionalProperties:
-            type: string
-    GenerationJobRequest:
-      type: object
-      description: |
-        Request passed to the existing videoOrchestrator.enqueue use case.
-        Fields are intentionally extensible while the complete provider-neutral
-        generation schema is refined in API stages 5 through 7.
-      required: [projectId]
-      properties:
-        projectId:
+            type: object
+            additionalProperties: true
+        outputGcsUri:
           type: string
-          minLength: 1
-          maxLength: 128
-          pattern: '^[a-zA-Z0-9_-]+$'
-        videoId:
+        localRuntime:
           type: string
-        sceneId:
+          enum: [comfyui, diffusers, native]
+        offlineModelId:
           type: string
       additionalProperties: true
-    AcceptedJobs:
-      type: object
-      required: [jobs, queuePosition, selectedPlan]
-      properties:
-        jobs:
-          type: array
-          items:
-            $ref: '#/components/schemas/Job'
-        queuePosition:
-          type: integer
-          minimum: 0
-        selectedPlan:
-          type: object
-          additionalProperties: true
-    Job:
+    GenerationJob:
       type: object
       required: [id, projectId, videoId, status, progress, providerId, model, createdAt, updatedAt, finishedAt, resultUrl, error, cancellable]
       properties:
@@ -465,13 +915,14 @@ components:
           type: string
           format: uuid
         projectId:
-          type: string
+          $ref: '#/components/schemas/ProjectId'
         videoId:
-          type: string
+          $ref: '#/components/schemas/EntityId'
         sceneId:
           type: [string, 'null']
         status:
           type: string
+          enum: [queued, submitting, submitted, running, succeeded, failed, cancelled, interrupted]
         progress:
           type: [number, 'null']
           minimum: 0
@@ -496,3 +947,40 @@ components:
           type: [string, 'null']
         cancellable:
           type: boolean
+      additionalProperties: false
+    AcceptedJobs:
+      type: object
+      required: [jobs, queuePosition, selectedPlan]
+      properties:
+        jobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/GenerationJob'
+        queuePosition:
+          type: integer
+          minimum: 0
+        selectedPlan:
+          type: object
+          required: [selected, fallback, estimatedCost]
+          properties:
+            selected:
+              oneOf:
+                - $ref: '#/components/schemas/SelectedPlan'
+                - type: 'null'
+            fallback:
+              oneOf:
+                - $ref: '#/components/schemas/SelectedPlan'
+                - type: 'null'
+            estimatedCost:
+              type: [number, 'null']
+          additionalProperties: false
+      additionalProperties: false
+    SelectedPlan:
+      type: object
+      required: [providerId, model]
+      properties:
+        providerId:
+          type: string
+        model:
+          type: string
+      additionalProperties: false
