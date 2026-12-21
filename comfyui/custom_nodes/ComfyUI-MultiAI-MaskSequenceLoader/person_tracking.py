@@ -37,10 +37,6 @@ class MultiAIPersonTrackMasks:
     FUNCTION = "track"
     CATEGORY = "MultiAI/Video/Tracking"
 
-    @classmethod
-    def IS_CHANGED(cls, frames, model, confidence, iou, target_track_id, max_frames, mask_max_side):
-        return (id(frames), model, float(confidence), float(iou), int(target_track_id), int(max_frames), int(mask_max_side))
-
     def track(self, frames, model, confidence=0.35, iou=0.5, target_track_id=-1, max_frames=360, mask_max_side=512):
         if model not in self.ALLOWED_MODELS:
             raise ValueError("Choose one of the supported YOLO segmentation checkpoints.")
