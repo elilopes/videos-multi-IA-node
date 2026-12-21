@@ -4,7 +4,7 @@ This custom node provides the first executable stage of character replacement: p
 
 ## Install
 
-Copy this folder into `ComfyUI/custom_nodes/ComfyUI-MultiAI-MaskSequenceLoader`, install its requirements with the Python interpreter used by ComfyUI, and restart ComfyUI:
+When using the MultiAI Film Studio installer, run **Sistema → ComfyUI → Instalar/atualizar** once. The Studio copies this managed node package into `ComfyUI/custom_nodes` and installs its requirements in the detected ComfyUI Python environment. Restart ComfyUI after installation. For a manual installation, copy this folder into `ComfyUI/custom_nodes/ComfyUI-MultiAI-MaskSequenceLoader` and install its requirements with the Python interpreter used by ComfyUI:
 
 ```powershell
 python -m pip install -r requirements.txt
