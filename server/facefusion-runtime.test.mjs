@@ -8,13 +8,15 @@ test('FaceFusion job validation accepts supported providers and reference select
     executionProvider: 'cuda', faceSelectorMode: 'reference', faceSelectorOrder: 'left-right', referenceFrameNumber: 0, referenceFacePosition: 0, cleanupInputObjects: true
   }), {
     projectId: 'project_1', sourceObjectId: 'source_1', referenceObjectId: 'face_1',
-    executionProvider: 'cuda', faceSelectorMode: 'reference', cleanupInputObjects: true
+    executionProvider: 'cuda', faceSelectorMode: 'reference', faceSelectorOrder: 'left-right', referenceFrameNumber: 0, referenceFacePosition: 0, cleanupInputObjects: true
   });
 });
 
 test('FaceFusion job validation rejects unsafe ids and unsupported providers', () => {
   assert.throws(() => validateFaceFusionJobInput({ projectId: '../bad', sourceObjectId: 's', referenceObjectId: 'r' }), /inválidos/);
   assert.throws(() => validateFaceFusionJobInput({ projectId: 'p', sourceObjectId: 's', referenceObjectId: 'r', executionProvider: 'opencl' }), /Provedor/);
+  assert.throws(() => validateFaceFusionJobInput({ projectId: 'p', sourceObjectId: 's', referenceObjectId: 'r', referenceFrameNumber: -1 }), /quadro/);
+  assert.throws(() => validateFaceFusionJobInput({ projectId: 'p', sourceObjectId: 's', referenceObjectId: 'r', faceSelectorOrder: 'invalid' }), /Ordem/);
 });
 
 test('FaceFusion CLI uses headless video face swap and preserves reference-based selection', () => {
