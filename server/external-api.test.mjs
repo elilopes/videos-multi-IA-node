@@ -193,10 +193,15 @@ test('scene and character writes enforce write scope, project ACL and record val
   assert.equal(invalidCharacter.statusCode, 400);
   const character = await invoke(facade, 'POST', '/api/v1/projects/project_1/characters', { name: 'Lia', appearance: 'Cabelo preto' });
   assert.equal(character.statusCode, 201);
-  const updated = await invoke(facade, 'PUT', '/api/v1/projects/project_1/scenes/' + sceneId, { title: 'Cena revisada' });
+  const characterId = character.json().character.id;
+  const updated = await invoke(facade, 'PUT', '/api/v1/projects/project_1/scenes/' + sceneId, { title: 'Cena revisada', characterIds: [characterId] });
   assert.equal(updated.statusCode, 200);
+  const referencedDelete = await invoke(facade, 'DELETE', '/api/v1/projects/project_1/characters/' + characterId);
+  assert.equal(referencedDelete.statusCode, 409);
   const deleted = await invoke(facade, 'DELETE', '/api/v1/projects/project_1/scenes/' + sceneId);
   assert.equal(deleted.statusCode, 200);
+  const deleteCharacter = await invoke(facade, 'DELETE', '/api/v1/projects/project_1/characters/' + characterId);
+  assert.equal(deleteCharacter.statusCode, 200);
   const noWrite = fixture({ principal: { clientId: 'reader', scopes: ['projects:read'] }, projectData });
   const denied = await invoke(noWrite, 'POST', '/api/v1/projects/project_1/scenes', { title: 'Negada' });
   assert.equal(denied.statusCode, 403);
