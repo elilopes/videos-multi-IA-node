@@ -32,3 +32,8 @@ test('unknown aggregator model returns an explicit unverified capability and no 
  const estimate=estimateVideoGeneration({providerId:'fal',model:'fal-ai/custom-video',durationSeconds:8,resolution:'720p',mode:'text-to-video',audioMode:'no-audio'});
  assert.equal(estimate.valid,true);assert.equal(estimate.capabilityVerified,false);assert.equal(estimate.pricingAvailable,false);assert.equal(estimate.estimatedTotal,null);
 });
+
+test('does not present a cost estimate as actionable for models without an integrated adapter',()=>{
+ const estimate=estimateVideoGeneration({providerId:'veo',model:'veo-3.1-lite-generate-001',durationSeconds:8,resolution:'720p',mode:'text-to-video',audioMode:'with-audio'});
+ assert.equal(estimate.valid,false);assert.match(estimate.errors.join(' '),/adaptador ainda não está habilitado/);
+});
