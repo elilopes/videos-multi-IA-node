@@ -15,9 +15,9 @@ A aplicação principal continua sendo React + Node.js. Ela acessa diretamente o
 | POST `/projects` | Criar projeto e conceder ACL read/write à aplicação criadora | `projects:write` | ACL concedida após criação |
 | GET/PATCH `/projects/{projectId}` | Consultar/atualizar metadados e arquivar projeto | read / `projects:write` | read/write |
 | GET/POST `/projects/{projectId}/scenes` | Listar/criar cenas | read / `projects:write` | read/write |
-| PUT/DELETE `/projects/{projectId}/scenes/{recordId}` | Atualizar/remover cenas | `projects:write` | write |
+| GET/PUT/DELETE `/projects/{projectId}/scenes/{recordId}` | Consultar/atualizar/remover cenas | read / `projects:write` | read/write |
 | GET/POST `/projects/{projectId}/characters` | Listar/criar personagens | read / `projects:write` | read/write |
-| PUT/DELETE `/projects/{projectId}/characters/{recordId}` | Atualizar/remover personagens | `projects:write` | write |
+| GET/PUT/DELETE `/projects/{projectId}/characters/{recordId}` | Consultar/atualizar/remover personagens | read / `projects:write` | read/write |
 | GET `/projects/{projectId}/search` | Busca lexical limitada no conteúdo do projeto | `projects:read` | read |
 | GET `/projects/{projectId}/snapshot` | `projectData.snapshot` | `projects:read` | read |
 | GET `/projects/{projectId}/timeline` | `projectData.timeline` | `projects:read` | read |
