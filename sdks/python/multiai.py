@@ -40,8 +40,22 @@ class MultiAIClient:
     def list_projects(self):
         return self._request("GET", "/projects")
 
-    def create_generation_job(self, payload):
-        return self._request("POST", "/generation/jobs", payload)
+    def create_generation_job(self, payload, idempotency_key=None):
+        data = None if payload is None else json.dumps(payload).encode("utf-8")
+        headers = {"Authorization": "Bearer " + self.token, "Accept": "application/json", "Content-Type": "application/json"}
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
+        request = Request(self.base_url + "/generation/jobs", data=data, headers=headers, method="POST")
+        try:
+            with urlopen(request, timeout=self.timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except HTTPError as error:
+            try:
+                body = json.loads(error.read().decode("utf-8"))
+            except Exception:
+                body = {}
+            detail = body.get("error", {})
+            raise MultiAIError(error.code, detail.get("code", "http_error"), detail.get("message", "MultiAI API request failed"), detail.get("requestId")) from error
 
     def list_generation_jobs(self, project_id, limit=50, offset=0):
         query = urlencode({"projectId": project_id, "limit": limit, "offset": offset})
