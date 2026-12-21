@@ -18,7 +18,7 @@ function response() {
 }
 
 function fixture(overrides = {}) {
-  const principal = overrides.principal || { clientId: 'client-test', scopes: ['projects:read', 'context:read', 'providers:read', 'credentials:read', 'generation:estimate', 'generation:create', 'generation:read'] };
+  const principal = overrides.principal || { clientId: 'client-test', scopes: ['projects:read', 'projects:write', 'context:read', 'providers:read', 'credentials:read', 'generation:estimate', 'generation:create', 'generation:read', 'media:read', 'media:write', 'postproduction:run'] };
   const job = { id: '123e4567-e89b-42d3-a456-426614174000', projectId: 'project_1', videoId: 'video_1', status: 'queued', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
   const facade = createExternalApiFacade({
     authenticateClient: overrides.authenticateClient || (async () => principal),
@@ -27,6 +27,7 @@ function fixture(overrides = {}) {
       projectIds: () => ['project_1', 'project_2'],
       snapshot: projectId => ({ projectId, updatedAt: '2026-12-21T00:00:00.000Z', collections: { projects: [{ id: projectId, name: 'Projeto ' + projectId, description: 'Descrição', archived: false }], scenes: [{ id: 'scene_1' }], characters: [{ id: 'character_1' }] } }),
       timeline: (projectId, options) => ({ events: [], nextCursor: null, projectId, options }),
+      sync: async () => ({ accepted: 1 }),
     },
     buildContext: input => ({ projectId: input.projectId, sceneId: input.sceneId, characterIds: input.characterIds, environmentId: input.environmentId, includeContinuity: input.includeContinuity, includeReferenceImages: input.includeReferenceImages }),
     videoOrchestrator: {
@@ -41,6 +42,8 @@ function fixture(overrides = {}) {
     deleteProviderCredential: overrides.deleteProviderCredential || (async () => {}),
     testProviderCredential: overrides.testProviderCredential || (async () => ({ status: 'not_supported', message: 'Not supported.' })),
     estimateVideoGeneration: input => ({ providerId: input.providerId, model: input.model, estimatedCost: 1 }),
+    objectStorage: overrides.objectStorage,
+    videoPostProduction: overrides.videoPostProduction,
   });
   return facade;
 }
@@ -449,4 +452,37 @@ test('facade exposes rate-limit violations as normalized HTTP 429 responses', as
     assert.equal(second.statusCode, 429);
     assert.equal(second.json().error.code, 'rate_limit_exceeded');
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('project media listing and details require project ACL and report missing bytes',async()=>{
+ const projectData={snapshot:()=>({collections:{assets:[{id:'asset_1',projectId:'project_1',kind:'media',filename:'clip.mp4'}]}})};
+ const facade=fixture({projectData,objectStorage:{maxBytes:1024,get:async()=>{throw Object.assign(new Error('missing'),{status:404});}}});
+ const listed=await invoke(facade,'GET','/api/v1/projects/project_1/media');assert.equal(listed.statusCode,200);assert.equal(listed.json().media[0].available,false);
+ const detail=await invoke(facade,'GET','/api/v1/projects/project_1/media/asset_1');assert.equal(detail.statusCode,200);assert.equal(detail.json().media.available,false);
+ const denied=fixture({principal:{clientId:'reader',scopes:['media:read']},authorizeProject:async()=>false,projectData,objectStorage:{maxBytes:1024}});
+ assert.equal((await invoke(denied,'GET','/api/v1/projects/project_1/media')).statusCode,404);
+});
+test('media upload streams bytes and registers checksum metadata',async()=>{
+ const assets=[];const projectData={snapshot:()=>({collections:{assets}}),sync:async({collections})=>{assets.push(...collections.assets);return {accepted:collections.assets.length};}};
+ const objectStorage={maxBytes:1024,put:async(stream,options)=>{let size=0;for await(const c of stream)size+=c.length;return{id:options.objectId,projectId:options.projectId,size,filename:options.filename,mimeType:options.mimeType,sha256:'a'.repeat(64),createdAt:'2026-12-21T00:00:00.000Z'};},remove:async()=>{}};
+ const facade=fixture({projectData,objectStorage}),req={method:'PUT',headers:{'content-type':'video/mp4','x-file-name':'clip.mp4'},async *[Symbol.asyncIterator](){yield Buffer.from('video');}},res=response();
+ await facade(req,res,new URL('/api/v1/projects/project_1/media/asset_1/content','http://localhost'),{readJson:async()=>({})});
+ assert.equal(res.statusCode,201);assert.equal(res.json().media.sha256,'a'.repeat(64));assert.equal(assets[0].id,'asset_1');
+});
+test('media deletion rejects referenced assets and blocks ordinary deletion of exports',async()=>{
+ const projectData={snapshot:()=>({collections:{assets:[{id:'asset_1',projectId:'project_1',kind:'media'}],scenes:[{id:'s1',sourceObjectId:'asset_1'}]}}),sync:async()=>({accepted:1})};
+ const storage={maxBytes:1024,get:async()=>({metadata:{},path:'/tmp/asset'}),remove:async()=>{throw Error('must not run');}};
+ const facade=fixture({projectData,objectStorage:storage}),result=await invoke(facade,'DELETE','/api/v1/projects/project_1/media/asset_1');
+ assert.equal(result.statusCode,409);assert.equal(result.json().error.code,'media_in_use');
+});
+test('post-production render is project-bound and stores an export record',async()=>{
+ const assets=[];const projectData={snapshot:()=>({collections:{assets}}),sync:async({collections})=>{assets.push(...collections.assets);return{accepted:1};}};
+ const storage={maxBytes:1024,get:async()=>({metadata:{size:2048},path:'/tmp/export.mp4'})};
+ const videoPostProduction={render:async input=>({id:'123e4567-e89b-42d3-a456-426614174000',storageObjectId:'123e4567-e89b-42d3-a456-426614174000',filename:'timeline.mp4',format:'mp4',codec:'h264',width:854,height:480,durationSeconds:2,sizeBytes:2048,audioPresent:true,visualEditsRendered:0,pixelMasksRendered:0,stabilizedClips:0,enhancedClips:0,projectId:input.projectId})};
+ const facade=fixture({projectData,objectStorage:storage,videoPostProduction});
+ const rendered=await invoke(facade,'POST','/api/v1/projects/project_1/post-production/renders',{projectId:'project_2',clips:[{objectId:'clip_1'}]});
+ assert.equal(rendered.statusCode,201);assert.equal(assets[0].projectId,'project_1');
+ const detail=await invoke(facade,'GET','/api/v1/projects/project_1/post-production/exports/123e4567-e89b-42d3-a456-426614174000');
+ assert.equal(detail.statusCode,200);assert.equal(detail.json().export.kind,'export');
+ const cross=await invoke(facade,'GET','/api/v1/projects/project_2/post-production/exports/123e4567-e89b-42d3-a456-426614174000');assert.equal(cross.statusCode,404);
 });

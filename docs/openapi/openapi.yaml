@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: MultiAI Film Studio External Integration API
-  version: 1.5.0
+  version: 1.6.0
   summary: Stable v1 contract for the currently exposed external integration operations.
   description: |
     This document defines the current /api/v1 external facade. Protected
@@ -11,8 +11,8 @@ info:
     React + Node.js remains the primary application and retains direct access
     to the complete internal services and advanced controls. It does not
     consume this external facade. This contract covers only the operations
-    listed below; media, storage, and post-production operations will be added
-    in later API stages. Provider catalog, model capabilities, account status,
+    listed below; media, storage, and post-production routes are defined below. Rendering is
+    synchronous and does not expose a background job or cancellation API. Provider catalog, model capabilities, account status,
     and credential management are included in this contract.
 servers:
   - url: http://127.0.0.1:8787/api/v1
@@ -23,6 +23,8 @@ tags:
   - name: Context
   - name: Providers
   - name: Generation
+  - name: Media
+  - name: PostProduction
 security:
   - clientBearer: []
 paths:
@@ -1258,6 +1260,218 @@ paths:
         '429':
           $ref: '#/components/responses/RateLimited'
 
+
+  /projects/{projectId}/media:
+    get:
+      tags: [Media]
+      operationId: listProjectMedia
+      summary: List registered project media assets and byte availability.
+      x-required-scopes: [media:read]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Project assets with storage availability.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projectId, media, page]
+                properties:
+                  projectId: { $ref: '#/components/schemas/ProjectId' }
+                  media:
+                    type: array
+                    items: { $ref: '#/components/schemas/MediaAsset' }
+                  page: { $ref: '#/components/schemas/Page' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /projects/{projectId}/media/{assetId}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: assetId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/EntityId' }
+    get:
+      tags: [Media]
+      operationId: getProjectMedia
+      summary: Read project media metadata and availability.
+      x-required-scopes: [media:read]
+      responses:
+        '200':
+          description: Media metadata.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  media: { $ref: '#/components/schemas/MediaAsset' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Media]
+      operationId: deleteProjectMedia
+      summary: Delete an unreferenced media asset and its stored bytes.
+      x-required-scopes: [media:write]
+      responses:
+        '200': { description: Media asset deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /projects/{projectId}/media/{assetId}/content:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: assetId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/EntityId' }
+    put:
+      tags: [Media]
+      operationId: uploadProjectMedia
+      summary: Stream a media file into project-scoped object storage.
+      x-required-scopes: [media:write]
+      parameters:
+        - name: X-File-Name
+          in: header
+          schema: { type: string, maxLength: 180 }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '201':
+          description: Uploaded media registered in the project.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  media: { $ref: '#/components/schemas/MediaAsset' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+    get:
+      tags: [Media]
+      operationId: downloadProjectMedia
+      summary: Download a project media file after Bearer and ACL authorization.
+      x-required-scopes: [media:read]
+      responses:
+        '200':
+          description: Binary media content.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /projects/{projectId}/post-production/renders:
+    post:
+      tags: [PostProduction]
+      operationId: renderProjectTimeline
+      summary: Render an audiovisual timeline synchronously using the internal FFmpeg service.
+      description: The request remains open until rendering finishes. This operation does not create an asynchronous job and cannot be cancelled through this API.
+      x-required-scopes: [postproduction:run]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clips]
+              properties:
+                clips:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: { type: object, additionalProperties: true }
+                audioTracks:
+                  type: array
+                  maxItems: 40
+                  items: { type: object, additionalProperties: true }
+                visualEdits:
+                  type: array
+                  maxItems: 200
+                  items: { type: object, additionalProperties: true }
+                format: { type: string, enum: [480p, 720p, 1080p, 1440p, 4k] }
+                fps: { type: number, minimum: 24, maximum: 60 }
+              additionalProperties: true
+      responses:
+        '201':
+          description: Completed MP4 export associated with the project.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  export: { $ref: '#/components/schemas/MediaAsset' }
+                  render: { type: object, additionalProperties: true }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /projects/{projectId}/post-production/exports/{exportId}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: exportId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [PostProduction]
+      operationId: getProjectExport
+      summary: Read metadata for an export associated with the authorized project.
+      x-required-scopes: [media:read]
+      responses:
+        '200':
+          description: Export metadata and explicit download URL.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  export: { $ref: '#/components/schemas/MediaAsset' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /projects/{projectId}/post-production/exports/{exportId}/content:
+    get:
+      tags: [PostProduction]
+      operationId: downloadProjectExport
+      summary: Download an authorized project export as MP4.
+      x-required-scopes: [media:read]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - name: exportId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Rendered MP4 binary.
+          content:
+            video/mp4:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
 components:
   securitySchemes:
     clientBearer:
@@ -1325,6 +1539,12 @@ components:
             $ref: '#/components/schemas/ApiError'
     InternalError:
       description: Unexpected internal error. The response message is sanitized.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Unprocessable:
+      description: Media or render input cannot be processed.
       content:
         application/json:
           schema:

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { buildExternalProviderCatalog, sanitizeProviderAccountStatuses, sanitizeCredentialMetadata } from './external-api-providers.mjs';
 const validProjectId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 
@@ -54,6 +55,8 @@ export function createExternalApiFacade({
   saveProviderCredential = async () => { throw Object.assign(new Error('Gerenciamento de credenciais indisponível.'), { status: 501 }); },
   deleteProviderCredential = async () => { throw Object.assign(new Error('Gerenciamento de credenciais indisponível.'), { status: 501 }); },
   testProviderCredential = async () => ({ status: 'not_supported', message: 'Teste de conexão não disponível para este provedor.' }),
+  objectStorage,
+  videoPostProduction,
 }) {
   if (typeof authenticateClient !== 'function' || typeof authorizeProject !== 'function') {
     throw new TypeError('External API requires authenticateClient and authorizeProject callbacks.');
@@ -451,6 +454,83 @@ export function createExternalApiFacade({
         if (typeof videoOrchestrator.cancel !== 'function') return apiError(res, 501, 'job_cancellation_unavailable', 'Cancelamento não disponível neste orquestrador.', requestId);
         const cancelled = await videoOrchestrator.cancel(match[1]);
         return json(res, 200, { job: normalizedJob(cancelled) });
+      }
+
+
+      const mediaMatch=url.pathname.match(/^\/api\/v1\/projects\/([a-zA-Z0-9_-]{1,128})\/media(?:\/([a-zA-Z0-9_-]{1,128})(?:\/(content))?)?$/);
+      if(mediaMatch){
+        const [,projectId,assetId,contentRoute]=mediaMatch;
+        if(!objectStorage)return apiError(res,501,'media_storage_unavailable','Armazenamento de mídia indisponível.',requestId);
+        const assets=()=>{const rows=projectData.snapshot(projectId).collections?.assets;return Array.isArray(rows)?rows:[];};
+        if(!assetId&&req.method==='GET'){
+          requireScope(principal,'media:read');await requireProject(principal,projectId,'read');
+          const limit=url.searchParams.has('limit')?Number(url.searchParams.get('limit')):50,offset=url.searchParams.has('offset')?Number(url.searchParams.get('offset')):0;
+          if(!Number.isInteger(limit)||limit<1||limit>200||!Number.isInteger(offset)||offset<0||offset>1000000)return apiError(res,400,'invalid_pagination','limit deve ser 1-200 e offset não negativo.',requestId);
+          const all=assets().filter(a=>a&&a.projectId===projectId),page=all.slice(offset,offset+limit);
+          const media=await Promise.all(page.map(async a=>{let available=false;try{await objectStorage.get(projectId,a.id);available=true;}catch{}return {...a,available};}));
+          return json(res,200,{projectId,media,page:{limit,offset,total:all.length,hasMore:offset+limit<all.length}});
+        }
+        if(assetId&&!contentRoute&&req.method==='GET'){
+          requireScope(principal,'media:read');await requireProject(principal,projectId,'read');
+          const asset=assets().find(a=>a?.id===assetId);if(!asset)return apiError(res,404,'media_not_found','Ativo não encontrado.',requestId);
+          let available=false;try{await objectStorage.get(projectId,assetId);available=true;}catch{}
+          return json(res,200,{media:{...asset,available}});
+        }
+        if(assetId&&contentRoute==='content'&&req.method==='PUT'){
+          requireScope(principal,'media:write');await requireProject(principal,projectId,'write');
+          if(assets().some(a=>a?.id===assetId))return apiError(res,409,'media_conflict','Já existe um ativo com este identificador.',requestId);
+          const length=Number(req.headers['content-length']);if(Number.isFinite(length)&&length>objectStorage.maxBytes)return apiError(res,413,'payload_too_large','O arquivo excede o limite de upload.',requestId);
+          const declared=String(req.headers['content-type']||'application/octet-stream').split(';')[0].trim(),mimeType=/^[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+*-]+$/.test(declared)?declared:'application/octet-stream';
+          const stored=await objectStorage.put(req,{projectId,objectId:assetId,filename:String(req.headers['x-file-name']||'arquivo').slice(0,180),mimeType});
+          const asset={id:stored.id,projectId,kind:'media',filename:stored.filename,mimeType:stored.mimeType,size:stored.size,sha256:stored.sha256,status:'available',sourceUrl:'/api/v1/projects/'+projectId+'/media/'+stored.id+'/content',createdAt:stored.createdAt,updatedAt:stored.createdAt};
+          try{const saved=await projectData.sync({projectId,collections:{assets:[asset]}});if(!saved?.accepted)throw Object.assign(new Error('O ativo não foi registrado no projeto.'),{status:409});}
+          catch(error){await objectStorage.remove(projectId,stored.id).catch(()=>{});throw error;}
+          return json(res,201,{media:asset});
+        }
+        if(assetId&&contentRoute==='content'&&req.method==='GET'){
+          requireScope(principal,'media:read');await requireProject(principal,projectId,'read');
+          const asset=assets().find(a=>a?.id===assetId);if(!asset)return apiError(res,404,'media_not_found','Ativo não encontrado.',requestId);
+          const stored=await objectStorage.get(projectId,assetId),filename=String(asset.filename||'arquivo').replace(/[^a-zA-Z0-9._-]/g,'_').slice(0,180)||'arquivo';
+          res.writeHead(200,{'content-type':String(asset.mimeType||'application/octet-stream'),'content-length':stored.metadata.size,'content-disposition':'attachment; filename="'+filename+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'});
+          createReadStream(stored.path).on('error',()=>{if(!res.headersSent)apiError(res,404,'media_not_found','Arquivo não encontrado.',requestId);else res.destroy?.();}).pipe(res);return true;
+        }
+        if(assetId&&!contentRoute&&req.method==='DELETE'){
+          requireScope(principal,'media:write');await requireProject(principal,projectId,'write');
+          const current=assets(),asset=current.find(a=>a?.id===assetId);if(!asset)return apiError(res,404,'media_not_found','Ativo não encontrado.',requestId);
+          if(asset.kind==='export')return apiError(res,409,'media_in_use','Exportações devem ser removidas por operação específica.',requestId);
+          const keys=new Set(['assetId','objectId','maskAssetId','sourceObjectId','mediaId']);
+          const contains=(v,k='')=>{if(v===assetId&&keys.has(k))return true;if(Array.isArray(v))return v.some(x=>contains(x,k));if(!v||typeof v!=='object')return false;return Object.entries(v).some(([key,value])=>key!=='assets'&&contains(value,key));};
+          const collections=projectData.snapshot(projectId).collections||{};
+          if(Object.entries(collections).some(([name,rows])=>name!=='assets'&&Array.isArray(rows)&&rows.some(record=>contains(record))))return apiError(res,409,'media_in_use','O ativo está referenciado por outro recurso do projeto.',requestId);
+          const saved=await projectData.sync({projectId,deletions:[{collection:'assets',id:assetId}]});if(!saved?.accepted)return apiError(res,409,'media_not_deleted','O registro do ativo não foi removido.',requestId);
+          try{await objectStorage.remove(projectId,assetId);}catch(error){await projectData.sync({projectId,collections:{assets:[asset]}}).catch(()=>{});throw error;}
+          return json(res,200,{projectId,deleted:true,assetId});
+        }
+        return apiError(res,405,'method_not_allowed','Método não permitido para este recurso de mídia.',requestId);
+      }
+      const renderMatch=url.pathname.match(/^\/api\/v1\/projects\/([a-zA-Z0-9_-]{1,128})\/post-production\/renders$/);
+      if(renderMatch&&req.method==='POST'){
+        requireScope(principal,'postproduction:run');const projectId=renderMatch[1];await requireProject(principal,projectId,'write');
+        if(!videoPostProduction||!objectStorage)return apiError(res,501,'postproduction_unavailable','Serviço de pós-produção indisponível.',requestId);
+        const input=await readJson(req,1024*1024);if(!input||typeof input!=='object'||Array.isArray(input))return apiError(res,400,'invalid_render','O corpo deve ser um objeto JSON.',requestId);
+        const result=await videoPostProduction.render({...input,projectId}),now=new Date().toISOString(),downloadUrl='/api/v1/projects/'+projectId+'/post-production/exports/'+result.id+'/content';
+        const asset={id:result.storageObjectId,projectId,kind:'export',exportId:result.id,filename:result.filename,mimeType:'video/mp4',size:result.sizeBytes,sha256:null,status:'available',format:result.format,codec:result.codec,width:result.width,height:result.height,durationSeconds:result.durationSeconds,audioPresent:result.audioPresent,visualEditsRendered:result.visualEditsRendered,createdAt:now,updatedAt:now,sourceUrl:downloadUrl};
+        try{const saved=await projectData.sync({projectId,collections:{assets:[asset]}});if(!saved?.accepted)throw Object.assign(new Error('A exportação foi renderizada, mas não pôde ser registrada no projeto.'),{status:409});}
+        catch(error){await objectStorage.remove(projectId,result.storageObjectId).catch(()=>{});throw error;}
+        return json(res,201,{export:{...asset,downloadUrl},render:{format:result.format,codec:result.codec,width:result.width,height:result.height,durationSeconds:result.durationSeconds,sizeBytes:result.sizeBytes,audioPresent:result.audioPresent,visualEditsRendered:result.visualEditsRendered,pixelMasksRendered:result.pixelMasksRendered,stabilizedClips:result.stabilizedClips,enhancedClips:result.enhancedClips}});
+      }
+      const exportMatch=url.pathname.match(/^\/api\/v1\/projects\/([a-zA-Z0-9_-]{1,128})\/post-production\/exports\/([a-f0-9-]{36})(?:\/(content))?$/i);
+      if(exportMatch){
+        const [,projectId,exportId,contentRoute]=exportMatch;requireScope(principal,'media:read');await requireProject(principal,projectId,'read');
+        const asset=(projectData.snapshot(projectId).collections?.assets||[]).find(a=>a?.id===exportId&&a?.kind==='export'&&a?.exportId===exportId);
+        if(!asset)return apiError(res,404,'export_not_found','Exportação não encontrada neste projeto.',requestId);
+        if(!contentRoute&&req.method==='GET')return json(res,200,{export:{...asset,downloadUrl:'/api/v1/projects/'+projectId+'/post-production/exports/'+exportId+'/content'}});
+        if(contentRoute==='content'&&req.method==='GET'){
+          const stored=await objectStorage.get(projectId,asset.id);
+          res.writeHead(200,{'content-type':'video/mp4','content-length':stored.metadata.size,'content-disposition':'attachment; filename="'+String(asset.filename||'export.mp4').replace(/[^a-zA-Z0-9._-]/g,'_')+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'});
+          createReadStream(stored.path).on('error',()=>{if(!res.headersSent)apiError(res,404,'export_not_found','Exportação não encontrada.',requestId);else res.destroy?.();}).pipe(res);return true;
+        }
+        return apiError(res,405,'method_not_allowed','Método não permitido para esta exportação.',requestId);
       }
 
       return apiError(res, 404, 'not_found', 'Endpoint externo não encontrado.', requestId);

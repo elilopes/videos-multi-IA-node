@@ -630,6 +630,8 @@ const externalApiFacade = createExternalApiFacade({
   videoOrchestrator,
   listVideoModelCapabilities,
   estimateVideoGeneration,
+  objectStorage,
+  videoPostProduction,
   listConfiguredProviders: () => [...configuredVideoProviders],
   getProviderAccountStatuses: () => getProviderAccountStatuses({
     providerCall,

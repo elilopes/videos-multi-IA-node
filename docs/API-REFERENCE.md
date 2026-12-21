@@ -401,11 +401,11 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - OpenAPI 3.1 atualizado para 1.5.0: [docs/openapi/openapi.yaml](./openapi/openapi.yaml).
 - Validação GitHub Actions #50861873643: 192 testes passaram, zero falhas e zero testes ignorados; validação do contrato OpenAPI aprovada; build web aprovado. [Execução #50861873643](https://github.com/elilopes/videos-multi-IA-node/actions/runs/50861873643).
 
-## Etapa 8 — mídia, armazenamento e pós-produção (não iniciada)
+## Etapa 8 — mídia, armazenamento e pós-produção (implementação em andamento)
 
 - Auditoria inicial e plano de integração: [docs/API-MEDIA-STEP-8.md](./API-MEDIA-STEP-8.md).
 - Serviços internos existentes: `server/object-storage.mjs` e `server/video-post-production.mjs`; ambos já possuem testes próprios.
 - A fachada externa ainda não expõe rotas de mídia/armazenamento/pós-produção. Os scopes `media:read`, `media:write` e `postproduction:run` já estão cadastrados, mas ainda não autorizam operações não implementadas.
 - O armazenamento oferece upload por stream, hash SHA-256 e isolamento de leitura por projeto; ainda não oferece listagem de objetos nem sincronização automática de exclusões com a coleção `assets`.
 - O renderizador FFmpeg suporta composição, transições, áudio, overlays, máscaras, estabilização e melhoria de imagem; atualmente a execução é síncrona e a consulta de exportação não associa o ID ao projeto. A fachada deverá acrescentar ACL e vínculo projeto/exportação antes de expor downloads.
-- Há apenas material preparatório de auditoria em [docs/API-MEDIA-STEP-8.md](./API-MEDIA-STEP-8.md); a implementação da etapa 8 não foi iniciada. Ela só poderá começar após a etapa 7 ser validada e concluída.
+- A implementação externa está em andamento; escopo, rotas e critérios estão descritos em [docs/API-MEDIA-STEP-8.md](./API-MEDIA-STEP-8.md). A etapa 7 foi concluída e validada antes do início desta etapa.
