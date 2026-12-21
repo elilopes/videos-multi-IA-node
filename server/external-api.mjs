@@ -161,8 +161,8 @@ export function createExternalApiFacade({
       }
 
       if (url.pathname === '/api/v1/generation/jobs' && req.method === 'POST') {
-        const input = await readJson(req, 12 * 1024 * 1024);
         requireScope(principal, 'generation:create');
+        const input = await readJson(req, 12 * 1024 * 1024);
         await requireProject(principal, String(input.projectId || ''), 'write');
         const result = await videoOrchestrator.enqueue(input);
         return json(res, 202, {
