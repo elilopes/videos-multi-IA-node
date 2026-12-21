@@ -128,3 +128,7 @@
 .prompt-ai-review .prompt-quality-actions{margin-top:4px}
 .prompt-ai-review .primary-button,.prompt-ai-review .secondary-button{display:inline-flex;align-items:center;gap:6px}
 @media(max-width:600px){.prompt-review-config{grid-template-columns:1fr}.prompt-ai-review .prompt-quality-actions{flex-direction:column}.prompt-ai-review .prompt-quality-actions button{width:100%}}
+
+.prompt-review-preview{display:grid;gap:6px}
+.prompt-review-preview>strong{font-size:10px;color:#d5c5f3}
+.prompt-review-preview pre{max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#14131a;border:1px solid #393441;border-radius:7px;padding:10px;color:#d4d0dc;font:10px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace}
