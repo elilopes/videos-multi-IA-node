@@ -11,7 +11,8 @@ O backend HTTP do projeto já disponibiliza uma API em `server/index.mjs`, com b
 - Respostas: JSON, salvo endpoints de mídia/streaming e redirecionamentos.
 - Autenticação: sessão HTTP em cookie `HttpOnly`, `SameSite=Strict`; sessão com validade limitada.
 - Proteção de origem: validação de Host/Origin e Fetch Metadata.
-- Prefixo atual: `/api`. Não existe ainda garantia de compatibilidade/versionamento `/api/v1`.
+- Prefixo interno do workspace: `/api`.
+- Fachada externa versionada: `/api/v1`, com Bearer Token para clientes externos.
 
 ## Arquitetura: núcleo completo e API de encapsulamento externo
 
@@ -294,11 +295,11 @@ Erro:
 
 Este catálogo foi levantado do roteador e dos nomes dos handlers atuais. Rotas delegadas (por exemplo, `video-jobs`, `video-orchestrator`, `local-ai`, `subtitles`, `facefusion` e `avatar-lipsync`) precisam de inspeção individual para documentar com precisão métodos, parâmetros, payloads e estados. Não considerar um nome listado como prova de que todo o fluxo de negócio está implementado.
 
-## Etapa 2 — contratos OpenAPI 3.1 (em andamento)
+## Etapa 2 — contratos OpenAPI 3.1 (em andamento; revisão de fidelidade e validação permanece no roadmap)
 
-- Especificação inicial: [docs/openapi/openapi.yaml](./openapi/openapi.yaml), OpenAPI 3.1.0, versão de contrato `1.0.0-draft.1`.
+- Especificação inicial: [docs/openapi/openapi.yaml](./openapi/openapi.yaml), OpenAPI 3.1.0, versão de contrato `1.0.0-draft.2`.
 - Política de schemas e versionamento: [docs/API-CONTRACT-GUIDELINES.md](./API-CONTRACT-GUIDELINES.md).
-- O namespace externo planejado é `/api/v1`; ainda não está montado no servidor. As rotas atuais `/api/*` permanecem inalteradas e exclusivas do fluxo existente do workspace até a fachada ser implementada.
+- O namespace externo `/api/v1` já está montado no listener Node.js. O contrato foi refeito para refletir as rotas atualmente implementadas; sua validação automatizada e o fechamento integral da etapa 2 continuam pendentes.
 - Operações estão marcadas como `planned` ou `contract-draft`; não devem ser tratadas como endpoints publicados. Os schemas de projeto, contexto, provedor, geração e mídia ainda exigem revisão dos serviços e testes antes da aprovação.
 
 ## Auditoria da etapa 1
@@ -332,19 +333,19 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 
 **Estimativa de planejamento:** são 10 etapas macro. Algumas podem ser desenvolvidas em paralelo após a auditoria, mas as etapas 1–4 estabelecem a base necessária para liberar uma API externa segura e estável. O número de etapas não significa que todas as funcionalidades internas já estejam implementadas: o inventário da etapa 1 determinará o que existe, o que precisa ser adaptado e o que ainda precisa ser construído.
 
-## Etapa 3 — fachada externa e adaptadores (implementação inicial)
+## Etapa 3 — fachada externa e adaptadores (implementada inicialmente; fechamento depende da revisão de contratos e testes)
 
 - Implementação: [server/external-api.mjs](../server/external-api.mjs).
 - Testes adicionados: [server/external-api.test.mjs](../server/external-api.test.mjs).
 - Relatório: [docs/API-FACADE-STEP-3.md](./API-FACADE-STEP-3.md).
 - O módulo adapta projetos, timeline, contexto, catálogo de modelos, estimativas e jobs aos serviços internos existentes.
 - O módulo exige callbacks explícitos de autenticação por cliente e autorização de projeto; sem eles, a fábrica falha. ACL de projeto concede acesso somente quando o callback retorna `true`.
-- A fachada ainda não está montada no listener HTTP. Essa decisão é intencional: a etapa 4 deve fornecer bearer tokens e ACL antes de qualquer rota externa protegida ser publicada.
+- A fachada está montada no listener HTTP após a implementação da autenticação e ACL da etapa 4. Os endpoints expostos estão listados no OpenAPI; mídia/pós-produção e cancelamento de jobs permanecem fora do escopo atual.
 - A fachada normaliza erros e jobs e não expõe payloads internos. Mídia/pós-produção e cancelamento de jobs não foram expostos nesta etapa.
 - O orquestrador agora expõe `estimate` e `enqueue` como casos de uso reutilizáveis, preservando o handler HTTP interno e o acesso direto do React.
 
 
-## Etapa 4 — autenticação, tokens e permissões (implementação inicial)
+## Etapa 4 — autenticação, tokens e permissões (concluída tecnicamente)
 
 - Segurança externa: [server/external-api-security.mjs](../server/external-api-security.mjs).
 - Testes: [server/external-api-security.test.mjs](../server/external-api-security.test.mjs).
@@ -353,7 +354,7 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - Tokens `mfs_` com 256 bits aleatórios são armazenados somente como SHA-256; segredo em texto puro aparece uma vez na criação/rotação.
 - Scopes permitidos são explícitos; ACL por projeto nega por padrão e distingue leitura/escrita.
 - Administração de clientes externos ocorre por rotas locais protegidas por sessão administrativa: GET/POST `/api/external-clients`, POST `/api/external-clients/{clientId}/rotate` e DELETE `/api/external-clients/{clientId}`.
-- Rate limit padrão de 120 chamadas/minuto/cliente, em memória por processo. Não é ainda distribuído entre múltiplas instâncias.
+- Rate limit padrão de 120 chamadas/minuto/cliente e 300 chamadas/minuto por IP e rota, incluindo tentativas sem token válido. Os contadores são locais ao processo; distribuição entre instâncias permanece para etapa 10.
 - A fachada não concede CORS amplo. Interface browser cross-origin e painel React de gerenciamento ficam para incrementos posteriores.
-- Testes unitários foram adicionados, mas a suíte completa e testes end-to-end do listener precisam ser executados antes de considerar a etapa encerrada.
+- Testes unitários e de integração da fachada cobrem token, hash, expiração, rotação, revogação, scopes, ACL, isolamento do cookie workspace, armazenamento inválido e limites por cliente/origem. O commit final foi validado pelo CI; testes E2E adicionais do deployment permanecem na etapa 10.
 
