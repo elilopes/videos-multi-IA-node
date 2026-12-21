@@ -338,7 +338,7 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 
 **Estimativa de planejamento:** são 10 etapas macro. Algumas podem ser desenvolvidas em paralelo após a auditoria, mas as etapas 1–4 estabelecem a base necessária para liberar uma API externa segura e estável. O número de etapas não significa que todas as funcionalidades internas já estejam implementadas: o inventário da etapa 1 determinará o que existe, o que precisa ser adaptado e o que ainda precisa ser construído.
 
-## Etapa 3 — fachada externa e adaptadores (em andamento; etapa 2 contratual concluída)
+## Etapa 3 — fachada externa e adaptadores (concluída)
 
 - Implementação da fachada: [server/external-api.mjs](../server/external-api.mjs); montagem HTTP compartilhada: [server/external-api-http.mjs](../server/external-api-http.mjs).
 - Testes da fachada: [server/external-api.test.mjs](../server/external-api.test.mjs); testes HTTP reais: [server/external-api-http.test.mjs](../server/external-api-http.test.mjs).
