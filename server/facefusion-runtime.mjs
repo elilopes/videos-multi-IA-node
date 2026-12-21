@@ -202,6 +202,10 @@ export function createFaceFusionRuntime({ root, runtimeRoot, jobsPath, objectSto
     } finally {
       children.delete(id);
       if (workDir) await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+      if (job?.cleanupInputObjects) {
+        await objectStorage.remove(job.projectId, job.sourceObjectId).catch(() => {});
+        await objectStorage.remove(job.projectId, job.referenceObjectId).catch(() => {});
+      }
       active = Math.max(0, active - 1);
       pump();
     }
