@@ -113,7 +113,7 @@ export function createFaceFusionRuntime({ root, runtimeRoot, jobsPath, objectSto
     };
     const probe = await commandResult(installation.python, ['-c', "import json, onnxruntime as ort; print(json.dumps({'providers': ort.get_available_providers()}))"], { cwd: installation.installPath, timeout: 15000 });
     let hardware = { providers: [], gpus: [] };
-    try { hardware = JSON.parse(probe.stdout.trim().split(/\\r?\\n/).pop() || '{}'); } catch {}
+    try { hardware = JSON.parse(probe.stdout.trim().split(/\r?\n/).pop() || '{}'); } catch {}
     const available = Array.isArray(hardware.providers) ? hardware.providers.map(value => String(value)) : [];
     const executionProviders = ['cpu'];
     if (available.includes('CUDAExecutionProvider')) executionProviders.push('cuda');
