@@ -549,8 +549,9 @@ test('external API rate limiter fails closed when its bounded key capacity is ex
     });
     const first = { headers: {}, socket: { remoteAddress: '192.0.2.20' }, url: '/api/v1/health' };
     assert.equal(await security.authenticateClient(first), null);
+    assert.equal(await security.authenticateClient({ headers: {}, socket: { remoteAddress: '192.0.2.21' }, url: '/api/v1/health' }), null);
     await assert.rejects(
-      () => security.authenticateClient({ headers: {}, socket: { remoteAddress: '192.0.2.21' }, url: '/api/v1/health' }),
+      () => security.authenticateClient({ headers: {}, socket: { remoteAddress: '192.0.2.22' }, url: '/api/v1/health' }),
       error => error.status === 429 && error.code === 'rate_limit_capacity'
     );
   } finally {
