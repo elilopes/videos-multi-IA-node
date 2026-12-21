@@ -11,6 +11,8 @@ test('external context can omit continuity and reference images unless explicitl
  assert.equal(safe.characters[0].approvedNarrativeEvolution,'');
  assert.equal(safe.characters[0].approvedContinuityNotes,'');
  assert.equal(safe.environment.approvedStateUpdates.length,0);
+ assert.equal(safe.environment.permanentObjects.length,0);
+ assert.equal(safe.environment.currentState,'');
  assert.equal(safe.characters[0].referenceImage,null);
  assert.equal(safe.environment.referenceImage,null);
  assert.equal(safe.referenceImages.characters.length,0);
