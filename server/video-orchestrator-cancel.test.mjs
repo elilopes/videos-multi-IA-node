@@ -19,7 +19,11 @@ test('orchestrator cancels a queued job without cancelling the active job', asyn
   try {
     await orchestrator.recover();
     const input = { projectId: 'project_1', videoId: 'video_1', providerId: 'local', offlineModelId: 'model_1', localRuntime: 'native' };
-    const active = await orchestrator.enqueue(input);
+    const active = await orchestrator.enqueue(input, { clientId: 'sdk-test', idempotencyKey: 'request-001' });
+    const replay = await orchestrator.enqueue(input, { clientId: 'sdk-test', idempotencyKey: 'request-001' });
+    assert.equal(replay.idempotentReplay, true);
+    assert.equal(replay.jobs[0].id, active.jobs[0].id);
+    await assert.rejects(() => orchestrator.enqueue({ ...input, prompt: 'different' }, { clientId: 'sdk-test', idempotencyKey: 'request-001' }), /payload diferente/);
     const queued = await orchestrator.enqueue({ ...input, videoId: 'video_2' });
     assert.equal(orchestrator.list().find(job => job.id === active.jobs[0].id).status, 'submitting');
     assert.equal(orchestrator.list().find(job => job.id === queued.jobs[0].id).status, 'queued');
