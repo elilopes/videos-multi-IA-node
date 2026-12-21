@@ -702,3 +702,10 @@ A seleção manual também chama `POST /api/facefusion/analyze-frame` para detec
 O painel também permite ativar **Substituir várias identidades diferentes no mesmo vídeo** no modo FaceFusion standalone. Cadastre de 2 a 8 pessoas, associe uma imagem de referência a cada uma e escolha um índice facial distinto entre os rostos detectados no quadro selecionado. O backend executa os jobs FaceFusion sequencialmente: cada etapa recebe o resultado da etapa anterior, preservando as substituições já aplicadas. O resultado final é validado e registrado como um novo vídeo; o original não é sobrescrito.
 
 **Limites desta abordagem:** a associação é baseada no índice/posição facial do quadro de referência e na ordenação configurada, não em um ID de track persistente. O pipeline não faz reidentificação automática quando pessoas se cruzam, saem e retornam ao quadro, mudam muito de posição ou quando a ordem de detecção muda. O FaceFusion pode alterar a aparência de outro rosto se a seleção deixar de corresponder; revise cada resultado e use clipes curtos de teste. Para múltiplas identidades com tracking robusto por pessoa, ainda é necessário integrar detecção + tracking temporal + máscaras independentes e composição por track. Esta função não substitui pessoas de corpo inteiro.
+
+
+### Rastreamento temporal por pessoa — evolução
+
+O nó **MultiAI Person Detection + Tracking Masks** foi aprimorado para associar detecções com três sinais: caixa prevista pela velocidade suavizada, IoU da caixa prevista e histograma RGB da região da pessoa. A associação também considera a distância normalizada entre centros e mantém IDs durante pequenas falhas de detecção limitadas por `max_gap`. Os testes unitários dessa associação são executados no CI.
+
+Isso reduz a dependência de IoU entre quadros consecutivos, mas não equivale a reidentificação biométrica nem garante IDs sem trocas em oclusões, cortes de cena ou pessoas visualmente semelhantes. O workflow ainda exige revisão do manifesto e das máscaras; a geração de corpo inteiro por identidade e a composição temporal continuam dependendo do modelo de vídeo conectado.
