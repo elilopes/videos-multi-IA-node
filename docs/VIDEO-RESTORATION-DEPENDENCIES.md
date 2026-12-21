@@ -36,6 +36,6 @@ O orquestrador monta o contexto do projeto no momento da submissão e aplica um 
 - Kling: texto e imagens de referência `refer_image`, respeitando os limites do modelo e o orçamento de 8 MiB.
 - Veo: texto e até três imagens de referência.
 - Runway: texto; no modo I2V, uma única imagem inicial. Referências adicionais não são enviadas.
-- Replicate/fal.ai: texto sempre; imagens apenas quando o chamador informa `continuityMapping` com os nomes exatos dos campos de imagem e do campo de prompt do modelo. Não há inferência automática do schema de cada modelo.
+- Replicate/fal.ai: texto sempre; o adaptador infere campos comuns como `image`, `image_url`, `frame` e `reference_image` quando eles aparecem no `modelInput`. Para nomes não convencionais, o chamador pode informar `continuityMapping` com os campos exatos. Campos de imagem já preenchidos são preservados.
 
 O relatório de continuidade do job informa quantas referências foram aplicadas e quais limitações ocorreram. O prompt inclui o contexto textual aprovado, respeitando os limites de cada adaptador. A aceitação da imagem pelo endpoint não garante que o modelo preserve perfeitamente a identidade visual.
