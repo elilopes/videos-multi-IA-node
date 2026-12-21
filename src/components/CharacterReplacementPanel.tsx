@@ -6,6 +6,8 @@ import type { Character, GeneratedVideo, Project } from '../lib/types';
 type Props = { project: Project; characters: Character[]; videos: GeneratedVideo[]; onNotice: (message: string) => void; onRefresh: () => Promise<void> };
 type Mapping = { videoNodeId: string; videoInput: string; imageNodeId: string; imageInput: string; promptNodeId: string; promptInput: string; negativeNodeId: string; negativeInput: string; trackingNodeId: string; trackingTrackIdInput: string };
 type OutputVideo = { filename: string; subfolder: string; type: string; extension: string };
+type ReplacementMode = 'full-character' | 'face-only';
+type FaceSwapEngine = 'reactor' | 'facefusion';
 const field: React.CSSProperties = { display: 'grid', gap: 5, fontSize: 12 };
 const input: React.CSSProperties = { width: '100%', padding: 9, borderRadius: 8, border: '1px solid var(--border,#444)', background: 'var(--panel,#171717)', color: 'inherit' };
 const initialMapping: Mapping = { videoNodeId: '', videoInput: 'video', imageNodeId: '', imageInput: 'image', promptNodeId: '', promptInput: 'text', negativeNodeId: '', negativeInput: 'text', trackingNodeId: '', trackingTrackIdInput: 'target_track_id' };
@@ -63,6 +65,16 @@ async function inspectVideoMetadata(blob: Blob) {
   } finally { video.pause(); video.removeAttribute('src'); video.load(); URL.revokeObjectURL(url); }
 }
 
+function assertFaceSwapNode(workflow: any, engine: FaceSwapEngine) {
+  const names = Object.values(workflow || {}).map((node: any) => String(node?.class_type || '').toLowerCase());
+  const match = engine === 'reactor'
+    ? names.some(name => name.includes('reactor') && (name.includes('faceswap') || name.includes('face_swap')))
+    : names.some(name => name.includes('facefusion'));
+  if (!match) throw new Error(engine === 'reactor'
+    ? 'O workflow não contém um nó ReActor Face Swap. Instale o custom node ReActor, reinicie o ComfyUI e importe um workflow com esse nó.'
+    : 'O workflow não contém um nó FaceFusion. O FaceFusion standalone não é executado diretamente por esta integração; instale um custom node compatível com FaceFusion ou selecione ReActor.');
+}
+
 async function validateWorkflow(base: string, workflow: any, mapping: Mapping) {
   if (!workflow || typeof workflow !== 'object' || Array.isArray(workflow) || !Object.keys(workflow).length) throw new Error('Workflow API vazio ou inválido.');
   const response = await fetch(base + '/object_info');
@@ -85,6 +97,8 @@ async function validateWorkflow(base: string, workflow: any, mapping: Mapping) {
 export default function CharacterReplacementPanel({ project, characters, videos, onNotice, onRefresh }: Props) {
   const [settings, setSettings] = useState<any>(null);
   const [mapping, setMapping] = useState<Mapping>(initialMapping);
+  const [replacementMode, setReplacementMode] = useState<ReplacementMode>('full-character');
+  const [faceSwapEngine, setFaceSwapEngine] = useState<FaceSwapEngine>('reactor');
   const [sourceVideoId, setSourceVideoId] = useState('');
   const [sourceFile, setSourceFile] = useState<File | null>(null);
   const [referenceFile, setReferenceFile] = useState<File | null>(null);
@@ -128,10 +142,11 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       const raw = String(current?.characterReplacementWorkflowJson || settings?.characterReplacementWorkflowJson || '');
       if (!base) throw new Error('Configure a URL do ComfyUI.');
       const workflow = JSON.parse(raw);
-      const effectiveMapping = resolveTrackingMapping(workflow, mapping);
+      const effectiveMapping = replacementMode === 'full-character' ? resolveTrackingMapping(workflow, mapping) : mapping;
       const count = await validateWorkflow(base, workflow, effectiveMapping);
+      if (replacementMode === 'face-only') assertFaceSwapNode(workflow, faceSwapEngine);
       if (effectiveMapping.trackingNodeId && !mapping.trackingNodeId) setMapping(effectiveMapping);
-      onNotice('Workflow de substituição validado: ' + count + ' nós e inputs mapeados.' + (effectiveMapping.trackingNodeId ? ' Nó MultiAI Person Tracking detectado automaticamente.' : '') + ' A validação estrutural não garante a qualidade temporal do modelo.');
+      onNotice('Workflow validado: ' + count + ' nós. ' + (replacementMode === 'face-only' ? 'Nó ' + (faceSwapEngine === 'reactor' ? 'ReActor' : 'FaceFusion') + ' detectado.' : (effectiveMapping.trackingNodeId ? 'Nó MultiAI Person Tracking detectado automaticamente.' : '')) + ' A validação estrutural não garante a qualidade temporal do modelo.');
     } catch (error) { onNotice('Validação do workflow falhou: ' + (error instanceof Error ? error.message : String(error))); }
   };
 
@@ -155,9 +170,10 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       setProgress('Analisando resolução e duração do vídeo de origem…');
       const sourceMetadata = await inspectVideoMetadata(source);
       const workflow = JSON.parse(workflowJson);
-      const effectiveMapping = resolveTrackingMapping(workflow, mapping);
+      const effectiveMapping = replacementMode === 'full-character' ? resolveTrackingMapping(workflow, mapping) : mapping;
       setProgress('Validando workflow e nós instalados no ComfyUI…');
       await validateWorkflow(base, workflow, effectiveMapping);
+      if (replacementMode === 'face-only') assertFaceSwapNode(workflow, faceSwapEngine);
       if (effectiveMapping.trackingNodeId && !mapping.trackingNodeId) setMapping(effectiveMapping);
       const patch = (nodeId: string, inputName: string, value: unknown, required: boolean) => {
         if (!nodeId) { if (required) throw new Error('Mapeie o nó de entrada ' + inputName + '.'); return; }
@@ -174,12 +190,14 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       const uploadedImage = await uploadComfy(base, reference);
       patch(mapping.videoNodeId, mapping.videoInput, uploadedInputValue(mapping.videoNodeId, mapping.videoInput, uploadedVideo), true);
       patch(mapping.imageNodeId, mapping.imageInput, uploadedInputValue(mapping.imageNodeId, mapping.imageInput, uploadedImage), true);
-      if (effectiveMapping.trackingNodeId) {
+      if (replacementMode === 'full-character' && effectiveMapping.trackingNodeId) {
         const selectedTrackId = target === 'all' ? -1 : target === 'first' ? 1 : Number.parseInt(manualTrackId, 10);
         if (target === 'manual' && (!Number.isInteger(selectedTrackId) || selectedTrackId < 1)) throw new Error('Informe um ID de rastreamento válido (1 ou maior).');
         patch(effectiveMapping.trackingNodeId, effectiveMapping.trackingTrackIdInput, selectedTrackId, false);
       }
-      const targetInstruction = target === 'all'
+      const targetInstruction = replacementMode === 'face-only'
+        ? 'FACE-ONLY SWAP: replace only the visible face identity using the selected face-swap node. Preserve original head shape, hair, body, clothing, pose, expressions, camera, scene and all other people. Do not replace the body or alter the background.'
+        : target === 'all'
         ? 'Use distinct identities from the reference image and map each one to its matching subject in the source video. Preserve one-to-one identity correspondence; never clone a single identity onto every subject. The workflow must support multi-subject reference mapping.'
         : target === 'first'
           ? 'Replace only the primary detected character with the supplied reference identity; preserve every other person.'
@@ -191,8 +209,8 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       if (!queuedResponse.ok || !queued.prompt_id) throw new Error(queued.error?.message || 'ComfyUI não aceitou o workflow.');
       const promptId = String(queued.prompt_id);
       runId = makeId(); const created = now();
-      await db.comfyRuns.add({ id: runId, projectId: project.id, promptId, workflowName: 'Substituição de personagens', status: 'queued', createdAt: created, updatedAt: created, outputs: [], workflowSnapshot: JSON.stringify(workflow), promptText: prompt });
-      await recordProjectEvent({ id: makeId(), projectId: project.id, type: 'video.character_replacement.queued', title: 'Substituição de personagens enviada ao ComfyUI', description: 'Job ' + promptId, entityId: promptId, entityType: 'comfyRun', createdAt: created });
+      await db.comfyRuns.add({ id: runId, projectId: project.id, promptId, workflowName: replacementMode === 'face-only' ? 'Troca facial · ' + faceSwapEngine : 'Substituição de personagens', status: 'queued', createdAt: created, updatedAt: created, outputs: [], workflowSnapshot: JSON.stringify(workflow), promptText: prompt });
+      await recordProjectEvent({ id: makeId(), projectId: project.id, type: 'video.character_replacement.queued', title: replacementMode === 'face-only' ? 'Troca facial enviada ao ComfyUI' : 'Substituição de personagens enviada ao ComfyUI', description: 'Job ' + promptId, entityId: promptId, entityType: 'comfyRun', createdAt: created });
       await syncProjectSnapshot(project.id);
       let history: any = null, output: OutputVideo | null = null;
       for (let attempt = 0; attempt < 360; attempt++) {
@@ -222,17 +240,17 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       const mimeType = blob.type.startsWith('video/') ? blob.type : ({ mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mkv: 'video/x-matroska' } as Record<string, string>)[output.extension] || 'application/octet-stream';
       const id = makeId();
       const extension = output.extension;
-      const filename = 'character-replacement-' + (selectedVideo?.title || source.name).replace(/\.[^.]+$/, '').replace(/[^a-z0-9._-]/gi, '_') + '.' + extension;
+      const filename = (replacementMode === 'face-only' ? 'face-swap-' : 'character-replacement-') + (selectedVideo?.title || source.name).replace(/\.[^.]+$/, '').replace(/[^a-z0-9._-]/gi, '_') + '.' + extension;
       const sourceUrl = '/api/storage/objects/' + id + '?projectId=' + encodeURIComponent(project.id) + '&filename=' + encodeURIComponent(filename);
       const stored = await fetch(sourceUrl, { method: 'PUT', credentials: 'same-origin', headers: { 'content-type': mimeType }, body: blob });
       if (!stored.ok) throw new Error('Falha ao salvar o resultado no armazenamento Node (HTTP ' + stored.status + ').');
-      const record: GeneratedVideo = { id, projectId: project.id, sceneId: selectedVideo?.sceneId, title: 'Personagens substituídos — ' + (selectedVideo?.title || source.name), provider: 'ComfyUI · Character Replacement', status: 'ready', durationSeconds: selectedVideo?.durationSeconds, url: sourceUrl, createdAt: now() };
+      const record: GeneratedVideo = { id, projectId: project.id, sceneId: selectedVideo?.sceneId, title: (replacementMode === 'face-only' ? 'Troca facial — ' : 'Personagens substituídos — ') + (selectedVideo?.title || source.name), provider: replacementMode === 'face-only' ? 'ComfyUI · ' + (faceSwapEngine === 'reactor' ? 'ReActor Face Swap' : 'FaceFusion Node') : 'ComfyUI · Character Replacement', status: 'ready', durationSeconds: selectedVideo?.durationSeconds, url: sourceUrl, createdAt: now() };
       await db.videos.add(record);
       await db.generatedAssets.add({ id, projectId: project.id, runId: String(queued.prompt_id), filename, mimeType, size: blob.size, providerId: 'local', status: 'available', sourceUrl, createdAt: now() });
       await db.comfyRuns.update(runId, { status: 'completed', outputs: [sourceUrl], updatedAt: now() });
-      await recordProjectEvent({ id: makeId(), projectId: project.id, type: 'video.character_replacement.completed', title: 'Vídeo com personagens substituídos salvo', description: record.title + ' · ' + blob.size + ' bytes', entityId: id, entityType: 'video', createdAt: now(), metadata: { target, referenceCharacterId: selectedCharacter?.id || null, referenceCharacterName: selectedCharacter?.name || null } });
+      await recordProjectEvent({ id: makeId(), projectId: project.id, type: replacementMode === 'face-only' ? 'video.face_swap.completed' : 'video.character_replacement.completed', title: replacementMode === 'face-only' ? 'Vídeo com troca facial salvo' : 'Vídeo com personagens substituídos salvo', description: record.title + ' · ' + blob.size + ' bytes', entityId: id, entityType: 'video', createdAt: now(), metadata: { replacementMode, faceSwapEngine: replacementMode === 'face-only' ? faceSwapEngine : null, target, referenceCharacterId: selectedCharacter?.id || null, referenceCharacterName: selectedCharacter?.name || null } });
       await syncProjectSnapshot(project.id); setResultUrl(sourceUrl); setResultVideo(record); await onRefresh();
-      onNotice('Substituição concluída pelo workflow ComfyUI. O vídeo original foi preservado e o novo resultado foi salvo no projeto.');
+      onNotice((replacementMode === 'face-only' ? 'Troca facial' : 'Substituição de personagens') + ' concluída pelo workflow ComfyUI. O vídeo original foi preservado e o novo resultado foi salvo no projeto.');
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (runId) await db.comfyRuns.update(runId, { status: 'failed', error: message, updatedAt: now() }).catch(() => {});
@@ -241,26 +259,28 @@ export default function CharacterReplacementPanel({ project, characters, videos,
   };
 
   return <section className="planner-panel" style={{ display: 'grid', gap: 12 }}>
-    <div><h2 style={{ margin: 0 }}>Substituir personagens do vídeo</h2><p>Envie uma foto de referência e um vídeo. O workflow deve executar detecção/segmentação, rastreamento temporal, substituição de identidade e composição dos quadros. O estúdio valida entradas, executa o grafo real no ComfyUI e salva o arquivo de saída; não inventa resultados quando o modelo não está disponível.</p></div>
+    <div><h2 style={{ margin: 0 }}>Substituir personagens do vídeo</h2><p>Escolha entre substituição integral do personagem (corpo e identidade) ou somente troca facial. O processamento é executado por um workflow real do ComfyUI; o estúdio valida entradas e salva o vídeo resultante sem sobrescrever o original.</p></div>
+    <label style={field}>Tipo de substituição<select style={input} value={replacementMode} onChange={event => setReplacementMode(event.target.value as ReplacementMode)}><option value="full-character">Personagem completo · Wan2.2 Animate / workflow de vídeo</option><option value="face-only">Somente rosto · Face Swap</option></select></label>
+    {replacementMode === 'face-only' && <div style={{ border: '1px solid var(--border,#444)', borderRadius: 8, padding: 10, display: 'grid', gap: 8 }}><label style={field}>Motor de troca facial<select style={input} value={faceSwapEngine} onChange={event => setFaceSwapEngine(event.target.value as FaceSwapEngine)}><option value="reactor">ReActor · nó customizado do ComfyUI</option><option value="facefusion">FaceFusion · nó customizado do ComfyUI</option></select></label><p style={{ margin: 0 }}>O workflow deve conter um nó de troca facial instalado e ligado ao lote de frames do vídeo e à foto-fonte do rosto. ReActor é validado pelo nome da classe do nó. FaceFusion só será executado quando houver um nó customizado FaceFusion instalado no ComfyUI; o aplicativo não finge que o FaceFusion standalone está conectado.</p></div>}
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 10 }}>
       <label style={field}>Vídeo existente do projeto<select style={input} value={sourceVideoId} onChange={event => { setSourceVideoId(event.target.value); setSourceFile(null); }}><option value="">Enviar vídeo abaixo…</option>{videos.filter(video => video.status === 'ready' && video.url).map(video => <option key={video.id} value={video.id}>{video.title}</option>)}</select></label>
       <label style={field}>Enviar vídeo de origem<input type="file" accept="video/*" onChange={event => { setSourceFile(event.target.files?.[0] || null); setSourceVideoId(''); }} /></label>
       <label style={field}>Personagem cadastrado (opcional)<select style={input} value={referenceCharacterId} onChange={event => { setReferenceCharacterId(event.target.value); setReferenceFile(null); }}><option value="">Usar foto enviada abaixo…</option>{characters.filter(character => character.referenceImage).map(character => <option key={character.id} value={character.id}>{character.name}</option>)}</select></label>
       <label style={field}>Foto de referência (pode conter um elenco; rostos devem estar visíveis)<input type="file" accept="image/*" onChange={event => { setReferenceFile(event.target.files?.[0] || null); setReferenceCharacterId(''); }} /></label>
     </div>
-    <label style={field}>Quais personagens substituir?<select style={input} value={target} onChange={event => setTarget(event.target.value as any)}><option value="first">Primeiro personagem detectado (ID de rastreamento 1)</option><option value="all">Todos os personagens (máscara conjunta)</option><option value="manual">Pessoa por ID de rastreamento</option></select></label>
-    {target === 'all' && <p>Este modo gera uma máscara conjunta. Para substituir cada pessoa por uma identidade fotográfica diferente, configure uma ramificação do workflow para cada ID de rastreamento.</p>}
-    {target === 'manual' && <label style={field}>ID de rastreamento da pessoa a substituir<input style={input} type="number" min="1" step="1" value={manualTrackId} onChange={event => setManualTrackId(event.target.value)} /></label>}
+    {replacementMode === 'full-character' && <label style={field}>Quais personagens substituir?<select style={input} value={target} onChange={event => setTarget(event.target.value as any)}><option value="first">Primeiro personagem detectado (ID de rastreamento 1)</option><option value="all">Todos os personagens (máscara conjunta)</option><option value="manual">Pessoa por ID de rastreamento</option></select></label>
+    {replacementMode === 'full-character' && target === 'all' && <p>Este modo gera uma máscara conjunta. Para substituir cada pessoa por uma identidade fotográfica diferente, configure uma ramificação do workflow para cada ID de rastreamento.</p>}
+    {replacementMode === 'full-character' && target === 'manual' && <label style={field}>ID de rastreamento da pessoa a substituir<input style={input} type="number" min="1" step="1" value={manualTrackId} onChange={event => setManualTrackId(event.target.value)} /></label>}
     <label style={field}>Instruções de substituição<textarea style={{ ...input, minHeight: 100 }} value={prompt} onChange={event => setPrompt(event.target.value)} /></label>
     <label style={field}>Prompt negativo (opcional)<textarea style={{ ...input, minHeight: 65 }} value={negativePrompt} onChange={event => setNegativePrompt(event.target.value)} /></label>
-    <details><summary>Workflow ComfyUI e mapeamento dos nós</summary><p>Importe um workflow exportado em formato API. O grafo precisa aceitar vídeo e imagem de referência e produzir um arquivo de vídeo. Para usar o nó MultiAI Person Tracking, conecte nele o IMAGE batch do carregador de vídeo e informe seu ID/input rastreador abaixo. O grafo também precisa executar substituição de identidade e composição temporal; o rastreador sozinho não faz face swap.</p>
+    <details><summary>Workflow ComfyUI e mapeamento dos nós</summary><p>Importe um workflow exportado em formato API. O grafo precisa aceitar vídeo e imagem de referência e produzir um arquivo de vídeo. {replacementMode === 'face-only' ? 'Para troca facial, conecte os frames do vídeo à entrada de destino do nó ReActor/FaceFusion e a foto enviada à entrada da face-fonte. O grafo precisa recompor os frames em vídeo.' : 'Para usar o nó MultiAI Person Tracking, conecte nele o IMAGE batch do carregador de vídeo e informe seu ID/input rastreador abaixo. O grafo também precisa executar substituição de identidade e composição temporal; o rastreador sozinho não faz face swap.'}</p>
       <label style={field}>Workflow API JSON<textarea style={{ ...input, minHeight: 190, fontFamily: 'monospace' }} value={settings?.characterReplacementWorkflowJson || ''} onChange={event => setSettings((old: any) => ({ ...old, characterReplacementWorkflowJson: event.target.value }))} placeholder="Cole o workflow API JSON do ComfyUI" /></label>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 8 }}>
         {([['videoNodeId', 'Nó de vídeo'], ['videoInput', 'Input de vídeo'], ['imageNodeId', 'Nó da imagem'], ['imageInput', 'Input da imagem'], ['promptNodeId', 'Nó do prompt'], ['promptInput', 'Input do prompt'], ['negativeNodeId', 'Nó do prompt negativo'], ['negativeInput', 'Input negativo'], ['trackingNodeId', 'Nó MultiAI Person Tracking'], ['trackingTrackIdInput', 'Input do ID de rastreamento']] as [keyof Mapping, string][]).map(([key, label]) => <label key={key} style={field}>{label}<input style={input} value={mapping[key]} onChange={event => setMapping(old => ({ ...old, [key]: event.target.value }))} /></label>)}
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}><button className="secondary-button" onClick={() => void saveWorkflow()}>Salvar workflow</button><button className="secondary-button" onClick={() => void validateSetup()}>Testar conexão e validar workflow</button></div>
     </details>
-    <button className="primary-button" disabled={busy || (!sourceFile && !sourceVideoId) || (!referenceFile && !referenceCharacterId) || !prompt.trim()} onClick={() => void run()}>{busy ? 'Processando substituição…' : 'Substituir personagens'}</button>
+    <button className="primary-button" disabled={busy || (!sourceFile && !sourceVideoId) || (!referenceFile && !referenceCharacterId) || !prompt.trim()} onClick={() => void run()}>{busy ? 'Processando…' : replacementMode === 'face-only' ? 'Executar troca facial' : 'Substituir personagens'}</button>
     {progress && <p aria-live="polite">{progress}</p>}
     {resultUrl && <div style={{ display: 'grid', gap: 8 }}><strong>Prévia do resultado</strong><video controls playsInline src={resultUrl} style={{ width: '100%', maxHeight: 440, background: '#000', borderRadius: 8 }} /><small>O original foi preservado. O resultado está disponível no histórico e na biblioteca de mídia do projeto.</small>{resultVideo && <a href={resultUrl} download={resultVideo.title + '.mp4'} className="text-button">Baixar resultado</a>}</div>}
   </section>;
