@@ -400,6 +400,7 @@ export default function CharacterReplacementPanel({ project, characters, videos,
         const currentValue = workflow[nodeId]?.inputs?.[inputName];
         return typeof currentValue === 'string' ? (upload.subfolder ? upload.subfolder + '/' : '') + upload.name : upload;
       };
+      if (!reference) throw new Error('Selecione uma imagem de referência para o workflow ComfyUI.');
       setProgress('Enviando vídeo e fotografia de referência ao ComfyUI…');
       const uploadedVideo = await uploadComfy(base, source);
       const uploadedImage = await uploadComfy(base, reference);
