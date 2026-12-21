@@ -229,6 +229,45 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
       throw error;
     }
   };
+  const continueKlingVideo = async (parentId, input = {}) => {
+    const parent = jobs.find(job => job.id === parentId);
+    if (!parent) throw fail('Vídeo original não encontrado.', 404);
+    if (parent.providerId !== 'kling') throw fail('A continuação por vídeo de referência está disponível somente para vídeos Kling.');
+    if (parent.status !== 'succeeded') throw fail('O vídeo original precisa estar concluído antes de gerar a continuação.');
+    if (parent.continuationJob || parent.parentJobId) throw fail('Este fluxo não permite encadear continuações. Use o trecho original ou edite a sequência na timeline.');
+    const sourceVideoUrl = String(parent.resultUrl || '').trim();
+    if (!/^https:\/\//i.test(sourceVideoUrl)) throw fail('O resultado Kling precisa ter uma URL HTTPS acessível pela API Kling.');
+    const sourceDuration = Number(parent.durationSeconds);
+    if (!Number.isInteger(sourceDuration) || sourceDuration < 3 || sourceDuration > 10) throw fail('Kling O1 aceita vídeo de referência entre 3 e 10 segundos neste fluxo.');
+    const prompt = String(input.prompt || '').trim();
+    if (!prompt || prompt.length > 2500) throw fail('Descreva a continuação em um prompt de 1 a 2500 caracteres.');
+    const duration = Number(input.durationSeconds || 5);
+    if (!Number.isInteger(duration) || duration < 3 || duration > 10) throw fail('Kling O1 gera um novo trecho de 3 a 10 segundos.');
+    const resolution = ['720p', '1080p'].includes(String(input.resolution || parent.resolution || '720p')) ? String(input.resolution || parent.resolution || '720p') : '720p';
+    const id = randomUUID();
+    const endpoint = '/omni-video/kling-o1';
+    const payload = {
+      contents: [
+        { type: 'prompt', text: 'Based on @video_1, generate the next continuous shot. Continue the action and preserve the same characters, appearance, clothing, environment, lighting and visual style. Do not replay or summarize the reference footage. ' + prompt },
+        { type: 'feature_video', url: sourceVideoUrl, id: 'video_1' }
+      ],
+      settings: { resolution, duration, audio: input.keepOriginalAudio === false ? 'off' : 'original' },
+      options: { watermark_info: { enabled: false }, external_task_id: id }
+    };
+    const job = { id, projectId: parent.projectId, videoId: parent.videoId, sceneId: parent.sceneId || null, providerId: 'kling', mode: 'video-continuation', prompt, model: 'kling-o1', parentJobId: parent.id, continuationJob: true, sourceVideoUrl, sourceDurationSeconds: sourceDuration, continuationSeconds: duration, durationSeconds: duration, resolution, aspectRatio: parent.aspectRatio || '16:9', status: 'submitting', progress: 0, createdAt: now(), updatedAt: now(), pollAttempts: 0, cancelSupported: false };
+    jobs.unshift(job);
+    await persist();
+    try {
+      const result = await callProvider('kling', endpoint, 'POST', payload);
+      if (!result.ok) throw fail('Kling O1 rejeitou a continuação (HTTP ' + result.status + '). ' + (result.body?.message || ''), 502);
+      const taskId = result.body?.data?.id;
+      if (typeof taskId !== 'string' || !taskId) throw fail('Kling não retornou o identificador da tarefa de continuação.', 502);
+      return await update(id, { status: 'queued', providerTaskId: taskId, providerStatus: result.body?.data?.status || 'submitted' });
+    } catch (error) {
+      await update(id, { status: 'failed', error: error.message || 'Falha ao solicitar continuação Kling.' });
+      throw error;
+    }
+  };
   const cancel = async id => {
     const job = jobs.find(j => j.id === id);
     if (!job) throw fail('Job não encontrado.', 404);
@@ -262,6 +301,11 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
       try { const input = await io.readJson(req, 64 * 1024); return io.send(res, 202, { job: await extendVeoVideo(extensionMatch[1], input) }); }
       catch (error) { return io.send(res, error.status || 502, { error: error.message || 'Falha ao estender vídeo.' }); }
     }
+    const continuationMatch = url.pathname.match(/^\/api\/video-jobs\/([a-f0-9-]{36})\/continue$/);
+    if (continuationMatch && req.method === 'POST') {
+      try { const input = await io.readJson(req, 64 * 1024); return io.send(res, 202, { job: await continueKlingVideo(continuationMatch[1], input) }); }
+      catch (error) { return io.send(res, error.status || 502, { error: error.message || 'Falha ao gerar continuação Kling.' }); }
+    }
     const match = url.pathname.match(/^\/api\/video-jobs\/([a-f0-9-]{36})(?:\/(cancel))?$/);
     if (!match) return false;
     const [, id, action] = match;
@@ -276,5 +320,5 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     }
     return false;
   };
-  return { handle, recover, submit, cancel, extendVeoVideo, close: () => clearInterval(timer), list: () => jobs.map(cleanJob) };
+  return { handle, recover, submit, cancel, extendVeoVideo, continueKlingVideo, close: () => clearInterval(timer), list: () => jobs.map(cleanJob) };
 }
