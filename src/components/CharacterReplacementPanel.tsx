@@ -71,7 +71,7 @@ async function createFaceFramePreviews(source: File | string, count = 6) {
   try {
     await new Promise<void>((resolve, reject) => { const timer = window.setTimeout(() => reject(new Error('Tempo limite ao abrir o vídeo para selecionar o rosto.')), 20000); video.onloadedmetadata = () => { window.clearTimeout(timer); resolve(); }; video.onerror = () => { window.clearTimeout(timer); reject(new Error('Não foi possível gerar prévias deste vídeo no navegador.')); }; });
     const canvas = document.createElement('canvas'); const scale = Math.min(480 / video.videoWidth, 1); canvas.width = Math.max(1, Math.round(video.videoWidth * scale)); canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-    const previews: { time: number; dataUrl: string }[] = [];
+    const previews: { time: number; dataUrl: string; width: number; height: number }[] = [];
     for (let index = 0; index < count; index++) {
       const time = Math.min(Math.max(0, video.duration * (index + 1) / (count + 1)), Math.max(0, video.duration - 0.05));
       await new Promise<void>((resolve, reject) => { const timer = window.setTimeout(() => reject(new Error('Tempo limite ao extrair um quadro do vídeo.')), 10000); video.onseeked = () => { window.clearTimeout(timer); resolve(); }; video.currentTime = time; });
