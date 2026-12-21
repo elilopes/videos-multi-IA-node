@@ -1,9 +1,9 @@
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 const text=value=>typeof value==='string'?value.trim():'';
 const list=value=>Array.isArray(value)?value.filter(x=>typeof x==='string').map(x=>x.trim()).filter(Boolean).slice(0,100):[];
-const words=value=>new Set(String(value||'').normalize('NFKD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().match(/[a-z0-9]{3,}/g)||[]);
+const words=value=>new Set(String(value||'').toLowerCase().match(/[a-z0-9]{3,}/g)||[]);
 const score=(query,candidate)=>{const a=words(query),b=words(candidate);if(!a.size||!b.size)return 0;let n=0;for(const word of a)if(b.has(word))n++;return n/a.size;};
-const image=value=>typeof value==='string'&&/^data:image\\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value)&&value.length<=11*1024*1024;
+const image=value=>typeof value==='string'&&/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value)&&value.length<=11*1024*1024;
 export function validateEnvironment(input,projectId){
  if(!input||typeof input!=='object'||Array.isArray(input))throw fail('Ambiente inválido.');
  const id=text(input.id)||'';
