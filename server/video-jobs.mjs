@@ -103,7 +103,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     const mode = input.mode === 'image-to-video' ? 'image-to-video' : 'text-to-video';
     if (providerId === 'runway' && mode === 'image-to-video' && !Array.isArray(input.referenceImages) && !input.sourceImage) throw fail('Runway image-to-video exige uma imagem de referência.');
     const supplied=Array.isArray(input.referenceImages)?input.referenceImages:[];
-    const images=supplied.length?supplied.map((item,i)=>({...imageData(item.dataUrl||item),role:item.role|| (i===0&&mode==='image-to-video'?'first_frame':'refer_image'),id:item.id||'image_'+(i+1)})):(mode==='image-to-video'&&input.sourceImage?[{...imageData(input.sourceImage),role:'first_frame',id:'image_1'}]:[]);
+    const hasSuppliedFirstFrame=supplied.some(item=>item?.role==='first_frame');const sourceFrame=mode==='image-to-video'&&input.sourceImage&&!hasSuppliedFirstFrame?[{...imageData(input.sourceImage),role:'first_frame',id:'source_frame'}]:[];const images=[...sourceFrame,...supplied.map((item,i)=>({...imageData(item.dataUrl||item),role:item.role|| (i===0&&mode==='image-to-video'?'first_frame':'refer_image'),id:item.id||'image_'+(i+1)}))];
     if(mode==='image-to-video'&&!images.length&&!(['replicate','fal'].includes(providerId)&&input.modelInput&&typeof input.modelInput==='object'&&!Array.isArray(input.modelInput)&&Object.keys(input.modelInput).some(key=>/image|frame|video/i.test(key))))throw fail('Imagem-para-vídeo exige ao menos uma imagem de referência ou um campo de imagem em modelInput.');
     if(images.length>10)throw fail('O limite deste adaptador é de 10 imagens.');
     if(providerId==='runway'&&images.length>1)throw fail('Runway aceita somente uma imagem de referência neste adaptador.');
