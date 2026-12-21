@@ -111,9 +111,7 @@ export function createFaceFusionRuntime({ root, runtimeRoot, jobsPath, objectSto
       configuredPath: String(process.env.MULTIAI_FACEFUSION_PATH || process.env.FACEFUSION_PATH || ''),
       installGuide: 'https://docs.facefusion.io/installation'
     };
-    const probe = await commandResult(installation.python, ['-c',
-      "import json; p=[]; g=[]\ntry:\n import onnxruntime as ort; p=ort.get_available_providers()\nexcept Exception: pass\ntry:\n import torch; g=[{'name':torch.cuda.get_device_name(i),'memoryGB':round(torch.cuda.get_device_properties(i).total_memory/1073741824,1)} for i in range(torch.cuda.device_count())] if torch.cuda.is_available() else []\nexcept Exception: pass\nprint(json.dumps({'providers':p,'gpus':g}))"
-    ], { cwd: installation.installPath, timeout: 15000 });
+    const probe = await commandResult(installation.python, ['-c', "import json, onnxruntime as ort; print(json.dumps({'providers': ort.get_available_providers()}))"], { cwd: installation.installPath, timeout: 15000 });
     let hardware = { providers: [], gpus: [] };
     try { hardware = JSON.parse(probe.stdout.trim().split(/\\r?\\n/).pop() || '{}'); } catch {}
     const available = Array.isArray(hardware.providers) ? hardware.providers.map(value => String(value)) : [];
@@ -127,7 +125,7 @@ export function createFaceFusionRuntime({ root, runtimeRoot, jobsPath, objectSto
     return {
       installed: true, ready: probe.code === 0 && available.length > 0,
       version: installation.version, installPath: installation.installPath, python: installation.python,
-      executionProviders, gpu: { available: Array.isArray(hardware.gpus) && hardware.gpus.length > 0, devices: hardware.gpus || [] },
+      executionProviders, gpu: { available: executionProviders.some(provider => provider !== 'cpu'), devices: hardware.gpus || [] },
       onnxRuntimeProviders: available, diagnostic: probe.code === 0 ? null : (probe.stderr || 'Não foi possível consultar ONNX Runtime.').slice(-1200),
       installGuide: 'https://docs.facefusion.io/installation'
     };
@@ -154,6 +152,7 @@ export function createFaceFusionRuntime({ root, runtimeRoot, jobsPath, objectSto
       const reference = await objectStorage.get(job.projectId, job.referenceObjectId);
       if (!String(source.metadata?.mimeType || '').toLowerCase().startsWith('video/')) throw fail('O arquivo de origem não é um vídeo.', 415);
       if (!String(reference.metadata?.mimeType || '').toLowerCase().startsWith('image/')) throw fail('A referência precisa ser uma imagem.', 415);
+      await fs.mkdir(workRoot, { recursive: true, mode: 0o700 });
       workDir = await fs.mkdtemp(path.join(workRoot, 'job-'));
       const sourceExt = path.extname(source.metadata.filename || '') || '.mp4';
       const referenceExt = path.extname(reference.metadata.filename || '') || '.png';
@@ -245,7 +244,7 @@ export function createFaceFusionRuntime({ root, runtimeRoot, jobsPath, objectSto
       if (child) {
         if (process.platform === 'win32' && child.pid) {
           const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-          killer.unref();
+          killer.on('error', () => {}); killer.unref();
         } else child.kill('SIGTERM');
       }
       await update(id, { stage: 'Cancelando…' });
