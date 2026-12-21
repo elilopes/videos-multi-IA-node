@@ -527,6 +527,73 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /projects/{projectId}/search:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      tags: [Context]
+      operationId: searchProjectContext
+      summary: Search project collections using bounded lexical relevance.
+      description: Uses the project's existing lexical retrieval service; this endpoint does not activate memory or continuity.
+      x-required-scopes: [projects:read]
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 500
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 30
+            default: 12
+      responses:
+        '200':
+          description: Ranked project search results.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results, total, strategy]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [collection, record, relevance]
+                      properties:
+                        collection:
+                          type: string
+                        record:
+                          type: object
+                          additionalProperties: true
+                        relevance:
+                          type: number
+                  total:
+                    type: integer
+                  strategy:
+                    type: string
+                    const: lexical-bm25-lite
+                  updatedAt:
+                    type: string
+                    format: date-time
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        default:
+          $ref: '#/components/responses/InternalError'
   /projects/{projectId}/snapshot:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
