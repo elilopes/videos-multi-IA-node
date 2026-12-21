@@ -10,12 +10,21 @@ O projeto é a unidade raiz de todo o trabalho audiovisual. Não existem chats i
 - Personagens são reutilizáveis entre cenas do mesmo projeto.
 - Conversas podem compartilhar um resumo de contexto do projeto para reduzir tokens sem perder continuidade.
 
-## Stack
-- React + TypeScript + Vite para web.
-- Tauri 2 para desktop.
-- Dexie / IndexedDB para persistência local.
-- SQLite/cofre nativo planejados para desktop.
-- Backend remoto planejado para sincronização, jobs e cofre compartilhado.
+## Arquitetura principal: React + Node.js
+
+**A aplicação principal é React + Node.js.** Este repositório é a implementação web independente do projeto Rust/Tauri; Tauri não é requisito para executar, desenvolver ou distribuir esta versão.
+
+- **Frontend principal:** React + TypeScript + Vite.
+- **Backend principal:** Node.js (ES Modules), servidor HTTP, serviços de domínio, jobs, integrações com provedores, cofre de credenciais e processamento local.
+- **Execução padrão:** `npm run start` inicia o backend Node.js e o Vite em conjunto; `npm run server` inicia o backend isoladamente e `npm run dev` inicia o frontend para desenvolvimento.
+- **Persistência web:** IndexedDB/Dexie para dados locais do navegador e armazenamento Node.js para serviços, jobs, arquivos e segredos do backend, conforme cada recurso.
+- **Tauri/Rust:** projeto separado e reservado a uma implementação desktop futura. Não é a camada principal nem uma dependência arquitetural deste repositório.
+
+### API de integração externa
+
+A API HTTP do Node.js também oferece uma fachada para interfaces externas (mobile, desktop futuro, outras interfaces web e integrações autorizadas). Essa fachada reutiliza os serviços internos, mas **não substitui nem limita o React + Node.js**. O frontend principal mantém acesso integral aos controles avançados, configurações, modelos, provedores, parâmetros, diagnósticos e ferramentas do núcleo. Não migrar o React para consumir a fachada externa nem duplicar regras de negócio nos controllers.
+
+Referência: [docs/API-REFERENCE.md](docs/API-REFERENCE.md).
 
 ## Iniciar sem digitar comandos
 
