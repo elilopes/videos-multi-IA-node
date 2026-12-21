@@ -2,7 +2,7 @@
 
 ## Estado
 
-**Implementação concluída e integrada; validação final de CI pendente.** A fachada externa expõe catálogo, capacidades, estado de contas e ciclo de vida de credenciais. A API usa os serviços e o cofre do backend Node; a interface React mantém seu acesso interno direto.
+**Concluída e validada pelo CI web.** Commit validado: `129cdca56982c9ca007a52eea111f94464fb2d22`; execução [GitHub Actions #50852051517](https://github.com/elilopes/videos-multi-IA-node/actions/runs/50852051517). A fachada externa expõe catálogo, capacidades, estado de contas e ciclo de vida de credenciais. A API usa os serviços e o cofre do backend Node; a interface React mantém seu acesso interno direto.
 
 ## Auditoria do núcleo existente
 
@@ -80,4 +80,8 @@ Campos inesperados são rejeitados. Limites de tamanho são aplicados antes da p
 - [x] Serialização de mutações do cofre compartilhado.
 - [x] Testes de fachada e montagem HTTP real para o ciclo de credenciais.
 - [x] Contrato OpenAPI atualizado para 1.4.0.
-- [ ] CI final com suíte backend, lint OpenAPI e build React — aguardando resultado do commit final.
+- [x] CI web: `npm run test:server` — 186 testes aprovados, 0 falhas.
+- [x] Lint OpenAPI 3.1: `npx @redocly/cli lint docs/openapi/openapi.yaml` aprovado.
+- [x] Build React: `npm run build` aprovado (`✓ built in 4.00s`).
+
+O job desktop do mesmo workflow é uma verificação independente da camada Tauri/Rust; não é dependência da fachada externa Node.js. O job web acima concluiu com sucesso.
