@@ -370,8 +370,8 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - Relatório de escopo e critérios: [docs/API-PROJECTS-STEP-5.md](./API-PROJECTS-STEP-5.md).
 - Contrato OpenAPI 3.1 atualizado para a versão documental 1.2.0: [docs/openapi/openapi.yaml](./openapi/openapi.yaml).
 - Projetos: GET/POST `/api/v1/projects`, GET/PATCH `/api/v1/projects/{projectId}`. A criação concede ACL read/write à aplicação criadora; arquivamento usa `archived=true`, sem exclusão física.
-- Cenas: GET/POST `/api/v1/projects/{projectId}/scenes`, PUT/DELETE `/api/v1/projects/{projectId}/scenes/{recordId}`.
-- Personagens: GET/POST `/api/v1/projects/{projectId}/characters`, PUT/DELETE `/api/v1/projects/{projectId}/characters/{recordId}`.
+- Cenas: GET/POST `/api/v1/projects/{projectId}/scenes`, GET/PUT/DELETE `/api/v1/projects/{projectId}/scenes/{recordId}`.
+- Personagens: GET/POST `/api/v1/projects/{projectId}/characters`, GET/PUT/DELETE `/api/v1/projects/{projectId}/characters/{recordId}`.
 - Coleções de cenas/personagens usam paginação `limit` (1–200) e `offset`. IDs e campos essenciais são validados; cenas não podem referenciar personagens inexistentes e personagens em uso por cenas não podem ser excluídos.
 - Busca contextual lexical: GET `/api/v1/projects/{projectId}/search?q=...`, com limite de 1–30 resultados.
 - Contexto narrativo: POST `/api/v1/projects/{projectId}/context`. Continuidade aprovada e imagens de referência são explicitamente opt-in e desativadas por padrão na API externa. Chamadas internas existentes mantêm os padrões anteriores.
