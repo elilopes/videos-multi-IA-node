@@ -103,7 +103,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
     const mode = input.mode === 'image-to-video' ? 'image-to-video' : 'text-to-video';
     if (providerId === 'runway' && mode === 'image-to-video' && !Array.isArray(input.referenceImages) && !input.sourceImage) throw fail('Runway image-to-video exige uma imagem de referência.');
     const supplied=Array.isArray(input.referenceImages)?input.referenceImages:[];
-    const images=mode==='image-to-video'?(supplied.length?supplied.map((item,i)=>({...imageData(item.dataUrl||item),role:item.role|| (i===0?'first_frame':'refer_image'),id:item.id||'image_'+(i+1)})):(input.sourceImage?[{...imageData(input.sourceImage),role:'first_frame',id:'image_1'}]:[])):[];
+    const images=supplied.length?supplied.map((item,i)=>({...imageData(item.dataUrl||item),role:item.role|| (i===0&&mode==='image-to-video'?'first_frame':'refer_image'),id:item.id||'image_'+(i+1)})):(mode==='image-to-video'&&input.sourceImage?[{...imageData(input.sourceImage),role:'first_frame',id:'image_1'}]:[]);
     if(mode==='image-to-video'&&!images.length&&!(['replicate','fal'].includes(providerId)&&input.modelInput&&typeof input.modelInput==='object'&&!Array.isArray(input.modelInput)&&Object.keys(input.modelInput).some(key=>/image|frame|video/i.test(key))))throw fail('Imagem-para-vídeo exige ao menos uma imagem de referência ou um campo de imagem em modelInput.');
     if(images.length>10)throw fail('O limite deste adaptador é de 10 imagens.');
     if(providerId==='runway'&&images.length>1)throw fail('Runway aceita somente uma imagem de referência neste adaptador.');
@@ -161,7 +161,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
         payload = { prompt, settings, options: { watermark_info: { enabled: false }, external_task_id: id } };
         if (image) {
           if(images.length>1&&!['kling-4.0','kling-4.0-flash'].includes(model))throw fail('Este modelo Kling aceita somente uma imagem neste adaptador. Selecione Kling 4.0 ou 4.0 Flash para múltiplas referências.');
-          payload.contents=[{type:'prompt',text:prompt},...images.map((img,i)=>({type:img.role==='last_frame'?'last_frame':img.role==='middle_frame'?'middle_frame':i===0?'first_frame':'refer_image',url:img.base64,id:img.id}))];
+          payload.contents=[{type:'prompt',text:prompt},...images.map((img,i)=>({type:img.role==='last_frame'?'last_frame':img.role==='middle_frame'?'middle_frame':img.role==='refer_image'?'refer_image':i===0?'first_frame':'refer_image',url:img.base64,id:img.id}))];
           delete payload.prompt;
         }
       } else {
