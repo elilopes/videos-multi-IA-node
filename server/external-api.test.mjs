@@ -24,7 +24,8 @@ function fixture(overrides = {}) {
     authenticateClient: overrides.authenticateClient || (async () => principal),
     authorizeProject: overrides.authorizeProject || (async (_principal, projectId) => projectId === 'project_1'),
     projectData: {
-      snapshot: projectId => ({ projectId, collections: { scenes: [] } }),
+      projectIds: () => ['project_1', 'project_2'],
+      snapshot: projectId => ({ projectId, updatedAt: '2026-12-21T00:00:00.000Z', collections: { scenes: [{ id: 'scene_1' }], characters: [{ id: 'character_1' }] } }),
       timeline: (projectId, options) => ({ events: [], nextCursor: null, projectId, options }),
     },
     buildContext: input => ({ projectId: input.projectId, sceneId: input.sceneId, characterIds: input.characterIds, environmentId: input.environmentId }),
@@ -67,6 +68,27 @@ test('project snapshot requires scope and project access', async () => {
   const noScope = await invoke(fixture({ principal: { clientId: 'limited', scopes: [] } }), 'GET', '/api/v1/projects/project_1/snapshot');
   assert.equal(noScope.statusCode, 403);
   assert.equal(noScope.json().error.code, 'insufficient_scope');
+});
+
+test('project listing filters by ACL and returns only collection counts', async () => {
+  const res = await invoke(fixture(), 'GET', '/api/v1/projects');
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.json().projects.map(item => item.projectId), ['project_1']);
+  assert.equal(res.json().projects[0].collections.scenes, 1);
+  assert.equal('events' in res.json().projects[0], false);
+});
+
+test('scene and character collection reads require project ACL', async () => {
+  const scenes = await invoke(fixture(), 'GET', '/api/v1/projects/project_1/scenes');
+  assert.equal(scenes.statusCode, 200);
+  assert.deepEqual(scenes.json().scenes, [{ id: 'scene_1' }]);
+
+  const characters = await invoke(fixture(), 'GET', '/api/v1/projects/project_1/characters');
+  assert.equal(characters.statusCode, 200);
+  assert.deepEqual(characters.json().characters, [{ id: 'character_1' }]);
+
+  const denied = await invoke(fixture({ authorizeProject: async () => false }), 'GET', '/api/v1/projects/project_1/characters');
+  assert.equal(denied.statusCode, 404);
 });
 
 test('context and timeline adapters validate bounded input', async () => {
@@ -112,7 +134,8 @@ test('external facade integrates bearer authentication, scopes and project ACL w
       authenticateClient: security.authenticateClient,
       authorizeProject: security.authorizeProject,
       projectData: {
-        snapshot: projectId => ({ projectId, collections: {} }),
+        projectIds: () => ['project_1'],
+        snapshot: projectId => ({ projectId, updatedAt: '2026-12-21T00:00:00.000Z', collections: {} }),
         timeline: () => ({ events: [], nextCursor: null }),
       },
       buildContext: () => ({}),
