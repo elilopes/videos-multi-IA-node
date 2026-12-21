@@ -301,6 +301,30 @@ paths:
         required: true
         schema:
           $ref: '#/components/schemas/EntityId'
+    get:
+      tags: [Projects]
+      operationId: getProjectScene
+      summary: Retrieve one scene from an authorized project.
+      x-required-scopes: [projects:read]
+      responses:
+        '200':
+          description: Scene record.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projectId, scene]
+                properties:
+                  projectId:
+                    $ref: '#/components/schemas/ProjectId'
+                  scene:
+                    $ref: '#/components/schemas/SceneRecord'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
     put:
       tags: [Projects]
       operationId: updateProjectScene
@@ -468,6 +492,30 @@ paths:
         required: true
         schema:
           $ref: '#/components/schemas/EntityId'
+    get:
+      tags: [Projects]
+      operationId: getProjectCharacter
+      summary: Retrieve one character from an authorized project.
+      x-required-scopes: [projects:read]
+      responses:
+        '200':
+          description: Character record.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projectId, character]
+                properties:
+                  projectId:
+                    $ref: '#/components/schemas/ProjectId'
+                  character:
+                    $ref: '#/components/schemas/CharacterRecord'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
     put:
       tags: [Projects]
       operationId: updateProjectCharacter
