@@ -322,7 +322,7 @@ components:
       type: http
       scheme: bearer
       bearerFormat: opaque-token
-      description: Planned per-client token. Not implemented in the current server.
+      description: External client token (mfs_ prefix). Tokens are generated and managed through the authenticated workspace administration endpoints. The raw token is returned only once at creation or rotation.
   parameters:
     ProjectId:
       name: projectId
@@ -519,7 +519,7 @@ components:
       tags: [Generation]
       operationId: getGenerationJob
       summary: Get job state and progress.
-      x-implementation-status: planned
+      x-implementation-status: facade-draft
       responses:
         '200':
           description: Job state.
