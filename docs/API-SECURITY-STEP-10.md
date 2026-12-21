@@ -17,6 +17,15 @@ Este documento acompanha os critérios de liberação da API externa `/api/v1`. 
 
 ## Reforços de segurança implementados nesta etapa
 
+### Contas administradoras Google
+
+- O login Google existente agora aceita uma lista de e-mails administradores verificados, configurada por `MULTIAI_ADMIN_EMAILS` (separada por vírgula, ponto e vírgula ou espaços).
+- `liclopes@gmail.com` foi incluído como administrador padrão e no arquivo `.env.example`.
+- O backend exige `email_verified === true` no perfil devolvido pelo endpoint OpenID Connect do Google; e-mails não verificados ou ausentes da lista são recusados.
+- O campo antigo `allowedEmail`, já salvo no cofre criptografado, continua aceito para compatibilidade com a configuração existente.
+- A tela Configurações → Segurança → Autenticação Google mostra a lista de administradores carregada do backend autenticado.
+- A inclusão não cria nem compartilha senha. O acesso depende de configurar as credenciais OAuth Google do projeto e entrar com a conta Google correspondente. A autenticação administrativa atual é uma sessão de administrador do workspace, não um diretório multiusuário com papéis individuais.
+
 ### Identidade de aplicações
 
 - Tokens externos continuam opacos, com prefixo `mfs_`; somente o hash SHA-256 é persistido.
