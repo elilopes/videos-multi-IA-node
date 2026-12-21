@@ -530,7 +530,7 @@ await videoJobs.recover().catch(error => process.stderr.write('Video job recover
 const orchestratorVault = await readVault();
 const configuredVideoProviders = new Set(['kling','veo','runway','replicate','fal'].filter(id=>Boolean(orchestratorVault[id])));
 const projectData = await createProjectDataService({ dataPath: path.resolve(process.env.MULTIAI_PROJECT_DATA_PATH || path.join(ROOT, 'data', 'project-data.json')), encryptData: encrypt, decryptData: decrypt });
-const buildContext = ({projectId,sceneId,characterIds,environmentId}) => buildNarrativeContext(projectData.snapshot(projectId),{sceneId,characterIds,environmentId});
+const buildContext = ({projectId,sceneId,characterIds,environmentId,includeContinuity=true,includeReferenceImages=true}) => buildNarrativeContext(projectData.snapshot(projectId),{sceneId,characterIds,environmentId,includeContinuity,includeReferenceImages});
 const vectorIndex = await createVectorIndexService({ indexPath: path.resolve(process.env.MULTIAI_VECTOR_INDEX_PATH || path.join(ROOT, 'data', 'project-vectors.json')), embed: async input => { const result=await providerCall('openai','/v1/embeddings','POST',{model:'text-embedding-3-small',input}); if(!result.ok) throw new Error('Embedding indisponível (HTTP '+result.status+').'); return (result.body?.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } });
 const objectStorage = createObjectStorageService({ root: path.resolve(process.env.MULTIAI_OBJECT_STORAGE_PATH || path.join(ROOT, 'data', 'object-storage')) });
 const localVideoRuntime = createLocalVideoRuntime({onGenerate:async(result,input,outputPath)=>{
