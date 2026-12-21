@@ -295,12 +295,17 @@ Erro:
 
 Este catálogo foi levantado do roteador e dos nomes dos handlers atuais. Rotas delegadas (por exemplo, `video-jobs`, `video-orchestrator`, `local-ai`, `subtitles`, `facefusion` e `avatar-lipsync`) precisam de inspeção individual para documentar com precisão métodos, parâmetros, payloads e estados. Não considerar um nome listado como prova de que todo o fluxo de negócio está implementado.
 
-## Etapa 2 — contratos OpenAPI 3.1 (em andamento; revisão de fidelidade e validação permanece no roadmap)
+## Etapa 2 — contratos OpenAPI 3.1 (concluída)
 
-- Especificação inicial: [docs/openapi/openapi.yaml](./openapi/openapi.yaml), OpenAPI 3.1.0, versão de contrato `1.0.0-draft.2`.
-- Política de schemas e versionamento: [docs/API-CONTRACT-GUIDELINES.md](./API-CONTRACT-GUIDELINES.md).
-- O namespace externo `/api/v1` já está montado no listener Node.js. O contrato foi refeito para refletir as rotas atualmente implementadas; sua validação automatizada e o fechamento integral da etapa 2 continuam pendentes.
-- Operações estão marcadas como `planned` ou `contract-draft`; não devem ser tratadas como endpoints publicados. Os schemas de projeto, contexto, provedor, geração e mídia ainda exigem revisão dos serviços e testes antes da aprovação.
+- Especificação: [docs/openapi/openapi.yaml](./openapi/openapi.yaml), OpenAPI 3.1.0, contrato `1.0.0`.
+- Diretrizes e critérios: [docs/API-CONTRACT-GUIDELINES.md](./API-CONTRACT-GUIDELINES.md).
+- A especificação descreve todas as operações atualmente montadas em `/api/v1`, métodos, parâmetros, Bearer auth, scopes, ACL por projeto, limites, erros, schemas de request/response e versionamento.
+- Schemas detalhados cobrem snapshot e timeline de projeto, contexto narrativo, catálogo de capacidades dos modelos, estimativas válidas/inválidas e jobs normalizados.
+- O request de geração mantém extensibilidade documentada para parâmetros específicos de adaptadores; a validação final desses parâmetros é responsabilidade do orquestrador e dos adaptadores.
+- O workflow do GitHub Actions executa lint do OpenAPI com Redocly CLI.
+- O contrato externo não descreve rotas ainda não implementadas. Recursos adicionais de projetos, credenciais, mídia e pós-produção serão contratados nas etapas correspondentes.
+- O React + Node.js permanece independente da fachada externa e não foi migrado para `/api/v1`.
+
 
 ## Auditoria da etapa 1
 
@@ -333,7 +338,7 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 
 **Estimativa de planejamento:** são 10 etapas macro. Algumas podem ser desenvolvidas em paralelo após a auditoria, mas as etapas 1–4 estabelecem a base necessária para liberar uma API externa segura e estável. O número de etapas não significa que todas as funcionalidades internas já estejam implementadas: o inventário da etapa 1 determinará o que existe, o que precisa ser adaptado e o que ainda precisa ser construído.
 
-## Etapa 3 — fachada externa e adaptadores (implementada inicialmente; fechamento depende da revisão de contratos e testes)
+## Etapa 3 — fachada externa e adaptadores (em andamento; etapa 2 contratual concluída)
 
 - Implementação: [server/external-api.mjs](../server/external-api.mjs).
 - Testes adicionados: [server/external-api.test.mjs](../server/external-api.test.mjs).
