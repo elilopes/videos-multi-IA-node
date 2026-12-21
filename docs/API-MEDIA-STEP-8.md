@@ -1,7 +1,7 @@
 # Etapa 8 — API de mídia, armazenamento e pós-produção
 
 ## Estado
-**Implementação em andamento.** A auditoria confirmou os serviços internos e os riscos de integração. As rotas externas estão sendo adicionadas com Bearer Token, scopes e ACL por projeto.
+**Concluída.** As rotas externas foram implementadas com Bearer Token, scopes e ACL por projeto. A validação de CI específica da API passou.
 
 ## Rotas
 | Método | Rota | Scope | Finalidade |
@@ -32,4 +32,11 @@
 4. Renderização e exportação vinculadas ao projeto e download autorizado.
 5. Testes backend, validação OpenAPI e build aprovados no CI.
 
-A etapa só será marcada como concluída após todos os critérios e a validação de CI.
+## Validação concluída
+- GitHub Actions #50865815457 — job `web-build` concluído com sucesso.
+- 197 testes passaram; 0 falhas; 0 ignorados.
+- Validação do OpenAPI 3.1 aprovada.
+- Build web aprovado.
+- Execução: https://github.com/elilopes/videos-multi-IA-node/actions/runs/50865815457.
+
+**Etapa 8 concluída.** A etapa 9 permanece não iniciada.
