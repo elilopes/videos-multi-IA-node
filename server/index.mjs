@@ -13,6 +13,7 @@ import { estimateVideoGeneration, listVideoModelCapabilities } from './video-cap
 import { getProviderAccountStatuses } from './provider-account-status.mjs';
 import { createExternalApiSecurity } from './external-api-security.mjs';
 import { createExternalApiFacade } from './external-api.mjs';
+import { createExternalApiHttpHandler } from './external-api-http.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 try {
@@ -570,6 +571,10 @@ const externalApiFacade = createExternalApiFacade({
   listVideoModelCapabilities,
   estimateVideoGeneration,
 });
+const externalApiHttpHandler = createExternalApiHttpHandler({
+  facade: externalApiFacade,
+  readJson: bodyJson,
+});
 const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
 const avatarLipSync = createAvatarLipSyncService({ modelsRoot: path.resolve(process.env.MULTIAI_AVATAR_MODELS_PATH || path.join(ROOT, 'models', 'avatar-lipsync')), runtimeRoot: path.resolve(process.env.MULTIAI_AVATAR_RUNTIME_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'venvs')), outputRoot: path.resolve(process.env.MULTIAI_AVATAR_OUTPUT_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'outputs')), jobsPath: path.resolve(process.env.MULTIAI_AVATAR_JOBS_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'jobs.json')), objectStorage, projectData });
 await avatarLipSync.recover().catch(error => process.stderr.write('Avatar/Lip Sync recovery failed: ' + error.message + '\\n'));
@@ -609,7 +614,7 @@ server.headersTimeout = 60 * 1000;
     const url = new URL(req.url, APP_ORIGIN);
     if (!url.pathname.startsWith('/api/')) return send(res, 404, { error: 'Não encontrado.' });
     if (url.pathname.startsWith('/api/v1/')) {
-      return await externalApiFacade(req, res, url, { readJson: bodyJson });
+      return await externalApiHttpHandler(req, res, url);
     }
     const isGoogleCallback = url.pathname === '/api/auth/google/callback' && req.method === 'GET';
     if (!isGoogleCallback && !sameOrigin(req)) return send(res, 403, { error: 'Origem não autorizada. Acesse o sistema por http://localhost:3000.' });
