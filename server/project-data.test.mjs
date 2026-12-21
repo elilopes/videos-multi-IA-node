@@ -31,3 +31,21 @@ test('central project store persists encrypted snapshots, retrieves history and 
   assert.equal(restoredSnapshot.collections.projectAssets[0].name,'Casa abandonada');
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('project creation persists owner metadata and rollback removes an ungranted project',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-project-create-'));
+ const dataPath=path.join(dir,'projects.json');
+ try{
+  const store=await createProjectDataService({dataPath});
+  const created=await store.createProject({name:'Novo projeto',description:'Descrição',ownerClientId:'cli_test'});
+  assert.match(created.projectId,/^[a-f0-9-]{36}$/);
+  assert.equal(store.projectIds().includes(created.projectId),true);
+  const snapshot=store.snapshot(created.projectId);
+  assert.equal(snapshot.collections.projects[0].name,'Novo projeto');
+  assert.equal(snapshot.collections.projects[0].ownerClientId,'cli_test');
+  const restored=await createProjectDataService({dataPath});
+  assert.equal(restored.snapshot(created.projectId).collections.projects[0].description,'Descrição');
+  assert.equal(await restored.removeProject(created.projectId),true);
+  assert.equal(restored.projectIds().includes(created.projectId),false);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
