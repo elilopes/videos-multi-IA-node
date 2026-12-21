@@ -167,7 +167,7 @@ export default function CharacterReplacementPanel({ project, characters, videos,
       };
       const uploadedInputValue = (nodeId: string, inputName: string, upload: { name: string; subfolder: string; type: string }) => {
         const currentValue = workflow[nodeId]?.inputs?.[inputName];
-        return typeof currentValue === 'string' ? upload.name : upload;
+        return typeof currentValue === 'string' ? (upload.subfolder ? upload.subfolder + '/' : '') + upload.name : upload;
       };
       setProgress('Enviando vídeo e fotografia de referência ao ComfyUI…');
       const uploadedVideo = await uploadComfy(base, source);
