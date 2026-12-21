@@ -691,4 +691,7 @@ A CLI e os argumentos são baseados na documentação oficial de [comandos](http
 
 #### Seleção manual do rosto de destino
 
-No painel **Projeto → Substituir personagens → Somente rosto → FaceFusion standalone**, selecione um vídeo para gerar seis quadros de pré-visualização. Clique no quadro em que o rosto-alvo aparece com maior nitidez, informe o FPS real do vídeo, ajuste o índice do rosto (base zero) e escolha a ordenação usada pelo detector. O backend envia ao FaceFusion `--reference-frame-number`, `--reference-face-position` e `--face-analyser-order`; o modo `reference` acompanha a identidade escolhida ao longo do vídeo. A prévia é extraída localmente no navegador e não substitui a detecção facial do FaceFusion.
+No painel **Projeto → Substituir personagens → Somente rosto → FaceFusion standalone**, selecione um vídeo para gerar seis quadros de pré-visualização. Clique no quadro em que o rosto-alvo aparece com maior nitidez, informe o FPS real do vídeo, ajuste o índice do rosto (base zero) e escolha a ordenação usada pelo detector. O backend envia ao FaceFusion `--reference-frame-number`, `--reference-face-position` e `--face-selector-order`; o modo `reference` acompanha a identidade escolhida ao longo do vídeo. A prévia é extraída localmente no navegador e não substitui a detecção facial do FaceFusion.
+
+
+A seleção manual também chama `POST /api/facefusion/analyze-frame` para detectar rostos no quadro selecionado usando o analisador instalado do FaceFusion. A resposta inclui caixas normalizadas e a posição de cada rosto na ordenação configurada; a interface desenha as caixas e permite selecionar diretamente a pessoa desejada.
