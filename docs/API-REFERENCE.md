@@ -403,9 +403,12 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 
 ## Etapa 8 — mídia, armazenamento e pós-produção (implementação em andamento)
 
-- Auditoria inicial e plano de integração: [docs/API-MEDIA-STEP-8.md](./API-MEDIA-STEP-8.md).
-- Serviços internos existentes: `server/object-storage.mjs` e `server/video-post-production.mjs`; ambos já possuem testes próprios.
-- A fachada externa ainda não expõe rotas de mídia/armazenamento/pós-produção. Os scopes `media:read`, `media:write` e `postproduction:run` já estão cadastrados, mas ainda não autorizam operações não implementadas.
-- O armazenamento oferece upload por stream, hash SHA-256 e isolamento de leitura por projeto; ainda não oferece listagem de objetos nem sincronização automática de exclusões com a coleção `assets`.
-- O renderizador FFmpeg suporta composição, transições, áudio, overlays, máscaras, estabilização e melhoria de imagem; atualmente a execução é síncrona e a consulta de exportação não associa o ID ao projeto. A fachada deverá acrescentar ACL e vínculo projeto/exportação antes de expor downloads.
-- A implementação externa está em andamento; escopo, rotas e critérios estão descritos em [docs/API-MEDIA-STEP-8.md](./API-MEDIA-STEP-8.md). A etapa 7 foi concluída e validada antes do início desta etapa.
+- Fachada externa: rotas de inventário, metadados, upload/download binário, exclusão segura e renderização síncrona.
+- Mídia: GET `/api/v1/projects/{projectId}/media`, GET `/api/v1/projects/{projectId}/media/{assetId}`, PUT/GET `/api/v1/projects/{projectId}/media/{assetId}/content` e DELETE `/api/v1/projects/{projectId}/media/{assetId}`.
+- Pós-produção: POST `/api/v1/projects/{projectId}/post-production/renders`, GET `/api/v1/projects/{projectId}/post-production/exports/{exportId}` e GET `/api/v1/projects/{projectId}/post-production/exports/{exportId}/content`.
+- Acesso protegido por Bearer Token, scopes `media:read`, `media:write` e `postproduction:run`, além da ACL de leitura/escrita do projeto.
+- Upload em streaming, limite de bytes configurado e SHA-256. O MIME type é declarado pelo cliente, não validado por inspeção do conteúdo.
+- Exclusão bloqueada quando há referências em outras coleções. Exportações ficam vinculadas ao projeto e não podem ser apagadas pela rota comum de mídia.
+- Renderização FFmpeg é síncrona; a API não declara fila, progresso ou cancelamento assíncrono.
+- Contrato OpenAPI 3.1 atualizado para 1.6.0. Relatório e critérios: [docs/API-MEDIA-STEP-8.md](./API-MEDIA-STEP-8.md).
+- A etapa 7 foi concluída e validada antes do início desta etapa. A etapa 8 só será marcada como concluída após validação completa de CI.
