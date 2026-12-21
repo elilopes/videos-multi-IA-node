@@ -38,7 +38,7 @@ const HOST = process.env.HOST || '127.0.0.1';
 const APP_ORIGIN = new URL(process.env.APP_ORIGIN || 'http://localhost:3000').origin;
 const LOGIN_PASSWORD = process.env.MULTIAI_LOGIN_PASSWORD || '';
 const ADMIN_EMAILS = normalizeAdminEmails(process.env.MULTIAI_ADMIN_EMAILS || 'liclopes@gmail.com');
-const LOGIN_CONFIG_PATH = path.join(ROOT, 'data', 'login-password.json');
+const LOGIN_CONFIG_PATH = path.resolve(process.env.MULTIAI_LOGIN_CONFIG_PATH || path.join(ROOT, 'data', 'login-password.json'));
 const SESSION_SECRET_PATH = path.join(ROOT, 'data', 'api-session-secret');
 async function loadOrCreateSessionSecret() {
   const secretPath = SESSION_SECRET_PATH;
