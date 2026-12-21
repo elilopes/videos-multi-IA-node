@@ -65,3 +65,19 @@ The planner validates model duration/resolution/mode/audio before queueing. For 
 - Google Cloud Veo 3.1 output resolutions (4K only on standard generate-001): https://docs.cloud.google.com/gemini/platform/models/veo/3-1-generate\n- Google Cloud Veo prices: https://cloud.google.com/model-garden/pricing
 - Runway API duration and Gen-4.5 endpoint limits: https://docs.dev.runwayml.com/api/
 - Runway Dev price list: https://docs.dev.runwayml.com/guides/pricing/
+
+
+## Live provider account status
+
+- `GET /api/provider-accounts/status` queries account information only from the Node backend; API keys and service-account credentials are never sent to the browser.
+- Kling: reads active resource packages from `GET /account/costs`. The provider documents that remaining-quantity statistics can lag by up to 12 hours. The UI therefore labels this as package balance, not an exact real-time wallet balance.
+- Runway Dev: reads `creditBalance` from `GET /v1/organization`, scoped to the API organization/key.
+- Google Veo: the generation API does not expose a monetary account balance. The UI points to Google Cloud Billing rather than fabricating an amount.
+- Replicate and fal.ai: no live balance is displayed until a supported account-balance endpoint is integrated for the configured account.
+- An API error for one provider does not prevent the other provider balances from being returned. Refresh is manual and occurs when the user opens the video-generation panel or changes provider settings.
+
+Primary account-status references:
+- Kling account resource packages: https://kling.ai/document-api/apiReference/accountInfoInquiry
+- Kling balance deduction reporting and delay notes: https://kling.ai/document-api/api/assets/billing-deduction/balance
+- Runway organization credit balance: https://docs.dev.runwayml.com/api/
+- Runway API credits are distinct from credits in the consumer web app: https://help.runwayml.com/hc/en-us/articles/21668552945171-Runway-API-FAQs
