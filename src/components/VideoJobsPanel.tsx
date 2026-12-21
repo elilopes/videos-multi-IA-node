@@ -121,7 +121,9 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
     }
     if(video&&job.status==='succeeded'&&(job.resultUrl||job.resultStorageUri)){
      const existing=await db.generatedAssets.where('runId').equals(job.id).first();
-     if(!existing)await db.generatedAssets.add({id:crypto.randomUUID(),projectId:job.projectId,runId:job.id,videoId:job.videoId,sceneId:video.sceneId,parentRunId:job.parentJobId,assetKind:job.continuationJob?'video-continuation':job.extensionJob?'video-extension':'video',durationSeconds:job.durationSeconds,sourceUrl:job.resultUrl||job.resultStorageUri!,filename:(video.title||'video-gerado').replace(/[^a-z0-9-_]+/gi,'-')+(job.extensionJob?'-extensao-veo':job.continuationJob?'-continuacao-kling':'')+'.mp4',mimeType:'video/mp4',providerId:job.providerId,status:'remote-only',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()});
+     const assetMetadata={videoId:job.videoId,sceneId:video.sceneId,parentRunId:job.parentJobId,assetKind:job.continuationJob?'video-continuation' as const:job.extensionJob?'video-extension' as const:'video' as const,durationSeconds:job.durationSeconds,sourceUrl:job.resultUrl||job.resultStorageUri!,filename:(video.title||'video-gerado').replace(/[^a-z0-9-_]+/gi,'-')+(job.extensionJob?'-extensao-veo':job.continuationJob?'-continuacao-kling':'')+'.mp4',mimeType:'video/mp4',providerId:job.providerId,status:'remote-only' as const,updatedAt:new Date().toISOString()};
+     if(existing)await db.generatedAssets.update(existing.id,assetMetadata);
+     else await db.generatedAssets.add({id:crypto.randomUUID(),projectId:job.projectId,runId:job.id,...assetMetadata,createdAt:new Date().toISOString()});
     }
    }
   }
