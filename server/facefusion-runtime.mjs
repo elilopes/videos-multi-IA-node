@@ -67,7 +67,7 @@ export function validateFaceFusionJobInput(input = {}) {
   if (!idPattern.test(projectId) || !idPattern.test(sourceObjectId) || !idPattern.test(referenceObjectId)) throw fail('Projeto, vídeo ou imagem de referência inválidos.');
   if (!providers.has(executionProvider)) throw fail('Provedor de execução FaceFusion inválido.');
   if (!selectors.has(faceSelectorMode)) throw fail('Modo de seleção facial inválido.');
-  return { projectId, sourceObjectId, referenceObjectId, executionProvider, faceSelectorMode };
+  return { projectId, sourceObjectId, referenceObjectId, executionProvider, faceSelectorMode, cleanupInputObjects: input.cleanupInputObjects === true };
 }
 
 export function buildFaceFusionArgs({ scriptPath, sourcePath, targetPath, outputPath, executionProvider = 'auto', faceSelectorMode = 'reference' }) {
