@@ -390,11 +390,22 @@ A API HTTP já possui rotas internas e recursos em diferentes níveis de maturid
 - Relatório detalhado e limites: [docs/API-PROVIDERS-STEP-6.md](./API-PROVIDERS-STEP-6.md).
 - O React + Node.js mantém acesso direto ao cofre e aos adaptadores internos; nenhum fluxo do frontend foi migrado para a fachada.
 
-## Etapa 8 — mídia, armazenamento e pós-produção (iniciada)
+## Etapa 7 — geração, orquestração e gerenciamento de jobs (implementada; validação CI pendente)
+
+- Criação de jobs por `POST /api/v1/generation/jobs`, consulta individual e listagem paginada por projeto.
+- Idempotência opcional por `Idempotency-Key`, com escopo por cliente: repetição do mesmo payload recupera os jobs originais; payload diferente com a mesma chave retorna HTTP 409. O histórico mantém até 5.000 chaves recentes.
+- Payload original dos jobs é persistido no estado protegido do orquestrador para permitir retry após reinicialização; o payload interno é removido das respostas públicas.
+- Retry por `POST /api/v1/generation/jobs/{jobId}/retry` para jobs com falha ou interrompidos, criando um novo job a partir do pedido original.
+- Cancelamento por `DELETE /api/v1/generation/jobs/{jobId}`, com scope `generation:cancel` e ACL de escrita. Só é garantido enquanto o job está na fila; jobs submetidos/em execução retornam HTTP 409, sem prometer cancelamento remoto no provedor.
+- Listagem aceita `limit` (1–200, padrão 50) e `offset` (padrão 0), com total e indicador `hasMore`.
+- OpenAPI 3.1 atualizado para 1.5.0: [docs/openapi/openapi.yaml](./openapi/openapi.yaml).
+- Testes adicionados para paginação, autorização, idempotência, persistência, retry e cancelamento. A conclusão definitiva depende do resultado integral do CI após estes commits.
+
+## Etapa 8 — mídia, armazenamento e pós-produção (não iniciada)
 
 - Auditoria inicial e plano de integração: [docs/API-MEDIA-STEP-8.md](./API-MEDIA-STEP-8.md).
 - Serviços internos existentes: `server/object-storage.mjs` e `server/video-post-production.mjs`; ambos já possuem testes próprios.
 - A fachada externa ainda não expõe rotas de mídia/armazenamento/pós-produção. Os scopes `media:read`, `media:write` e `postproduction:run` já estão cadastrados, mas ainda não autorizam operações não implementadas.
 - O armazenamento oferece upload por stream, hash SHA-256 e isolamento de leitura por projeto; ainda não oferece listagem de objetos nem sincronização automática de exclusões com a coleção `assets`.
 - O renderizador FFmpeg suporta composição, transições, áudio, overlays, máscaras, estabilização e melhoria de imagem; atualmente a execução é síncrona e a consulta de exportação não associa o ID ao projeto. A fachada deverá acrescentar ACL e vínculo projeto/exportação antes de expor downloads.
-- A etapa permanece em auditoria/planejamento; endpoints externos, contrato OpenAPI e testes HTTP ainda serão implementados. A etapa 7 também permanece em andamento e será validada separadamente.
+- Há apenas material preparatório de auditoria em [docs/API-MEDIA-STEP-8.md](./API-MEDIA-STEP-8.md); a implementação da etapa 8 não foi iniciada. Ela só poderá começar após a etapa 7 ser validada e concluída.
