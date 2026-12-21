@@ -319,3 +319,13 @@ test('Kling 4.5 Preview submits 45-second 1080p native-audio text-to-video and f
   assert.equal(invalid.status,400);
  }finally{service.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test('direct Veo 3.1 Fast job rejects 4K before calling the provider',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-veo-fast-4k-'));let called=false;
+ const service=createVideoJobService({jobsPath:path.join(dir,'jobs.json'),callProvider:async()=>{called=true;return {ok:true,status:200,body:{name:'unexpected'}};}});
+ try{
+  await service.recover();
+  const result=await request(service,'POST','/api/video-jobs',{providerId:'veo',projectId:'project-veo-fast',videoId:'video-veo-fast',model:'veo-3.1-fast-generate-001',prompt:'A cinematic scene',durationSeconds:8,resolution:'4k',audioMode:'with-audio',outputGcsUri:'gs://bucket/output'});
+  assert.equal(result.status,400);assert.match(result.data.error,/Resolução 4k não é suportada/);assert.equal(called,false);
+ }finally{service.close();await rm(dir,{recursive:true,force:true});}
+});
