@@ -155,8 +155,8 @@ async function installMultiAICharacterNodes(root, python) {
   }, null, 2), { mode: 0o600 });
   await fs.rm(target, { recursive: true, force: true });
   await fs.rename(staging, target);
-  log('Instalando dependências do nó de rastreamento de pessoas no ambiente Python do ComfyUI.');
-  await run(python, ['-m', 'pip', 'install', '-r', path.join(target, 'requirements.txt')], { cwd: comfyRoot, track: true });
+  log('Validando Torch e TorchVision no ambiente Python do ComfyUI.');
+  await run(python, ['-c', "import torch, torchvision; print('torch=' + torch.__version__ + ' torchvision=' + torchvision.__version__)",], { cwd: comfyRoot, track: true });
   return { installed: true, path: target, dependency: 'TorchVision (já fornecido pelo ComfyUI)', restartRequired: true };
 }
 
