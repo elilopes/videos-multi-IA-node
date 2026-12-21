@@ -35,7 +35,7 @@ export function prepareProviderContinuity(input,context){
  }else if(providerId==='replicate'||providerId==='fal'){
   const mapping=input.continuityMapping&&typeof input.continuityMapping==='object'?input.continuityMapping:{};
   const modelInput={...(input.modelInput||{})};
-  const imageFields=Array.isArray(mapping.imageFields)?mapping.imageFields:Object.keys(modelInput).filter(key=>/(image|frame|reference)/i.test(key));
+  const imageFields=Array.isArray(mapping.imageFields)?mapping.imageFields:Object.keys(modelInput).filter(key=>/(^image$|image_url|image_input|input_image|start_image|first_frame|reference_image|reference_images|^images$)/i.test(key));
   const promptField=text(mapping.promptField)|| (Object.prototype.hasOwnProperty.call(modelInput,'prompt')?'prompt':'prompt');
   if(/^[a-zA-Z0-9_]{1,64}$/.test(promptField))modelInput[promptField]=output.prompt;
   const mappedImages=[...sourceFrame,...candidates];let usedBytes=0;
