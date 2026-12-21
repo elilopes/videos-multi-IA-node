@@ -106,3 +106,10 @@ Official references:
 - Kling O1 video generation and feature-video reference: https://kling.ai/document-api/api/video/o1
 - Kling O1 API task polling: https://kling.ai/document-api/apiReference/model/OmniVideo
 - Kling legacy video extension release note (V1.0 only): https://kling.ai/document-api/updates/api
+
+
+## Montagem de extensões e continuações na timeline
+
+Jobs concluídos de extensão Veo e continuação Kling O1 são registrados como ativos de vídeo com metadados de origem (job pai, vídeo/cena, tipo do segmento e duração). No Editor de sequência, a área **Trechos gerados disponíveis** permite inserir esses ativos como novos clipes. O clipe mantém a referência ao vídeo/cena de origem, mas usa o arquivo do segmento como fonte de mídia; o original não é substituído.
+
+A pré-visualização reproduz os clipes selecionados individualmente e permite avançar pela sequência automaticamente. Ela não simula a composição de transições: cortes, fades, dissolves e wipes são aplicados pelo renderizador FFmpeg na exportação final. O exportador envia cada fonte de mídia para o armazenamento temporário do projeto, renderiza um único MP4 H.264/AAC no backend e remove os objetos temporários após a renderização. Os arquivos de origem e segmentos continuam na biblioteca.
