@@ -28,7 +28,7 @@ test('Runway Gen-4 adapter submits text-to-video, polls task output and supports
   } });
   try {
     await service.recover();
-    const created = await request(service, 'POST', '/api/video-jobs', { providerId: 'runway', projectId: 'project-1', videoId: 'runway-video-1', model: 'Gen-4.5', prompt: 'A cinematic landscape', durationSeconds: 10, aspectRatio: '16:9', resolution: '720p', audioMode: 'with-audio' });
+    const created = await request(service, 'POST', '/api/video-jobs', { providerId: 'runway', projectId: 'project-1', videoId: 'runway-video-1', model: 'Gen-4.5', prompt: 'A cinematic landscape', durationSeconds: 10, aspectRatio: '16:9', resolution: '720p', audioMode: 'no-audio' });
     assert.equal(created.status, 202);
     assert.equal(calls[0][0], 'runway');
     assert.equal(calls[0][1], '/v1/text_to_video');
