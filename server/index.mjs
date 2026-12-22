@@ -981,7 +981,7 @@ server.headersTimeout = 60 * 1000;
             (target.protocol === 'https:' && !loopback && process.env.MULTIAI_COMFYUI_ALLOW_REMOTE !== 'true')) {
           return send(res, 400, { error: 'URL do ComfyUI inválida. Use HTTP apenas em localhost; servidores remotos exigem HTTPS e MULTIAI_COMFYUI_ALLOW_REMOTE=true no backend.' });
         }
-      } catch { return send(res, 400, { error: 'URL base do ComfyUI inválida.' }); }
+      } catch (error) { return send(res, error.status || 400, { error: error.message || 'URL base do ComfyUI inválida.' }); }
       let apiKey = '';
       try {
         const vault = await readVault();
