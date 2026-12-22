@@ -50,9 +50,7 @@ async function isComfyUIApiResponse(response) {
 }
 
 async function findPython(root) {
-  const names = process.platform === 'win32'
-    ? ['venv/Scripts/python.exe', '.multiai-runtime/python/python.exe']
-    : ['venv/bin/python', '.multiai-runtime/python/bin/python3'];
+  const names = process.platform === 'win32' ? ['venv/Scripts/python.exe'] : ['venv/bin/python'];
   for (const name of names) {
     const candidate = path.join(root, ...name.split('/'));
     try { if ((await fs.stat(candidate)).isFile()) return candidate; } catch {}
@@ -66,8 +64,13 @@ async function detect() {
     const python = await findPython(root);
     state.root = root;
     let installMetadata = null;
+    let managedPython = false;
     try { installMetadata = JSON.parse(await fs.readFile(path.join(root, '.multiai-install.json'), 'utf8')); } catch {}
-    if (!python) return { installed: false, sourcePresent: true, runtimeProvisioned: false, root, python: null, apiUrl: API_URL, phase: state.phase, setupRequired: 'python' };
+    try {
+      const marker = JSON.parse(await fs.readFile(path.join(root, '.multiai-runtime', 'python', '.multiai-python-managed.json'), 'utf8'));
+      managedPython = marker?.owner === 'MultiAI Film Studio';
+    } catch {}
+    if (!python || !managedPython) return { installed: false, sourcePresent: true, runtimeProvisioned: false, root, python: python || null, apiUrl: API_URL, phase: state.phase, setupRequired: !managedPython ? 'managed-python' : 'venv' };
     return { installed: true, sourcePresent: true, runtimeProvisioned: true, root, python, pythonVersion: installMetadata?.pythonVersion || null, accelerator: state.accelerator || installMetadata?.accelerator || null, apiUrl: API_URL, phase: state.phase };
   }
   return { installed: false, root: null, suggestedRoot: DEFAULT_ROOT, apiUrl: API_URL, phase: state.phase };
@@ -183,13 +186,25 @@ async function installPython(root) {
 async function createPythonEnvironment(root, basePython) {
   const venvDir = path.join(root, 'venv');
   const venvPython = path.join(venvDir, 'Scripts', 'python.exe');
-  try {
-    await fs.access(venvPython);
-    await run(venvPython, ['-m', 'pip', '--version'], { cwd: root });
-    return venvPython;
-  } catch {}
+  const managedPythonDir = path.dirname(basePython);
   const existing = await fs.lstat(venvDir).catch(() => null);
-  if (existing) throw new Error('O ambiente virtual venv já existe, mas está incompleto ou inválido. Faça backup e renomeie a pasta venv antes de continuar; o conteúdo não foi removido.');
+  if (existing) {
+    if (existing.isSymbolicLink() || !existing.isDirectory()) throw new Error('O ambiente virtual venv existe como link ou arquivo. Nenhum conteúdo foi alterado.');
+    let existingIsManaged = false;
+    try {
+      const config = await fs.readFile(path.join(venvDir, 'pyvenv.cfg'), 'utf8');
+      const home = config.match(/^home\\s*=\\s*(.+)$/mi)?.[1]?.trim();
+      existingIsManaged = Boolean(home && path.resolve(home).toLowerCase() === path.resolve(managedPythonDir).toLowerCase());
+    } catch {}
+    if (existingIsManaged) {
+      await fs.access(venvPython);
+      await run(venvPython, ['-m', 'pip', '--version'], { cwd: root });
+      return venvPython;
+    }
+    const backup = path.join(root, 'venv.legacy-backup-' + Date.now());
+    log('Preservando o ambiente Python antigo em ' + backup + ' antes de migrar para o Python gerenciado.');
+    await fs.rename(venvDir, backup);
+  }
   state.progress = 20;
   state.message = 'Criando ambiente virtual Python exclusivo do ComfyUI';
   await run(basePython, ['-m', 'venv', venvDir], { cwd: root, track: true });
