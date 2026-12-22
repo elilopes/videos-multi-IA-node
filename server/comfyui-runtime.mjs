@@ -194,7 +194,7 @@ export function getTorchInstallPlan(nvidiaDevices = []) {
   const devices = Array.isArray(nvidiaDevices) ? nvidiaDevices : [];
   if (!devices.length) return { accelerator: 'cpu', indexUrl: 'https://download.pytorch.org/whl/cpu', description: 'CPU (sem aceleração NVIDIA detectada)' };
   const capabilities = devices.map(device => {
-    const match = String(device).match(/(?:^|,\\s*)([0-9]+\\.[0-9]+)(?:,|$)/);
+    const match = String(device).match(/,\s*([0-9]+\.[0-9]+)(?:,|$)/);
     return match ? Number(match[1]) : 0;
   }).filter(Number.isFinite);
   const minimumCapability = capabilities.length ? Math.min(...capabilities) : 0;
