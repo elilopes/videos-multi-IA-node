@@ -32,6 +32,20 @@ A aba **Workflows** também mantém uma biblioteca local vinculada ao projeto at
 
 Os registros são armazenados no IndexedDB do navegador (Dexie), na tabela `comfyWorkflows`. Portanto, nesta etapa a biblioteca é persistente no mesmo perfil/navegador e não deve ser considerada sincronizada entre dispositivos ou usuários. A sincronização multiusuário deverá ser conectada à camada de armazenamento de projetos do backend em uma etapa posterior.
 
+## Armazenamento em pasta configurável
+
+Em **Configurações → Gerais → Biblioteca ComfyUI — pasta de workflows**, o usuário pode informar um caminho absoluto no computador que executa o backend Node.js. O backend testa a criação e a escrita da pasta antes de ativar a configuração.
+
+- Cada projeto recebe uma subpasta identificada pelo ID do projeto.
+- Cada workflow é armazenado como um arquivo JSON independente, identificado pelo ID do workflow.
+- O salvamento pela biblioteca mantém o IndexedDB do navegador e grava uma cópia na pasta quando ela está configurada.
+- Ao abrir a biblioteca, os workflows da pasta são mesclados com os registros locais; registros locais mais recentes são sincronizados para a pasta.
+- Desativar a pasta não apaga os arquivos já gravados.
+- O caminho pertence ao host Node.js. Se o backend estiver em outro computador/servidor, a pasta será criada nesse host, não no dispositivo móvel ou navegador cliente.
+- A interface web usa caminho absoluto digitado. Um seletor de diretório nativo será disponibilizado na integração desktop; navegadores não revelam o caminho real escolhido pelo usuário por meio do seletor de arquivos comum.
+
+A biblioteca em pasta funciona como cópia persistente/portável dos JSONs. A sincronização em nuvem multiusuário continua sendo uma etapa separada.
+
 ## Como importar corretamente
 
 1. Abra a fonte oficial e baixe o workflow no formato visual/editor.
