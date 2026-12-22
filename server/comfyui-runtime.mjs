@@ -89,8 +89,8 @@ function run(command, args, options = {}) {
 }
 export function getPythonInstallerUrl(platform = process.platform, arch = process.arch, version = PYTHON_VERSION) {
   if (platform !== 'win32') throw new Error('O provisionamento automático do Python está disponível nesta etapa somente no Windows.');
-  const asset = arch === 'arm64' ? 'arm64' : arch === 'x64' ? 'amd64' : null;
-  if (!asset) throw new Error('Arquitetura Windows não suportada para o runtime Python gerenciado: ' + arch);
+  const asset = arch === 'x64' ? 'amd64' : null;
+  if (!asset) throw new Error('O provisionamento automático ComfyUI/PyTorch desta versão exige Windows x64. Arquitetura detectada: ' + arch);
   return 'https://www.python.org/ftp/python/' + version + '/python-' + version + '-' + asset + '.exe';
 }
 
