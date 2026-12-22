@@ -64,6 +64,8 @@ A biblioteca em pasta funciona como cópia persistente/portável dos JSONs. A si
 
 A conversão do formato visual para o formato de execução API usa o catálogo real de nós fornecido pelo endpoint `/object_info` do ComfyUI conectado. O JSON visual original permanece preservado em separado; a conversão gera uma cópia API que pode ser revisada e executada sem substituir a fonte.
 
+A leitura de controles considera os schemas reais de `/object_info`: tipos primitivos (`INT`, `FLOAT`, `STRING`, `BOOLEAN`), entradas `COMBO` com opções declaradas como lista ou configuração, controles explicitamente marcados como widgets e entradas `forceInput` que devem permanecer como conexões. Valores `COMBO` são conferidos contra as opções anunciadas pelo servidor. O índice dos widgets é mantido mesmo quando um controle está conectado a outro nó, evitando deslocar os valores seguintes.
+
 Antes de aceitar o grafo, o conversor valida:
 
 - Tipos de nós disponíveis no servidor, incluindo custom nodes carregados.
