@@ -105,6 +105,7 @@ test('rejects malformed, duplicate and inconsistent graph links', () => {
 
   const mismatch = convertComfyVisualWorkflow({ nodes: baseNodes, links: [[10, 1, 0, 2, 0]] }, objectInfo);
   assert.ok(mismatch.errors.some(item => item.code === 'link_target_mismatch'));
+  assert.ok(mismatch.errors.some(item => item.code === 'link_target_slot_mismatch'));
 });
 
 test('rejects connections to nonexistent output and input slots', () => {
@@ -167,4 +168,10 @@ test('recognizes array-based COMBO definitions and validates their options', () 
   }, info);
   assert.equal(invalid.ok, false);
   assert.ok(invalid.errors.some(item => item.code === 'invalid_combo_value'));
+});
+
+test('rejects malformed visual graph containers', () => {
+  const result = convertComfyVisualWorkflow({ nodes: [], links: {} }, objectInfo);
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some(item => item.code === 'invalid_visual_graph'));
 });
