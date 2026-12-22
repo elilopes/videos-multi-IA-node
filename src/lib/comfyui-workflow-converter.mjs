@@ -196,6 +196,20 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
       errors.push(issue('link_target_mismatch', 'O slot de destino não referencia o mesmo ID de conexão do grafo.', target, targetInput.name));
     }
     const sourceOutput = Array.isArray(source.outputs) ? source.outputs[link.slot] : undefined;
+    const sourceType = objectInfo[String(source.type || source.class_type || '')]?.output?.[link.slot];
+    const targetType = (() => {
+      const targetInfo = objectInfo[String(target.type || target.class_type || '')];
+      const definition = targetInfo?.input?.required?.[targetInput.name] ?? targetInfo?.input?.optional?.[targetInput.name];
+      return Array.isArray(definition) ? definition[0] : undefined;
+    })();
+    const socketType = value => typeof value === 'string' ? value.toUpperCase() : '';
+    const fromType = socketType(sourceType);
+    const toType = socketType(targetType);
+    const compatible = !fromType || !toType || fromType === toType ||
+      ['*', 'ANY'].includes(fromType) || ['*', 'ANY'].includes(toType);
+    if (!compatible) {
+      errors.push(issue('link_type_mismatch', 'A conexão ' + id + ' liga uma saída do tipo ' + fromType + ' a uma entrada do tipo ' + toType + '.', target, targetInput.name));
+    }
     if (Array.isArray(sourceOutput?.links) && !sourceOutput.links.map(Number).includes(id)) {
       errors.push(issue('link_source_mismatch', 'A saída de origem não referencia o ID de conexão declarado no grafo.', source));
     }
