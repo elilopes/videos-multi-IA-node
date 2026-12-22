@@ -8,7 +8,7 @@ const isWidgetSchema = (definition, visualInput) => {
   const config = schemaConfig(definition);
   if (config.forceInput === true) return false;
   if (config.widget || visualInput?.widget) return true;
-  return ['INT', 'FLOAT', 'STRING', 'BOOLEAN', 'COMBO'].includes(schemaType(definition));
+  return Array.isArray(definition?.[0]) || ['INT', 'FLOAT', 'STRING', 'BOOLEAN', 'COMBO'].includes(schemaType(definition));
 };
 
 export function isComfyApiPrompt(value) {
@@ -113,6 +113,10 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
           else if (visualInput && 'value' in visualInput) apiInputs[name] = visualInput.value;
           else if (config.default !== undefined) apiInputs[name] = config.default;
           else errors.push(issue('missing_widget_value', 'Não foi possível identificar o valor do controle "' + name + '".', node, name));
+          const comboOptions = Array.isArray(definition?.[0]) ? definition[0] : Array.isArray(config.options) ? config.options : null;
+          if (comboOptions && name in apiInputs && !comboOptions.some(option => Object.is(option, apiInputs[name]))) {
+            errors.push(issue('invalid_combo_value', 'O valor selecionado para "' + name + '" não existe nas opções retornadas por /object_info.', node, name));
+          }
         } else if (visualInput && 'value' in visualInput) {
           apiInputs[name] = visualInput.value;
         } else if (schemaIndex === 0) {
