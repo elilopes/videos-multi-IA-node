@@ -31,7 +31,7 @@ export function createComfyWorkflowStorage({ configPath, defaultDirectory = '' }
     await load();
     const raw = String(value || '').trim();
     if (!raw) { settings.directory = ''; await persist(); return getSettings(); }
-    if ((!path.isAbsolute(raw) && !(process.platform === 'win32' && path.win32.isAbsolute(raw))) throw Object.assign(new Error('Informe um caminho absoluto para a pasta. Exemplo: C:\\MultiAI\\ComfyUI-Workflows'), { status: 400 });
+    if (!path.isAbsolute(raw) && !(process.platform === 'win32' && path.win32.isAbsolute(raw)) throw Object.assign(new Error('Informe um caminho absoluto para a pasta. Exemplo: C:\\MultiAI\\ComfyUI-Workflows'), { status: 400 });
     const resolved = path.resolve(raw);
     await fs.mkdir(resolved, { recursive: true });
     const probe = path.join(resolved, '.multiai-write-test-' + randomUUID());
