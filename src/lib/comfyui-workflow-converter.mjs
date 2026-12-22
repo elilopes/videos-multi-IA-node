@@ -66,6 +66,14 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
 
   const nodeIds = new Set();
   for (const node of nodes) {
+    if (!isRecord(node)) {
+      errors.push(issue('malformed_node', 'O workflow contém um item de nó que não é um objeto JSON válido.'));
+      continue;
+    }
+    if (node.id === undefined || node.id === null || node.id === '') {
+      errors.push(issue('missing_node_id', 'Um nó do workflow não possui ID válido.', node));
+      continue;
+    }
     const id = String(node.id);
     if (nodeIds.has(id)) errors.push(issue('duplicate_node_id', 'O workflow contém IDs de nós duplicados.', node));
     nodeIds.add(id);
@@ -77,14 +85,18 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
     }
     const info = objectInfo[type];
     if (!info) { errors.push(issue('unknown_node', 'O servidor ComfyUI não reconhece este nó. Verifique se o custom node correspondente está instalado e carregado.', node)); continue; }
-    if (type.toLowerCase().includes('subgraph') || type.toLowerCase().includes('group')) {
+    if (type.toLowerCase().includes('subgraph')) {
       errors.push(issue('subgraph_node', 'Nó de subgrafo/grupo não pode ser convertido automaticamente.', node)); continue;
     }
 
     const apiInputs = {};
-    const visualInputs = Array.isArray(node.inputs) ? node.inputs : [];
+    const rawVisualInputs = Array.isArray(node.inputs) ? node.inputs : [];
+    if (rawVisualInputs.some(input => !isRecord(input) || typeof input.name !== 'string' || !input.name)) {
+      errors.push(issue('malformed_node_input', 'O nó contém uma entrada visual sem nome ou em formato inválido.', node));
+    }
+    const visualInputs = rawVisualInputs.filter(input => isRecord(input) && typeof input.name === 'string' && input.name);
     const visualByName = new Map(visualInputs.map(input => [input.name, input]));
-    const visualInputIndexes = new Map(visualInputs.map((input, index) => [input.name, index]));
+    const visualInputIndexes = new Map(rawVisualInputs.map((input, index) => [input?.name, index]).filter(([name]) => typeof name === 'string'));
     const widgetValues = node.widgets_values;
     let widgetIndex = 0;
     const schemas = [info.input?.required || {}, info.input?.optional || {}];
@@ -135,7 +147,7 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
     prompt[id] = { class_type: type, inputs: apiInputs };
   }
 
-  const nodesById = new Map(nodes.map(node => [String(node.id), node]));
+  const nodesById = new Map(nodes.filter(isRecord).filter(node => node.id !== undefined && node.id !== null && node.id !== '').map(node => [String(node.id), node]));
   for (const [id, link] of links) {
     const source = nodesById.get(link.from);
     const target = nodesById.get(link.to);
@@ -147,7 +159,7 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
       errors.push(issue('invalid_source_slot', 'A conexão ' + id + ' aponta para uma saída inexistente no nó de origem.', source));
     }
     const targetInput = Array.isArray(target.inputs) ? target.inputs[link.targetSlot] : undefined;
-    if (!targetInput) {
+    if (!isRecord(targetInput)) {
       errors.push(issue('invalid_target_slot', 'A conexão ' + id + ' aponta para uma entrada inexistente no nó de destino.', target));
     } else if (Number(targetInput.link) !== id) {
       errors.push(issue('link_target_mismatch', 'O slot de destino não referencia o mesmo ID de conexão do grafo.', target, targetInput.name));
