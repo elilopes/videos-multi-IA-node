@@ -1561,7 +1561,9 @@ server.on('upgrade', (req, socket, head) => {
       headers,
       timeout: 30000,
     });
+    let websocketUpgraded = false;
     upstream.on('upgrade', (response, upstreamSocket, upstreamHead) => {
+      websocketUpgraded = true;
       upstream.setTimeout(0);
       let handshake = 'HTTP/1.1 ' + (response.statusCode || 101) + ' ' + (response.statusMessage || 'Switching Protocols') + '\r\n';
       for (const name of ['upgrade', 'connection', 'sec-websocket-accept', 'sec-websocket-protocol', 'sec-websocket-extensions']) {
@@ -1585,6 +1587,7 @@ server.on('upgrade', (req, socket, head) => {
     upstream.on('timeout', () => upstream.destroy(new Error('Tempo limite no WebSocket do ComfyUI.')));
     upstream.on('error', error => {
       if (socket.destroyed) return;
+      if (websocketUpgraded) { socket.destroy(); return; }
       socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       process.stderr.write('[ComfyUI WebSocket] ' + error.message + '\n');
     });
