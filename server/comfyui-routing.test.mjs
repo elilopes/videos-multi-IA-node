@@ -24,6 +24,12 @@ test('ComfyUI routing keeps internal runtime primary and external fallback opt-i
     const configured = await routing.updateSettings({ externalUrl: 'http://127.0.0.1:8190', externalFallbackEnabled: true });
     assert.equal(configured.activeRuntime, 'external-fallback');
     assert.equal(await routing.resolveEndpoint(), 'http://127.0.0.1:8190');
+    const externalPrimary = await routing.updateSettings({ externalPrimary: true, internalAutoStartEnabled: true });
+    assert.equal(externalPrimary.externalPrimary, true);
+    assert.equal(externalPrimary.internalAutoStartEnabled, true);
+    assert.equal(externalPrimary.activeRuntime, 'external-primary');
+    assert.equal(await routing.resolveEndpoint(), 'http://127.0.0.1:8190');
+    await routing.updateSettings({ externalPrimary: false, internalAutoStartEnabled: false });
     await routing.rememberPrompt('job-external-1', 'http://127.0.0.1:8190');
     await routing.rememberHistory('job-external-1', 'http://127.0.0.1:8190', JSON.stringify({
       'job-external-1': { outputs: { '7': { images: [{ filename: 'frame-0001.png', subfolder: 'ComfyUI' }] } } }
