@@ -72,7 +72,7 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
       item.input?'entrada '+item.input:'',
       item.message,
      ].filter(Boolean).join(' · '));
-     throw new Error('Conversão visual bloqueada. Nenhum grafo foi enviado ao ComfyUI.\\n'+details.join('\\n'));
+     throw new Error('Conversão visual bloqueada. Nenhum grafo foi enviado ao ComfyUI.\n'+details.join('\n'));
     }
     graph=converted.prompt;
     if(converted.warnings.length)setError('Conversão concluída com avisos: '+converted.warnings.map((item:any)=>item.message).join(' · '));
