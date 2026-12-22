@@ -41,6 +41,14 @@ async function validRoot(root) {
     return stat.isFile() ? real : null;
   } catch { return null; }
 }
+async function isComfyUIApiResponse(response) {
+  if (!response?.ok) return false;
+  try {
+    const payload = await response.json();
+    return Boolean(payload && typeof payload === 'object' && payload.system && Array.isArray(payload.devices));
+  } catch { return false; }
+}
+
 async function findPython(root) {
   const names = process.platform === 'win32'
     ? ['venv/Scripts/python.exe', '.multiai-runtime/python/python.exe']
@@ -440,7 +448,7 @@ async function start() {
   if (child && child.exitCode === null) return { running: true, pid: child.pid, apiUrl: API_URL, external: false };
   try {
     const existing = await fetch(API_URL + '/system_stats', { signal: AbortSignal.timeout(1500) });
-    if (existing.ok) {
+    if (await isComfyUIApiResponse(existing)) {
       state.phase = 'running'; state.root = found.root; state.pid = null;
       state.message = 'Uma instância ComfyUI iniciada externamente já está respondendo.';
       return { running: true, pid: null, apiUrl: API_URL, external: true };
@@ -460,7 +468,7 @@ async function start() {
   child.once('exit', code => { state.phase = code === 0 ? 'stopped' : 'error'; state.pid = null; state.message = 'Servidor ComfyUI encerrado (código ' + code + ').'; log(state.message); child = null; });
   const deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
-    try { const response = await fetch(API_URL + '/system_stats', { signal: AbortSignal.timeout(2000) }); if (response.ok) { state.phase = 'running'; state.message = 'ComfyUI está respondendo.'; return { running: true, pid: state.pid, apiUrl: API_URL }; } } catch {}
+    try { const response = await fetch(API_URL + '/system_stats', { signal: AbortSignal.timeout(2000) }); if (await isComfyUIApiResponse(response)) { state.phase = 'running'; state.message = 'ComfyUI está respondendo.'; return { running: true, pid: state.pid, apiUrl: API_URL }; } } catch {}
     if (!child) break;
     await new Promise(resolve => setTimeout(resolve, 1500));
   }
@@ -490,7 +498,7 @@ function cancel() {
 async function status() {
   const found = await detect();
   let apiResponding = false;
-  try { const response = await fetch(API_URL + '/system_stats', { signal: AbortSignal.timeout(1500) }); apiResponding = response.ok; } catch {}
+  try { const response = await fetch(API_URL + '/system_stats', { signal: AbortSignal.timeout(1500) }); apiResponding = await isComfyUIApiResponse(response); } catch {}
   if (apiResponding && !child) { state.phase = 'running'; state.message = 'ComfyUI está respondendo (instância externa).'; }
   if (!apiResponding && !child && state.phase === 'running') { state.phase = 'stopped'; state.message = 'A API ComfyUI não está respondendo.'; }
   return { ...found, phase: state.phase, progress: state.progress, message: state.message, error: state.error, logs: state.logs.slice(-80), pid: state.pid, apiResponding, accelerator: state.accelerator || found.accelerator || null };
