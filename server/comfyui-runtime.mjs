@@ -169,7 +169,7 @@ async function installPython(root) {
     state.message = 'Instalando Python isolado no diretório do MultiAI';
     await fs.mkdir(pythonDir, { recursive: true });
     await fs.writeFile(path.join(pythonDir, '.multiai-python-managed.json'), JSON.stringify({ owner: 'MultiAI Film Studio', version: PYTHON_VERSION, installedAt: new Date().toISOString(), source: 'python.org' }, null, 2), { mode: 0o600 });
-    await run(installer, ['/quiet', 'InstallAllUsers=0', 'TargetDir=' + pythonDir, 'Include_pip=1', 'Include_launcher=0', 'PrependPath=0', 'Include_test=0', 'Shortcuts=0'], { track: true, cwd: runtimeDir });
+    await run(installer, ['/quiet', 'InstallAllUsers=0', 'TargetDir=' + pythonDir, 'Include_pip=1', 'Include_launcher=0', 'PrependPath=0', 'AppendPath=0', 'AssociateFiles=0', 'RegisterExtensions=0', 'Include_test=0', 'Include_doc=0', 'Shortcuts=0'], { track: true, cwd: runtimeDir });
     await fs.access(pythonExe);
     await run(pythonExe, ['--version'], { cwd: runtimeDir });
     await run(pythonExe, ['-m', 'pip', '--version'], { cwd: runtimeDir });
