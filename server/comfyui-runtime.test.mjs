@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getPythonInstallerUrl, getTorchInstallPlan } from './comfyui-runtime.mjs';
+import path from 'node:path';
+import os from 'node:os';
+import { getPythonInstallerUrl, getTorchInstallPlan, isManagedVenvConfig } from './comfyui-runtime.mjs';
 
 test('Python bootstrap uses signed official Windows installers without PATH mutation', () => {
   assert.equal(getPythonInstallerUrl('win32', 'x64'), 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-amd64.exe');
@@ -20,4 +22,11 @@ test('PyTorch bootstrap selects CUDA 13 only when NVIDIA hardware is detected', 
   assert.equal(olderNvidia.indexUrl, 'https://download.pytorch.org/whl/cu128');
   const legacyNvidia = getTorchInstallPlan(['NVIDIA legacy, 390.00, 5.0']);
   assert.equal(legacyNvidia.indexUrl, 'https://download.pytorch.org/whl/cu118');
+});
+
+test('legacy venvs are recognized only when bound to the managed Python directory', () => {
+  const managedPythonDir = path.join(os.tmpdir(), 'multiai-python-managed');
+  assert.equal(isManagedVenvConfig('home = ' + managedPythonDir + '\\nversion = 3.13.17', managedPythonDir), true);
+  assert.equal(isManagedVenvConfig('home = ' + path.join(os.tmpdir(), 'system-python'), managedPythonDir), false);
+  assert.equal(isManagedVenvConfig('version = 3.13.17', managedPythonDir), false);
 });
