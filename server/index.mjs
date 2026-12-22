@@ -1024,7 +1024,7 @@ server.headersTimeout = 60 * 1000;
                   await comfyRouting.rememberHistory(decodeURIComponent(promptId), target.origin + prefix, body.toString('utf8'));
                 }
               } catch (error) {
-                process.stderr.write('[ComfyUI routing] Não foi possível persistir a rota do job: ' + error.message + '\\n');
+                process.stderr.write('[ComfyUI routing] Não foi possível persistir a rota do job: ' + error.message + '\n');
               }
             }
             if (overflow) {
