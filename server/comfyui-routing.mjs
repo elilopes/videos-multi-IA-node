@@ -9,7 +9,7 @@ const DEFAULT_CONFIG = Object.freeze({
   primaryRuntime: 'internal',
   internalEnabled: true,
   externalFallbackEnabled: false,
-  externalUrl: '',
+  externalUrl: process.env.MULTIAI_COMFYUI_EXTERNAL_URL || 'http://127.0.0.1:8188',
 });
 
 function validateBaseUrl(value, { allowRemote = false } = {}) {
@@ -54,11 +54,13 @@ export function createComfyUIRouting({ getInternalStatus } = {}) {
     const config = await readConfig();
     const internalStatus = typeof getInternalStatus === 'function' ? await getInternalStatus().catch(() => null) : null;
     const internalReady = Boolean(internalStatus?.installed && (internalStatus?.apiResponding || internalStatus?.phase === 'running'));
-    const externalReady = config.externalFallbackEnabled && Boolean(config.externalUrl) && await isReady(config.externalUrl);
+    const externalDetected = Boolean(config.externalUrl) && await isReady(config.externalUrl);
+    const externalReady = config.externalFallbackEnabled && externalDetected;
     return {
       ...config,
       internalUrl: INTERNAL_URL,
       internalReady,
+      externalDetected,
       externalReady,
       activeRuntime: internalReady ? 'internal' : (externalReady ? 'external-fallback' : 'unavailable'),
       fallbackAvailable: externalReady
