@@ -172,20 +172,20 @@ export function createComfyUIRouting({ getInternalStatus } = {}) {
     await loadRouteState();
     let parsedPath;
     try { parsedPath = new URL(requestPath || '/', 'http://multiai.local'); } catch { parsedPath = new URL('/', 'http://multiai.local'); }
-    const historyMatch = parsedPath.pathname.match(/^\/history\/([^/]+)$/);
+    const historyMatch = parsedPath.pathname.match(/^\/(?:api\/)?history\/([^/]+)$/);
     if (historyMatch) {
       let promptId = historyMatch[1];
       try { promptId = decodeURIComponent(promptId); } catch {}
       const pinned = promptRoutes.get(promptId);
       if (pinned?.expiresAt > Date.now()) return pinned.endpoint;
     }
-    if (parsedPath.pathname === '/view') {
+    if (parsedPath.pathname === '/view' || parsedPath.pathname === '/api/view') {
       const filename = parsedPath.searchParams.get('filename') || '';
       const subfolder = parsedPath.searchParams.get('subfolder') || '';
       const pinned = outputRoutes.get(outputRouteKey(filename, subfolder));
       if (pinned?.expiresAt > Date.now()) return pinned.endpoint;
     }
-    if (['/queue', '/interrupt', '/free'].includes(parsedPath.pathname) && lastSubmittedEndpoint) return lastSubmittedEndpoint;
+    if (['/queue', '/interrupt', '/free', '/api/queue', '/api/interrupt', '/api/free'].includes(parsedPath.pathname) && lastSubmittedEndpoint) return lastSubmittedEndpoint;
     const settings = await getSettings();
     if (settings.internalReady) return settings.internalUrl;
     if (settings.externalFallbackEnabled && settings.externalReady) return validateBaseUrl(settings.externalUrl, { allowRemote: process.env.MULTIAI_COMFYUI_ALLOW_REMOTE === 'true' });
