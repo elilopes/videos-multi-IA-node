@@ -145,29 +145,31 @@ async function installPython(root) {
   log('Baixando instalador oficial assinado: ' + installerUrl);
   await downloadArtifact(installerUrl, installer, 100 * 1024 * 1024);
   const verifyScript = path.join(os.tmpdir(), 'multiai-verify-python-signature-' + process.pid + '.ps1');
-  await fs.writeFile(verifyScript, [
-    'param([string]$Installer)',
-    '$ErrorActionPreference = "Stop"',
-    '$signature = Get-AuthenticodeSignature -LiteralPath $Installer',
-    'if ($signature.Status -ne "Valid") { throw ("Assinatura digital do instalador Python inválida: " + $signature.Status) }',
-    'if ($signature.SignerCertificate.Subject -notmatch "Python Software Foundation") { throw "O instalador não foi assinado pela Python Software Foundation." }',
-    'Write-Output $signature.SignerCertificate.Subject'
-  ].join('\r\n'), { mode: 0o600 });
   try {
+    await fs.writeFile(verifyScript, [
+      'param([string]$Installer)',
+      '$ErrorActionPreference = "Stop"',
+      '$signature = Get-AuthenticodeSignature -LiteralPath $Installer',
+      'if ($signature.Status -ne "Valid") { throw ("Assinatura digital do instalador Python inválida: " + $signature.Status) }',
+      'if ($signature.SignerCertificate.Subject -notmatch "Python Software Foundation") { throw "O instalador não foi assinado pela Python Software Foundation." }',
+      'Write-Output $signature.SignerCertificate.Subject'
+    ].join('\r\n'), { mode: 0o600 });
     const signer = await runCapture('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', verifyScript, installer]);
     log('Assinatura do instalador validada: ' + signer);
-  } finally { await fs.unlink(verifyScript).catch(() => {}); }
-  if (cancelRequested) throw new Error('Instalação cancelada pelo usuário.');
-  state.progress = 14;
-  state.message = 'Instalando Python isolado no diretório do MultiAI';
-  await fs.mkdir(pythonDir, { recursive: true });
-  await run(installer, ['/quiet', 'InstallAllUsers=0', 'TargetDir=' + pythonDir, 'Include_pip=1', 'Include_launcher=0', 'PrependPath=0', 'Include_test=0', 'Shortcuts=0'], { track: true, cwd: runtimeDir });
-  await fs.access(pythonExe);
-  await run(pythonExe, ['--version'], { cwd: runtimeDir });
-  await run(pythonExe, ['-m', 'pip', '--version'], { cwd: runtimeDir });
-  await fs.writeFile(path.join(pythonDir, '.multiai-python-managed.json'), JSON.stringify({ owner: 'MultiAI Film Studio', version: PYTHON_VERSION, installedAt: new Date().toISOString(), source: 'python.org' }, null, 2), { mode: 0o600 });
-  await fs.unlink(installer).catch(() => {});
-  return pythonExe;
+    if (cancelRequested) throw new Error('Instalação cancelada pelo usuário.');
+    state.progress = 14;
+    state.message = 'Instalando Python isolado no diretório do MultiAI';
+    await fs.mkdir(pythonDir, { recursive: true });
+    await fs.writeFile(path.join(pythonDir, '.multiai-python-managed.json'), JSON.stringify({ owner: 'MultiAI Film Studio', version: PYTHON_VERSION, installedAt: new Date().toISOString(), source: 'python.org' }, null, 2), { mode: 0o600 });
+    await run(installer, ['/quiet', 'InstallAllUsers=0', 'TargetDir=' + pythonDir, 'Include_pip=1', 'Include_launcher=0', 'PrependPath=0', 'Include_test=0', 'Shortcuts=0'], { track: true, cwd: runtimeDir });
+    await fs.access(pythonExe);
+    await run(pythonExe, ['--version'], { cwd: runtimeDir });
+    await run(pythonExe, ['-m', 'pip', '--version'], { cwd: runtimeDir });
+    return pythonExe;
+  } finally {
+    await fs.unlink(verifyScript).catch(() => {});
+    await fs.unlink(installer).catch(() => {});
+  }
 }
 
 async function createPythonEnvironment(root, basePython) {
