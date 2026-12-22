@@ -98,7 +98,7 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
    // Upload explicit image references (including masks and first/last-frame stills)
    // before queueing. Video upload is intentionally not guessed: custom video nodes
    // use different upload protocols and must be mapped by a later adapter.
-   const mappingLines=referenceMappings.split('\\n').map(line=>line.trim()).filter(Boolean);
+   const mappingLines=referenceMappings.split('\n').map(line=>line.trim()).filter(Boolean);
    if(mappingLines.length&&!referenceFiles.length)throw new Error('Há mapeamentos de mídia, mas nenhum arquivo foi selecionado.');
    const uploadedByName=new Map<string,string>();
    for(const file of referenceFiles){
@@ -109,7 +109,7 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
     uploadedByName.set(file.name,uploaded.name);
    }
    for(const line of mappingLines){
-    const match=line.match(/^([^.=\\s]+)\\.([^=\\s]+)\\s*=\\s*(.+)$/);
+    const match=line.match(/^([^.=\s]+)\.([^=\s]+)\s*=\s*(.+)$/);
     if(!match)throw new Error('Mapeamento inválido: '+line+'. Use nodeId.inputName=nome-do-arquivo.');
     const [,nodeId,inputName,fileName]=match;
     const target=graph[nodeId];
@@ -171,7 +171,7 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
    <label>Prompt negativo (opcional)<textarea rows={2} value={negative} onChange={e=>setNegative(e.target.value)}/></label>
    <label>Imagens de referência, máscaras e quadros inicial/final<input type="file" accept="image/*" multiple onChange={e=>setReferenceFiles(Array.from(e.target.files||[]))}/></label>
    {referenceFiles.length>0&&<p className="planner-note">{referenceFiles.map(file=>file.name).join(' · ')}</p>}
-   <label>Mapeamento das imagens (opcional)<textarea rows={3} value={referenceMappings} onChange={e=>setReferenceMappings(e.target.value)} placeholder={'Um mapeamento por linha. Ex.:\\n12.image=referencia.png\\n18.image=mascara.png'}/></label>
+   <label>Mapeamento das imagens (opcional)<textarea rows={3} value={referenceMappings} onChange={e=>setReferenceMappings(e.target.value)} placeholder={'Um mapeamento por linha. Ex.:\n12.image=referencia.png\n18.image=mascara.png'}/></label>
    <p className="planner-note">O arquivo é enviado para a pasta input do ComfyUI. Informe o ID do nó e o nome da entrada no formato API. Vídeos e protocolos específicos de custom nodes ainda não são enviados por este painel.</p>
    <div className="context-inline-actions"><button className="primary-button" disabled={busy||!connection||!selected||!scene||!prompt.trim()} onClick={()=>void execute()}><Play size={14}/>{busy?' Executando…':' Executar workflow na cena'}</button><span className="planner-note">{connection?.connectionMode==='remote'?'Servidor remoto configurado':'Runtime local principal / fallback configurado'}</span></div>
   </>}
