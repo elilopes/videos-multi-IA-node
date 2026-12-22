@@ -60,6 +60,22 @@ Em **Configurações → Gerais → Biblioteca ComfyUI — pasta de workflows**,
 
 A biblioteca em pasta funciona como cópia persistente/portável dos JSONs. A sincronização em nuvem multiusuário continua sendo uma etapa separada.
 
+## Etapa 4 — conversão automática e validação segura
+
+A conversão do formato visual para o formato de execução API usa o catálogo real de nós fornecido pelo endpoint `/object_info` do ComfyUI conectado. O JSON visual original permanece preservado em separado; a conversão gera uma cópia API que pode ser revisada e executada sem substituir a fonte.
+
+Antes de aceitar o grafo, o conversor valida:
+
+- Tipos de nós disponíveis no servidor, incluindo custom nodes carregados.
+- Conexões, IDs duplicados, nós inexistentes e slots de entrada/saída.
+- Entradas obrigatórias e valores de widgets na ordem definida pelo schema do nó.
+- Nós desativados/bypass e definições de subgrafos.
+- Valores de widgets dinâmicos ou customizados que não possam ser associados com segurança às entradas conhecidas.
+
+Nós desconhecidos, subgrafos não suportados, conexões inconsistentes e widgets sem mapeamento bloqueiam a conversão. O estúdio apresenta o código do diagnóstico, o nó e a entrada envolvidos quando essas informações existem. Nenhum grafo parcial ou com parâmetros ambíguos é enviado para `/prompt`.
+
+A conversão depende da versão do ComfyUI e dos custom nodes instalados: o resultado é validado contra o `/object_info` do servidor ativo, não contra uma lista fixa embutida no estúdio. Workflows complexos devem ser homologados no próprio servidor antes de uso em produção.
+
 ## Como importar corretamente
 
 1. Abra a fonte oficial e baixe o workflow no formato visual/editor.
