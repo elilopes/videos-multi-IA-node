@@ -26,9 +26,14 @@ except Exception as error:
 print(json.dumps(result))
 `;
 
+const probeCache = new Map();
+
 export async function probeTorchHardware(python, cwd, timeoutMs = 12000) {
   if (!python) return { available: false, accelerator: 'cpu', device: 'CPU', devices: [], torchVersion: null, reason: 'Ambiente Python/PyTorch não encontrado.' };
-  return await new Promise(resolve => {
+  const cacheKey = String(python) + '|' + String(cwd || '');
+  const cached = probeCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < 15000) return { ...cached.value, devices: cached.value.devices.map(device => ({ ...device })) };
+  const result = await new Promise(resolve => {
     const child = spawn(python, ['-c', PROBE], { cwd, windowsHide: true, shell: false, env: { ...process.env, PYTHONUTF8: '1' }, stdio: ['ignore', 'pipe', 'ignore'] });
     let stdout = '';
     let settled = false;
@@ -44,4 +49,6 @@ export async function probeTorchHardware(python, cwd, timeoutMs = 12000) {
       } catch { finish({ available: false, accelerator: 'cpu', device: 'CPU', devices: [], torchVersion: null, reason: 'Resposta inválida da verificação PyTorch.' }); }
     });
   });
+  probeCache.set(cacheKey, { at: Date.now(), value: result });
+  return { ...result, devices: result.devices.map(device => ({ ...device })) };
 }
