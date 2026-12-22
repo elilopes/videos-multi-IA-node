@@ -44,7 +44,7 @@ export function createVideoAIEnhancementService({objectStorage,outputDir,resolve
   try{
    const [stats,models]=await Promise.all([request('/system_stats'),request('/models/checkpoints')]);
    const system=await stats.json(),available=await models.json();
-   return {available:true,baseUrl:baseUrl(),models:Array.isArray(available)?available:[],device:system?.devices?.[0]?.name||null,method:'AI image-to-image diffusion restoration (CheckpointLoaderSimple + VAEEncode + KSampler + VAEDecode)'};
+   return {available:true,baseUrl:responseBases.get(stats)||baseUrl(),models:Array.isArray(available)?available:[],device:system?.devices?.[0]?.name||null,method:'AI image-to-image diffusion restoration (CheckpointLoaderSimple + VAEEncode + KSampler + VAEDecode)'};
   }catch(error){return {available:false,baseUrl:baseUrl(),models:[],error:String(error.message||error),method:'AI image-to-image diffusion restoration (ComfyUI)'};}
  };
  const enhance=async input=>{
