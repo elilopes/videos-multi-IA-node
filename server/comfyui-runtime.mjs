@@ -75,38 +75,6 @@ function run(command, args, options = {}) {
     });
   });
 }
-async function choosePython() {
-  if (process.platform === 'win32') {
-    try { await run('py', ['-3', '--version']); return { command: 'py', prefix: ['-3'] }; } catch {}
-    try { await run('python', ['--version']); return { command: 'python', prefix: [] }; } catch {}
-    throw new Error('Python 3 não encontrado. Instale Python 3.10–3.12 e habilite o launcher py.exe; depois tente novamente.');
-  }
-  try { await run('python3', ['--version']); return { command: 'python3', prefix: [] }; }
-  catch { throw new Error('Python 3 não encontrado. Instale Python 3.10–3.12.'); }
-}
-async function downloadSource(root) {
-  try {
-    await run('git', ['--version']);
-    await run('git', ['clone', '--depth', '1', OFFICIAL_REPO, root], { cwd: path.dirname(root), track: true });
-    return;
-  } catch (error) {
-    if (await validRoot(root)) return;
-    await fs.rm(root, { recursive: true, force: true });
-    log('Git indisponível ou clone falhou; tentando o arquivo ZIP oficial do GitHub.');
-  }
-  const response = await fetch('https://github.com/comfyanonymous/ComfyUI/archive/refs/heads/master.zip', { redirect: 'follow', signal: AbortSignal.timeout(120000) });
-  if (!response.ok) throw new Error('Download do código oficial ComfyUI falhou (HTTP ' + response.status + ').');
-  const zipPath = root + '.zip';
-  await fs.mkdir(path.dirname(root), { recursive: true });
-  await fs.writeFile(zipPath, Buffer.from(await response.arrayBuffer()), { flag: 'w' });
-  try {
-    if (process.platform !== 'win32') throw new Error('Extração ZIP automática está disponível nesta rotina somente no Windows.');
-    await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force', zipPath, path.dirname(root)], { track: true });
-    const extracted = path.join(path.dirname(root), 'ComfyUI-master');
-    await fs.rename(extracted, root);
-  } finally { await fs.unlink(zipPath).catch(() => {}); }
-}
-
 export function getPythonInstallerUrl(platform = process.platform, arch = process.arch, version = PYTHON_VERSION) {
   if (platform !== 'win32') throw new Error('O provisionamento automático do Python está disponível nesta etapa somente no Windows.');
   const asset = arch === 'arm64' ? 'arm64' : arch === 'x64' ? 'amd64' : null;
@@ -365,59 +333,72 @@ async function installMultiAICharacterNodes(root, python) {
 }
 
 async function install() {
-  if (process.platform !== 'win32') throw Object.assign(new Error('A instalação automática solicitada está implementada para Windows. Em outros sistemas, configure MULTIAI_COMFYUI_PATH para uma instalação existente.'), { status: 501 });
+  if (process.platform !== 'win32') throw Object.assign(new Error('O provisionamento autônomo do runtime está disponível nesta etapa para Windows. Em outros sistemas, configure MULTIAI_COMFYUI_PATH para uma instalação existente.'), { status: 501 });
   if (installPromise) return installPromise;
+  cancelRequested = false;
+  installAbortController = new AbortController();
   installPromise = (async () => {
     const existing = await detect();
-    if (existing.installed) {
-      cancelRequested = false;
-      state.phase = 'installing'; state.progress = 10; state.error = null;
-      state.message = 'Instalando o pacote de rastreamento de personagens no ComfyUI existente';
-      try {
-        const customNodes = await installMultiAICharacterNodes(existing.root, existing.python);
-        state.phase = 'installed'; state.progress = 100; state.message = 'ComfyUI e nós MultiAI instalados. Reinicie o ComfyUI para carregar os nós.';
-        return { ...existing, alreadyInstalled: true, customNodes };
-      } catch (error) {
-        state.phase = 'error'; state.error = error.message; state.message = 'A instalação do nó MultiAI não foi concluída.';
-        throw error;
-      } finally {
-        installPromise = null; installProcess = null;
-      }
-    }
-    cancelRequested = false;
-    state.phase = 'installing'; state.progress = 2; state.error = null; state.logs = [];
-    state.message = 'Preparando diretório de instalação';
-    const root = DEFAULT_ROOT;
-    await fs.mkdir(path.dirname(root), { recursive: true });
+    const root = existing.root || DEFAULT_ROOT;
+    state.phase = 'installing';
+    state.progress = 2;
+    state.error = null;
+    state.logs = [];
+    state.accelerator = null;
+    state.root = root;
+    state.message = 'Preparando runtime interno gerenciado';
     try {
-      try { await fs.access(path.join(root, 'main.py')); }
-      catch {
-        try { await fs.access(root); throw new Error('A pasta de destino existe, mas não contém main.py. Renomeie ou remova a pasta incompleta antes de instalar; os arquivos existentes foram preservados.'); }
-        catch (error) { if (error.code !== 'ENOENT') throw error; }
-        state.progress = 10; state.message = 'Baixando código oficial'; log('Baixando ComfyUI de ' + OFFICIAL_REPO);
-        await downloadSource(root);
+      if (existing.installed) {
+        state.message = 'Atualizando os nós MultiAI da instalação gerenciada';
+        const customNodes = await installMultiAICharacterNodes(root, existing.python);
+        state.phase = 'installed';
+        state.progress = 100;
+        state.message = 'ComfyUI e nós MultiAI verificados. Reinicie o runtime para carregar atualizações dos nós.';
+        return { ...existing, alreadyInstalled: true, customNodes };
       }
-      if (!(await validRoot(root))) throw new Error('O código baixado não contém main.py; instalação interrompida.');
-      state.root = root; state.progress = 25; state.message = 'Preparando ambiente Python';
-      const python = await choosePython();
-      const venvPython = path.join(root, 'venv', 'Scripts', 'python.exe');
-      try { await fs.access(venvPython); }
-      catch { await run(python.command, [...python.prefix, '-m', 'venv', path.join(root, 'venv')], { track: true }); }
-      const pip = venvPython;
-      state.progress = 35; state.message = 'Atualizando pip'; await run(pip, ['-m', 'pip', 'install', '--upgrade', 'pip'], { cwd: root, track: true });
-      state.progress = 48; state.message = 'Instalando PyTorch e dependências de GPU'; log('Instalando PyTorch pelo índice padrão do Python; a compatibilidade CUDA depende dos drivers e da versão disponível.');
-      await run(pip, ['-m', 'pip', 'install', 'torch', 'torchvision', 'torchaudio'], { cwd: root, track: true });
-      state.progress = 65; state.message = 'Instalando dependências do ComfyUI';
-      await run(pip, ['-m', 'pip', 'install', '-r', 'requirements.txt'], { cwd: root, track: true });
-      state.progress = 82; state.message = 'Instalando nós MultiAI de rastreamento de personagens';
-      const customNodes = await installMultiAICharacterNodes(root, pip);
-      await fs.writeFile(path.join(root, '.multiai-install.json'), JSON.stringify({ source: OFFICIAL_REPO, installedAt: new Date().toISOString(), python: venvPython }, null, 2), { mode: 0o600 });
-      state.phase = 'installed'; state.progress = 100; state.message = 'ComfyUI instalado e validado.'; log(state.message);
-      try { await start(); } catch (startError) { state.phase = 'installed'; state.error = 'ComfyUI foi instalado, mas não iniciou automaticamente: ' + startError.message; state.message = 'Instalação concluída; inicialização requer atenção.'; log(state.error); }
-      return { ...(await status()), customNodes };
+      await fs.mkdir(path.dirname(root), { recursive: true });
+      if (!(await validRoot(root))) await downloadSource(root);
+      if (!(await validRoot(root))) throw new Error('O código oficial extraído não contém main.py; instalação interrompida.');
+      state.root = root;
+      const basePython = await installPython(root);
+      const python = await createPythonEnvironment(root, basePython);
+      const plan = await installPythonDependencies(root, python);
+      state.progress = 82;
+      state.message = 'Instalando nós MultiAI de rastreamento de personagens';
+      const customNodes = await installMultiAICharacterNodes(root, python);
+      await fs.writeFile(path.join(root, '.multiai-install.json'), JSON.stringify({
+        owner: 'MultiAI Film Studio',
+        source: OFFICIAL_REPO,
+        installedAt: new Date().toISOString(),
+        pythonVersion: PYTHON_VERSION,
+        python,
+        accelerator: plan.accelerator,
+        torchIndexUrl: plan.indexUrl
+      }, null, 2), { mode: 0o600 });
+      state.phase = 'installed';
+      state.progress = 100;
+      state.message = 'ComfyUI instalado, dependências validadas e nós MultiAI prontos.';
+      log(state.message);
+      try {
+        await start();
+      } catch (startError) {
+        state.phase = 'installed';
+        state.error = 'ComfyUI foi instalado, mas não iniciou automaticamente: ' + startError.message;
+        state.message = 'Instalação concluída; inicialização requer atenção.';
+        log(state.error);
+      }
+      return { ...(await status()), customNodes, accelerator: plan.accelerator };
     } catch (error) {
-      state.phase = cancelRequested ? 'cancelled' : 'error'; state.error = cancelRequested ? null : error.message; state.message = cancelRequested ? 'Instalação cancelada.' : 'A instalação não foi concluída.'; log((cancelRequested ? 'CANCELADO: ' : 'ERRO: ') + error.message); throw error;
-    } finally { installPromise = null; installProcess = null; }
+      state.phase = cancelRequested ? 'cancelled' : 'error';
+      state.error = cancelRequested ? null : error.message;
+      state.message = cancelRequested ? 'Instalação cancelada.' : 'A instalação não foi concluída.';
+      log((cancelRequested ? 'CANCELADO: ' : 'ERRO: ') + error.message);
+      throw error;
+    } finally {
+      installPromise = null;
+      installProcess = null;
+      installAbortController = null;
+    }
   })();
   return installPromise;
 }
@@ -482,6 +463,7 @@ async function stop() {
 function cancel() {
   if (state.phase !== 'installing') return { cancelled: false, message: 'Nenhuma etapa de instalação está em execução.' };
   cancelRequested = true;
+  installAbortController?.abort();
   installProcess?.kill();
   state.phase = 'cancelled'; state.message = 'Cancelamento solicitado.'; log(state.message);
   return { cancelled: true };
@@ -492,7 +474,7 @@ async function status() {
   try { const response = await fetch(API_URL + '/system_stats', { signal: AbortSignal.timeout(1500) }); apiResponding = response.ok; } catch {}
   if (apiResponding && !child) { state.phase = 'running'; state.message = 'ComfyUI está respondendo (instância externa).'; }
   if (!apiResponding && !child && state.phase === 'running') { state.phase = 'stopped'; state.message = 'A API ComfyUI não está respondendo.'; }
-  return { ...found, phase: state.phase, progress: state.progress, message: state.message, error: state.error, logs: state.logs.slice(-80), pid: state.pid, apiResponding };
+  return { ...found, phase: state.phase, progress: state.progress, message: state.message, error: state.error, logs: state.logs.slice(-80), pid: state.pid, apiResponding, accelerator: state.accelerator };
 }
 export function createComfyUIRuntime() { return { detect, install, start, stop, cancel, status }; }
 
