@@ -31,7 +31,7 @@ export function createComfyWorkflowStorage({ configPath, defaultDirectory = '' }
     await load();
     const raw = String(value || '').trim();
     if (!raw) { settings.directory = ''; await persist(); return getSettings(); }
-    if (!path.isAbsolute(raw) && !(process.platform === 'win32' && path.win32.isAbsolute(raw)) throw Object.assign(new Error('Informe um caminho absoluto para a pasta. Exemplo: C:\\MultiAI\\ComfyUI-Workflows'), { status: 400 });
+    if (!path.isAbsolute(raw) && !(process.platform === 'win32' && path.win32.isAbsolute(raw))) throw Object.assign(new Error('Informe um caminho absoluto para a pasta. Exemplo: C:\\MultiAI\\ComfyUI-Workflows'), { status: 400 });
     const resolved = path.resolve(raw);
     await fs.mkdir(resolved, { recursive: true });
     const probe = path.join(resolved, '.multiai-write-test-' + randomUUID());
@@ -68,7 +68,7 @@ export function createComfyWorkflowStorage({ configPath, defaultDirectory = '' }
     let names = [];
     try { names = await fs.readdir(folder); } catch (error) { if (error.code === 'ENOENT') return []; throw error; }
     const rows = [];
-    for (const name of names.filter(item => /^[a-zA-Z0-9_-]{1,128}\\.json$/.test(item)).slice(0, 1000)) {
+    for (const name of names.filter(item => /^[a-zA-Z0-9_-]{1,128}\.json$/.test(item)).slice(0, 1000)) {
       try {
         const item = JSON.parse(await fs.readFile(path.join(folder, name), 'utf8'));
         if (item.projectId === projectId && validId(item.id)) rows.push(item);
