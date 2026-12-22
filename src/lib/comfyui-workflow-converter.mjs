@@ -27,6 +27,9 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
   const prompt = {};
   const nodes = Array.isArray(workflow?.nodes) ? workflow.nodes : [];
   const rawLinks = Array.isArray(workflow?.links) ? workflow.links : [];
+  if (!Array.isArray(workflow?.nodes) || !Array.isArray(workflow?.links)) {
+    return { ok: false, prompt, errors: [issue('invalid_visual_graph', 'O JSON visual precisa conter arrays válidos de nodes e links.')], warnings, sourceFormat: 'visual' };
+  }
   if (!nodes.length) return { ok: false, prompt, errors: [issue('empty_workflow', 'O workflow visual não contém nós.')], warnings, sourceFormat: 'visual' };
 
   const subgraphs = workflow.definitions?.subgraphs;
@@ -81,6 +84,7 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
     const apiInputs = {};
     const visualInputs = Array.isArray(node.inputs) ? node.inputs : [];
     const visualByName = new Map(visualInputs.map(input => [input.name, input]));
+    const visualInputIndexes = new Map(visualInputs.map((input, index) => [input.name, index]));
     const widgetValues = node.widgets_values;
     let widgetIndex = 0;
     const schemas = [info.input?.required || {}, info.input?.optional || {}];
@@ -105,6 +109,7 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
           const link = links.get(Number(visualInput.link));
           if (!link) errors.push(issue('unresolved_link', 'A conexão da entrada não foi encontrada no grafo visual.', node, name));
           else if (link.to !== id) errors.push(issue('link_target_mismatch', 'A conexão aponta para outro nó, não para esta entrada.', node, name));
+          else if (link.targetSlot !== visualInputIndexes.get(name)) errors.push(issue('link_target_slot_mismatch', 'A conexão aponta para outro slot de entrada neste nó.', node, name));
           else apiInputs[name] = [link.from, link.slot];
           continue;
         }
