@@ -22,3 +22,20 @@ test('AI video enhancement validates restoration strength',async()=>{
  await assert.rejects(service.enhance({projectId:'project_1',objectId:'video_1',model:'sdxl.safetensors',strength:'extreme'}),/Intensidade de restauração IA inválida/);
  assert.equal(calls,0);
 });
+
+test('AI video enhancement resolves its ComfyUI requests through the internal-first router',async()=>{
+ const originalFetch=globalThis.fetch;
+ const endpoints=[];
+ const service=createVideoAIEnhancementService({
+  objectStorage:{get:async()=>{throw new Error('unexpected');},put:async()=>{}},
+  outputDir:'/tmp/multiai-ai-enhancement-routing-test',
+  resolveComfyUIEndpoint:async requestPath=>{endpoints.push(requestPath);return 'http://127.0.0.1:8190';}
+ });
+ globalThis.fetch=async url=>new Response(JSON.stringify(String(url).endsWith('/system_stats')?{system:{},devices:[{name:'test-device'}]}:[]),{status:200,headers:{'content-type':'application/json'}});
+ try{
+  const result=await service.status();
+  assert.equal(result.available,true);
+  assert.equal(result.baseUrl,'http://127.0.0.1:8190');
+  assert.deepEqual(endpoints.sort(),['/models/checkpoints','/system_stats']);
+ }finally{globalThis.fetch=originalFetch;}
+});
