@@ -102,3 +102,10 @@ A conversão depende da versão do ComfyUI e dos custom nodes instalados: o resu
 - ComfyUI workflows oficiais: https://github.com/Comfy-Org/workflows
 - LTXVideo custom nodes e workflows: https://github.com/Lightricks/ComfyUI-LTXVideo
 - LTX 2.5 workflow guide: https://docs.ltx.io/open-source-model/integration-tools/comfy-ui/
+
+
+### Upload de referências de imagem no painel do projeto
+
+O painel de execução permite selecionar imagens, máscaras e quadros estáticos inicial/final. Cada arquivo é enviado ao endpoint padrão `/upload/image` do ComfyUI como arquivo de entrada. Para conectar o arquivo a um widget do grafo API, informe um mapeamento por linha no formato `nodeId.inputName=nome-do-arquivo`; o painel valida se o nó e a entrada existem antes de enviar `/prompt`. O workflow original não é alterado.
+
+O envio direto cobre imagens aceitas pelo endpoint padrão do ComfyUI. Vídeos não são enviados por esse mecanismo: nós como VHS e outros custom nodes podem implementar protocolos distintos, e o estúdio não deve presumir um endpoint ou formato universal. Para esses casos, use arquivos já presentes na pasta de entrada do servidor até que um adaptador específico do nó seja implementado. Conexões de sockets IMAGE/MASK/VIDEO continuam sendo preservadas pela conversão visual quando já existem no grafo.
