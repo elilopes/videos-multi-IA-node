@@ -1605,4 +1605,16 @@ server.on('upgrade', (req, socket, head) => {
   });
 });
 
-server.listen(PORT, HOST, () => process.stdout.write('MultiAI Node secure backend listening on ' + HOST + ':' + PORT + '\\n'));
+server.listen(PORT, HOST, () => {
+  process.stdout.write('MultiAI Node secure backend listening on ' + HOST + ':' + PORT + '\\n');
+  void comfyRouting.getSettings().then(async preferences => {
+    if (!preferences.internalAutoStartEnabled || preferences.externalPrimary) return;
+    process.stdout.write('[ComfyUI] Configuração automática habilitada pelo usuário.\\n');
+    try {
+      await comfyRuntime.autoConfigureAndStart();
+      process.stdout.write('[ComfyUI] Configuração automática concluída.\\n');
+    } catch (error) {
+      process.stderr.write('[ComfyUI] Configuração/inicialização automática falhou: ' + error.message + '\\n');
+    }
+  }).catch(error => process.stderr.write('[ComfyUI] Não foi possível ler preferências de inicialização: ' + error.message + '\\n'));
+});
