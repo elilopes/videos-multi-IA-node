@@ -70,9 +70,11 @@ async function detect() {
       const marker = JSON.parse(await fs.readFile(path.join(root, '.multiai-runtime', 'python', '.multiai-python-managed.json'), 'utf8'));
       managedPython = marker?.owner === 'MultiAI Film Studio';
     } catch {}
-    const installationComplete = Boolean(installMetadata?.owner === 'MultiAI Film Studio' && installMetadata?.pythonVersion && python && managedPython);
-    if (!installationComplete) return { installed: false, sourcePresent: true, runtimeProvisioned: false, root, python: python || null, apiUrl: API_URL, phase: state.phase, setupRequired: !managedPython ? 'managed-python' : !python ? 'venv' : 'dependencies' };
-    return { installed: true, sourcePresent: true, runtimeProvisioned: true, root, python, pythonVersion: installMetadata.pythonVersion, accelerator: state.accelerator || installMetadata?.accelerator || null, apiUrl: API_URL, phase: state.phase };
+    const managedInstallationComplete = Boolean(installMetadata?.owner === 'MultiAI Film Studio' && installMetadata?.pythonVersion && python && managedPython);
+    const explicitlyConfigured = Boolean(process.env.MULTIAI_COMFYUI_PATH || process.env.MULTIAI_COMFYUI_INTERNAL_PATH);
+    const existingPlatformRuntime = Boolean(python && (process.platform !== 'win32' || (process.arch !== 'x64' && explicitlyConfigured)));
+    if (!managedInstallationComplete && !existingPlatformRuntime) return { installed: false, sourcePresent: true, runtimeProvisioned: false, root, python: python || null, apiUrl: API_URL, phase: state.phase, setupRequired: !python ? 'venv' : !managedPython ? 'managed-python' : 'dependencies' };
+    return { installed: true, sourcePresent: true, runtimeProvisioned: managedInstallationComplete, root, python, pythonVersion: installMetadata?.pythonVersion || null, accelerator: state.accelerator || installMetadata?.accelerator || null, apiUrl: API_URL, phase: state.phase };
   }
   return { installed: false, root: null, suggestedRoot: DEFAULT_ROOT, apiUrl: API_URL, phase: state.phase };
 }
