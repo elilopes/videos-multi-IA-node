@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CONFIG_PATH = path.resolve(process.env.MULTIAI_COMFYUI_ROUTING_CONFIG || path.join(ROOT, 'data', 'comfyui-routing.json'));
-const INTERNAL_URL = process.env.MULTIAI_COMFYUI_INTERNAL_URL || 'http://127.0.0.1:8188';
+const INTERNAL_URL = process.env.MULTIAI_COMFYUI_INTERNAL_URL || 'http://127.0.0.1:8189';
 const DEFAULT_CONFIG = Object.freeze({
   primaryRuntime: 'internal',
   internalEnabled: true,
