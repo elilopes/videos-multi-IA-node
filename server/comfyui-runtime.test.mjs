@@ -4,7 +4,7 @@ import { getPythonInstallerUrl, getTorchInstallPlan } from './comfyui-runtime.mj
 
 test('Python bootstrap uses signed official Windows installers without PATH mutation', () => {
   assert.equal(getPythonInstallerUrl('win32', 'x64'), 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-amd64.exe');
-  assert.equal(getPythonInstallerUrl('win32', 'arm64'), 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-arm64.exe');
+  assert.throws(() => getPythonInstallerUrl('win32', 'arm64'), /exige Windows x64/);
   assert.throws(() => getPythonInstallerUrl('linux', 'x64'), /somente no Windows/);
   assert.throws(() => getPythonInstallerUrl('win32', 'ia32'), /Arquitetura Windows não suportada/);
 });
