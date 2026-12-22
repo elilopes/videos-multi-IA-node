@@ -46,7 +46,9 @@ async function writeConfig(config) {
 async function isReady(baseUrl) {
   try {
     const response = await fetch(validateBaseUrl(baseUrl, { allowRemote: process.env.MULTIAI_COMFYUI_ALLOW_REMOTE === 'true' }) + '/system_stats', { signal: AbortSignal.timeout(1800) });
-    return response.ok;
+    if (!response.ok) return false;
+    const payload = await response.json();
+    return Boolean(payload && typeof payload === 'object' && payload.system && Array.isArray(payload.devices));
   } catch { return false; }
 }
 
