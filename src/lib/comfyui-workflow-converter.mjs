@@ -112,7 +112,7 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
       }
     }
     if (Array.isArray(widgetValues) && widgetIndex < widgetValues.length) {
-      warnings.push(issue('extra_widget_values', 'Há valores de widgets que não foram associados a entradas conhecidas; revise widgets dinâmicos ou customizados.', node));
+      errors.push(issue('unmapped_dynamic_widgets', 'Há valores de widgets dinâmicos/customizados sem entrada correspondente no /object_info. A conversão foi bloqueada para evitar executar parâmetros incorretos.', node));
     }
     prompt[id] = { class_type: type, inputs: apiInputs };
   }
