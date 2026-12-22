@@ -132,8 +132,9 @@ const upscaleSelectedClip=async()=>{
 };
 const enhanceSelectedClipWithAI=async(targetClipId?:string,stageForReview=false)=>{
  if(!active)return;
- const clip=active.clips.find(item=>item.id===(targetClipId||selectedClipId||previewClipId));
- if(!clip){onNotice('Selecione um clipe da timeline para a edição automática com IA.');return;}
+ const timelineClip=active.clips.find(item=>item.id===(targetClipId||selectedClipId||previewClipId));
+ if(!timelineClip){onNotice('Selecione um clipe da timeline para a edição automática com IA.');return;}
+ const clip=stageForReview&&editingClipDraft?.id===timelineClip.id?editingClipDraft:timelineClip;
  if(!aiEnhancementModel){onNotice('Instale e selecione um checkpoint de difusão no ComfyUI.');return;}
  const asset=clip.assetId?projectVideoAssets.find(item=>item.id===clip.assetId):undefined;
  const video=videos.find(item=>item.id===clip.videoId)||videos.find(item=>item.sceneId===clip.sceneId&&item.status==='ready');
