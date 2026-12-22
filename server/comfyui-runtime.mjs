@@ -474,6 +474,19 @@ async function install() {
   return installPromise;
 }
 
+async function autoConfigureAndStart() {
+  const found = await detect();
+  if (!found.installed) {
+    log('Configuração automática habilitada: iniciando provisionamento do runtime interno.');
+    const installed = await install();
+    if (installed?.running || installed?.apiResponding) return installed;
+    return await status();
+  }
+  log('Configuração automática habilitada: iniciando a instalação gerenciada existente.');
+  await start();
+  return await status();
+}
+
 async function start() {
   const found = await detect();
   if (!found.installed) throw Object.assign(new Error('ComfyUI não está instalado. Execute a instalação primeiro.'), { status: 409 });
@@ -539,7 +552,7 @@ async function status() {
   if (!apiResponding && !child && state.phase === 'running') { state.phase = 'stopped'; state.message = 'A API ComfyUI não está respondendo.'; }
   return { ...found, phase: state.phase, progress: state.progress, message: state.message, error: state.error, logs: state.logs.slice(-80), pid: state.pid, apiResponding, accelerator: torchHardware.accelerator || state.accelerator || found.accelerator || 'cpu', torchHardware, platform: process.platform, architecture: process.arch, provisioningSupported: process.platform === 'win32' && process.arch === 'x64' };
 }
-export function createComfyUIRuntime() { return { detect, install, start, stop, cancel, status }; }
+export function createComfyUIRuntime() { return { detect, install, start, stop, cancel, status, autoConfigureAndStart }; }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const action = process.argv[2] || 'status';
