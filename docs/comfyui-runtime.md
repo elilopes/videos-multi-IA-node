@@ -33,3 +33,18 @@ O provisionamento autônomo de Python e dependências está implementado para Wi
 ## Licença do upstream
 
 O código do ComfyUI é obtido do repositório oficial em tempo de instalação, sem incorporar uma cópia modificada ao bundle do MultiAI. O upstream é licenciado sob GNU GPL v3; o arquivo LICENSE e os avisos originais são mantidos no diretório baixado. Consulte as obrigações da GPL-3.0 antes de redistribuir uma instalação combinada ou modificada.
+
+
+## PyTorch GPU detection and CPU fallback
+
+The managed runtime probes the **actual PyTorch installation**, not just the operating-system GPU inventory. It checks CUDA (including compatible NVIDIA/ROCm builds), Apple MPS and Intel XPU through PyTorch APIs. The result includes the active backend, device name, available devices and CUDA device memory when PyTorch exposes it. Probe results are cached briefly to avoid repeatedly importing PyTorch during status refreshes.
+
+ComfyUI starts without the `--cpu` flag only when the installed PyTorch reports a usable accelerator. If no compatible GPU backend is available, it starts with `--cpu`; the runtime status and diagnostics explicitly report CPU mode. A GPU listed by Windows or a driver utility is not considered usable by PyTorch until this runtime probe succeeds.
+
+**Mobile limitation:** a mobile browser is an interface, not a PyTorch execution runtime. Browser GPU APIs (including WebGPU) do not make a PyTorch CUDA/MPS/XPU device available to the Python process. Hardware is therefore reported for the machine hosting the ComfyUI/Python backend. Android/iOS browser sessions use the configured backend; this release does not provision ComfyUI/PyTorch directly on Android or iOS. A phone running a compatible external Python/ComfyUI service can be connected as a remote server, subject to the server's own PyTorch support.
+
+## Official visual editor
+
+The ComfyUI tab named **Editor visual** embeds the official visual frontend served by the configured ComfyUI instance. It retains the upstream node graph, typed sockets, connections, node widgets, workflow loading/saving and queue controls rather than translating the editor into a separate MultiAI imitation. The iframe connects to the ComfyUI origin, so the official frontend establishes its native WebSocket connection at `/ws` for execution progress and events. Use an address reachable from the browser device; for remote HTTPS deployments, configure HTTPS/WSS. A remote API key stored only in the MultiAI backend is not exposed to the iframe; servers that require browser-side authentication must provide their own supported frontend authentication.
+
+The existing MultiAI workflow library and API-format execution remain available as separate integrated workflows. The embedded editor does not replace project history or the MultiAI routing layer.
