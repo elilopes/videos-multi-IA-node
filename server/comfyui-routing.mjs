@@ -10,6 +10,8 @@ const DEFAULT_CONFIG = Object.freeze({
   primaryRuntime: 'internal',
   internalEnabled: true,
   externalFallbackEnabled: false,
+  externalPrimary: false,
+  internalAutoStartEnabled: false,
   externalUrl: process.env.MULTIAI_COMFYUI_EXTERNAL_URL || 'http://127.0.0.1:8188',
 });
 
@@ -118,8 +120,11 @@ export function createComfyUIRouting({ getInternalStatus } = {}) {
       internalUrl: INTERNAL_URL,
       internalReady,
       externalDetected,
-      externalReady,
-      activeRuntime: internalReady ? 'internal' : (externalReady ? 'external-fallback' : 'unavailable'),
+      externalReady: externalDetected && (config.externalFallbackEnabled || config.externalPrimary),
+      externalPrimaryReady: config.externalPrimary && externalDetected,
+      internalAutoStartEnabled: Boolean(config.internalAutoStartEnabled),
+      externalPrimary: Boolean(config.externalPrimary),
+      activeRuntime: config.externalPrimary && externalDetected ? 'external-primary' : (internalReady ? 'internal' : (externalReady ? 'external-fallback' : 'unavailable')),
       fallbackAvailable: externalReady
     };
   }
@@ -130,10 +135,12 @@ export function createComfyUIRouting({ getInternalStatus } = {}) {
       ...current,
       internalEnabled: input.internalEnabled === undefined ? current.internalEnabled : Boolean(input.internalEnabled),
       externalFallbackEnabled: input.externalFallbackEnabled === undefined ? current.externalFallbackEnabled : Boolean(input.externalFallbackEnabled),
+      externalPrimary: input.externalPrimary === undefined ? Boolean(current.externalPrimary) : Boolean(input.externalPrimary),
+      internalAutoStartEnabled: input.internalAutoStartEnabled === undefined ? Boolean(current.internalAutoStartEnabled) : Boolean(input.internalAutoStartEnabled),
     };
     if (input.externalUrl !== undefined) next.externalUrl = input.externalUrl ? validateBaseUrl(input.externalUrl, { allowRemote: process.env.MULTIAI_COMFYUI_ALLOW_REMOTE === 'true' }) : '';
     if (!next.internalEnabled) throw Object.assign(new Error('O runtime interno é o mecanismo principal e não pode ser desativado nesta versão.'), { status: 400 });
-    if (next.externalFallbackEnabled && !next.externalUrl) throw Object.assign(new Error('Informe o endereço do ComfyUI externo antes de ativar o fallback.'), { status: 400 });
+    if ((next.externalFallbackEnabled || next.externalPrimary) && !next.externalUrl) throw Object.assign(new Error('Informe o endereço do ComfyUI externo antes de ativar seu uso.'), { status: 400 });
     await writeConfig(next);
     return getSettings();
   }
@@ -187,8 +194,9 @@ export function createComfyUIRouting({ getInternalStatus } = {}) {
     }
     if (['/queue', '/interrupt', '/free', '/api/queue', '/api/interrupt', '/api/free'].includes(parsedPath.pathname) && lastSubmittedEndpoint) return lastSubmittedEndpoint;
     const settings = await getSettings();
+    if (settings.externalPrimary && settings.externalDetected) return validateBaseUrl(settings.externalUrl, { allowRemote: process.env.MULTIAI_COMFYUI_ALLOW_REMOTE === 'true' });
     if (settings.internalReady) return settings.internalUrl;
-    if (settings.externalFallbackEnabled && settings.externalReady) return validateBaseUrl(settings.externalUrl, { allowRemote: process.env.MULTIAI_COMFYUI_ALLOW_REMOTE === 'true' });
+    if (settings.externalFallbackEnabled && settings.externalDetected) return validateBaseUrl(settings.externalUrl, { allowRemote: process.env.MULTIAI_COMFYUI_ALLOW_REMOTE === 'true' });
     throw Object.assign(new Error('Runtime ComfyUI interno indisponível. O fallback externo está desativado ou não respondeu; a geração não foi reenviada.'), { status: 503, code: 'COMFYUI_RUNTIME_UNAVAILABLE' });
   }
 
