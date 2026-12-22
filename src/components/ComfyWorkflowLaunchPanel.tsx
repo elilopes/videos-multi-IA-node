@@ -109,7 +109,7 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
     uploadedByName.set(file.name,uploaded.name);
    }
    for(const line of mappingLines){
-    const match=line.match(/^([^.=\s]+)\.([^=\s]+)\s*=\s*(.+)$/);
+    const match=line.match(/^([^.=\\s]+)\\.([^=\\s]+)\\s*=\\s*(.+)$/);
     if(!match)throw new Error('Mapeamento inválido: '+line+'. Use nodeId.inputName=nome-do-arquivo.');
     const [,nodeId,inputName,fileName]=match;
     const target=graph[nodeId];
