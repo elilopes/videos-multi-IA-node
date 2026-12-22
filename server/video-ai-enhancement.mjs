@@ -67,7 +67,7 @@ export function createVideoAIEnhancementService({objectStorage,outputDir}){
      '3':{class_type:'CLIPTextEncode',inputs:{text:positive,clip:['2',1]}},
      '4':{class_type:'CLIPTextEncode',inputs:{text:negative,clip:['2',1]}},
      '5':{class_type:'VAEEncode',inputs:{pixels:['1',0],vae:['2',2]}},
-     '6':{class_type:'KSampler',inputs:{seed:(seed+index)%2147483647,steps:20,cfg:4,sampler_name:'dpmpp_2m',scheduler:'karras',denoise}},
+     '6':{class_type:'KSampler',inputs:{seed,steps:20,cfg:4,sampler_name:'dpmpp_2m',scheduler:'karras',denoise}},
      '7':{class_type:'VAEDecode',inputs:{samples:['6',0],vae:['2',2]}},
      '8':{class_type:'SaveImage',inputs:{images:['7',0],filename_prefix:'MultiAI_AI_Enhanced'}}
     };
