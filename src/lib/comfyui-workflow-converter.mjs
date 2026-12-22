@@ -106,7 +106,17 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
     const visualByName = new Map(visualInputs.map(input => [input.name, input]));
     const visualInputIndexes = new Map(rawVisualInputs.map((input, index) => [input?.name, index]).filter(([name]) => typeof name === 'string'));
     const widgetValues = node.widgets_values;
-    let widgetIndex = 0;
+    // ComfyUI serializes widgets_values in frontend widget order, which may differ
+    // from object_info's required/optional schema order (especially custom nodes).
+    const widgetMetadata = Array.isArray(node.widgets) ? node.widgets : [];
+    const widgetIndexes = new Map();
+    widgetMetadata.forEach((widget, index) => {
+      if (isRecord(widget) && typeof widget.name === 'string' && widget.name && !widgetIndexes.has(widget.name)) {
+        widgetIndexes.set(widget.name, index);
+      }
+    });
+    const consumedWidgetIndexes = new Set();
+    let fallbackWidgetIndex = 0;
     const schemas = [info.input?.required || {}, info.input?.optional || {}];
     for (let schemaIndex = 0; schemaIndex < schemas.length; schemaIndex++) {
       const schema = schemas[schemaIndex];
@@ -117,8 +127,16 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
         let hasWidgetValue = false;
         const isWidget = isWidgetSchema(definition, visualInput);
         if (isWidget) {
-          if (Array.isArray(widgetValues) && widgetIndex < widgetValues.length) {
-            widgetValue = widgetValues[widgetIndex++];
+          if (Array.isArray(widgetValues) && widgetIndexes.has(name)) {
+            const index = widgetIndexes.get(name);
+            if (index < widgetValues.length) {
+              widgetValue = widgetValues[index];
+              consumedWidgetIndexes.add(index);
+              hasWidgetValue = true;
+            }
+          } else if (Array.isArray(widgetValues) && widgetMetadata.length === 0 && fallbackWidgetIndex < widgetValues.length) {
+            widgetValue = widgetValues[fallbackWidgetIndex];
+            consumedWidgetIndexes.add(fallbackWidgetIndex++);
             hasWidgetValue = true;
           } else if (isRecord(widgetValues) && name in widgetValues) {
             widgetValue = widgetValues[name];
@@ -149,8 +167,13 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
         }
       }
     }
-    if (Array.isArray(widgetValues) && widgetIndex < widgetValues.length) {
-      errors.push(issue('unmapped_dynamic_widgets', 'Há valores de widgets dinâmicos/customizados sem entrada correspondente no /object_info. A conversão foi bloqueada para evitar executar parâmetros incorretos.', node));
+    if (Array.isArray(widgetValues)) {
+      const hasUnmappedValues = widgetMetadata.length
+        ? widgetValues.some((_, index) => !consumedWidgetIndexes.has(index) && widgetMetadata[index]?.name)
+        : fallbackWidgetIndex < widgetValues.length;
+      if (hasUnmappedValues) {
+        errors.push(issue('unmapped_dynamic_widgets', 'Há valores de widgets dinâmicos/customizados sem entrada correspondente no /object_info. A conversão foi bloqueada para evitar executar parâmetros incorretos.', node));
+      }
     }
     prompt[id] = { class_type: type, inputs: apiInputs };
   }
