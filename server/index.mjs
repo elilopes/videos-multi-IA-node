@@ -1027,8 +1027,15 @@ server.headersTimeout = 60 * 1000;
                 process.stderr.write('[ComfyUI routing] Não foi possível persistir a rota do job: ' + error.message + '\\n');
               }
             }
+            if (overflow) {
+              delete responseHeaders['content-length'];
+              responseHeaders['content-type'] = 'application/json; charset=utf-8';
+              if (!res.headersSent) res.writeHead(502, responseHeaders);
+              res.end(JSON.stringify({ error: 'Resposta JSON do ComfyUI excedeu o limite de segurança do proxy.' }));
+              return;
+            }
             if (!res.headersSent) res.writeHead(upstreamRes.statusCode || 502, responseHeaders);
-            res.end(overflow ? '' : Buffer.concat(chunks));
+            res.end(Buffer.concat(chunks));
           });
           return;
         }
