@@ -34,6 +34,8 @@ function candidates() {
 }
 async function validRoot(root) {
   try {
+    const entry = await fs.lstat(root);
+    if (entry.isSymbolicLink() || !entry.isDirectory()) return null;
     const real = await fs.realpath(root);
     const stat = await fs.stat(path.join(real, 'main.py'));
     return stat.isFile() ? real : null;
@@ -117,22 +119,24 @@ async function installPython(root) {
   const pythonDir = path.join(runtimeDir, 'python');
   const pythonExe = path.join(pythonDir, 'python.exe');
   await fs.mkdir(runtimeDir, { recursive: true });
-  try {
-    await fs.access(pythonExe);
-    await run(pythonExe, ['--version'], { cwd: runtimeDir });
-    log('Python gerenciado já está disponível: ' + pythonExe);
-    return pythonExe;
-  } catch {}
   const dirStat = await fs.lstat(pythonDir).catch(() => null);
+  let managedPython = false;
   if (dirStat) {
     if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) throw new Error('O destino do Python gerenciado existe como link ou arquivo. Nenhum conteúdo foi alterado.');
-    let managed = false;
     try {
       const marker = JSON.parse(await fs.readFile(path.join(pythonDir, '.multiai-python-managed.json'), 'utf8'));
-      managed = marker?.owner === 'MultiAI Film Studio';
+      managedPython = marker?.owner === 'MultiAI Film Studio';
     } catch {}
-    if (!managed) throw new Error('A pasta reservada ao Python já existe e não pertence ao MultiAI. Renomeie-a após fazer backup; nenhum arquivo foi sobrescrito.');
-    await fs.rm(pythonDir, { recursive: true, force: true });
+    if (!managedPython) throw new Error('A pasta reservada ao Python já existe e não pertence ao MultiAI. Renomeie-a após fazer backup; nenhum arquivo foi sobrescrito.');
+    try {
+      await fs.access(pythonExe);
+      await run(pythonExe, ['--version'], { cwd: runtimeDir });
+      log('Python gerenciado já está disponível: ' + pythonExe);
+      return pythonExe;
+    } catch {
+      log('A instalação gerenciada do Python está incompleta; será recriada.');
+      await fs.rm(pythonDir, { recursive: true, force: true });
+    }
   }
   const installer = path.join(os.tmpdir(), 'multiai-python-' + PYTHON_VERSION + '-' + process.arch + '.exe');
   const installerUrl = getPythonInstallerUrl();
