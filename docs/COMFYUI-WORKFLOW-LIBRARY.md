@@ -32,6 +32,20 @@ A aba **Workflows** também mantém uma biblioteca local vinculada ao projeto at
 
 Os registros são armazenados no IndexedDB do navegador (Dexie), na tabela `comfyWorkflows`. Portanto, nesta etapa a biblioteca é persistente no mesmo perfil/navegador e não deve ser considerada sincronizada entre dispositivos ou usuários. A sincronização multiusuário deverá ser conectada à camada de armazenamento de projetos do backend em uma etapa posterior.
 
+## Execução integrada nos módulos do estúdio
+
+O componente de execução de workflows por projeto é reutilizado nas áreas de conversa, roteiro, produção, storyboard e timeline. Ele:
+
+- Lista workflows locais do projeto e workflows disponíveis na pasta configurada.
+- Permite selecionar uma cena e enviar um prompt sem sair do módulo de produção.
+- Injeta o resumo de contexto narrativo da cena quando a memória visual do projeto está ativada.
+- Usa o mapeamento explícito de nó/entrada do prompt configurado na página ComfyUI; não tenta adivinhar nós.
+- Envia o grafo API pelo proxy autenticado e acompanha o histórico do servidor.
+- Registra a execução na tabela de jobs do projeto e marca a cena como em geração/concluída/falha.
+- Arquiva automaticamente saídas de vídeo MP4/WebM/MOV/M4V na biblioteca de mídia do projeto. Outras saídas continuam disponíveis no histórico ComfyUI.
+
+O componente requer um workflow no formato API, conexão ComfyUI configurada e mapeamento válido do prompt. A conversão do JSON visual continua sendo feita pela página ComfyUI. Esta primeira integração reutiliza a configuração global de mapeamento de prompt; mapeamentos independentes por workflow e a seleção de imagens/controles específicos de cada grafo serão ampliados nas próximas partes da etapa 3.
+
 ## Armazenamento em pasta configurável
 
 Em **Configurações → Gerais → Biblioteca ComfyUI — pasta de workflows**, o usuário pode informar um caminho absoluto no computador que executa o backend Node.js. O backend testa a criação e a escrita da pasta antes de ativar a configuração.
