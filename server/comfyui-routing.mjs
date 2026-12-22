@@ -185,7 +185,7 @@ export function createComfyUIRouting({ getInternalStatus } = {}) {
       const pinned = outputRoutes.get(outputRouteKey(filename, subfolder));
       if (pinned?.expiresAt > Date.now()) return pinned.endpoint;
     }
-    if (parsedPath.pathname === '/queue' && lastSubmittedEndpoint) return lastSubmittedEndpoint;
+    if (['/queue', '/interrupt', '/free'].includes(parsedPath.pathname) && lastSubmittedEndpoint) return lastSubmittedEndpoint;
     const settings = await getSettings();
     if (settings.internalReady) return settings.internalUrl;
     if (settings.externalFallbackEnabled && settings.externalReady) return validateBaseUrl(settings.externalUrl, { allowRemote: process.env.MULTIAI_COMFYUI_ALLOW_REMOTE === 'true' });
