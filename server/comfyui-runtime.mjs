@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OFFICIAL_REPO = 'https://github.com/comfyanonymous/ComfyUI.git';
 const DEFAULT_ROOT = path.resolve(process.env.MULTIAI_COMFYUI_PATH || path.join(os.homedir(), 'MultiAI', 'ComfyUI'));
-const API_URL = process.env.MULTIAI_COMFYUI_URL || 'http://127.0.0.1:8188';
+const API_URL = process.env.MULTIAI_COMFYUI_INTERNAL_URL || 'http://127.0.0.1:8188';
 const state = { phase: 'idle', progress: 0, message: 'Aguardando verificação.', logs: [], error: null, root: null, pid: null };
 let child = null;
 let installProcess = null;
@@ -21,14 +21,11 @@ function log(message) {
   process.stdout.write('[ComfyUI] ' + line + '\n');
 }
 function candidates() {
-  const home = os.homedir();
+  // Only app-managed locations belong to the primary runtime. Existing user
+  // installations are deliberately not adopted or modified as a side effect.
   return [...new Set([
-    process.env.MULTIAI_COMFYUI_PATH, process.env.COMFYUI_PATH,
-    path.join(home, 'MultiAI', 'ComfyUI'), path.join(home, 'ComfyUI'),
-    path.join(home, 'comfyui'), path.join(home, 'Documents', 'ComfyUI'),
-    path.join(home, 'AI', 'ComfyUI'),
-    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'MultiAI', 'ComfyUI'),
-    process.env.USERPROFILE && path.join(process.env.USERPROFILE, 'ComfyUI'),
+    process.env.MULTIAI_COMFYUI_INTERNAL_PATH,
+    DEFAULT_ROOT,
     path.join(ROOT, 'ComfyUI')
   ].filter(Boolean))];
 }
