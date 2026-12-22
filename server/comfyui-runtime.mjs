@@ -184,6 +184,11 @@ async function installPython(root) {
   }
 }
 
+export function isManagedVenvConfig(configText, managedPythonDir) {
+  const home = String(configText || '').match(/^home\\s*=\\s*(.+)$/mi)?.[1]?.trim();
+  return Boolean(home && path.resolve(home).toLowerCase() === path.resolve(managedPythonDir).toLowerCase());
+}
+
 async function createPythonEnvironment(root, basePython) {
   const venvDir = path.join(root, 'venv');
   const venvPython = path.join(venvDir, 'Scripts', 'python.exe');
@@ -194,8 +199,7 @@ async function createPythonEnvironment(root, basePython) {
     let existingIsManaged = false;
     try {
       const config = await fs.readFile(path.join(venvDir, 'pyvenv.cfg'), 'utf8');
-      const home = config.match(/^home\s*=\s*(.+)$/mi)?.[1]?.trim();
-      existingIsManaged = Boolean(home && path.resolve(home).toLowerCase() === path.resolve(managedPythonDir).toLowerCase());
+      existingIsManaged = isManagedVenvConfig(config, managedPythonDir);
     } catch {}
     if (existingIsManaged) {
       await fs.access(venvPython);
