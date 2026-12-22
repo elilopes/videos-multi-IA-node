@@ -5,14 +5,17 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const OFFICIAL_REPO = 'https://github.com/comfyanonymous/ComfyUI.git';
+const OFFICIAL_REPO = 'https://github.com/Comfy-Org/ComfyUI';
+const OFFICIAL_ARCHIVE = OFFICIAL_REPO + '/archive/refs/heads/master.zip';
+const PYTHON_VERSION = '3.13.17';
 const DEFAULT_ROOT = path.resolve(process.env.MULTIAI_COMFYUI_PATH || path.join(os.homedir(), 'MultiAI', 'ComfyUI'));
 const API_URL = process.env.MULTIAI_COMFYUI_INTERNAL_URL || 'http://127.0.0.1:8189';
-const state = { phase: 'idle', progress: 0, message: 'Aguardando verificação.', logs: [], error: null, root: null, pid: null };
+const state = { phase: 'idle', progress: 0, message: 'Aguardando verificação.', logs: [], error: null, root: null, pid: null, accelerator: null };
 let child = null;
 let installProcess = null;
 let installPromise = null;
 let cancelRequested = false;
+let installAbortController = null;
 
 function log(message) {
   const line = new Date().toISOString() + ' ' + String(message).slice(0, 2000);
@@ -38,13 +41,13 @@ async function validRoot(root) {
 }
 async function findPython(root) {
   const names = process.platform === 'win32'
-    ? ['venv/Scripts/python.exe', '.venv/Scripts/python.exe', 'python_embeded/python.exe', 'python.exe']
-    : ['venv/bin/python', '.venv/bin/python', 'python'];
+    ? ['venv/Scripts/python.exe', '.multiai-runtime/python/python.exe']
+    : ['venv/bin/python', '.multiai-runtime/python/bin/python3'];
   for (const name of names) {
     const candidate = path.join(root, ...name.split('/'));
     try { if ((await fs.stat(candidate)).isFile()) return candidate; } catch {}
   }
-  return process.platform === 'win32' ? 'py' : 'python3';
+  return null;
 }
 async function detect() {
   for (const candidate of candidates()) {
@@ -52,7 +55,8 @@ async function detect() {
     if (!root) continue;
     const python = await findPython(root);
     state.root = root;
-    return { installed: true, root, python, apiUrl: API_URL, phase: state.phase };
+    if (!python) return { installed: false, sourcePresent: true, runtimeProvisioned: false, root, python: null, apiUrl: API_URL, phase: state.phase, setupRequired: 'python' };
+    return { installed: true, sourcePresent: true, runtimeProvisioned: true, root, python, apiUrl: API_URL, phase: state.phase };
   }
   return { installed: false, root: null, suggestedRoot: DEFAULT_ROOT, apiUrl: API_URL, phase: state.phase };
 }
