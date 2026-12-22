@@ -932,7 +932,8 @@ server.headersTimeout = 60 * 1000;
     if (!authenticated(req) && !isLocalComfyProxyRequest(req, url, sameOrigin, process.env.MULTIAI_COMFYUI_URL || 'http://127.0.0.1:8188')) return send(res, 401, { error: 'Sessão expirada ou não autenticada.' });
     if (url.pathname === '/api/local/hardware' && req.method === 'GET') {
       const gib = value => Math.round((value / (1024 ** 3)) * 10) / 10;
-      const result = { platform: os.platform(), arch: os.arch(), cpuCount: os.cpus().length, ramTotalGB: gib(os.totalmem()), ramFreeGB: gib(os.freemem()), gpu: [], cuda: { available: false, detail: 'CUDA não detectado.' }, detection: 'Detecção executada pelo backend Node local.' };
+      const userAgent = String(req.headers['user-agent'] || '');
+      const result = { platform: os.platform(), arch: os.arch(), cpuCount: os.cpus().length, ramTotalGB: gib(os.totalmem()), ramFreeGB: gib(os.freemem()), gpu: [], cuda: { available: false, detail: 'CUDA não detectado.' }, torchHardware: null, client: { mobile: /Android|iPhone|iPad|iPod|Mobile/i.test(userAgent), userAgent: userAgent.slice(0, 300) }, executionHost: 'backend-node', detection: 'GPU/PyTorch verificados na máquina que executa o backend; navegador/celular é identificado separadamente.' };
       try {
         const raw = execFileSync('nvidia-smi', ['--query-gpu=name,memory.total,memory.free,driver_version', '--format=csv,noheader,nounits'], { encoding: 'utf8', timeout: 4000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
         result.gpu = raw.trim().split(/\r?\n/).filter(Boolean).map(line => {
@@ -949,6 +950,14 @@ server.headersTimeout = 60 * 1000;
       } catch {
         result.cuda = { available: false, detail: 'nvidia-smi indisponível. Verifique driver NVIDIA/CUDA; GPUs AMD/Apple/Intel não são identificadas por esta verificação.' };
       }
+      try {
+        const comfyStatus = await comfyRuntime.status();
+        result.torchHardware = comfyStatus.torchHardware || null;
+        if (result.torchHardware?.devices?.length && !result.gpu.length) {
+          result.gpu = result.torchHardware.devices.map(device => ({ name: device.name, memoryTotalMB: device.memoryTotalMB, backend: device.backend }));
+        }
+        result.cuda = { available: result.torchHardware?.accelerator === 'cuda', detail: result.torchHardware?.available ? 'PyTorch confirmou o backend ' + result.torchHardware.accelerator + '.' : (result.torchHardware?.reason || 'PyTorch usará CPU.') };
+      } catch (error) { result.torchHardware = { available: false, accelerator: 'cpu', device: 'CPU', reason: error.message }; }
       return send(res, 200, result);
     }
     if (url.pathname === '/api/local-ai/ollama' && req.method === 'GET') return send(res, 200, { result: await ollamaRuntime.detect() });
