@@ -1024,8 +1024,8 @@ server.headersTimeout = 60 * 1000;
           });
           return;
         }
-        const promptSubmission = req.method === 'POST' && requestPath === '/prompt';
-        const historyRequest = req.method === 'GET' && /^\/history\/[^/]+$/.test(requestPath);
+        const promptSubmission = req.method === 'POST' && ['/prompt', '/api/prompt'].includes(requestPath);
+        const historyRequest = req.method === 'GET' && /^\/(?:api\/)?history\/[^/]+$/.test(requestPath);
         if (promptSubmission || historyRequest) {
           const chunks = [];
           let capturedBytes = 0;
@@ -1046,7 +1046,7 @@ server.headersTimeout = 60 * 1000;
                     await comfyRouting.rememberPrompt(payload.prompt_id, target.origin + prefix);
                   }
                 } else {
-                  const promptId = requestPath.slice('/history/'.length);
+                  const promptId = requestPath.replace(/^\/(?:api\/)?history\//, '');
                   await comfyRouting.rememberHistory(decodeURIComponent(promptId), target.origin + prefix, body.toString('utf8'));
                 }
               } catch (error) {
