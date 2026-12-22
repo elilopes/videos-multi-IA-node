@@ -7,6 +7,7 @@ import { providers, type ProviderDefinition } from './lib/providers';
 const ProductionPlanner = lazy(() => import('./components/ProductionPlanner'));
 const ComfyUIPage = lazy(() => import('./components/ComfyUIPage'));
 const ComfyWorkflowStorageSettings = lazy(() => import('./components/ComfyWorkflowStorageSettings'));
+const ComfyWorkflowLaunchPanel = lazy(() => import('./components/ComfyWorkflowLaunchPanel'));
 const ContextManagerPanel = lazy(() => import('./components/ContextManagerPanel'));
 const VideoJobsPanel = lazy(() => import('./components/VideoJobsPanel'));
 const MediaLibraryPanel = lazy(() => import('./components/MediaLibraryPanel'));
@@ -322,7 +323,7 @@ export default function App() {
           {section==='editing'&&<ProductionEditorPanel project={currentProject} scenes={projectScenes} characters={projectCharacters} videos={projectVideos} onNotice={setNotice} onProjectDuplicated={id=>void refresh().then(()=>openProject(id))}/>}
           {section==='character-replacement'&&<CharacterReplacementPanel project={currentProject} characters={projectCharacters} videos={projectVideos} onNotice={setNotice} onRefresh={refresh}/>}
           {section==='editing'&&<CreativeEditingAgentPanel project={currentProject} onNotice={setNotice}/>} 
-          {section==='timeline'&&<><CharacterMemoryPanel projectId={activeProject} characters={projectCharacters} onNotice={setNotice} onRefresh={refresh}/><ProjectTimelinePanel projectId={activeProject}/></> }
+          {section==='timeline'&&<><CharacterMemoryPanel projectId={activeProject} characters={projectCharacters} onNotice={setNotice} onRefresh={refresh}/><ProjectTimelinePanel projectId={activeProject}/><ComfyWorkflowLaunchPanel projectId={activeProject} scenes={projectScenes} onNotice={setNotice} onRefresh={refresh}/></> }
           {section==='avatar-lipsync'&&<AvatarLipSyncPanel projectId={activeProject} onNotice={setNotice}/>}
           {section==='assets'&&<><ProjectAssetLibrary projectId={activeProject}/><MediaLibraryPanel projectId={activeProject} onNotice={setNotice}/><ProjectReferencePanel project={currentProject} onUpload={saveProjectReferenceImage}/><div className="section-block"><div className="section-heading"><div><h2>Imagens de personagens</h2><p>Referências visuais persistentes para manter a identidade entre cenas e vídeos.</p></div><button className="text-button" onClick={()=>setSection('characters')}>Abrir elenco <ChevronRight size={15}/></button></div><div className="character-grid">{projectCharacters.filter(c=>c.referenceImage).map(c=><button className="character-card character-card-button" key={c.id} onClick={()=>setViewCharacter(c.id)}><div className="character-avatar"><img src={c.referenceImage} alt={c.name}/></div><div><strong>{c.name}</strong><p>Imagem de referência</p></div></button>)}</div></div></>}
         </>}
