@@ -48,3 +48,12 @@ ComfyUI starts without the `--cpu` flag only when the installed PyTorch reports 
 The ComfyUI tab named **Editor visual** embeds the official visual frontend served by the configured ComfyUI instance. It retains the upstream node graph, typed sockets, connections, node widgets, workflow loading/saving and queue controls rather than translating the editor into a separate MultiAI imitation. The iframe connects to the ComfyUI origin, so the official frontend establishes its native WebSocket connection at `/ws` for execution progress and events. Use an address reachable from the browser device; for remote HTTPS deployments, configure HTTPS/WSS. A remote API key stored only in the MultiAI backend is not exposed to the iframe; servers that require browser-side authentication must provide their own supported frontend authentication.
 
 The existing MultiAI workflow library and API-format execution remain available as separate integrated workflows. The embedded editor does not replace project history or the MultiAI routing layer.
+
+
+### Same-origin editor gateway
+
+For the managed internal runtime (port 8189), the visual editor is served through `/api/comfyui/editor/` on the MultiAI origin. The Node backend proxies the upstream HTML, CSS, JavaScript, static assets and ComfyUI API requests, rewriting root-relative frontend asset URLs into the editor mount. The frontend derives its API base path from the iframe URL, so its API calls stay under this mount. The WebSocket upgrade at `/api/comfyui/editor/ws` is authenticated against the MultiAI session, origin-checked, and tunneled to the selected ComfyUI runtime's native `/ws` endpoint. The backend injects the ComfyUI API key from the encrypted credential vault; it is never placed in the iframe URL or browser JavaScript.
+
+The proxy accepts only the fixed editor mount and rejects traversal, encoded query/fragment separators and unsupported WebSocket paths. It preserves the routing affinity for both legacy ComfyUI routes and the newer `/api/history`, `/api/view`, `/api/queue` routes. The legacy API proxy remains available for MultiAI workflow execution.
+
+When the user selects a separately configured remote ComfyUI URL or a local server on a different port, the editor continues to open that configured URL directly; that server must be reachable from the browser and provide its own frontend authentication as needed. The same-origin gateway currently targets the MultiAI-managed runtime/fallback routing, not arbitrary per-user remote endpoints.
