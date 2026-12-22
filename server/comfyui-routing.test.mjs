@@ -40,6 +40,7 @@ test('ComfyUI routing keeps internal runtime primary and external fallback opt-i
     assert.equal(await reloadedRouting.resolveEndpoint('', '/view?filename=frame-0001.png&subfolder=ComfyUI'), 'http://127.0.0.1:8190');
     await routing.rememberPrompt('job-internal-2', 'http://127.0.0.1:8189');
     assert.equal(await routing.resolveEndpoint('', '/queue'), 'http://127.0.0.1:8189');
+    assert.equal(await routing.resolveEndpoint('', '/interrupt'), 'http://127.0.0.1:8189');
     await assert.rejects(() => routing.updateSettings({ internalEnabled: false }), /não pode ser desativado/);
     await assert.rejects(() => routing.updateSettings({ externalUrl: 'http://example.com:8188', externalFallbackEnabled: true }), /URL do ComfyUI inválida/);
   } finally {
