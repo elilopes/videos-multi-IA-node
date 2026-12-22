@@ -57,3 +57,10 @@ For the managed internal runtime (port 8189), the visual editor is served throug
 The proxy accepts only the fixed editor mount and rejects traversal, encoded query/fragment separators and unsupported WebSocket paths. It preserves the routing affinity for both legacy ComfyUI routes and the newer `/api/history`, `/api/view`, `/api/queue` routes. The legacy API proxy remains available for MultiAI workflow execution.
 
 When the user selects a separately configured remote ComfyUI URL or a local server on a different port, the editor continues to open that configured URL directly; that server must be reachable from the browser and provide its own frontend authentication as needed. The same-origin gateway currently targets the MultiAI-managed runtime/fallback routing, not arbitrary per-user remote endpoints.
+
+
+## Preferências de inicialização e seleção do runtime
+
+Na aba ComfyUI, o usuário pode declarar se já existe uma instalação ComfyUI iniciada no computador e informar seu endereço. Quando essa opção está marcada, o roteador prioriza a instalação existente enquanto sua API estiver respondendo; se ela ficar indisponível, o runtime interno/fallback segue as regras configuradas. A declaração não substitui a verificação real de `/system_stats`.
+
+A opção **configurar automaticamente e iniciar o runtime interno** fica desativada por padrão. Quando habilitada, o backend Node verifica a instalação gerenciada ao iniciar; se estiver ausente, provisiona ComfyUI, Python e dependências suportadas, e inicia o servidor. Isso pode consumir bastante espaço em disco, memória, rede e tempo de CPU/GPU. O processo ocorre no computador que hospeda o backend Node, não no dispositivo que apenas acessa a interface pelo navegador. Os modelos/checkpoints continuam fora da instalação automática.
