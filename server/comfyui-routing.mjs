@@ -10,7 +10,6 @@ const DEFAULT_CONFIG = Object.freeze({
   internalEnabled: true,
   externalFallbackEnabled: false,
   externalUrl: '',
-  detectExternalAutomatically: true
 });
 
 function validateBaseUrl(value, { allowRemote = false } = {}) {
@@ -54,7 +53,7 @@ export function createComfyUIRouting({ getInternalStatus } = {}) {
   async function getSettings() {
     const config = await readConfig();
     const internalStatus = typeof getInternalStatus === 'function' ? await getInternalStatus().catch(() => null) : null;
-    const internalReady = Boolean(internalStatus?.apiResponding || internalStatus?.phase === 'running') || await isReady(INTERNAL_URL);
+    const internalReady = Boolean(internalStatus?.installed && (internalStatus?.apiResponding || internalStatus?.phase === 'running'));
     const externalReady = config.externalFallbackEnabled && Boolean(config.externalUrl) && await isReady(config.externalUrl);
     return {
       ...config,
@@ -72,7 +71,6 @@ export function createComfyUIRouting({ getInternalStatus } = {}) {
       ...current,
       internalEnabled: input.internalEnabled === undefined ? current.internalEnabled : Boolean(input.internalEnabled),
       externalFallbackEnabled: input.externalFallbackEnabled === undefined ? current.externalFallbackEnabled : Boolean(input.externalFallbackEnabled),
-      detectExternalAutomatically: input.detectExternalAutomatically === undefined ? current.detectExternalAutomatically : Boolean(input.detectExternalAutomatically)
     };
     if (input.externalUrl !== undefined) next.externalUrl = input.externalUrl ? validateBaseUrl(input.externalUrl, { allowRemote: process.env.MULTIAI_COMFYUI_ALLOW_REMOTE === 'true' }) : '';
     if (!next.internalEnabled) throw Object.assign(new Error('O runtime interno é o mecanismo principal e não pode ser desativado nesta versão.'), { status: 400 });
