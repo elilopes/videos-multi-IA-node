@@ -185,7 +185,7 @@ async function installPython(root) {
 }
 
 export function isManagedVenvConfig(configText, managedPythonDir) {
-  const home = String(configText || '').match(/^home\\s*=\\s*(.+)$/mi)?.[1]?.trim();
+  const home = String(configText || '').match(/^home\s*=\s*(.+)$/mi)?.[1]?.trim();
   return Boolean(home && path.resolve(home).toLowerCase() === path.resolve(managedPythonDir).toLowerCase());
 }
 
