@@ -121,7 +121,7 @@ const upscaleSelectedClip=async()=>{
   const response=await fetch('/api/video-ai-upscaling/run',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId:project.id,objectId:temporaryId,model:upscaleModel})});
   const data=await response.json().catch(()=>({}));if(!response.ok)throw Error(data.error||'Falha na super-resolução por IA.');
   const result=data.result;if(!result?.objectId||!result?.storageUrl)throw Error('A inferência terminou sem retornar um vídeo válido.');
-  const processed={id:result.objectId,projectId:project.id,runId:'ai-video-upscale',sourceUrl:result.storageUrl,filename:result.filename,mimeType:'video/mp4',size:result.sizeBytes,status:'available' as const,assetKind:'video' as const,durationSeconds:result.durationSeconds,providerId:'ai-upscale',createdAt:now(),updatedAt:now()};
+  const processed={id:result.objectId,projectId:project.id,runId:'ai-video-upscale',sourceUrl:result.storageUrl,filename:result.filename,mimeType:'video/mp4',size:result.sizeBytes,status:'available' as const,assetKind:'video' as const,durationSeconds:result.durationSeconds,providerId:'ai-upscale' as const,createdAt:now(),updatedAt:now()};
   await db.generatedAssets.put(processed);
   await save({...active,clips:active.clips.map(item=>item.id===clip.id?{...item,assetId:result.objectId,videoId:undefined,duration:result.durationSeconds||item.duration}:item)});
   await refreshProjectVideoAssets();
