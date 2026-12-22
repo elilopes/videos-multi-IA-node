@@ -5,7 +5,7 @@ import type { Scene } from '../lib/types';
 import { convertComfyVisualWorkflow } from '../lib/comfyui-workflow-converter.mjs';
 
 type Workflow={id:string;projectId:string;name:string;format:'api'|'visual';workflowJson:string;workflowSourceJson:string;createdAt:string;updatedAt:string;revision:number};
-type Run={id:string;projectId:string;sceneId:string;promptId:string;workflowName:string;status:'queued'|'running'|'completed'|'failed'|'cancelled';createdAt:string;updatedAt:string;outputs:string[];error?:string;workflowSnapshot?:string;promptText?:string};
+type Run={id:string;projectId?:string;sceneId:string;promptId:string;workflowName:string;status:'queued'|'running'|'completed'|'failed'|'cancelled';createdAt:string;updatedAt:string;outputs:string[];error?:string;workflowSnapshot?:string;promptText?:string};
 const readOutputs=(entry:any,base:string)=>{
  const result:string[]=[];
  for(const node of Object.values(entry?.outputs||{}) as any[])for(const group of ['videos','gifs','images'])for(const item of node?.[group]||[]){
