@@ -28,13 +28,21 @@ const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  * This deliberately uses a diffusion checkpoint + VAE + KSampler, not FFmpeg
  * image filters, CSS, sharpening kernels, or a super-resolution model.
  */
-export function createVideoAIEnhancementService({objectStorage,outputDir}){
+export function createVideoAIEnhancementService({objectStorage,outputDir,resolveComfyUIEndpoint,rememberComfyUIPrompt,rememberComfyUIHistory}){
  const root=path.resolve(outputDir);
- const baseUrl=()=>String(process.env.MULTIAI_COMFYUI_URL||'http://127.0.0.1:8188').replace(/\/+$/,'');
- const request=async(url,options={})=>{const response=await fetch(url,{...options,signal:AbortSignal.timeout(options.timeout||30000)});if(!response.ok)throw bad('ComfyUI respondeu HTTP '+response.status+' em '+new URL(url).pathname+'.',response.status===404?503:502);return response;};
+ const baseUrl=()=>String(process.env.MULTIAI_COMFYUI_INTERNAL_URL||process.env.MULTIAI_COMFYUI_URL||'http://127.0.0.1:8189').replace(/\/+$/,'');
+ const responseBases=new WeakMap();
+ const request=async(requestPath,options={})=>{
+  const base=typeof resolveComfyUIEndpoint==='function'?await resolveComfyUIEndpoint(requestPath):baseUrl();
+  const url=base+requestPath;
+  const response=await fetch(url,{...options,signal:AbortSignal.timeout(options.timeout||30000)});
+  if(!response.ok)throw bad('ComfyUI respondeu HTTP '+response.status+' em '+new URL(url).pathname+'.',response.status===404?503:502);
+  responseBases.set(response,base);
+  return response;
+ };
  const status=async()=>{
   try{
-   const [stats,models]=await Promise.all([request(baseUrl()+'/system_stats'),request(baseUrl()+'/models/checkpoints')]);
+   const [stats,models]=await Promise.all([request('/system_stats'),request('/models/checkpoints')]);
    const system=await stats.json(),available=await models.json();
    return {available:true,baseUrl:baseUrl(),models:Array.isArray(available)?available:[],device:system?.devices?.[0]?.name||null,method:'AI image-to-image diffusion restoration (CheckpointLoaderSimple + VAEEncode + KSampler + VAEDecode)'};
   }catch(error){return {available:false,baseUrl:baseUrl(),models:[],error:String(error.message||error),method:'AI image-to-image diffusion restoration (ComfyUI)'};}
@@ -55,12 +63,12 @@ export function createVideoAIEnhancementService({objectStorage,outputDir}){
    await run(process.env.FFMPEG_PATH||'ffmpeg',['-hide_banner','-v','error','-i',source.path,'-map','0:v:0','-vsync','0',path.join(framesIn,'frame-%08d.png')],Math.max(120000,metadata.duration*3000));
    const names=(await fs.readdir(framesIn)).filter(name=>/^frame-\d+\.png$/i.test(name)).sort();
    if(!names.length||names.length>5400)throw bad('Quantidade de frames inválida para edição automática por IA.',413);
-   const clientId=randomUUID(),origin=baseUrl(),seed=Number(BigInt('0x'+randomUUID().replace(/-/g,'').slice(0,12))%BigInt(2147483647));
+   const clientId=randomUUID(),seed=Number(BigInt('0x'+randomUUID().replace(/-/g,'').slice(0,12))%BigInt(2147483647));
    const positive='Perform a careful professional image restoration and natural video color correction on this exact frame. Analyze the actual image and correct only defects that are present: improve exposure and brightness when needed, recover visible shadow and highlight detail, balance contrast, correct white balance and color casts, improve natural color fidelity and lighting, restore realistic saturation, recover fine texture and perceived definition, and improve natural edge clarity without halos. Preserve the exact scene, objects, people, faces, identity, anatomy, clothing, background, camera framing, geometry, text, and all original content. Keep skin tones realistic, gradients smooth, and the result photorealistic. Do not stylize or invent details.';
    const negative='changed identity, different face, altered anatomy, extra fingers, changed objects, changed background, changed composition, crop, zoom, invented objects, text changes, watermark, illustration, painting, cartoon, oversaturated colors, unnatural skin, excessive contrast, clipped highlights, crushed blacks, halos, ringing, oversharpening, plastic texture, heavy denoising, artifacts, banding, flicker-like details';
    for(let index=0;index<names.length;index++){
     const filename=names[index],form=new FormData();form.append('image',new Blob([await fs.readFile(path.join(framesIn,filename))],{type:'image/png'}),filename);form.append('overwrite','true');
-    const uploaded=await request(origin+'/upload/image',{method:'POST',body:form,timeout:120000}),uploadData=await uploaded.json();
+    const uploaded=await request('/upload/image',{method:'POST',body:form,timeout:120000}),uploadData=await uploaded.json();
     const prompt={
      '1':{class_type:'LoadImage',inputs:{image:uploadData.name}},
      '2':{class_type:'CheckpointLoaderSimple',inputs:{ckpt_name:model}},
@@ -72,13 +80,13 @@ export function createVideoAIEnhancementService({objectStorage,outputDir}){
      '8':{class_type:'SaveImage',inputs:{images:['7',0],filename_prefix:'MultiAI_AI_Enhanced'}}
     };
     prompt['6'].inputs.model=['2',0];prompt['6'].inputs.positive=['3',0];prompt['6'].inputs.negative=['4',0];prompt['6'].inputs.latent_image=['5',0];
-    const queued=await request(origin+'/prompt',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({prompt,client_id:clientId}),timeout:30000});
-    const queueData=await queued.json();if(queueData.error||!queueData.prompt_id)throw bad('ComfyUI não aceitou o workflow de edição automática: '+JSON.stringify(queueData.error||queueData),502);
+    const queued=await request('/prompt',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({prompt,client_id:clientId}),timeout:30000});
+    const queueData=await queued.json();if(queueData.error||!queueData.prompt_id)throw bad('ComfyUI não aceitou o workflow de edição automática: '+JSON.stringify(queueData.error||queueData),502);const submissionEndpoint=responseBases.get(queued)||baseUrl();if(typeof rememberComfyUIPrompt==='function')await rememberComfyUIPrompt(queueData.prompt_id,submissionEndpoint);
     let history=null,finished=false;
-    for(let attempt=0;attempt<900;attempt++){await delay(1000);const response=await request(origin+'/history/'+queueData.prompt_id,{timeout:30000});const data=await response.json();history=data?.[queueData.prompt_id];if(history?.status?.status_str==='error')throw bad('Falha de inferência IA no frame '+(index+1)+': '+JSON.stringify(history.status.messages||[]).slice(0,1200),422);if(history?.outputs?.['8']?.images?.length){finished=true;break;}}
+    for(let attempt=0;attempt<900;attempt++){await delay(1000);const response=await request('/history/'+queueData.prompt_id,{timeout:30000});const data=await response.json();if(typeof rememberComfyUIHistory==='function')await rememberComfyUIHistory(queueData.prompt_id,responseBases.get(response)||submissionEndpoint,JSON.stringify(data));history=data?.[queueData.prompt_id];if(history?.status?.status_str==='error')throw bad('Falha de inferência IA no frame '+(index+1)+': '+JSON.stringify(history.status.messages||[]).slice(0,1200),422);if(history?.outputs?.['8']?.images?.length){finished=true;break;}}
     if(!finished)throw bad('Tempo limite aguardando a edição IA do frame '+(index+1)+'.',504);
     const imageInfo=history.outputs['8'].images[0],query=new URLSearchParams({filename:imageInfo.filename,subfolder:imageInfo.subfolder||'',type:imageInfo.type||'output'});
-    const imageResponse=await request(origin+'/view?'+query.toString(),{timeout:120000}),bytes=Buffer.from(await imageResponse.arrayBuffer());
+    const imageResponse=await request('/view?'+query.toString(),{timeout:120000}),bytes=Buffer.from(await imageResponse.arrayBuffer());
     if(bytes.length<1024)throw bad('ComfyUI retornou um frame de saída inválido.',422);
     await fs.writeFile(path.join(framesOut,filename),bytes);
    }
