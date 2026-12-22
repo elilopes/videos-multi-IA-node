@@ -529,6 +529,8 @@ const { createOllamaRuntime } = await import('./ollama-runtime.mjs');
 const localModelManager = createLocalModelManager();
 const { createComfyUIRuntime } = await import('./comfyui-runtime.mjs');
 const comfyRuntime = createComfyUIRuntime();
+const { createComfyUIRouting } = await import('./comfyui-routing.mjs');
+const comfyRouting = createComfyUIRouting({ getInternalStatus: () => comfyRuntime.status() });
 const ollamaRuntime = createOllamaRuntime();
 const { createVideoOrchestrator } = await import('./video-orchestrator.mjs');
 const { createProjectDataService } = await import('./project-data.mjs');
@@ -952,6 +954,8 @@ server.headersTimeout = 60 * 1000;
     if (url.pathname === '/api/local-ai/ollama' && req.method === 'GET') return send(res, 200, { result: await ollamaRuntime.detect() });
     if (url.pathname === '/api/local-ai/comfyui-detect' && req.method === 'GET') { try { return send(res, 200, { result: await localModelManager.detectComfyUI() }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao detectar ComfyUI.' }); } }
     if (url.pathname === '/api/comfyui/runtime' && req.method === 'GET') { try { return send(res, 200, await comfyRuntime.status()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar runtime ComfyUI.' }); } }
+    if (url.pathname === '/api/comfyui/routing' && req.method === 'GET') { try { return send(res, 200, await comfyRouting.getSettings()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar configuração de runtime.' }); } }
+    if (url.pathname === '/api/comfyui/routing' && req.method === 'PUT') { try { const input = await bodyJson(req, 8192); return send(res, 200, await comfyRouting.updateSettings(input)); } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao salvar configuração de runtime.' }); } }
     if (url.pathname === '/api/comfyui/runtime/install' && req.method === 'POST') { try { const result = await comfyRuntime.install(); return send(res, 200, { ok: true, result }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Instalação do ComfyUI falhou.', status: await comfyRuntime.status() }); } }
     if (url.pathname === '/api/comfyui/runtime/cancel' && req.method === 'POST') return send(res, 200, comfyRuntime.cancel());
     if (url.pathname === '/api/comfyui/runtime/start' && req.method === 'POST') { try { return send(res, 200, await comfyRuntime.start()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao iniciar ComfyUI.' }); } }
@@ -968,8 +972,8 @@ server.headersTimeout = 60 * 1000;
       if (!['GET', 'POST', 'PUT', 'DELETE'].includes(req.method)) return send(res, 405, { error: 'Método não permitido para o proxy ComfyUI.' });
       let target;
       try {
-        const configuredBase = String(req.headers['x-comfyui-base-url'] || process.env.MULTIAI_COMFYUI_URL || 'http://127.0.0.1:8188').trim();
-        target = new URL(configuredBase);
+        const explicitBase = String(req.headers['x-comfyui-base-url'] || '').trim();
+        target = new URL(await comfyRouting.resolveEndpoint(explicitBase));
         const loopback = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(target.hostname.toLowerCase());
         if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password || target.search || target.hash ||
             target.pathname.split('/').some(part => part === '.' || part === '..') ||
