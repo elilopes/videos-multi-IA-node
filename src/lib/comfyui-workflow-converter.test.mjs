@@ -18,7 +18,7 @@ test('detects API and visual workflow formats', () => {
 test('converts standard visual nodes, widget values and links', () => {
   const result = convertComfyVisualWorkflow({
     nodes: [
-      { id: 1, type: 'CheckpointLoaderSimple', mode: 0, inputs: [{ name: 'ckpt_name', link: null }], widgets_values: ['video.safetensors'], outputs: [{ links: [10] }] },
+      { id: 1, type: 'CheckpointLoaderSimple', mode: 0, inputs: [{ name: 'ckpt_name', link: null }], widgets_values: ['video.safetensors'], outputs: [{ links: null }, { links: [10] }] },
       { id: 2, type: 'CLIPTextEncode', mode: 0, inputs: [{ name: 'text', link: null }, { name: 'clip', link: 10 }], widgets_values: ['A cinematic scene'], outputs: [{ links: null }] },
     ],
     links: [[10, 1, 1, 2, 1, 'CLIP']],
@@ -82,7 +82,7 @@ test('uses actual ComfyUI object_info and infers unconnected required widgets', 
   };
   const result = convertComfyVisualWorkflow({
     nodes: [
-      { id: 11, type: 'CheckpointLoaderSimple', mode: 0, inputs: [], widgets_values: ['video.safetensors'], outputs: [{ links: [71] }] },
+      { id: 11, type: 'CheckpointLoaderSimple', mode: 0, inputs: [], widgets_values: ['video.safetensors'], outputs: [{ links: null }, { links: [71] }] },
       { id: 12, type: 'CLIPTextEncode', mode: 0, inputs: [{ name: 'clip', link: 71 }], widgets_values: ['A dramatic shot'], outputs: [] },
     ],
     links: [[71, 11, 1, 12, 1, 'CLIP']],
