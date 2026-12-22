@@ -536,6 +536,7 @@ const { createVectorIndexService } = await import('./vector-index.mjs');
 const { createObjectStorageService } = await import('./object-storage.mjs');
 const { createVideoPostProductionService } = await import('./video-post-production.mjs');
 const { createVideoAIUpscalingService } = await import('./video-ai-upscaling.mjs');
+const { createVideoAIEnhancementService } = await import('./video-ai-enhancement.mjs');
 const { createAvatarLipSyncService } = await import('./avatar-lipsync.mjs');
 const { createCharacterMemoryService } = await import('./character-memory.mjs');
 const { createNarrativeDetectionService } = await import('./narrative-detection.mjs');
@@ -554,6 +555,7 @@ const vectorIndex = await createVectorIndexService({ indexPath: path.resolve(pro
 const objectStorage = createObjectStorageService({ root: path.resolve(process.env.MULTIAI_OBJECT_STORAGE_PATH || path.join(ROOT, 'data', 'object-storage')) });
 const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
 const videoAIUpscaling = createVideoAIUpscalingService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_AI_UPSCALE_PATH || path.join(ROOT, 'data', 'ai-upscales')) });
+const videoAIEnhancement = createVideoAIEnhancementService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_AI_ENHANCEMENT_PATH || path.join(ROOT, 'data', 'ai-enhancements')) });
 const localVideoRuntime = createLocalVideoRuntime({onGenerate:async(result,input,outputPath)=>{
   const projectId=String(input.projectId||'');
   if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!outputPath)return result;
@@ -1399,6 +1401,12 @@ server.headersTimeout = 60 * 1000;
       const input=await bodyJson(req,64*1024);
       try{return send(res,200,{result:await videoAIUpscaling.upscale(input)});}
       catch(error){return send(res,error.status||500,{error:error.message||'Falha na super-resolução por IA.'});}
+    }
+    if(url.pathname==='/api/video-ai-enhancement/status'&&req.method==='GET')return send(res,200,await videoAIEnhancement.status());
+    if(url.pathname==='/api/video-ai-enhancement/run'&&req.method==='POST'){
+      const input=await bodyJson(req,64*1024);
+      try{return send(res,200,{result:await videoAIEnhancement.enhance(input)});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha na edição automática por IA.'});}
     }
     if(url.pathname==='/api/video-post-production/render'&&req.method==='POST'){
       const input=await bodyJson(req,1024*1024);
