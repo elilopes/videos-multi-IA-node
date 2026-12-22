@@ -14,6 +14,8 @@ test('editor route rejects traversal and malformed encoded paths', () => {
   assert.throws(() => mapComfyUIEditorPath(COMFYUI_EDITOR_PREFIX + '/%2e%2e/secrets'), /inválido/);
   assert.throws(() => mapComfyUIEditorPath(COMFYUI_EDITOR_PREFIX + '/%5csecret'), /inválido/);
   assert.throws(() => mapComfyUIEditorPath(COMFYUI_EDITOR_PREFIX + '/%00'), /inválido/);
+  assert.throws(() => mapComfyUIEditorPath(COMFYUI_EDITOR_PREFIX + '/assets%3Foverride=1'), /inválido/);
+  assert.throws(() => mapComfyUIEditorPath(COMFYUI_EDITOR_PREFIX + '/assets%23fragment'), /inválido/);
 });
 
 test('editor HTML rewrites root-relative frontend resources into the same-origin mount', () => {
