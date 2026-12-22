@@ -14,7 +14,8 @@ test('ComfyUI routing keeps internal runtime primary and external fallback opt-i
   globalThis.fetch = async url => ({ ok: String(url).startsWith('http://127.0.0.1:8190/') });
   try {
     const { createComfyUIRouting } = await import('./comfyui-routing.mjs?test=' + Date.now());
-    const routing = createComfyUIRouting({ getInternalStatus: async () => ({ installed: false, apiResponding: false, phase: 'stopped' }) });
+    let internalInstalled = false;
+    const routing = createComfyUIRouting({ getInternalStatus: async () => ({ installed: internalInstalled, apiResponding: internalInstalled, phase: internalInstalled ? 'running' : 'stopped' }) });
     const defaults = await routing.getSettings();
     assert.equal(defaults.primaryRuntime, 'internal');
     assert.equal(defaults.internalEnabled, true);
@@ -23,6 +24,10 @@ test('ComfyUI routing keeps internal runtime primary and external fallback opt-i
     const configured = await routing.updateSettings({ externalUrl: 'http://127.0.0.1:8190', externalFallbackEnabled: true });
     assert.equal(configured.activeRuntime, 'external-fallback');
     assert.equal(await routing.resolveEndpoint(), 'http://127.0.0.1:8190');
+    internalInstalled = true;
+    const internalPrimary = await routing.getSettings();
+    assert.equal(internalPrimary.activeRuntime, 'internal');
+    assert.equal(await routing.resolveEndpoint(), 'http://127.0.0.1:8189');
     await assert.rejects(() => routing.updateSettings({ internalEnabled: false }), /não pode ser desativado/);
     await assert.rejects(() => routing.updateSettings({ externalUrl: 'http://example.com:8188', externalFallbackEnabled: true }), /URL do ComfyUI inválida/);
   } finally {
