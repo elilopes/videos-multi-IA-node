@@ -20,6 +20,18 @@ A aba Sistema → ComfyUI → Workflows contém links para exemplos mantidos pel
 | Wan 2.1 | First / Last Frame | Condicionamento por quadro inicial e final | https://github.com/Comfy-Org/example_workflows/tree/main/wan2.1_flf2v |
 | Várias famílias | Catálogo oficial ComfyUI | Wan 2.1/2.2, LTX, HunyuanVideo, CogVideoX, Mochi e mais | https://comfy.org/workflows/tag/video-generation/ |
 
+## Biblioteca persistente por projeto no MultiAI Film Studio
+
+A aba **Workflows** também mantém uma biblioteca local vinculada ao projeto ativo. Ela permite:
+
+- Salvar o workflow atual sem substituir os arquivos importados.
+- Manter o JSON visual original e o grafo API convertido em campos separados.
+- Atualizar uma entrada existente pelo nome dentro do mesmo projeto, com incremento de revisão.
+- Carregar novamente um workflow salvo, duplicar, exportar ou excluir.
+- Manter workflows de projetos diferentes separados.
+
+Os registros são armazenados no IndexedDB do navegador (Dexie), na tabela `comfyWorkflows`. Portanto, nesta etapa a biblioteca é persistente no mesmo perfil/navegador e não deve ser considerada sincronizada entre dispositivos ou usuários. A sincronização multiusuário deverá ser conectada à camada de armazenamento de projetos do backend em uma etapa posterior.
+
 ## Como importar corretamente
 
 1. Abra a fonte oficial e baixe o workflow no formato visual/editor.
