@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCipheriv, createDecipheriv, createHmac, createSign, createPrivateKey, createHash, randomBytes, timingSafeEqual, scryptSync } from 'node:crypto';
 import { isLocalComfyProxyRequest } from './comfyui-security.mjs';
+import { COMFYUI_EDITOR_PREFIX, mapComfyUIEditorPath, mapComfyUIEditorWebSocketPath, rewriteComfyUIEditorHtml } from './comfyui-editor-proxy.mjs';
 import { estimateVideoGeneration, listVideoModelCapabilities } from './video-capabilities.mjs';
 import { getProviderAccountStatuses } from './provider-account-status.mjs';
 import { createExternalApiSecurity } from './external-api-security.mjs';
@@ -973,15 +974,18 @@ server.headersTimeout = 60 * 1000;
     if (url.pathname.startsWith('/api/local-ai/')) { const handled = await localVideoRuntime.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
     const localVideoMatch=url.pathname.match(/^\/api\/local\/videos\/([a-zA-Z0-9._-]+)$/);
     if(localVideoMatch&&req.method==='GET'){const outputRoot=path.resolve(process.env.MULTIAI_LOCAL_AI_PATH||path.join(ROOT,'data','local-ai'),'outputs');const file=path.resolve(outputRoot,localVideoMatch[1]);if(!file.startsWith(outputRoot+path.sep))return send(res,400,{error:'Caminho inválido.'});try{const stat=await fs.stat(file);res.writeHead(200,{'content-type':'video/mp4','content-length':stat.size,'cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(file).pipe(res);}catch{return send(res,404,{error:'Vídeo local não encontrado.'});}}
-    if (url.pathname.startsWith('/api/comfyui/proxy/')) {
-      const proxyPath = url.pathname.slice('/api/comfyui/proxy'.length) + url.search;
-      let decodedPath = proxyPath;
-      try { decodedPath = decodeURIComponent(proxyPath.split('?')[0]); } catch { return send(res, 400, { error: 'Caminho ComfyUI inválido.' }); }
+    const isComfyEditorRequest = url.pathname === COMFYUI_EDITOR_PREFIX || url.pathname.startsWith(COMFYUI_EDITOR_PREFIX + '/');
+    const isComfyApiProxyRequest = url.pathname.startsWith('/api/comfyui/proxy/');
+    if (isComfyEditorRequest || isComfyApiProxyRequest) {
+      let proxyPath;
+      try { proxyPath = isComfyEditorRequest ? mapComfyUIEditorPath(url.pathname, url.search) : url.pathname.slice('/api/comfyui/proxy'.length) + url.search; }
+      catch (error) { return send(res, error.status || 400, { error: error.message || 'Caminho ComfyUI inválido.' }); }
+      const decodedPath = proxyPath.split('?')[0];
       if (!proxyPath.startsWith('/') || proxyPath.startsWith('//') || decodedPath.includes(String.fromCharCode(92)) || decodedPath.split('/').some(part => part === '.' || part === '..')) return send(res, 400, { error: 'Caminho ComfyUI inválido.' });
-      if (!['GET', 'POST', 'PUT', 'DELETE'].includes(req.method)) return send(res, 405, { error: 'Método não permitido para o proxy ComfyUI.' });
+      if (!(isComfyEditorRequest ? ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] : ['GET', 'POST', 'PUT', 'DELETE']).includes(req.method)) return send(res, 405, { error: 'Método não permitido para o proxy ComfyUI.' });
       let target;
       try {
-        const explicitBase = String(req.headers['x-comfyui-base-url'] || '').trim();
+        const explicitBase = isComfyEditorRequest ? '' : String(req.headers['x-comfyui-base-url'] || '').trim();
         target = new URL(await comfyRouting.resolveEndpoint(explicitBase, proxyPath));
         const loopback = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(target.hostname.toLowerCase());
         if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password || target.search || target.hash ||
@@ -1007,6 +1011,19 @@ server.headersTimeout = 60 * 1000;
         for (const name of ['content-type', 'content-length', 'content-disposition', 'accept-ranges', 'content-range', 'cache-control']) if (upstreamRes.headers[name]) responseHeaders[name] = upstreamRes.headers[name];
         responseHeaders['cache-control'] = 'no-store';
         const requestPath = decodedPath;
+        if (isComfyEditorRequest && /text\\/html/i.test(String(upstreamRes.headers['content-type'] || ''))) {
+          const chunks = []; let size = 0; let overflow = false;
+          upstreamRes.on('data', chunk => { size += chunk.length; if (size <= 8 * 1024 * 1024) chunks.push(chunk); else overflow = true; });
+          upstreamRes.once('end', () => {
+            if (overflow) return send(res, 502, { error: 'HTML do editor ComfyUI excedeu o limite de segurança do proxy.' });
+            const html = rewriteComfyUIEditorHtml(Buffer.concat(chunks).toString('utf8'));
+            delete responseHeaders['content-length'];
+            responseHeaders['content-type'] = 'text/html; charset=utf-8';
+            res.writeHead(upstreamRes.statusCode || 200, responseHeaders);
+            res.end(html);
+          });
+          return;
+        }
         const promptSubmission = req.method === 'POST' && requestPath === '/prompt';
         const historyRequest = req.method === 'GET' && /^\/history\/[^/]+$/.test(requestPath);
         if (promptSubmission || historyRequest) {
@@ -1489,4 +1506,85 @@ server.headersTimeout = 60 * 1000;
     return send(res, 404, { error: 'Endpoint não encontrado.' });
   } catch (error) { return send(res, error.status || 500, { error: error.message || 'Erro interno.' }); }
 });
+server.on('upgrade', (req, socket, head) => {
+  let requestUrl;
+  try { requestUrl = new URL(req.url || '/', 'http://multiai.local'); } catch { socket.destroy(); return; }
+  const upstreamPath = mapComfyUIEditorWebSocketPath(requestUrl.pathname, requestUrl.search);
+  if (upstreamPath === null) { socket.destroy(); return; }
+  if (!sameOrigin(req) || !authenticated(req)) {
+    socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    return;
+  }
+  (async () => {
+    const target = new URL(await comfyRouting.resolveEndpoint('', upstreamPath));
+    const loopback = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(target.hostname.toLowerCase());
+    if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password || target.search || target.hash ||
+        target.pathname.split('/').some(part => part === '.' || part === '..') ||
+        (target.protocol === 'http:' && !loopback) ||
+        (target.protocol === 'https:' && !loopback && process.env.MULTIAI_COMFYUI_ALLOW_REMOTE !== 'true')) {
+      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
+    let apiKey = '';
+    try {
+      const vault = await readVault();
+      if (vault.comfyui) apiKey = String(JSON.parse(decrypt(vault.comfyui)).apiKey || '');
+    } catch {
+      socket.end('HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
+    const prefix = target.pathname.replace(/\/+$/, '');
+    const headers = {
+      host: target.host,
+      connection: 'Upgrade',
+      upgrade: 'websocket',
+      origin: target.origin,
+      'sec-websocket-key': req.headers['sec-websocket-key'],
+      'sec-websocket-version': req.headers['sec-websocket-version'] || '13',
+    };
+    for (const name of ['sec-websocket-protocol', 'sec-websocket-extensions']) if (req.headers[name]) headers[name] = req.headers[name];
+    if (apiKey) headers['X-API-Key'] = apiKey;
+    const transport = target.protocol === 'https:' ? https : http;
+    const upstream = transport.request({
+      hostname: target.hostname.replace('[', '').replace(']', ''),
+      port: target.port || undefined,
+      protocol: target.protocol,
+      method: 'GET',
+      path: prefix + upstreamPath,
+      headers,
+      timeout: 30000,
+    });
+    upstream.on('upgrade', (response, upstreamSocket, upstreamHead) => {
+      let handshake = 'HTTP/1.1 ' + (response.statusCode || 101) + ' ' + (response.statusMessage || 'Switching Protocols') + '\r\n';
+      for (const name of ['upgrade', 'connection', 'sec-websocket-accept', 'sec-websocket-protocol', 'sec-websocket-extensions']) {
+        if (response.headers[name]) handshake += name + ': ' + response.headers[name] + '\r\n';
+      }
+      socket.write(handshake + '\r\n');
+      if (upstreamHead?.length) socket.write(upstreamHead);
+      if (head?.length) upstreamSocket.write(head);
+      upstreamSocket.on('error', () => socket.destroy());
+      socket.on('error', () => upstreamSocket.destroy());
+      socket.on('close', () => upstreamSocket.destroy());
+      upstreamSocket.on('close', () => socket.destroy());
+      upstreamSocket.pipe(socket);
+      socket.pipe(upstreamSocket);
+    });
+    upstream.on('response', response => {
+      socket.write('HTTP/1.1 ' + (response.statusCode || 502) + ' ' + (response.statusMessage || 'Bad Gateway') + '\r\nConnection: close\r\n\r\n');
+      response.pipe(socket);
+      response.once('end', () => socket.end());
+    });
+    upstream.on('timeout', () => upstream.destroy(new Error('Tempo limite no WebSocket do ComfyUI.')));
+    upstream.on('error', error => {
+      if (socket.destroyed) return;
+      socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      process.stderr.write('[ComfyUI WebSocket] ' + error.message + '\n');
+    });
+    upstream.end();
+  })().catch(error => {
+    if (!socket.destroyed) socket.end('HTTP/1.1 ' + (error.status || 502) + ' Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    process.stderr.write('[ComfyUI WebSocket] ' + error.message + '\n');
+  });
+});
+
 server.listen(PORT, HOST, () => process.stdout.write('MultiAI Node secure backend listening on ' + HOST + ':' + PORT + '\\n'));
