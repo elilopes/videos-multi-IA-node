@@ -3,6 +3,13 @@ const issue = (code, message, node, input) => ({
 });
 const isRecord = value => !!value && typeof value === 'object' && !Array.isArray(value);
 const schemaConfig = schema => Array.isArray(schema) && isRecord(schema[1]) ? schema[1] : {};
+const schemaType = schema => Array.isArray(schema) ? String(schema[0] || '').toUpperCase() : '';
+const isWidgetSchema = (definition, visualInput) => {
+  const config = schemaConfig(definition);
+  if (config.forceInput === true) return false;
+  if (config.widget || visualInput?.widget) return true;
+  return ['INT', 'FLOAT', 'STRING', 'BOOLEAN', 'COMBO'].includes(schemaType(definition));
+};
 
 export function isComfyApiPrompt(value) {
   if (!isRecord(value) || !Object.keys(value).length) return false;
@@ -32,7 +39,7 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
     const tuple = Array.isArray(raw)
       ? { id: raw[0], from: raw[1], slot: raw[2], to: raw[3], targetSlot: raw[4] }
       : raw;
-    if (!tuple || !Number.isFinite(Number(tuple.id))) {
+    if (!tuple || tuple.id === undefined || tuple.id === null || tuple.id === '' || !Number.isFinite(Number(tuple.id))) {
       errors.push(issue('malformed_link', 'Uma conexão do workflow possui formato inválido e não pode ser convertida.'));
       continue;
     }
@@ -42,10 +49,12 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
       continue;
     }
     const from = tuple.from ?? tuple.origin_id;
-    const slot = Number(tuple.slot ?? tuple.origin_slot);
+    const rawSlot = tuple.slot ?? tuple.origin_slot;
+    const slot = Number(rawSlot);
     const to = tuple.to ?? tuple.target_id;
-    const targetSlot = Number(tuple.targetSlot ?? tuple.target_slot);
-    if (from === undefined || to === undefined || !Number.isInteger(slot) || slot < 0 || !Number.isInteger(targetSlot) || targetSlot < 0) {
+    const rawTargetSlot = tuple.targetSlot ?? tuple.target_slot;
+    const targetSlot = Number(rawTargetSlot);
+    if (from === undefined || from === null || to === undefined || to === null || rawSlot === undefined || rawSlot === null || rawTargetSlot === undefined || rawTargetSlot === null || !Number.isInteger(slot) || slot < 0 || !Number.isInteger(targetSlot) || targetSlot < 0) {
       errors.push(issue('malformed_link', 'A conexão ' + id + ' não identifica nós e slots de origem/destino válidos.'));
       continue;
     }
@@ -82,7 +91,7 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
         const visualInput = visualByName.get(name);
         let widgetValue;
         let hasWidgetValue = false;
-        const isWidget = Boolean(config.widget || visualInput?.widget || (!visualInput && schemaIndex === 0) || (!visualInput && Array.isArray(widgetValues) && widgetIndex < widgetValues.length));
+        const isWidget = isWidgetSchema(definition, visualInput);
         if (isWidget) {
           if (Array.isArray(widgetValues) && widgetIndex < widgetValues.length) {
             widgetValue = widgetValues[widgetIndex++];
