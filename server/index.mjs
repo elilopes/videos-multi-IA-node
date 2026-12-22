@@ -1519,7 +1519,7 @@ server.on('upgrade', (req, socket, head) => {
   }
   const websocketKey = String(req.headers['sec-websocket-key'] || '');
   if (String(req.headers.upgrade || '').toLowerCase() !== 'websocket' || !/^[A-Za-z0-9+/]{22}==$/.test(websocketKey)) {
-    socket.end('HTTP/1.1 400 Bad Request\\r\\nConnection: close\\r\\nContent-Length: 0\\r\\n\\r\\n');
+    socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
     return;
   }
   (async () => {
