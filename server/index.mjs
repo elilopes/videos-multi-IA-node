@@ -535,6 +535,7 @@ const { createProjectDataService } = await import('./project-data.mjs');
 const { createVectorIndexService } = await import('./vector-index.mjs');
 const { createObjectStorageService } = await import('./object-storage.mjs');
 const { createVideoPostProductionService } = await import('./video-post-production.mjs');
+const { createVideoAIUpscalingService } = await import('./video-ai-upscaling.mjs');
 const { createAvatarLipSyncService } = await import('./avatar-lipsync.mjs');
 const { createCharacterMemoryService } = await import('./character-memory.mjs');
 const { createNarrativeDetectionService } = await import('./narrative-detection.mjs');
@@ -552,6 +553,7 @@ const buildContext = ({projectId,sceneId,characterIds,environmentId,includeConti
 const vectorIndex = await createVectorIndexService({ indexPath: path.resolve(process.env.MULTIAI_VECTOR_INDEX_PATH || path.join(ROOT, 'data', 'project-vectors.json')), embed: async input => { const result=await providerCall('openai','/v1/embeddings','POST',{model:'text-embedding-3-small',input}); if(!result.ok) throw new Error('Embedding indisponível (HTTP '+result.status+').'); return (result.body?.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } });
 const objectStorage = createObjectStorageService({ root: path.resolve(process.env.MULTIAI_OBJECT_STORAGE_PATH || path.join(ROOT, 'data', 'object-storage')) });
 const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
+const videoAIUpscaling = createVideoAIUpscalingService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_AI_UPSCALE_PATH || path.join(ROOT, 'data', 'ai-upscales')) });
 const localVideoRuntime = createLocalVideoRuntime({onGenerate:async(result,input,outputPath)=>{
   const projectId=String(input.projectId||'');
   if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!outputPath)return result;
@@ -1391,6 +1393,12 @@ server.headersTimeout = 60 * 1000;
         }
         return send(res,200,{result:await avatarLipSync.preflight({projectId,engine:input.engine,task})});
       }catch(error){return send(res,error.status||500,{error:error.message||'Falha no preflight de avatar/lipsync.'});}
+    }
+    if(url.pathname==='/api/video-ai-upscaling/status'&&req.method==='GET')return send(res,200,await videoAIUpscaling.status());
+    if(url.pathname==='/api/video-ai-upscaling/run'&&req.method==='POST'){
+      const input=await bodyJson(req,64*1024);
+      try{return send(res,200,{result:await videoAIUpscaling.upscale(input)});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha na super-resolução por IA.'});}
     }
     if(url.pathname==='/api/video-post-production/render'&&req.method==='POST'){
       const input=await bodyJson(req,1024*1024);
