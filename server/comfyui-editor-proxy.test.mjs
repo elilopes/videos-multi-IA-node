@@ -22,6 +22,7 @@ test('editor HTML rewrites root-relative frontend resources into the same-origin
   const html = '<link href="/assets/app.css"><script src="/extensions/custom.js"></script><link href="/favicon.ico">';
   assert.equal(rewriteComfyUIEditorHtml(html), '<link href="/api/comfyui/editor/assets/app.css"><script src="/api/comfyui/editor/extensions/custom.js"></script><link href="/api/comfyui/editor/favicon.ico">');
   assert.equal(rewriteComfyUIEditorHtml('body{background:url(/assets/bg.png)}const icon="/assets/icon.svg";'), 'body{background:url(/api/comfyui/editor/assets/bg.png)}const icon="/api/comfyui/editor/assets/icon.svg";');
+  assert.equal(rewriteComfyUIEditorHtml('const dev="/src/bootstrap.ts";'), 'const dev="/api/comfyui/editor/src/bootstrap.ts";');
 });
 
 test('editor WebSocket path maps to the upstream ComfyUI socket', () => {
