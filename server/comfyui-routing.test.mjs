@@ -11,7 +11,7 @@ test('ComfyUI routing keeps internal runtime primary and external fallback opt-i
   process.env.MULTIAI_COMFYUI_ROUTING_CONFIG = path.join(temp, 'routing.json');
   process.env.MULTIAI_COMFYUI_INTERNAL_URL = 'http://127.0.0.1:8189';
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async url => ({ ok: String(url).startsWith('http://127.0.0.1:8190/') });
+  globalThis.fetch = async url => ({ ok: String(url).startsWith('http://127.0.0.1:8190/'), json: async () => ({ system: {}, devices: [] }) });
   try {
     const { createComfyUIRouting } = await import('./comfyui-routing.mjs?test=' + Date.now());
     let internalInstalled = false;
