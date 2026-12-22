@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Play, RefreshCw } from 'lucide-react';
 import { db, makeId, now } from '../lib/db';
 import type { Scene } from '../lib/types';
+import { convertComfyVisualWorkflow } from '../lib/comfyui-workflow-converter.mjs';
 
 type Workflow={id:string;projectId:string;name:string;format:'api'|'visual';workflowJson:string;workflowSourceJson:string;createdAt:string;updatedAt:string;revision:number};
 type Run={id:string;projectId:string;sceneId:string;promptId:string;workflowName:string;status:'queued'|'running'|'completed'|'failed'|'cancelled';createdAt:string;updatedAt:string;outputs:string[];error?:string;workflowSnapshot?:string;promptText?:string};
@@ -52,14 +53,33 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
  };
  const refreshRuns=async()=>setRuns(await db.comfyRuns.where('projectId').equals(projectId).reverse().sortBy('createdAt'));
  const execute=async()=>{
-  if(!selected||selected.format!=='api'||!selected.workflowJson.trim()){setError('Selecione um workflow convertido para o formato API.');return;}
+  if(!selected||selected.format==='api'&&!selected.workflowJson.trim()||selected.format==='visual'&&!selected.workflowSourceJson.trim()){setError('Selecione um workflow com JSON original válido para conversão ou execução.');return;}
   if(!scene){setError('Selecione a cena que receberá o resultado.');return;}
   if(!prompt.trim()){setError('Informe o prompt desta execução.');return;}
   setBusy(true);setError('');
   try{
    const settings=await db.comfySettings.get('default');
    if(!settings?.promptNodeId||!settings?.promptInput)throw new Error('Configure o nó e a entrada do prompt na aba Workflows do ComfyUI.');
-   const graph=JSON.parse(selected.workflowJson);
+   let graph:any;
+   if(selected.format==='visual'){
+    const visual=JSON.parse(selected.workflowSourceJson);
+    const objectInfo=await request('/object_info');
+    const converted=convertComfyVisualWorkflow(visual,objectInfo);
+    if(!converted.ok){
+     const details=converted.errors.slice(0,12).map((item:any)=>[
+      '['+item.code+']',
+      item.nodeId?'nó #'+item.nodeId+' ('+item.nodeType+')':'workflow',
+      item.input?'entrada '+item.input:'',
+      item.message,
+     ].filter(Boolean).join(' · '));
+     throw new Error('Conversão visual bloqueada. Nenhum grafo foi enviado ao ComfyUI.\\n'+details.join('\\n'));
+    }
+    graph=converted.prompt;
+    if(converted.warnings.length)setError('Conversão concluída com avisos: '+converted.warnings.map((item:any)=>item.message).join(' · '));
+   }else{
+    const parsed=JSON.parse(selected.workflowJson);
+    graph=parsed?.prompt&&typeof parsed.prompt==='object'?parsed.prompt:parsed;
+   }
    const node=graph?.[settings.promptNodeId];
    if(!node?.inputs||!(settings.promptInput in node.inputs))throw new Error('O mapeamento do prompt não existe neste workflow. Revise a configuração na aba Workflows.');
    const contextResponse=await fetch('/api/project-data/context/build',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId,sceneId:scene.id,characterIds:scene.characterIds||[]})});
@@ -117,13 +137,13 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
   return()=>{stopped=true;window.clearInterval(timer);};
  },[activePromptId,connection,projectId]);
  return <section className="section-block">
-  <div className="section-heading"><div><h2>Executar workflow ComfyUI no projeto</h2><p>Acione workflows salvos diretamente a partir da timeline, vinculando a execução a uma cena e ao contexto narrativo do projeto.</p></div><button className="secondary-button" onClick={()=>void load()}><RefreshCw size={14}/> Atualizar</button></div>
+  <div className="section-heading"><div><h2>Executar workflow ComfyUI no projeto</h2><p>Workflows visuais são convertidos no momento da execução usando /object_info; o original permanece intacto. O grafo só é enviado quando todas as validações passam.</p></div><button className="secondary-button" onClick={()=>void load()}><RefreshCw size={14}/> Atualizar</button></div>
   {!workflows.length?<p className="planner-note">Nenhum workflow disponível. Importe e converta um workflow na página ComfyUI, ou configure a pasta da biblioteca nas Configurações Gerais.</p>:<>
-   <label>Workflow<select value={workflowId} onChange={e=>setWorkflowId(e.target.value)}><option value="">Selecione…</option>{workflows.map(item=><option key={item.id} value={item.id}>{item.name} · {item.format==='api'?'API':'visual não convertido'}</option>)}</select></label>
+   <label>Workflow<select value={workflowId} onChange={e=>setWorkflowId(e.target.value)}><option value="">Selecione…</option>{workflows.map(item=><option key={item.id} value={item.id}>{item.name} · {item.format==='api'?'API':'visual · conversão automática'}</option>)}</select></label>
    <label>Cena<select value={sceneId} onChange={e=>setSceneId(e.target.value)}><option value="">Selecione uma cena</option>{scenes.map(item=><option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
    <label>Prompt<textarea rows={3} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Descreva o vídeo ou a alteração que deseja gerar."/></label>
    <label>Prompt negativo (opcional)<textarea rows={2} value={negative} onChange={e=>setNegative(e.target.value)}/></label>
-   <div className="context-inline-actions"><button className="primary-button" disabled={busy||!connection||!selected||selected.format!=='api'||!scene||!prompt.trim()} onClick={()=>void execute()}><Play size={14}/>{busy?' Executando…':' Executar workflow na cena'}</button><span className="planner-note">{connection?.connectionMode==='remote'?'Servidor remoto configurado':'Runtime local principal / fallback configurado'}</span></div>
+   <div className="context-inline-actions"><button className="primary-button" disabled={busy||!connection||!selected||!scene||!prompt.trim()} onClick={()=>void execute()}><Play size={14}/>{busy?' Executando…':' Executar workflow na cena'}</button><span className="planner-note">{connection?.connectionMode==='remote'?'Servidor remoto configurado':'Runtime local principal / fallback configurado'}</span></div>
   </>}
   {error&&<p className="error-text" role="alert">{error}</p>}
   {runs.length>0&&<div className="comfy-run-stats"><span>{runs.length} execuções do projeto</span><span>{runs.filter(r=>r.status==='running'||r.status==='queued').length} ativas</span><span>{runs.filter(r=>r.status==='completed').length} concluídas</span></div>}
