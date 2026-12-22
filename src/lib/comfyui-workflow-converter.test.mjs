@@ -266,3 +266,24 @@ test('preserves structured custom widget values and connected image, mask and vi
     options: { frames: [0, 12], strength: 0.75, enabled: true },
   });
 });
+
+test('rejects links whose known ComfyUI socket types are incompatible', () => {
+  const typedInfo = {
+    ...objectInfo,
+    ImageSource: { input: { required: {} }, output: ['IMAGE'] },
+    MaskConsumer: { input: { required: { mask: ['MASK', { forceInput: true }] } } },
+    AnyConsumer: { input: { required: { value: ['*', { forceInput: true }] } } },
+  };
+  const makeGraph = (targetType) => ({
+    nodes: [
+      { id: 1, type: 'ImageSource', mode: 0, inputs: [], outputs: [{ links: [90] }] },
+      { id: 2, type: targetType, mode: 0, inputs: [{ name: targetType === 'MaskConsumer' ? 'mask' : 'value', link: 90 }], outputs: [] },
+    ],
+    links: [[90, 1, 0, 2, 0, 'IMAGE']],
+  });
+  const mismatch = convertComfyVisualWorkflow(makeGraph('MaskConsumer'), typedInfo);
+  assert.equal(mismatch.ok, false);
+  assert.ok(mismatch.errors.some(item => item.code === 'link_type_mismatch'));
+  const wildcard = convertComfyVisualWorkflow(makeGraph('AnyConsumer'), typedInfo);
+  assert.equal(wildcard.ok, true);
+});
