@@ -95,6 +95,14 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
       errors.push(issue('malformed_node_input', 'O nó contém uma entrada visual sem nome ou em formato inválido.', node));
     }
     const visualInputs = rawVisualInputs.filter(input => isRecord(input) && typeof input.name === 'string' && input.name);
+    const visualNames = new Set();
+    for (const input of visualInputs) {
+      if (visualNames.has(input.name)) errors.push(issue('duplicate_visual_input', 'O nó possui entradas visuais com nomes duplicados.', node, input.name));
+      visualNames.add(input.name);
+      if (input.link !== undefined && input.link !== null && (input.link === '' || !Number.isFinite(Number(input.link)))) {
+        errors.push(issue('malformed_input_link', 'A entrada visual possui um ID de conexão inválido.', node, input.name));
+      }
+    }
     const visualByName = new Map(visualInputs.map(input => [input.name, input]));
     const visualInputIndexes = new Map(rawVisualInputs.map((input, index) => [input?.name, index]).filter(([name]) => typeof name === 'string'));
     const widgetValues = node.widgets_values;
