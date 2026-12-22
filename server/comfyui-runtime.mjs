@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { probeTorchHardware } from './comfyui-hardware.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OFFICIAL_REPO = 'https://github.com/Comfy-Org/ComfyUI';
@@ -472,19 +473,7 @@ async function install() {
   })();
   return installPromise;
 }
-async function hasAccelerator(python, cwd) {
-  return await new Promise(resolve => {
-    let output = '';
-    let settled = false;
-    const finish = value => { if (settled) return; settled = true; resolve(value); };
-    const probe = spawn(python, ['-c', "import torch; mps = getattr(getattr(torch, 'backends', None), 'mps', None); xpu = getattr(torch, 'xpu', None); print('1' if torch.cuda.is_available() or (mps and mps.is_available()) or (xpu and xpu.is_available()) else '0')"], {
-      cwd, windowsHide: true, shell: false, env: { ...process.env, PYTHONUTF8: '1' }, stdio: ['ignore', 'pipe', 'ignore']
-    });
-    probe.stdout.on('data', chunk => { output += chunk.toString(); });
-    probe.once('error', () => finish(false));
-    probe.once('close', code => finish(code === 0 && output.trim() === '1'));
-  });
-}
+
 async function start() {
   const found = await detect();
   if (!found.installed) throw Object.assign(new Error('ComfyUI não está instalado. Execute a instalação primeiro.'), { status: 409 });
@@ -498,7 +487,10 @@ async function start() {
     }
   } catch {}
   const python = found.python;
-  const acceleratorAvailable = await hasAccelerator(python, found.root);
+  const torchHardware = await probeTorchHardware(python, found.root);
+  state.accelerator = torchHardware.accelerator;
+  log(torchHardware.available ? 'PyTorch GPU ativa: ' + torchHardware.device + ' (' + torchHardware.accelerator + ').' : 'PyTorch sem GPU compatível; execução em CPU. ' + (torchHardware.reason || ''));
+  const acceleratorAvailable = torchHardware.available;
   const comfyArgs = ['main.py', '--listen', '127.0.0.1', '--port', String(new URL(API_URL).port || 8188)];
   if (!acceleratorAvailable) { comfyArgs.push('--cpu'); log('Nenhum backend CUDA/MPS/XPU disponível no ambiente Python do ComfyUI; iniciando em modo CPU.'); }
   child = spawn(python, comfyArgs, {
@@ -540,11 +532,12 @@ function cancel() {
 }
 async function status() {
   const found = await detect();
+  const torchHardware = await probeTorchHardware(found.python, found.root);
   let apiResponding = false;
   try { const response = await fetch(API_URL + '/system_stats', { signal: AbortSignal.timeout(1500) }); apiResponding = await isComfyUIApiResponse(response); } catch {}
   if (apiResponding && !child) { state.phase = 'running'; state.message = 'ComfyUI está respondendo (instância externa).'; }
   if (!apiResponding && !child && state.phase === 'running') { state.phase = 'stopped'; state.message = 'A API ComfyUI não está respondendo.'; }
-  return { ...found, phase: state.phase, progress: state.progress, message: state.message, error: state.error, logs: state.logs.slice(-80), pid: state.pid, apiResponding, accelerator: state.accelerator || found.accelerator || null, platform: process.platform, architecture: process.arch, provisioningSupported: process.platform === 'win32' && process.arch === 'x64' };
+  return { ...found, phase: state.phase, progress: state.progress, message: state.message, error: state.error, logs: state.logs.slice(-80), pid: state.pid, apiResponding, accelerator: torchHardware.accelerator || state.accelerator || found.accelerator || 'cpu', torchHardware, platform: process.platform, architecture: process.arch, provisioningSupported: process.platform === 'win32' && process.arch === 'x64' };
 }
 export function createComfyUIRuntime() { return { detect, install, start, stop, cancel, status }; }
 
