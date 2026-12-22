@@ -15,6 +15,7 @@ class FilmStudioDatabase extends Dexie {
   productionSettings!:Table<ProjectProductionSettings,string>;
   comfyRuns!:Table<ComfyRunRecord,string>;
   comfySettings!:Table<ComfySettingsRecord,string>;
+  comfyWorkflows!:Table<{id:string;projectId:string;name:string;format:'api'|'visual';workflowJson:string;workflowSourceJson:string;createdAt:string;updatedAt:string;revision:number},string>;
   contextMemories!:Table<ContextMemoryRecord,string>;
   generatedAssets!:Table<GeneratedAssetRecord,string>;
   projectEvents!:Table<{id:string;projectId:string;type:string;title:string;description?:string;entityId?:string;entityType?:string;createdAt:string;metadata?:Record<string,unknown>},string>;
@@ -154,6 +155,18 @@ class FilmStudioDatabase extends Dexie {
       timelineVersions:'id, projectId, sequenceId, version, createdAt',
       librasVideos:'id, projectId, createdAt', librasSigns:'id, projectId, videoId, word, gloss, category, reviewerStatus, createdAt',
       librasRigs:'id, projectId, updatedAt'
+    });
+    this.version(18).stores({
+      projects:'id, updatedAt', scenes:'id, projectId, status, createdAt, scriptDocumentId', characters:'id, projectId, name',
+      conversations:'id, projectId, updatedAt, createdAt', messages:'id, projectId, conversationId, role, createdAt',
+      videos:'id, projectId, sceneId, status, createdAt', productionSettings:'projectId, mode, updatedAt',
+      comfyRuns:'id, projectId, promptId, status, createdAt', comfySettings:'id', comfyWorkflows:'id, projectId, name, updatedAt',
+      contextMemories:'id, projectId, category, priority, updatedAt', generatedAssets:'id, projectId, runId, videoId, createdAt',
+      projectEvents:'id, projectId, type, createdAt, entityId', productionSequences:'id, projectId, updatedAt',
+      narrativeSuggestions:'id, projectId, conversationId, characterId, status, createdAt', characterVersions:'id, projectId, characterId, version, changeType, createdAt',
+      scriptDocuments:'id, projectId, task, createdAt', projectAssets:'id, projectId, category, name, sourceScriptId, sourceKey, createdAt',
+      personas:'id, projectId, role, enabled, updatedAt', crews:'id, projectId, enabled, updatedAt', splitComparisons:'id, projectId, createdAt', agentRuns:'id, projectId, status, createdAt',
+      timelineVersions:'id, projectId, sequenceId, version, createdAt', librasVideos:'id, projectId, createdAt', librasSigns:'id, projectId, videoId, word, gloss, category, reviewerStatus, createdAt', librasRigs:'id, projectId, updatedAt'
     });
 
 
