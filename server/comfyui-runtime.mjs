@@ -360,8 +360,9 @@ async function installMultiAICharacterNodes(root, python) {
       }
     }
   }
-  const staging = target + '.multiai-staging';
-  await fs.rm(staging, { recursive: true, force: true });
+  const staging = target + '.multiai-staging-' + process.pid;
+  const stagingExists = await fs.lstat(staging).catch(() => null);
+  if (stagingExists) throw new Error('Uma pasta temporária do nó MultiAI já existe. Verifique-a antes de tentar novamente; nenhum arquivo foi removido.');
   await fs.cp(sourceRoot, staging, {
     recursive: true,
     filter: sourcePath => !sourcePath.includes(path.sep + '__pycache__' + path.sep) && !sourcePath.endsWith('.pyc')
@@ -371,8 +372,17 @@ async function installMultiAICharacterNodes(root, python) {
     installedAt: new Date().toISOString(),
     source: 'repository/comfyui/custom_nodes/ComfyUI-MultiAI-MaskSequenceLoader'
   }, null, 2), { mode: 0o600 });
-  await fs.rm(target, { recursive: true, force: true });
-  await fs.rename(staging, target);
+  let backup = null;
+  if (existing) {
+    backup = target + '.multiai-backup-' + Date.now();
+    await fs.rename(target, backup);
+  }
+  try {
+    await fs.rename(staging, target);
+  } catch (error) {
+    if (backup) await fs.rename(backup, target).catch(() => {});
+    throw error;
+  }
   log('Validando Torch e TorchVision no ambiente Python do ComfyUI.');
   await run(python, ['-c', "import torch, torchvision; print('torch=' + torch.__version__ + ' torchvision=' + torchvision.__version__)",], { cwd: comfyRoot, track: true });
   return { installed: true, path: target, dependency: 'TorchVision (já fornecido pelo ComfyUI)', restartRequired: true };
