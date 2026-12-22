@@ -116,7 +116,15 @@ async function downloadArtifact(url, destination, maxBytes) {
   if (cancelRequested || !installAbortController) throw new Error('Instalação cancelada ou download não inicializado.');
   const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.any([installAbortController.signal, AbortSignal.timeout(180000)]) });
   if (!response.ok) throw new Error('Download falhou (HTTP ' + response.status + '): ' + url);
-  if (new URL(response.url).protocol !== 'https:') throw new Error('Download recusado: o servidor não manteve HTTPS.');
+  const initialHost = new URL(url).hostname.toLowerCase();
+  const finalUrl = new URL(response.url);
+  const finalHost = finalUrl.hostname.toLowerCase();
+  const trustedHost = initialHost === 'www.python.org'
+    ? finalHost === 'www.python.org' || finalHost.endsWith('.python.org')
+    : initialHost === 'github.com'
+      ? ['github.com', 'codeload.github.com'].includes(finalHost)
+      : false;
+  if (finalUrl.protocol !== 'https:' || !trustedHost) throw new Error('Download recusado: redirecionamento para host não autorizado.');
   const declaredSize = Number(response.headers.get('content-length') || 0);
   if (declaredSize > maxBytes) throw new Error('Download recusado: arquivo excede o limite de segurança.');
   const bytes = Buffer.from(await response.arrayBuffer());
@@ -271,7 +279,10 @@ async function extractOfficialArchive(zipPath, stagingRoot) {
     'try {',
     '  $prefix = "ComfyUI-master/"',
     '  $root = [System.IO.Path]::GetFullPath($Destination).TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar',
+    '  [long]$totalExpanded = 0',
     '  foreach ($entry in $zip.Entries) {',
+    '    $totalExpanded += $entry.Length',
+    '    if ($entry.Length -gt 536870912 -or $totalExpanded -gt 2147483648) { throw "O ZIP excede o limite de extração permitido." }',
     '    $name = $entry.FullName.Replace("\\", "/")',
     '    if (-not $name.StartsWith($prefix, [System.StringComparison]::Ordinal)) { throw ("Entrada inesperada no arquivo oficial: " + $name) }',
     '    $relative = $name.Substring($prefix.Length)',
