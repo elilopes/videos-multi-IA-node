@@ -973,7 +973,7 @@ server.headersTimeout = 60 * 1000;
       let target;
       try {
         const explicitBase = String(req.headers['x-comfyui-base-url'] || '').trim();
-        target = new URL(await comfyRouting.resolveEndpoint(explicitBase));
+        target = new URL(await comfyRouting.resolveEndpoint(explicitBase, proxyPath));
         const loopback = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(target.hostname.toLowerCase());
         if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password || target.search || target.hash ||
             target.pathname.split('/').some(part => part === '.' || part === '..') ||
@@ -997,6 +997,41 @@ server.headersTimeout = 60 * 1000;
         const responseHeaders = {};
         for (const name of ['content-type', 'content-length', 'content-disposition', 'accept-ranges', 'content-range', 'cache-control']) if (upstreamRes.headers[name]) responseHeaders[name] = upstreamRes.headers[name];
         responseHeaders['cache-control'] = 'no-store';
+        const requestPath = decodedPath;
+        const promptSubmission = req.method === 'POST' && requestPath === '/prompt';
+        const historyRequest = req.method === 'GET' && /^\/history\/[^/]+$/.test(requestPath);
+        if (promptSubmission || historyRequest) {
+          const chunks = [];
+          let capturedBytes = 0;
+          let overflow = false;
+          upstreamRes.on('data', chunk => {
+            if (capturedBytes + chunk.length <= 8 * 1024 * 1024) {
+              chunks.push(chunk);
+              capturedBytes += chunk.length;
+            } else overflow = true;
+          });
+          upstreamRes.once('end', async () => {
+            if (!overflow && (upstreamRes.statusCode || 500) < 400) {
+              const body = Buffer.concat(chunks);
+              try {
+                if (promptSubmission) {
+                  const payload = JSON.parse(body.toString('utf8'));
+                  if (typeof payload.prompt_id === 'string' && payload.prompt_id) {
+                    await comfyRouting.rememberPrompt(payload.prompt_id, target.origin + prefix);
+                  }
+                } else {
+                  const promptId = requestPath.slice('/history/'.length);
+                  await comfyRouting.rememberHistory(decodeURIComponent(promptId), target.origin + prefix, body.toString('utf8'));
+                }
+              } catch (error) {
+                process.stderr.write('[ComfyUI routing] Não foi possível persistir a rota do job: ' + error.message + '\\n');
+              }
+            }
+            if (!res.headersSent) res.writeHead(upstreamRes.statusCode || 502, responseHeaders);
+            res.end(overflow ? '' : Buffer.concat(chunks));
+          });
+          return;
+        }
         res.writeHead(upstreamRes.statusCode || 502, responseHeaders);
         upstreamRes.pipe(res);
       });
