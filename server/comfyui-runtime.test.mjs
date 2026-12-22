@@ -13,7 +13,11 @@ test('PyTorch bootstrap selects CUDA 13 only when NVIDIA hardware is detected', 
   const cpu = getTorchInstallPlan([]);
   assert.equal(cpu.accelerator, 'cpu');
   assert.equal(cpu.indexUrl, 'https://download.pytorch.org/whl/cpu');
-  const cuda = getTorchInstallPlan(['NVIDIA GeForce RTX, 590.00']);
+  const cuda = getTorchInstallPlan(['NVIDIA GeForce RTX, 590.00, 8.9']);
   assert.equal(cuda.accelerator, 'cuda');
   assert.equal(cuda.indexUrl, 'https://download.pytorch.org/whl/cu130');
+  const olderNvidia = getTorchInstallPlan(['NVIDIA GTX, 590.00, 6.1']);
+  assert.equal(olderNvidia.indexUrl, 'https://download.pytorch.org/whl/cu128');
+  const legacyNvidia = getTorchInstallPlan(['NVIDIA legacy, 390.00, 5.0']);
+  assert.equal(legacyNvidia.indexUrl, 'https://download.pytorch.org/whl/cu118');
 });
