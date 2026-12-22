@@ -6,7 +6,7 @@ O MultiAI Film Studio usa uma instalação gerenciada do ComfyUI como runtime pr
 
 - API local reservada: `http://127.0.0.1:8189`.
 - O código é baixado do repositório oficial `Comfy-Org/ComfyUI` em ZIP; Git não é necessário.
-- No Windows x64/ARM64, o instalador baixa o instalador oficial do Python 3.13.17, valida a assinatura Authenticode da Python Software Foundation e instala o Python em `.multiai-runtime/python`.
+- No Windows x64, o instalador baixa o instalador oficial do Python 3.13.17, valida a assinatura Authenticode da Python Software Foundation e instala o Python em `.multiai-runtime/python`.
 - O instalador não altera o PATH do Windows nem a instalação de Python já existente no usuário.
 - As dependências ficam em `venv`, dentro da pasta gerenciada do ComfyUI.
 - O instalador detecta GPUs NVIDIA por `nvidia-smi` e escolhe o índice PyTorch pela capacidade CUDA informada pelo driver: cu130 para compute capability 7.5+, cu128 para 6.x e cu118 para gerações anteriores. Sem NVIDIA detectada, instala PyTorch CPU.
@@ -32,4 +32,4 @@ O provisionamento autônomo de Python e dependências está implementado para Wi
 
 ## Licença do upstream
 
-O código do ComfyUI é obtido do repositório oficial em tempo de instalação, sem incorporar uma cópia modificada ao bundle do MultiAI. O arquivo de licença e os avisos do upstream são mantidos no diretório baixado. Consulte a licença upstream antes de redistribuir uma instalação combinada ou modificada.
+O código do ComfyUI é obtido do repositório oficial em tempo de instalação, sem incorporar uma cópia modificada ao bundle do MultiAI. O upstream é licenciado sob GNU GPL v3; o arquivo LICENSE e os avisos originais são mantidos no diretório baixado. Consulte as obrigações da GPL-3.0 antes de redistribuir uma instalação combinada ou modificada.
