@@ -1517,6 +1517,11 @@ server.on('upgrade', (req, socket, head) => {
     socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
     return;
   }
+  const websocketKey = String(req.headers['sec-websocket-key'] || '');
+  if (String(req.headers.upgrade || '').toLowerCase() !== 'websocket' || !/^[A-Za-z0-9+/]{22}==$/.test(websocketKey)) {
+    socket.end('HTTP/1.1 400 Bad Request\\r\\nConnection: close\\r\\nContent-Length: 0\\r\\n\\r\\n');
+    return;
+  }
   (async () => {
     const target = new URL(await comfyRouting.resolveEndpoint('', upstreamPath));
     const loopback = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(target.hostname.toLowerCase());
@@ -1541,7 +1546,7 @@ server.on('upgrade', (req, socket, head) => {
       connection: 'Upgrade',
       upgrade: 'websocket',
       origin: target.origin,
-      'sec-websocket-key': req.headers['sec-websocket-key'],
+      'sec-websocket-key': websocketKey,
       'sec-websocket-version': req.headers['sec-websocket-version'] || '13',
     };
     for (const name of ['sec-websocket-protocol', 'sec-websocket-extensions']) if (req.headers[name]) headers[name] = req.headers[name];
