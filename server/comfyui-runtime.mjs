@@ -106,6 +106,209 @@ async function downloadSource(root) {
     await fs.rename(extracted, root);
   } finally { await fs.unlink(zipPath).catch(() => {}); }
 }
+
+export function getPythonInstallerUrl(platform = process.platform, arch = process.arch, version = PYTHON_VERSION) {
+  if (platform !== 'win32') throw new Error('O provisionamento automático do Python está disponível nesta etapa somente no Windows.');
+  const asset = arch === 'arm64' ? 'arm64' : arch === 'x64' ? 'amd64' : null;
+  if (!asset) throw new Error('Arquitetura Windows não suportada para o runtime Python gerenciado: ' + arch);
+  return 'https://www.python.org/ftp/python/' + version + '/python-' + version + '-' + asset + '.exe';
+}
+
+async function runCapture(command, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(command, args, { cwd: options.cwd || ROOT, windowsHide: true, shell: false, env: { ...process.env, PYTHONUTF8: '1', ...(options.env || {}) }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    proc.stdout.on('data', data => { stdout += data.toString(); });
+    proc.stderr.on('data', data => { stderr += data.toString(); });
+    proc.once('error', reject);
+    proc.once('close', code => code === 0 ? resolve(stdout.trim()) : reject(new Error(command + ' terminou com código ' + code + (stderr.trim() ? ': ' + stderr.trim().slice(-1200) : ''))));
+  });
+}
+
+async function downloadArtifact(url, destination, maxBytes) {
+  if (cancelRequested || !installAbortController) throw new Error('Instalação cancelada ou download não inicializado.');
+  const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.any([installAbortController.signal, AbortSignal.timeout(180000)]) });
+  if (!response.ok) throw new Error('Download falhou (HTTP ' + response.status + '): ' + url);
+  if (new URL(response.url).protocol !== 'https:') throw new Error('Download recusado: o servidor não manteve HTTPS.');
+  const declaredSize = Number(response.headers.get('content-length') || 0);
+  if (declaredSize > maxBytes) throw new Error('Download recusado: arquivo excede o limite de segurança.');
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (!bytes.length || bytes.length > maxBytes) throw new Error('Download incompleto ou acima do limite permitido.');
+  await fs.mkdir(path.dirname(destination), { recursive: true });
+  const staging = destination + '.download';
+  await fs.writeFile(staging, bytes, { flag: 'w' });
+  await fs.rename(staging, destination);
+  return { bytes: bytes.length, finalUrl: response.url };
+}
+
+async function installPython(root) {
+  const runtimeDir = path.join(root, '.multiai-runtime');
+  const pythonDir = path.join(runtimeDir, 'python');
+  const pythonExe = path.join(pythonDir, 'python.exe');
+  await fs.mkdir(runtimeDir, { recursive: true });
+  try {
+    await fs.access(pythonExe);
+    await run(pythonExe, ['--version'], { cwd: runtimeDir });
+    log('Python gerenciado já está disponível: ' + pythonExe);
+    return pythonExe;
+  } catch {}
+  const dirStat = await fs.lstat(pythonDir).catch(() => null);
+  if (dirStat) {
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) throw new Error('O destino do Python gerenciado existe como link ou arquivo. Nenhum conteúdo foi alterado.');
+    let managed = false;
+    try {
+      const marker = JSON.parse(await fs.readFile(path.join(pythonDir, '.multiai-python-managed.json'), 'utf8'));
+      managed = marker?.owner === 'MultiAI Film Studio';
+    } catch {}
+    if (!managed) throw new Error('A pasta reservada ao Python já existe e não pertence ao MultiAI. Renomeie-a após fazer backup; nenhum arquivo foi sobrescrito.');
+    await fs.rm(pythonDir, { recursive: true, force: true });
+  }
+  const installer = path.join(os.tmpdir(), 'multiai-python-' + PYTHON_VERSION + '-' + process.arch + '.exe');
+  const installerUrl = getPythonInstallerUrl();
+  state.progress = 8;
+  state.message = 'Baixando Python oficial ' + PYTHON_VERSION + ' (sem alterar o PATH do Windows)';
+  log('Baixando instalador oficial assinado: ' + installerUrl);
+  await downloadArtifact(installerUrl, installer, 100 * 1024 * 1024);
+  const verifyScript = path.join(os.tmpdir(), 'multiai-verify-python-signature-' + process.pid + '.ps1');
+  await fs.writeFile(verifyScript, [
+    'param([string]$Installer)',
+    '$ErrorActionPreference = "Stop"',
+    '$signature = Get-AuthenticodeSignature -LiteralPath $Installer',
+    'if ($signature.Status -ne "Valid") { throw ("Assinatura digital do instalador Python inválida: " + $signature.Status) }',
+    'if ($signature.SignerCertificate.Subject -notmatch "Python Software Foundation") { throw "O instalador não foi assinado pela Python Software Foundation." }',
+    'Write-Output $signature.SignerCertificate.Subject'
+  ].join('\r\n'), { mode: 0o600 });
+  try {
+    const signer = await runCapture('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', verifyScript, installer]);
+    log('Assinatura do instalador validada: ' + signer);
+  } finally { await fs.unlink(verifyScript).catch(() => {}); }
+  if (cancelRequested) throw new Error('Instalação cancelada pelo usuário.');
+  state.progress = 14;
+  state.message = 'Instalando Python isolado no diretório do MultiAI';
+  await fs.mkdir(pythonDir, { recursive: true });
+  await run(installer, ['/quiet', 'InstallAllUsers=0', 'TargetDir=' + pythonDir, 'Include_pip=1', 'Include_launcher=0', 'PrependPath=0', 'Include_test=0', 'Shortcuts=0'], { track: true, cwd: runtimeDir });
+  await fs.access(pythonExe);
+  await run(pythonExe, ['--version'], { cwd: runtimeDir });
+  await run(pythonExe, ['-m', 'pip', '--version'], { cwd: runtimeDir });
+  await fs.writeFile(path.join(pythonDir, '.multiai-python-managed.json'), JSON.stringify({ owner: 'MultiAI Film Studio', version: PYTHON_VERSION, installedAt: new Date().toISOString(), source: 'python.org' }, null, 2), { mode: 0o600 });
+  await fs.unlink(installer).catch(() => {});
+  return pythonExe;
+}
+
+async function createPythonEnvironment(root, basePython) {
+  const venvDir = path.join(root, 'venv');
+  const venvPython = path.join(venvDir, 'Scripts', 'python.exe');
+  try {
+    await fs.access(venvPython);
+    await run(venvPython, ['-m', 'pip', '--version'], { cwd: root });
+    return venvPython;
+  } catch {}
+  const existing = await fs.lstat(venvDir).catch(() => null);
+  if (existing) throw new Error('O ambiente virtual venv já existe, mas está incompleto ou inválido. Faça backup e renomeie a pasta venv antes de continuar; o conteúdo não foi removido.');
+  state.progress = 20;
+  state.message = 'Criando ambiente virtual Python exclusivo do ComfyUI';
+  await run(basePython, ['-m', 'venv', venvDir], { cwd: root, track: true });
+  await fs.access(venvPython);
+  return venvPython;
+}
+
+async function detectNvidiaGpu() {
+  try {
+    const devices = await runCapture('nvidia-smi', ['--query-gpu=name,driver_version', '--format=csv,noheader']);
+    return devices.split(/\r?\n/).filter(Boolean);
+  } catch { return []; }
+}
+
+export function getTorchInstallPlan(nvidiaDevices = []) {
+  const hasNvidia = Array.isArray(nvidiaDevices) && nvidiaDevices.length > 0;
+  return {
+    accelerator: hasNvidia ? 'cuda' : 'cpu',
+    indexUrl: hasNvidia ? 'https://download.pytorch.org/whl/cu130' : 'https://download.pytorch.org/whl/cpu',
+    description: hasNvidia ? 'NVIDIA CUDA 13.0' : 'CPU (sem aceleração NVIDIA detectada)'
+  };
+}
+
+async function installPythonDependencies(root, python) {
+  state.progress = 28;
+  state.message = 'Atualizando pip no ambiente isolado';
+  await run(python, ['-m', 'pip', 'install', '--upgrade', 'pip'], { cwd: root, track: true });
+  const nvidiaDevices = await detectNvidiaGpu();
+  const plan = getTorchInstallPlan(nvidiaDevices);
+  state.accelerator = plan.accelerator;
+  state.progress = 38;
+  state.message = 'Instalando PyTorch ' + plan.description;
+  log('Backend PyTorch selecionado: ' + plan.description + (nvidiaDevices.length ? ' · ' + nvidiaDevices.join('; ') : ''));
+  await run(python, ['-m', 'pip', 'install', '--index-url', plan.indexUrl, 'torch', 'torchvision', 'torchaudio'], { cwd: root, track: true });
+  state.progress = 68;
+  state.message = 'Instalando dependências oficiais do ComfyUI';
+  await run(python, ['-m', 'pip', 'install', '-r', 'requirements.txt'], { cwd: root, track: true });
+  await run(python, ['-c', "import torch, torchvision; print('torch=' + torch.__version__ + ' torchvision=' + torchvision.__version__ + ' cuda=' + str(torch.cuda.is_available()))"], { cwd: root, track: true });
+  return plan;
+}
+
+async function extractOfficialArchive(zipPath, stagingRoot) {
+  const scriptPath = path.join(os.tmpdir(), 'multiai-extract-comfyui-' + process.pid + '.ps1');
+  const script = [
+    'param([string]$Archive, [string]$Destination)',
+    '$ErrorActionPreference = "Stop"',
+    'Add-Type -AssemblyName System.IO.Compression',
+    'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+    '$zip = [System.IO.Compression.ZipFile]::OpenRead($Archive)',
+    'try {',
+    '  $prefix = "ComfyUI-master/"',
+    '  $root = [System.IO.Path]::GetFullPath($Destination).TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar',
+    '  foreach ($entry in $zip.Entries) {',
+    '    $name = $entry.FullName.Replace("\\", "/")',
+    '    if (-not $name.StartsWith($prefix, [System.StringComparison]::Ordinal)) { throw ("Entrada inesperada no arquivo oficial: " + $name) }',
+    '    $relative = $name.Substring($prefix.Length)',
+    '    if ([string]::IsNullOrWhiteSpace($relative)) { continue }',
+    '    if ([System.IO.Path]::IsPathRooted($relative) -or $relative.Split("/") -contains ".." -or $relative.Contains(":")) { throw ("Caminho inseguro no arquivo: " + $relative) }',
+    '    $target = [System.IO.Path]::GetFullPath((Join-Path $Destination ($relative.Replace("/", [System.IO.Path]::DirectorySeparatorChar))))',
+    '    if (-not $target.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) { throw ("Entrada fora do diretório de destino: " + $relative) }',
+    '    if ($name.EndsWith("/")) { [System.IO.Directory]::CreateDirectory($target) | Out-Null; continue }',
+    '    [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($target)) | Out-Null',
+    '    $inputStream = $entry.Open()',
+    '    try { $outputStream = [System.IO.File]::Open($target, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None); try { $inputStream.CopyTo($outputStream) } finally { $outputStream.Dispose() } } finally { $inputStream.Dispose() }',
+    '  }',
+    '} finally { $zip.Dispose() }'
+  ].join('\r\n');
+  await fs.writeFile(scriptPath, script, { mode: 0o600 });
+  try {
+    await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, zipPath, stagingRoot], { track: true });
+  } finally { await fs.unlink(scriptPath).catch(() => {}); }
+}
+
+async function downloadSource(root) {
+  const zipPath = path.join(os.tmpdir(), 'multiai-comfyui-source-' + process.pid + '.zip');
+  const stagingRoot = root + '.source-staging';
+  await fs.mkdir(path.dirname(root), { recursive: true });
+  const existingRoot = await fs.lstat(root).catch(() => null);
+  if (existingRoot) {
+    if (existingRoot.isSymbolicLink() || !existingRoot.isDirectory()) throw new Error('O diretório reservado ao ComfyUI existe como link ou arquivo.');
+    if (await validRoot(root)) return;
+    throw new Error('A pasta de destino do ComfyUI já existe e não contém main.py. Renomeie-a após backup; nenhum arquivo foi sobrescrito.');
+  }
+  await fs.rm(stagingRoot, { recursive: true, force: true });
+  try {
+    state.progress = 5;
+    state.message = 'Baixando código oficial Comfy-Org/ComfyUI (sem Git)';
+    log('Baixando arquivo ZIP oficial: ' + OFFICIAL_ARCHIVE);
+    await downloadArtifact(OFFICIAL_ARCHIVE, zipPath, 500 * 1024 * 1024);
+    if (cancelRequested) throw new Error('Instalação cancelada pelo usuário.');
+    await fs.mkdir(stagingRoot, { recursive: true });
+    state.progress = 12;
+    state.message = 'Extraindo código oficial do ComfyUI';
+    await extractOfficialArchive(zipPath, stagingRoot);
+    const extracted = path.join(stagingRoot, 'ComfyUI-master');
+    if (!(await validRoot(extracted))) throw new Error('O arquivo oficial extraído não contém main.py; instalação interrompida.');
+    await fs.rename(extracted, root);
+  } finally {
+    await fs.unlink(zipPath).catch(() => {});
+    await fs.rm(stagingRoot, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 async function installMultiAICharacterNodes(root, python) {
   const source = path.join(ROOT, 'comfyui', 'custom_nodes', 'ComfyUI-MultiAI-MaskSequenceLoader');
   const sourceRoot = await fs.realpath(source).catch(() => null);
