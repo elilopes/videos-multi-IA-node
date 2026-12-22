@@ -16,7 +16,7 @@ export function mapComfyUIEditorPath(pathname, search = '') {
 export function rewriteComfyUIEditorHtml(html) {
   const prefix = COMFYUI_EDITOR_PREFIX;
   return String(html)
-    .replace(/(["'(])\/(assets|extensions|scripts|locales|web)\//gi, (match, quote, resource) => quote + prefix + '/' + resource + '/')
+    .replace(/(["'(])\/(assets|extensions|scripts|locales|web|src)\//gi, (match, quote, resource) => quote + prefix + '/' + resource + '/')
     .replace(/(["'(])\/favicon\.ico/gi, (match, quote) => quote + prefix + '/favicon.ico');
 }
 
