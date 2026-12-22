@@ -1012,9 +1012,9 @@ server.headersTimeout = 60 * 1000;
         responseHeaders['cache-control'] = 'no-store';
         const requestPath = decodedPath;
         const editorContentType = String(upstreamRes.headers['content-type'] || '');
-        if (isComfyEditorRequest && /(?:text\\/html|text\\/css|javascript|ecmascript)/i.test(editorContentType)) {
+        if (isComfyEditorRequest && /(?:text\/html|text\/css|javascript|ecmascript)/i.test(editorContentType)) {
           const chunks = []; let size = 0; let overflow = false;
-          const maxRewriteBytes = /text\\/html/i.test(editorContentType) ? 8 * 1024 * 1024 : 32 * 1024 * 1024;
+          const maxRewriteBytes = /text\/html/i.test(editorContentType) ? 8 * 1024 * 1024 : 32 * 1024 * 1024;
           upstreamRes.on('data', chunk => { size += chunk.length; if (size <= maxRewriteBytes) chunks.push(chunk); else overflow = true; });
           upstreamRes.once('end', () => {
             if (overflow) return send(res, 502, { error: 'Recurso textual do editor ComfyUI excedeu o limite de segurança do proxy.' });
