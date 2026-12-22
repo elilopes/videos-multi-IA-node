@@ -91,3 +91,30 @@ test('uses actual ComfyUI object_info and infers unconnected required widgets', 
   assert.deepEqual(result.prompt['11'].inputs, { ckpt_name: 'video.safetensors' });
   assert.deepEqual(result.prompt['12'].inputs, { text: 'A dramatic shot', clip: ['11', 1] });
 });
+
+test('rejects malformed, duplicate and inconsistent graph links', () => {
+  const baseNodes = [
+    { id: 1, type: 'CheckpointLoaderSimple', mode: 0, inputs: [{ name: 'ckpt_name', link: null }], widgets_values: ['model.safetensors'], outputs: [{ links: [10] }] },
+    { id: 2, type: 'CLIPTextEncode', mode: 0, inputs: [{ name: 'text', link: null }, { name: 'clip', link: 10 }], widgets_values: ['scene'] },
+  ];
+  const malformed = convertComfyVisualWorkflow({ nodes: baseNodes, links: [['bad']] }, objectInfo);
+  assert.ok(malformed.errors.some(item => item.code === 'malformed_link'));
+
+  const duplicate = convertComfyVisualWorkflow({ nodes: baseNodes, links: [[10, 1, 0, 2, 1], [10, 1, 0, 2, 1]] }, objectInfo);
+  assert.ok(duplicate.errors.some(item => item.code === 'duplicate_link_id'));
+
+  const mismatch = convertComfyVisualWorkflow({ nodes: baseNodes, links: [[10, 1, 0, 2, 0]] }, objectInfo);
+  assert.ok(mismatch.errors.some(item => item.code === 'link_target_mismatch'));
+});
+
+test('rejects connections to nonexistent output and input slots', () => {
+  const result = convertComfyVisualWorkflow({
+    nodes: [
+      { id: 1, type: 'CheckpointLoaderSimple', mode: 0, inputs: [{ name: 'ckpt_name', link: null }], widgets_values: ['model.safetensors'], outputs: [] },
+      { id: 2, type: 'CLIPTextEncode', mode: 0, inputs: [{ name: 'text', link: null }], widgets_values: ['scene'] },
+    ],
+    links: [[20, 1, 0, 2, 4]],
+  }, objectInfo);
+  assert.ok(result.errors.some(item => item.code === 'invalid_source_slot'));
+  assert.ok(result.errors.some(item => item.code === 'invalid_target_slot'));
+});
