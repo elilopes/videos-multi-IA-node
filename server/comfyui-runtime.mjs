@@ -55,8 +55,10 @@ async function detect() {
     if (!root) continue;
     const python = await findPython(root);
     state.root = root;
+    let installMetadata = null;
+    try { installMetadata = JSON.parse(await fs.readFile(path.join(root, '.multiai-install.json'), 'utf8')); } catch {}
     if (!python) return { installed: false, sourcePresent: true, runtimeProvisioned: false, root, python: null, apiUrl: API_URL, phase: state.phase, setupRequired: 'python' };
-    return { installed: true, sourcePresent: true, runtimeProvisioned: true, root, python, apiUrl: API_URL, phase: state.phase };
+    return { installed: true, sourcePresent: true, runtimeProvisioned: true, root, python, pythonVersion: installMetadata?.pythonVersion || null, accelerator: state.accelerator || installMetadata?.accelerator || null, apiUrl: API_URL, phase: state.phase };
   }
   return { installed: false, root: null, suggestedRoot: DEFAULT_ROOT, apiUrl: API_URL, phase: state.phase };
 }
@@ -183,17 +185,24 @@ async function createPythonEnvironment(root, basePython) {
 
 async function detectNvidiaGpu() {
   try {
-    const devices = await runCapture('nvidia-smi', ['--query-gpu=name,driver_version', '--format=csv,noheader']);
+    const devices = await runCapture('nvidia-smi', ['--query-gpu=name,driver_version,compute_cap', '--format=csv,noheader']);
     return devices.split(/\r?\n/).filter(Boolean);
   } catch { return []; }
 }
 
 export function getTorchInstallPlan(nvidiaDevices = []) {
-  const hasNvidia = Array.isArray(nvidiaDevices) && nvidiaDevices.length > 0;
+  const devices = Array.isArray(nvidiaDevices) ? nvidiaDevices : [];
+  if (!devices.length) return { accelerator: 'cpu', indexUrl: 'https://download.pytorch.org/whl/cpu', description: 'CPU (sem aceleração NVIDIA detectada)' };
+  const capabilities = devices.map(device => {
+    const match = String(device).match(/(?:^|,\\s*)([0-9]+\\.[0-9]+)(?:,|$)/);
+    return match ? Number(match[1]) : 0;
+  }).filter(Number.isFinite);
+  const minimumCapability = capabilities.length ? Math.min(...capabilities) : 0;
+  const cuda = minimumCapability >= 7.5 ? 'cu130' : minimumCapability >= 6 ? 'cu128' : 'cu118';
   return {
-    accelerator: hasNvidia ? 'cuda' : 'cpu',
-    indexUrl: hasNvidia ? 'https://download.pytorch.org/whl/cu130' : 'https://download.pytorch.org/whl/cpu',
-    description: hasNvidia ? 'NVIDIA CUDA 13.0' : 'CPU (sem aceleração NVIDIA detectada)'
+    accelerator: 'cuda',
+    indexUrl: 'https://download.pytorch.org/whl/' + cuda,
+    description: 'NVIDIA ' + cuda.toUpperCase() + (capabilities.length ? ' · compute capability mínima ' + minimumCapability : ' · compatibilidade padrão')
   };
 }
 
@@ -478,7 +487,7 @@ async function status() {
   try { const response = await fetch(API_URL + '/system_stats', { signal: AbortSignal.timeout(1500) }); apiResponding = response.ok; } catch {}
   if (apiResponding && !child) { state.phase = 'running'; state.message = 'ComfyUI está respondendo (instância externa).'; }
   if (!apiResponding && !child && state.phase === 'running') { state.phase = 'stopped'; state.message = 'A API ComfyUI não está respondendo.'; }
-  return { ...found, phase: state.phase, progress: state.progress, message: state.message, error: state.error, logs: state.logs.slice(-80), pid: state.pid, apiResponding, accelerator: state.accelerator };
+  return { ...found, phase: state.phase, progress: state.progress, message: state.message, error: state.error, logs: state.logs.slice(-80), pid: state.pid, apiResponding, accelerator: state.accelerator || found.accelerator || null };
 }
 export function createComfyUIRuntime() { return { detect, install, start, stop, cancel, status }; }
 
