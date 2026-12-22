@@ -44,7 +44,7 @@ O componente de execução de workflows por projeto é reutilizado nas áreas de
 - Registra a execução na tabela de jobs do projeto e marca a cena como em geração/concluída/falha.
 - Arquiva automaticamente saídas de vídeo MP4/WebM/MOV/M4V na biblioteca de mídia do projeto. Outras saídas continuam disponíveis no histórico ComfyUI.
 
-O componente requer um workflow no formato API, conexão ComfyUI configurada e mapeamento válido do prompt. A conversão do JSON visual continua sendo feita pela página ComfyUI. Esta primeira integração reutiliza a configuração global de mapeamento de prompt; mapeamentos independentes por workflow e a seleção de imagens/controles específicos de cada grafo serão ampliados nas próximas partes da etapa 3.
+O componente aceita workflows API e workflows visuais. Para um workflow visual, consulta `/object_info` no servidor ativo e converte o grafo no momento da execução; se a validação encontrar nós, conexões ou widgets não suportados, bloqueia o envio e mostra os diagnósticos. O JSON visual original não é alterado. A integração ainda reutiliza a configuração global de mapeamento de prompt; mapeamentos independentes por workflow e seleção de imagens/controles específicos de cada grafo continuam como evolução posterior.
 
 ## Armazenamento em pasta configurável
 
