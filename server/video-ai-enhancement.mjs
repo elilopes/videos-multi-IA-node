@@ -30,7 +30,7 @@ const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  */
 export function createVideoAIEnhancementService({objectStorage,outputDir}){
  const root=path.resolve(outputDir);
- const baseUrl=()=>String(process.env.MULTIAI_COMFYUI_URL||'http://127.0.0.1:8188').replace(/\\/+$/,'');
+ const baseUrl=()=>String(process.env.MULTIAI_COMFYUI_URL||'http://127.0.0.1:8188').replace(/\/+$/,'');
  const request=async(url,options={})=>{const response=await fetch(url,{...options,signal:AbortSignal.timeout(options.timeout||30000)});if(!response.ok)throw bad('ComfyUI respondeu HTTP '+response.status+' em '+new URL(url).pathname+'.',response.status===404?503:502);return response;};
  const status=async()=>{
   try{
@@ -42,7 +42,7 @@ export function createVideoAIEnhancementService({objectStorage,outputDir}){
  const enhance=async input=>{
   const projectId=String(input?.projectId||''),objectId=String(input?.objectId||''),model=String(input?.model||''),strength=String(input?.strength||'balanced');
   if(!SAFE_ID.test(projectId)||!SAFE_ID.test(objectId))throw bad('projectId ou objectId inválido.');
-  if(!model||model.length>200||/[\\r\\n]/.test(model))throw bad('Selecione um checkpoint de difusão disponível no ComfyUI.');
+  if(!model||model.length>200||/[\r\n]/.test(model))throw bad('Selecione um checkpoint de difusão disponível no ComfyUI.');
   if(!['subtle','balanced','strong'].includes(strength))throw bad('Intensidade de restauração IA inválida.');
   const denoise={subtle:0.16,balanced:0.23,strong:0.30}[strength];
   const info=await status();if(!info.available)throw bad('ComfyUI indisponível. Inicie o ComfyUI e instale um checkpoint de difusão compatível. '+(info.error||''));
@@ -53,7 +53,7 @@ export function createVideoAIEnhancementService({objectStorage,outputDir}){
   await fs.mkdir(framesIn);await fs.mkdir(framesOut);
   try{
    await run(process.env.FFMPEG_PATH||'ffmpeg',['-hide_banner','-v','error','-i',source.path,'-map','0:v:0','-vsync','0',path.join(framesIn,'frame-%08d.png')],Math.max(120000,metadata.duration*3000));
-   const names=(await fs.readdir(framesIn)).filter(name=>/^frame-\\d+\\.png$/i.test(name)).sort();
+   const names=(await fs.readdir(framesIn)).filter(name=>/^frame-\d+\.png$/i.test(name)).sort();
    if(!names.length||names.length>5400)throw bad('Quantidade de frames inválida para edição automática por IA.',413);
    const clientId=randomUUID(),origin=baseUrl(),seed=Number(BigInt('0x'+randomUUID().replace(/-/g,'').slice(0,12))%BigInt(2147483647));
    const positive='Perform a careful professional image restoration and natural video color correction on this exact frame. Analyze the actual image and correct only defects that are present: improve exposure and brightness when needed, recover visible shadow and highlight detail, balance contrast, correct white balance and color casts, improve natural color fidelity and lighting, restore realistic saturation, recover fine texture and perceived definition, and improve natural edge clarity without halos. Preserve the exact scene, objects, people, faces, identity, anatomy, clothing, background, camera framing, geometry, text, and all original content. Keep skin tones realistic, gradients smooth, and the result photorealistic. Do not stylize or invent details.';
