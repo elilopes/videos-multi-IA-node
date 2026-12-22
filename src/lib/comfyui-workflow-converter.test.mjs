@@ -193,3 +193,76 @@ test('reports malformed nodes, duplicate visual inputs and invalid input links',
   assert.ok(result.errors.some(item => item.code === 'duplicate_visual_input'));
   assert.ok(result.errors.some(item => item.code === 'malformed_input_link'));
 });
+
+
+test('maps widgets_values by frontend widget name instead of object_info schema order', () => {
+  const info = {
+    CustomVideoNode: { input: { required: {
+      width: ['INT', { default: 640 }],
+      prompt: ['STRING', { multiline: true }],
+      model: [['a.safetensors', 'b.safetensors'], {}],
+    } } },
+  };
+  const result = convertComfyVisualWorkflow({
+    nodes: [{
+      id: 91,
+      type: 'CustomVideoNode',
+      mode: 0,
+      inputs: [],
+      // The frontend order intentionally differs from object_info order.
+      widgets: [{ name: 'model' }, { name: 'prompt' }, { name: 'width' }],
+      widgets_values: ['b.safetensors', 'A cinematic scene', 1024],
+    }],
+    links: [],
+  }, info);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.prompt['91'].inputs, {
+    width: 1024,
+    prompt: 'A cinematic scene',
+    model: 'b.safetensors',
+  });
+});
+
+test('preserves structured custom widget values and connected image, mask and video sockets', () => {
+  const info = {
+    MediaNode: { input: { required: {
+      image: ['IMAGE', {}],
+      mask: ['MASK', {}],
+      video: ['VIDEO', {}],
+      options: ['STRING', { widget: true }],
+    } } },
+    ImageSource: { input: { required: {} } },
+    MaskSource: { input: { required: {} } },
+    VideoSource: { input: { required: {} } },
+  };
+  const result = convertComfyVisualWorkflow({
+    nodes: [
+      { id: 1, type: 'ImageSource', mode: 0, inputs: [], outputs: [{ links: [11] }] },
+      { id: 2, type: 'MaskSource', mode: 0, inputs: [], outputs: [{ links: [12] }] },
+      { id: 3, type: 'VideoSource', mode: 0, inputs: [], outputs: [{ links: [13] }] },
+      {
+        id: 4, type: 'MediaNode', mode: 0,
+        inputs: [
+          { name: 'image', type: 'IMAGE', link: 11 },
+          { name: 'mask', type: 'MASK', link: 12 },
+          { name: 'video', type: 'VIDEO', link: 13 },
+          { name: 'options', type: 'STRING', link: null },
+        ],
+        widgets: [{ name: 'options' }],
+        widgets_values: [{ frames: [0, 12], strength: 0.75, enabled: true }],
+      },
+    ],
+    links: [
+      [11, 1, 0, 4, 0],
+      [12, 2, 0, 4, 1],
+      [13, 3, 0, 4, 2],
+    ],
+  }, info);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.prompt['4'].inputs, {
+    image: ['1', 0],
+    mask: ['2', 0],
+    video: ['3', 0],
+    options: { frames: [0, 12], strength: 0.75, enabled: true },
+  });
+});
