@@ -13,7 +13,7 @@ O MultiAI Film Studio usa uma instalação gerenciada do ComfyUI como runtime pr
 - Depois instala `requirements.txt` do ComfyUI, instala os nós MultiAI e valida Torch/TorchVision.
 - Modelos/checkpoints de geração não são baixados automaticamente por essa etapa. Eles permanecem sob controle do gerenciador de modelos e do usuário.
 
-O diretório do runtime é definido por `MULTIAI_COMFYUI_PATH`; o executável Python interno pode ser sobrescrito por `MULTIAI_COMFYUI_INTERNAL_PATH`. A porta pode ser alterada com `MULTIAI_COMFYUI_INTERNAL_URL`.
+O diretório do runtime é definido por `MULTIAI_COMFYUI_PATH`; `MULTIAI_COMFYUI_INTERNAL_PATH` adiciona um diretório alternativo de instalação gerenciada para detecção. A porta pode ser alterada com `MULTIAI_COMFYUI_INTERNAL_URL`.
 
 ## Fallback externo
 
