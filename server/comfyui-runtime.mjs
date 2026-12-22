@@ -193,7 +193,7 @@ async function createPythonEnvironment(root, basePython) {
     let existingIsManaged = false;
     try {
       const config = await fs.readFile(path.join(venvDir, 'pyvenv.cfg'), 'utf8');
-      const home = config.match(/^home\\s*=\\s*(.+)$/mi)?.[1]?.trim();
+      const home = config.match(/^home\s*=\s*(.+)$/mi)?.[1]?.trim();
       existingIsManaged = Boolean(home && path.resolve(home).toLowerCase() === path.resolve(managedPythonDir).toLowerCase());
     } catch {}
     if (existingIsManaged) {
