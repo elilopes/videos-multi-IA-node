@@ -93,7 +93,7 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
      let stored=0;
      for(const outputUrl of outputs){
       const filename=new URL(outputUrl).searchParams.get('filename')||'';
-      if(!/\\.(mp4|webm|mov|m4v)$/i.test(filename))continue;
+      if(!/\.(mp4|webm|mov|m4v)$/i.test(filename))continue;
       try{
        const media=await fetch(outputUrl,{credentials:'same-origin'});if(!media.ok)continue;
        const blob=await media.blob();if(!blob.size)continue;
