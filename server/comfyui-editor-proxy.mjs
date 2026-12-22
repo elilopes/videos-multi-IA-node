@@ -6,7 +6,7 @@ export function mapComfyUIEditorPath(pathname, search = '') {
   if (relative === '/index.html') relative = '/';
   let decoded;
   try { decoded = decodeURIComponent(relative); } catch { throw Object.assign(new Error('Caminho do editor ComfyUI inválido.'), { status: 400 }); }
-  if (!decoded.startsWith('/') || decoded.startsWith('//') || decoded.includes('\\') ||
+  if (!decoded.startsWith('/') || decoded.startsWith('//') || decoded.includes('\\') || decoded.includes('?') || decoded.includes('#') ||
       decoded.split('/').some(part => part === '.' || part === '..' || part.includes(String.fromCharCode(0)))) {
     throw Object.assign(new Error('Caminho do editor ComfyUI inválido.'), { status: 400 });
   }
