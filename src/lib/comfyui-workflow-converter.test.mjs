@@ -145,3 +145,26 @@ test('rejects null or empty link identifiers and missing slot indexes', () => {
     assert.ok(result.errors.some(item => item.code === 'malformed_link'));
   }
 });
+
+test('recognizes array-based COMBO definitions and validates their options', () => {
+  const info = {
+    ComboNode: { input: { required: { sampler: [['euler', 'dpmpp_2m'], {}] } } },
+    ConfigComboNode: { input: { required: { scheduler: ['COMBO', { options: ['normal', 'karras'] }] } } },
+  };
+  const valid = convertComfyVisualWorkflow({
+    nodes: [
+      { id: 1, type: 'ComboNode', mode: 0, inputs: [{ name: 'sampler', type: 'COMBO', link: null }], widgets_values: ['euler'] },
+      { id: 2, type: 'ConfigComboNode', mode: 0, inputs: [{ name: 'scheduler', type: 'COMBO', link: null }], widgets_values: ['karras'] },
+    ], links: [],
+  }, info);
+  assert.equal(valid.ok, true);
+  assert.deepEqual(valid.prompt['1'].inputs, { sampler: 'euler' });
+  assert.deepEqual(valid.prompt['2'].inputs, { scheduler: 'karras' });
+
+  const invalid = convertComfyVisualWorkflow({
+    nodes: [{ id: 3, type: 'ComboNode', mode: 0, inputs: [{ name: 'sampler', type: 'COMBO', link: null }], widgets_values: ['unknown-sampler'] }],
+    links: [],
+  }, info);
+  assert.equal(invalid.ok, false);
+  assert.ok(invalid.errors.some(item => item.code === 'invalid_combo_value'));
+});
