@@ -26,7 +26,7 @@ test('PyTorch bootstrap selects CUDA 13 only when NVIDIA hardware is detected', 
 
 test('legacy venvs are recognized only when bound to the managed Python directory', () => {
   const managedPythonDir = path.join(os.tmpdir(), 'multiai-python-managed');
-  assert.equal(isManagedVenvConfig('home = ' + managedPythonDir + '\\nversion = 3.13.17', managedPythonDir), true);
+  assert.equal(isManagedVenvConfig('home = ' + managedPythonDir + '\nversion = 3.13.17', managedPythonDir), true);
   assert.equal(isManagedVenvConfig('home = ' + path.join(os.tmpdir(), 'system-python'), managedPythonDir), false);
   assert.equal(isManagedVenvConfig('version = 3.13.17', managedPythonDir), false);
 });
