@@ -199,7 +199,8 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
     const sourceType = objectInfo[String(source.type || source.class_type || '')]?.output?.[link.slot];
     const targetType = (() => {
       const targetInfo = objectInfo[String(target.type || target.class_type || '')];
-      const definition = targetInfo?.input?.required?.[targetInput.name] ?? targetInfo?.input?.optional?.[targetInput.name];
+      const targetName = isRecord(targetInput) ? targetInput.name : undefined;
+      const definition = targetName === undefined ? undefined : (targetInfo?.input?.required?.[targetName] ?? targetInfo?.input?.optional?.[targetName]);
       return Array.isArray(definition) ? definition[0] : undefined;
     })();
     const socketType = value => typeof value === 'string' ? value.toUpperCase() : '';
@@ -208,7 +209,7 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
     const compatible = !fromType || !toType || fromType === toType ||
       ['*', 'ANY'].includes(fromType) || ['*', 'ANY'].includes(toType);
     if (!compatible) {
-      errors.push(issue('link_type_mismatch', 'A conexão ' + id + ' liga uma saída do tipo ' + fromType + ' a uma entrada do tipo ' + toType + '.', target, targetInput.name));
+      errors.push(issue('link_type_mismatch', 'A conexão ' + id + ' liga uma saída do tipo ' + fromType + ' a uma entrada do tipo ' + toType + '.', target, isRecord(targetInput) ? targetInput.name : undefined));
     }
     if (Array.isArray(sourceOutput?.links) && !sourceOutput.links.map(Number).includes(id)) {
       errors.push(issue('link_source_mismatch', 'A saída de origem não referencia o ID de conexão declarado no grafo.', source));
