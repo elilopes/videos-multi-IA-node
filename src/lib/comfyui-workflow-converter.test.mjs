@@ -175,3 +175,21 @@ test('rejects malformed visual graph containers', () => {
   assert.equal(result.ok, false);
   assert.ok(result.errors.some(item => item.code === 'invalid_visual_graph'));
 });
+
+test('reports malformed nodes, duplicate visual inputs and invalid input links', () => {
+  const result = convertComfyVisualWorkflow({
+    nodes: [
+      null,
+      { id: 9, type: 'CLIPTextEncode', mode: 0, inputs: [
+        { name: 'text', link: null },
+        { name: 'text', link: null },
+        { name: 'clip', link: 'not-a-link' },
+      ], widgets_values: ['scene'] },
+    ],
+    links: [],
+  }, objectInfo);
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some(item => item.code === 'malformed_node'));
+  assert.ok(result.errors.some(item => item.code === 'duplicate_visual_input'));
+  assert.ok(result.errors.some(item => item.code === 'malformed_input_link'));
+});
