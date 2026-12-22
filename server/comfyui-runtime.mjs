@@ -478,9 +478,13 @@ async function autoConfigureAndStart() {
   const found = await detect();
   if (!found.installed) {
     log('Configuração automática habilitada: iniciando provisionamento do runtime interno.');
-    const installed = await install();
-    if (installed?.running || installed?.apiResponding) return installed;
-    return await status();
+    await install();
+    let current = await status();
+    if (!current.apiResponding) {
+      await start();
+      current = await status();
+    }
+    return current;
   }
   log('Configuração automática habilitada: iniciando a instalação gerenciada existente.');
   await start();
