@@ -28,7 +28,7 @@ Servidores externos remotos exigem HTTPS e a configuração explícita `MULTIAI_
 
 ## Limites atuais
 
-O provisionamento autônomo de Python e dependências está implementado para Windows x64 e ARM64. Em Linux/macOS, esta etapa usa uma instalação já existente/configurada; o provisionamento autônomo nesses sistemas ainda não está habilitado. Em Windows, a detecção automática de aceleração nesta versão cobre NVIDIA; sem NVIDIA, o instalador seleciona CPU. A compatibilidade de CUDA também depende do driver instalado.
+O provisionamento autônomo de Python e dependências está implementado para Windows x64. Em Linux/macOS, esta etapa usa uma instalação já existente/configurada; o provisionamento autônomo nesses sistemas ainda não está habilitado. Em Windows, a detecção automática de aceleração nesta versão cobre NVIDIA; sem NVIDIA, o instalador seleciona CPU. A compatibilidade de CUDA também depende do driver instalado.
 
 ## Licença do upstream
 
