@@ -113,6 +113,18 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
     filters.push('['+source+']'+denoise+','+sharpen+'['+enhanced+']');
     source=enhanced;
    }
+   const cropX=number(clip.cropX,0,0,100),cropY=number(clip.cropY,0,0,100),cropWidth=number(clip.cropWidth,100,1,100),cropHeight=number(clip.cropHeight,100,1,100);
+   if(cropX+cropWidth>100.001||cropY+cropHeight>100.001)throw bad('O recorte do clipe '+(i+1)+' ultrapassa os limites do quadro.');
+   if(cropX>0||cropY>0||cropWidth<99.999||cropHeight<99.999){
+    const sourceWidth=media.video.width,sourceHeight=media.video.height;
+    const cropLeft=Math.min(sourceWidth-2,Math.floor(sourceWidth*cropX/100));
+    const cropTop=Math.min(sourceHeight-2,Math.floor(sourceHeight*cropY/100));
+    const cropW=Math.max(2,Math.min(sourceWidth-cropLeft,Math.floor(sourceWidth*cropWidth/100)));
+    const cropH=Math.max(2,Math.min(sourceHeight-cropTop,Math.floor(sourceHeight*cropHeight/100)));
+    const cropped='clipcrop'+i;
+    filters.push('['+source+']crop='+cropW+':'+cropH+':'+cropLeft+':'+cropTop+'['+cropped+']');
+    source=cropped;
+   }
    filters.push('['+source+']scale='+width+':'+height+':force_original_aspect_ratio=decrease:flags=lanczos,pad='+width+':'+height+':(ow-iw)/2:(oh-ih)/2:color=black,fps='+fps+',setsar=1,eq=brightness='+brightness.toFixed(3)+':contrast='+contrast.toFixed(3)+':saturation='+saturation.toFixed(3)+',format=yuv420p['+current+']');
    let effectIndex=0;
    for(const edit of visualEdits){
