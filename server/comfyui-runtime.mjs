@@ -379,7 +379,7 @@ async function installMultiAICharacterNodes(root, python) {
 }
 
 async function install() {
-  if (process.platform !== 'win32') throw Object.assign(new Error('O provisionamento autônomo do runtime está disponível nesta etapa para Windows. Em outros sistemas, configure MULTIAI_COMFYUI_PATH para uma instalação existente.'), { status: 501 });
+  if (process.platform !== 'win32' || process.arch !== 'x64') throw Object.assign(new Error('O provisionamento autônomo do runtime está disponível nesta etapa para Windows x64. Em Linux/macOS ou outras arquiteturas, configure MULTIAI_COMFYUI_PATH para uma instalação existente.'), { status: 501 });
   if (installPromise) return installPromise;
   cancelRequested = false;
   installAbortController = new AbortController();
@@ -523,7 +523,7 @@ async function status() {
   try { const response = await fetch(API_URL + '/system_stats', { signal: AbortSignal.timeout(1500) }); apiResponding = await isComfyUIApiResponse(response); } catch {}
   if (apiResponding && !child) { state.phase = 'running'; state.message = 'ComfyUI está respondendo (instância externa).'; }
   if (!apiResponding && !child && state.phase === 'running') { state.phase = 'stopped'; state.message = 'A API ComfyUI não está respondendo.'; }
-  return { ...found, phase: state.phase, progress: state.progress, message: state.message, error: state.error, logs: state.logs.slice(-80), pid: state.pid, apiResponding, accelerator: state.accelerator || found.accelerator || null };
+  return { ...found, phase: state.phase, progress: state.progress, message: state.message, error: state.error, logs: state.logs.slice(-80), pid: state.pid, apiResponding, accelerator: state.accelerator || found.accelerator || null, platform: process.platform, architecture: process.arch, provisioningSupported: process.platform === 'win32' && process.arch === 'x64' };
 }
 export function createComfyUIRuntime() { return { detect, install, start, stop, cancel, status }; }
 
