@@ -83,7 +83,7 @@ test('uses actual ComfyUI object_info and infers unconnected required widgets', 
   const result = convertComfyVisualWorkflow({
     nodes: [
       { id: 11, type: 'CheckpointLoaderSimple', mode: 0, inputs: [], widgets_values: ['video.safetensors'], outputs: [{ links: null }, { links: [71] }] },
-      { id: 12, type: 'CLIPTextEncode', mode: 0, inputs: [{ name: 'clip', link: 71 }], widgets_values: ['A dramatic shot'], outputs: [] },
+      { id: 12, type: 'CLIPTextEncode', mode: 0, inputs: [{ name: 'text', link: null }, { name: 'clip', link: 71 }], widgets_values: ['A dramatic shot'], outputs: [] },
     ],
     links: [[71, 11, 1, 12, 1, 'CLIP']],
   }, actualObjectInfo);
