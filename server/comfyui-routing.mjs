@@ -52,40 +52,52 @@ async function isReady(baseUrl) {
 
 const promptRoutes = new Map();
 const outputRoutes = new Map();
-let routeStateLoaded = false;
+let routeStateLoadPromise = null;
+let routeStateWritePromise = Promise.resolve();
+let routeStateWriteCounter = 0;
 let lastSubmittedEndpoint = '';
 
 async function loadRouteState() {
-  if (routeStateLoaded) return;
-  routeStateLoaded = true;
-  try {
-    const saved = JSON.parse(await fs.readFile(ROUTE_STATE_PATH, 'utf8'));
-    const now = Date.now();
-    for (const [id, item] of Object.entries(saved.promptRoutes || {})) {
-      if (item?.endpoint && Number(item.expiresAt) > now) promptRoutes.set(id, item);
-    }
-    for (const [key, item] of Object.entries(saved.outputRoutes || {})) {
-      if (item?.endpoint && Number(item.expiresAt) > now) outputRoutes.set(key, item);
-    }
-    lastSubmittedEndpoint = typeof saved.lastSubmittedEndpoint === 'string' ? saved.lastSubmittedEndpoint : '';
-  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (routeStateLoadPromise) return routeStateLoadPromise;
+  routeStateLoadPromise = (async () => {
+    try {
+      const saved = JSON.parse(await fs.readFile(ROUTE_STATE_PATH, 'utf8'));
+      const now = Date.now();
+      for (const [id, item] of Object.entries(saved.promptRoutes || {})) {
+        if (item?.endpoint && Number(item.expiresAt) > now) promptRoutes.set(id, item);
+      }
+      for (const [key, item] of Object.entries(saved.outputRoutes || {})) {
+        if (item?.endpoint && Number(item.expiresAt) > now) outputRoutes.set(key, item);
+      }
+      lastSubmittedEndpoint = typeof saved.lastSubmittedEndpoint === 'string' ? saved.lastSubmittedEndpoint : '';
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  })();
+  return routeStateLoadPromise;
 }
 
 async function saveRouteState() {
-  const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
-  for (const [id, item] of promptRoutes) if (item.expiresAt <= Date.now()) promptRoutes.delete(id);
-  for (const [key, item] of outputRoutes) if (item.expiresAt <= Date.now()) outputRoutes.delete(key);
+  const now = Date.now();
+  const expiresAt = now + 24 * 60 * 60 * 1000;
+  for (const [id, item] of promptRoutes) if (item.expiresAt <= now) promptRoutes.delete(id);
+  for (const [key, item] of outputRoutes) if (item.expiresAt <= now) outputRoutes.delete(key);
   while (promptRoutes.size > 500) promptRoutes.delete(promptRoutes.keys().next().value);
   while (outputRoutes.size > 2000) outputRoutes.delete(outputRoutes.keys().next().value);
   const toObject = map => Object.fromEntries([...map].map(([key, item]) => [key, { ...item, expiresAt: Math.min(item.expiresAt || expiresAt, expiresAt) }]));
-  await fs.mkdir(path.dirname(ROUTE_STATE_PATH), { recursive: true, mode: 0o700 });
-  const temp = ROUTE_STATE_PATH + '.tmp';
-  await fs.writeFile(temp, JSON.stringify({
+  const snapshot = JSON.stringify({
     promptRoutes: toObject(promptRoutes),
     outputRoutes: toObject(outputRoutes),
     lastSubmittedEndpoint
-  }, null, 2) + '\n', { mode: 0o600 });
-  await fs.rename(temp, ROUTE_STATE_PATH);
+  }, null, 2) + '\n';
+  const operation = routeStateWritePromise.then(async () => {
+    await fs.mkdir(path.dirname(ROUTE_STATE_PATH), { recursive: true, mode: 0o700 });
+    const temp = ROUTE_STATE_PATH + '.' + process.pid + '.' + (++routeStateWriteCounter) + '.tmp';
+    try {
+      await fs.writeFile(temp, snapshot, { mode: 0o600 });
+      await fs.rename(temp, ROUTE_STATE_PATH);
+    } finally { await fs.unlink(temp).catch(() => {}); }
+  });
+  routeStateWritePromise = operation.catch(() => {});
+  await operation;
 }
 
 function outputRouteKey(filename, subfolder = '') {
