@@ -32,8 +32,24 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
     const tuple = Array.isArray(raw)
       ? { id: raw[0], from: raw[1], slot: raw[2], to: raw[3], targetSlot: raw[4] }
       : raw;
-    if (!tuple || !Number.isFinite(Number(tuple.id))) continue;
-    links.set(Number(tuple.id), { from: String(tuple.from ?? tuple.origin_id), slot: Number(tuple.slot ?? tuple.origin_slot), to: String(tuple.to ?? tuple.target_id), targetSlot: Number(tuple.targetSlot ?? tuple.target_slot) });
+    if (!tuple || !Number.isFinite(Number(tuple.id))) {
+      errors.push(issue('malformed_link', 'Uma conexão do workflow possui formato inválido e não pode ser convertida.'));
+      continue;
+    }
+    const id = Number(tuple.id);
+    if (links.has(id)) {
+      errors.push(issue('duplicate_link_id', 'O workflow contém IDs de conexão duplicados.'));
+      continue;
+    }
+    const from = tuple.from ?? tuple.origin_id;
+    const slot = Number(tuple.slot ?? tuple.origin_slot);
+    const to = tuple.to ?? tuple.target_id;
+    const targetSlot = Number(tuple.targetSlot ?? tuple.target_slot);
+    if (from === undefined || to === undefined || !Number.isInteger(slot) || slot < 0 || !Number.isInteger(targetSlot) || targetSlot < 0) {
+      errors.push(issue('malformed_link', 'A conexão ' + id + ' não identifica nós e slots de origem/destino válidos.'));
+      continue;
+    }
+    links.set(id, { from: String(from), slot, to: String(to), targetSlot });
   }
 
   const nodeIds = new Set();
@@ -101,8 +117,27 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
     prompt[id] = { class_type: type, inputs: apiInputs };
   }
 
+  const nodesById = new Map(nodes.map(node => [String(node.id), node]));
   for (const [id, link] of links) {
-    if (!nodeIds.has(link.from) || !nodeIds.has(link.to)) errors.push(issue('dangling_link', 'A conexão ' + id + ' aponta para um nó inexistente.'));
+    const source = nodesById.get(link.from);
+    const target = nodesById.get(link.to);
+    if (!source || !target) {
+      errors.push(issue('dangling_link', 'A conexão ' + id + ' aponta para um nó inexistente.'));
+      continue;
+    }
+    if (Array.isArray(source.outputs) && link.slot >= source.outputs.length) {
+      errors.push(issue('invalid_source_slot', 'A conexão ' + id + ' aponta para uma saída inexistente no nó de origem.', source));
+    }
+    const targetInput = Array.isArray(target.inputs) ? target.inputs[link.targetSlot] : undefined;
+    if (!targetInput) {
+      errors.push(issue('invalid_target_slot', 'A conexão ' + id + ' aponta para uma entrada inexistente no nó de destino.', target));
+    } else if (Number(targetInput.link) !== id) {
+      errors.push(issue('link_target_mismatch', 'O slot de destino não referencia o mesmo ID de conexão do grafo.', target, targetInput.name));
+    }
+    const sourceOutput = Array.isArray(source.outputs) ? source.outputs[link.slot] : undefined;
+    if (Array.isArray(sourceOutput?.links) && !sourceOutput.links.map(Number).includes(id)) {
+      errors.push(issue('link_source_mismatch', 'A saída de origem não referencia o ID de conexão declarado no grafo.', source));
+    }
   }
   return { ok: errors.length === 0 && Object.keys(prompt).length === nodes.length, prompt, errors, warnings, sourceFormat: 'visual' };
 }
