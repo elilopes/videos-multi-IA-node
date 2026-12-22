@@ -26,9 +26,9 @@ test('FFmpeg renderer creates validated H.264 MP4 with transitions, color gradin
   const service=createVideoPostProductionService({objectStorage,outputDir:path.join(dir,'exports')});
   const result=await service.render({projectId:'project_1',format:'480p',fps:24,clips:[
    {objectId:'clip_a',duration:1,transition:'cut',brightness:0,contrast:100,saturation:100,audioGain:50},
-   {objectId:'clip_b',duration:1,transition:'dissolve',transitionSeconds:.25,brightness:5,contrast:110,saturation:90,audioGain:50}
+   {objectId:'clip_b',duration:1,transition:'dissolve',transitionSeconds:.25,brightness:5,contrast:110,saturation:90,audioGain:50,filterPreset:'cinematic',filterIntensity:65}
   ],audioTracks:[{assetId:'music_1',name:'music',startAt:0,duration:1.8,gain:80,fadeIn:.1,fadeOut:.2}]});
-  assert.equal(result.format,'mp4');assert.equal(result.codec,'h264');assert.equal(result.storageObjectId,result.id);assert.match(result.storageUrl,/project_1/);assert.equal(result.width,854);assert.equal(result.height,480);assert.equal(result.audioPresent,true);assert.ok(result.durationSeconds>1.5&&result.durationSeconds<2.1);assert.ok(result.sizeBytes>1024);
+  assert.equal(result.format,'mp4');assert.equal(result.codec,'h264');assert.equal(result.storageObjectId,result.id);assert.match(result.storageUrl,/project_1/);assert.equal(result.width,854);assert.equal(result.height,480);assert.equal(result.audioPresent,true);assert.equal(result.filteredClips,1);assert.ok(result.durationSeconds>1.5&&result.durationSeconds<2.1);assert.ok(result.sizeBytes>1024);
   const exported=await service.get(result.id);assert.ok(exported.size>1024);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
