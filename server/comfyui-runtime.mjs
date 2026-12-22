@@ -478,7 +478,7 @@ async function stop() {
   if (!child) {
     try {
       const response = await fetch(API_URL + '/system_stats', { signal: AbortSignal.timeout(1500) });
-      if (response.ok) return { running: true, external: true, message: 'Esta instância foi iniciada fora do MultiAI Film Studio. Encerre-a pelo terminal onde o ComfyUI está sendo executado.' };
+      if (await isComfyUIApiResponse(response)) return { running: true, external: true, message: 'Esta instância foi iniciada fora do MultiAI Film Studio. Encerre-a pelo terminal onde o ComfyUI está sendo executado.' };
     } catch {}
     return { running: false };
   }
