@@ -1562,6 +1562,7 @@ server.on('upgrade', (req, socket, head) => {
       timeout: 30000,
     });
     upstream.on('upgrade', (response, upstreamSocket, upstreamHead) => {
+      upstream.setTimeout(0);
       let handshake = 'HTTP/1.1 ' + (response.statusCode || 101) + ' ' + (response.statusMessage || 'Switching Protocols') + '\r\n';
       for (const name of ['upgrade', 'connection', 'sec-websocket-accept', 'sec-websocket-protocol', 'sec-websocket-extensions']) {
         if (response.headers[name]) handshake += name + ': ' + response.headers[name] + '\r\n';
