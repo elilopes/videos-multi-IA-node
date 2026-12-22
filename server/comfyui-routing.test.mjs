@@ -34,6 +34,10 @@ test('ComfyUI routing keeps internal runtime primary and external fallback opt-i
     assert.equal(await routing.resolveEndpoint(), 'http://127.0.0.1:8189');
     assert.equal(await routing.resolveEndpoint('', '/history/job-external-1'), 'http://127.0.0.1:8190');
     assert.equal(await routing.resolveEndpoint('', '/view?filename=frame-0001.png&subfolder=ComfyUI'), 'http://127.0.0.1:8190');
+    const { createComfyUIRouting: createReloadedRouting } = await import('./comfyui-routing.mjs?reload=' + Date.now());
+    const reloadedRouting = createReloadedRouting({ getInternalStatus: async () => ({ installed: true, apiResponding: true, phase: 'running' }) });
+    assert.equal(await reloadedRouting.resolveEndpoint('', '/history/job-external-1'), 'http://127.0.0.1:8190');
+    assert.equal(await reloadedRouting.resolveEndpoint('', '/view?filename=frame-0001.png&subfolder=ComfyUI'), 'http://127.0.0.1:8190');
     await routing.rememberPrompt('job-internal-2', 'http://127.0.0.1:8189');
     assert.equal(await routing.resolveEndpoint('', '/queue'), 'http://127.0.0.1:8189');
     await assert.rejects(() => routing.updateSettings({ internalEnabled: false }), /não pode ser desativado/);
