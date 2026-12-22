@@ -70,8 +70,9 @@ async function detect() {
       const marker = JSON.parse(await fs.readFile(path.join(root, '.multiai-runtime', 'python', '.multiai-python-managed.json'), 'utf8'));
       managedPython = marker?.owner === 'MultiAI Film Studio';
     } catch {}
-    if (!python || !managedPython) return { installed: false, sourcePresent: true, runtimeProvisioned: false, root, python: python || null, apiUrl: API_URL, phase: state.phase, setupRequired: !managedPython ? 'managed-python' : 'venv' };
-    return { installed: true, sourcePresent: true, runtimeProvisioned: true, root, python, pythonVersion: installMetadata?.pythonVersion || null, accelerator: state.accelerator || installMetadata?.accelerator || null, apiUrl: API_URL, phase: state.phase };
+    const installationComplete = Boolean(installMetadata?.owner === 'MultiAI Film Studio' && installMetadata?.pythonVersion && python && managedPython);
+    if (!installationComplete) return { installed: false, sourcePresent: true, runtimeProvisioned: false, root, python: python || null, apiUrl: API_URL, phase: state.phase, setupRequired: !managedPython ? 'managed-python' : !python ? 'venv' : 'dependencies' };
+    return { installed: true, sourcePresent: true, runtimeProvisioned: true, root, python, pythonVersion: installMetadata.pythonVersion, accelerator: state.accelerator || installMetadata?.accelerator || null, apiUrl: API_URL, phase: state.phase };
   }
   return { installed: false, root: null, suggestedRoot: DEFAULT_ROOT, apiUrl: API_URL, phase: state.phase };
 }
