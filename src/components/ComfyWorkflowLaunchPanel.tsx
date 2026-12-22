@@ -14,7 +14,7 @@ const readOutputs=(entry:any,base:string)=>{
  }
  return [...new Set(result)];
 };
-export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRefresh}:{projectId:string;scenes:Scene[];onNotice:(message:string)=>void;onRefresh:()=>Promise<void>}){
+export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRefresh,initialPrompt}:{projectId:string;scenes:Scene[];onNotice:(message:string)=>void;onRefresh:()=>Promise<void>;initialPrompt?:string}){
  const [workflows,setWorkflows]=useState<Workflow[]>([]);
  const [workflowId,setWorkflowId]=useState('');
  const [sceneId,setSceneId]=useState('');
@@ -25,6 +25,7 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
  const [runs,setRuns]=useState<Run[]>([]);
  const [activePromptId,setActivePromptId]=useState('');
  const [connection,setConnection]=useState<any>(null);
+ useEffect(()=>{if(initialPrompt?.trim())setPrompt(current=>current.trim()?current:initialPrompt.trim());},[initialPrompt]);
  const base=window.location.origin+'/api/comfyui/proxy';
  const scene=useMemo(()=>scenes.find(item=>item.id===sceneId),[scenes,sceneId]);
  const selected=useMemo(()=>workflows.find(item=>item.id===workflowId),[workflows,workflowId]);
