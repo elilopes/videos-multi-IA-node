@@ -65,7 +65,7 @@ export function createVideoAIUpscalingService({objectStorage,outputDir}){
     await fs.writeFile(path.join(framesOut,names[index]),bytes);
    }
    const output=path.join(temp,'upscaled.mp4');
-   await run(process.env.FFMPEG_PATH||'ffmpeg',['-hide_banner','-y','-v','error','-framerate',String(metadata.fps),'-i',path.join(framesOut,'frame-%08d.png'),'-i',source.path,'-map','0:v:0','-map','1:a?','-c:v','libx264','-preset','medium','-crf','18','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-shortest','-movflags','+faststart',output],Math.max(180000,metadata.duration*6000));
+   await run(process.env.FFMPEG_PATH||'ffmpeg',['-hide_banner','-y','-v','error','-framerate',String(metadata.fps),'-start_number','1','-i',path.join(framesOut,'frame-%08d.png'),'-i',source.path,'-map','0:v:0','-map','1:a?','-c:v','libx264','-preset','medium','-crf','18','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-shortest','-movflags','+faststart',output],Math.max(180000,metadata.duration*6000));
    const resultInfo=await probe(output);if(resultInfo.width<=metadata.width||resultInfo.height<=metadata.height)throw bad('O modelo concluiu, mas não aumentou as dimensões do vídeo. Verifique o modelo escolhido.',422);
    const id=randomUUID(),stat=await fs.stat(output);
    const stored=await objectStorage.put(createReadStream(output),{projectId,objectId:id,filename:'ai-upscaled-'+id+'.mp4',mimeType:'video/mp4'});
