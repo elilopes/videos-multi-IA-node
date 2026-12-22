@@ -158,7 +158,7 @@ export function createComfyUIRouting({ getInternalStatus } = {}) {
     await loadRouteState();
     let parsedPath;
     try { parsedPath = new URL(requestPath || '/', 'http://multiai.local'); } catch { parsedPath = new URL('/', 'http://multiai.local'); }
-    const historyMatch = parsedPath.pathname.match(/^\\/history\\/([^/]+)$/);
+    const historyMatch = parsedPath.pathname.match(/^\/history\/([^/]+)$/);
     if (historyMatch) {
       let promptId = historyMatch[1];
       try { promptId = decodeURIComponent(promptId); } catch {}
