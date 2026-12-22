@@ -21,6 +21,8 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
  const [sceneId,setSceneId]=useState('');
  const [prompt,setPrompt]=useState('');
  const [negative,setNegative]=useState('');
+ const [referenceFiles,setReferenceFiles]=useState<File[]>([]);
+ const [referenceMappings,setReferenceMappings]=useState('');
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState('');
  const [runs,setRuns]=useState<Run[]>([]);
@@ -44,6 +46,7 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
  useEffect(()=>{let alive=true;void db.comfySettings.get('default').then(value=>{if(alive)setConnection(value||{connectionMode:'local',baseUrl:'http://127.0.0.1:8189'});});return()=>{alive=false;};},[]);
  const request=async(path:string,init:RequestInit={})=>{
   const headers=new Headers({'content-type':'application/json','X-ComfyUI-Connection-Mode':connection?.connectionMode||'local'});
+  if(typeof FormData!=='undefined'&&init.body instanceof FormData)headers.delete('content-type');
   if(connection?.connectionMode==='remote')headers.set('X-ComfyUI-Base-URL',String(connection.baseUrl||'').replace(/\/+$/,''));
   new Headers(init.headers).forEach((v,k)=>headers.set(k,v));
   const response=await fetch(base+path,{...init,credentials:'same-origin',headers});
@@ -92,6 +95,29 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
    if(scene.synopsis)promptParts.push('CONTEXTO DA CENA: '+scene.synopsis);
    node.inputs[settings.promptInput]=promptParts.join('\n\n');
    if(settings.negativeNodeId&&graph[settings.negativeNodeId]?.inputs&&settings.negativeInput in graph[settings.negativeNodeId].inputs)graph[settings.negativeNodeId].inputs[settings.negativeInput]=negative;
+   // Upload explicit image references (including masks and first/last-frame stills)
+   // before queueing. Video upload is intentionally not guessed: custom video nodes
+   // use different upload protocols and must be mapped by a later adapter.
+   const mappingLines=referenceMappings.split('\\n').map(line=>line.trim()).filter(Boolean);
+   if(mappingLines.length&&!referenceFiles.length)throw new Error('Há mapeamentos de mídia, mas nenhum arquivo foi selecionado.');
+   const uploadedByName=new Map<string,string>();
+   for(const file of referenceFiles){
+    if(!file.type.startsWith('image/'))throw new Error('O envio direto nesta versão aceita imagens e máscaras. Para vídeo, use um nó de entrada já disponível no servidor ComfyUI.');
+    const form=new FormData();form.append('image',file,file.name);form.append('type','input');form.append('overwrite','true');
+    const uploaded=await request('/upload/image',{method:'POST',body:form});
+    if(typeof uploaded.name!=='string'||!uploaded.name)throw new Error('ComfyUI não retornou o nome do arquivo enviado: '+file.name);
+    uploadedByName.set(file.name,uploaded.name);
+   }
+   for(const line of mappingLines){
+    const match=line.match(/^([^.=\\s]+)\\.([^=\\s]+)\\s*=\\s*(.+)$/);
+    if(!match)throw new Error('Mapeamento inválido: '+line+'. Use nodeId.inputName=nome-do-arquivo.');
+    const [,nodeId,inputName,fileName]=match;
+    const target=graph[nodeId];
+    if(!target?.inputs||!(inputName in target.inputs))throw new Error('O nó '+nodeId+' não possui a entrada API '+inputName+'.');
+    const uploadedName=uploadedByName.get(fileName.trim());
+    if(!uploadedName)throw new Error('Arquivo não selecionado para o mapeamento: '+fileName.trim());
+    target.inputs[inputName]=uploadedName;
+   }
    const result=await request('/prompt',{method:'POST',body:JSON.stringify({prompt:graph,client_id:makeId()})});
    if(!result.prompt_id)throw new Error('ComfyUI não retornou prompt_id: '+JSON.stringify(result).slice(0,400));
    const run:Run={id:makeId(),projectId,sceneId:scene.id,promptId:result.prompt_id,workflowName:selected.name,status:'queued',createdAt:now(),updatedAt:now(),outputs:[],workflowSnapshot:JSON.stringify(graph),promptText:prompt.trim()};
@@ -143,6 +169,10 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
    <label>Cena<select value={sceneId} onChange={e=>setSceneId(e.target.value)}><option value="">Selecione uma cena</option>{scenes.map(item=><option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
    <label>Prompt<textarea rows={3} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Descreva o vídeo ou a alteração que deseja gerar."/></label>
    <label>Prompt negativo (opcional)<textarea rows={2} value={negative} onChange={e=>setNegative(e.target.value)}/></label>
+   <label>Imagens de referência, máscaras e quadros inicial/final<input type="file" accept="image/*" multiple onChange={e=>setReferenceFiles(Array.from(e.target.files||[]))}/></label>
+   {referenceFiles.length>0&&<p className="planner-note">{referenceFiles.map(file=>file.name).join(' · ')}</p>}
+   <label>Mapeamento das imagens (opcional)<textarea rows={3} value={referenceMappings} onChange={e=>setReferenceMappings(e.target.value)} placeholder={'Um mapeamento por linha. Ex.:\\n12.image=referencia.png\\n18.image=mascara.png'}/></label>
+   <p className="planner-note">O arquivo é enviado para a pasta input do ComfyUI. Informe o ID do nó e o nome da entrada no formato API. Vídeos e protocolos específicos de custom nodes ainda não são enviados por este painel.</p>
    <div className="context-inline-actions"><button className="primary-button" disabled={busy||!connection||!selected||!scene||!prompt.trim()} onClick={()=>void execute()}><Play size={14}/>{busy?' Executando…':' Executar workflow na cena'}</button><span className="planner-note">{connection?.connectionMode==='remote'?'Servidor remoto configurado':'Runtime local principal / fallback configurado'}</span></div>
   </>}
   {error&&<p className="error-text" role="alert">{error}</p>}
