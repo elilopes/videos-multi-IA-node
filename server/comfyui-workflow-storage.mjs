@@ -54,7 +54,7 @@ export function createComfyWorkflowStorage({ configPath, defaultDirectory = '' }
     const file = path.join(projectRoot, record.id + '.json');
     const payload = { ...record, name: String(record.name || 'Workflow sem nome').slice(0, 180), updatedAt: new Date().toISOString() };
     const temp = file + '.' + randomUUID() + '.tmp';
-    queue = queue.then(async () => {
+    queue = queue.catch(() => {}).then(async () => {
       await fs.writeFile(temp, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       await fs.rename(temp, file);
     });
