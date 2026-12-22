@@ -82,13 +82,30 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
   let stopped=false;
   const poll=async()=>{
    try{
-    const [history,queue]=await Promise.all([request('/history/'+encodeURIComponent(activePromptId)),request('/queue')]);
+    const history=await request('/history/'+encodeURIComponent(activePromptId));
     const entry=history?.[activePromptId];if(!entry)return;
     const failed=entry.status?.status_str==='error'||entry.status?.completed===false&&entry.status?.messages?.some((m:any)=>m[0]==='execution_error');
     const status=failed?'failed':entry.status?.status_str==='success'||entry.status?.completed?'completed':'running';
     const outputs=readOutputs(entry,base);
     const run=await db.comfyRuns.where('promptId').equals(activePromptId).first();
     await db.comfyRuns.where('promptId').equals(activePromptId).modify({status,outputs,updatedAt:now(),error:failed?JSON.stringify(entry.status?.messages||[]).slice(0,1500):undefined});
+    if(status==='completed'&&run){
+     let stored=0;
+     for(const outputUrl of outputs){
+      const filename=new URL(outputUrl).searchParams.get('filename')||'';
+      if(!/\\.(mp4|webm|mov|m4v)$/i.test(filename))continue;
+      try{
+       const media=await fetch(outputUrl,{credentials:'same-origin'});if(!media.ok)continue;
+       const blob=await media.blob();if(!blob.size)continue;
+       const assetId=makeId();
+       const upload=await fetch('/api/storage/objects/'+assetId+'?projectId='+encodeURIComponent(projectId)+'&filename='+encodeURIComponent(filename),{method:'PUT',credentials:'same-origin',headers:{'content-type':blob.type||'video/mp4'},body:blob});
+       const uploaded=await upload.json().catch(()=>({}));if(!upload.ok)throw new Error(uploaded.error||'Falha ao arquivar vídeo.');
+       await db.generatedAssets.put({id:assetId,projectId,runId:run.id,sourceUrl:'/api/storage/objects/'+assetId+'?projectId='+encodeURIComponent(projectId),filename:uploaded.object?.filename||filename,mimeType:uploaded.object?.mimeType||blob.type||'video/mp4',size:blob.size,sceneId:run.sceneId,assetKind:'video',providerId:'local',status:'available',createdAt:now(),updatedAt:now()});
+       stored++;
+      }catch(storageError){setError('Vídeo gerado, mas não foi arquivado automaticamente: '+(storageError instanceof Error?storageError.message:String(storageError)));}
+     }
+     if(stored)onNotice(stored+' vídeo(s) do workflow foram arquivados na biblioteca de mídia do projeto.');
+    }
     if(status==='completed'&&run?.sceneId)await db.scenes.update(run.sceneId,{status:'ready'});
     if(status==='failed'&&run?.sceneId)await db.scenes.update(run.sceneId,{status:'draft'});
     await refreshRuns();
