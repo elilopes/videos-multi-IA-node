@@ -118,3 +118,30 @@ test('rejects connections to nonexistent output and input slots', () => {
   assert.ok(result.errors.some(item => item.code === 'invalid_source_slot'));
   assert.ok(result.errors.some(item => item.code === 'invalid_target_slot'));
 });
+
+test('infers primitive widget sockets from real object_info while keeping typed inputs connected', () => {
+  const actualObjectInfo = {
+    TextNode: { input: { required: { text: ['STRING', { multiline: true }], clip: ['CLIP', {}] } } },
+    ForcedStringInput: { input: { required: { value: ['STRING', { forceInput: true }] } } },
+    Source: { input: { required: {} } },
+  };
+  const result = convertComfyVisualWorkflow({
+    nodes: [
+      { id: 1, type: 'Source', mode: 0, inputs: [], outputs: [{ links: [31] }] },
+      { id: 2, type: 'TextNode', mode: 0, inputs: [{ name: 'text', type: 'STRING', link: null }, { name: 'clip', type: 'CLIP', link: 31 }], widgets_values: ['prompt from visual editor'], outputs: [] },
+      { id: 3, type: 'ForcedStringInput', mode: 0, inputs: [{ name: 'value', type: 'STRING', link: 32 }], widgets_values: [], outputs: [] },
+      { id: 4, type: 'Source', mode: 0, inputs: [], outputs: [{ links: [32] }] },
+    ],
+    links: [[31, 1, 0, 2, 1], [32, 4, 0, 3, 0]],
+  }, actualObjectInfo);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.prompt['2'].inputs, { text: 'prompt from visual editor', clip: ['1', 0] });
+  assert.deepEqual(result.prompt['3'].inputs, { value: ['4', 0] });
+});
+
+test('rejects null or empty link identifiers and missing slot indexes', () => {
+  for (const invalid of [null, '', ['']]) {
+    const result = convertComfyVisualWorkflow({ nodes: [{ id: 1, type: 'Source', mode: 0, inputs: [], outputs: [] }], links: [invalid] }, { Source: { input: { required: {} } } });
+    assert.ok(result.errors.some(item => item.code === 'malformed_link'));
+  }
+});
