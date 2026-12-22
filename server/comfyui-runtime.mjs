@@ -257,7 +257,8 @@ async function downloadSource(root) {
     if (await validRoot(root)) return;
     throw new Error('A pasta de destino do ComfyUI já existe e não contém main.py. Renomeie-a após backup; nenhum arquivo foi sobrescrito.');
   }
-  await fs.rm(stagingRoot, { recursive: true, force: true });
+  const stagingExists = await fs.lstat(stagingRoot).catch(() => null);
+  if (stagingExists) throw new Error('A pasta temporária de extração já existe. Renomeie-a após verificar seu conteúdo; nenhum arquivo foi removido.');
   try {
     state.progress = 5;
     state.message = 'Baixando código oficial Comfy-Org/ComfyUI (sem Git)';
@@ -338,8 +339,8 @@ async function install() {
   cancelRequested = false;
   installAbortController = new AbortController();
   installPromise = (async () => {
-    const existing = await detect();
-    const root = existing.root || DEFAULT_ROOT;
+    let existing;
+    let root;
     state.phase = 'installing';
     state.progress = 2;
     state.error = null;
@@ -348,6 +349,9 @@ async function install() {
     state.root = root;
     state.message = 'Preparando runtime interno gerenciado';
     try {
+      existing = await detect();
+      root = existing.root || DEFAULT_ROOT;
+      state.root = root;
       if (existing.installed) {
         state.message = 'Atualizando os nós MultiAI da instalação gerenciada';
         const customNodes = await installMultiAICharacterNodes(root, existing.python);
