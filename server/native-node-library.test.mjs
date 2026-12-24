@@ -13,7 +13,7 @@ test('model loader rejects paths outside model library',async()=>{
  const library=createNativeNodeLibrary({modelsRoot:path.resolve('data/models'),pythonRuntime:{invoke:async()=>{throw new Error('must not run');}}});
  await assert.rejects(()=>library.nodeTypes['model.checkpoint.load'].execute({node:{id:'x',inputs:{model:'../../etc/passwd'}}}),/dentro da biblioteca/);
 });
-test('model operators fail explicitly without Python adapter',async()=>{
+test('video generation fails explicitly without a compatible Python adapter',async()=>{
  const library=createNativeNodeLibrary();
- await assert.rejects(()=>library.nodeTypes['model.checkpoint.load'].execute({node:{id:'x',inputs:{model:'checkpoint'}}}),error=>error.code==='DIFFUSERS_RUNTIME_UNAVAILABLE');
+ await assert.rejects(()=>library.nodeTypes['video.generate'].execute({node:{id:'x',inputs:{modelPath:'model',prompt:'A moving scene'}},inputs:{model:{modelPath:'/models/model'},prompt:'A moving scene'}}),error=>error.code==='DIFFUSERS_RUNTIME_UNAVAILABLE');
 });
