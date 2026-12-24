@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createComfyCustomNodeManager } from '../server/comfyui-custom-node-manager.mjs';
 import { convertComfyVisualWorkflow } from '../src/lib/comfyui-workflow-converter.mjs';
 
 const baseUrl = (process.env.COMFYUI_URL || 'http://127.0.0.1:8189').replace(/\/$/, '');
