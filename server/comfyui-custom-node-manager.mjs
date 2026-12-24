@@ -192,7 +192,7 @@ export function createComfyCustomNodeManager({getRuntime,fetchImpl=fetch,spawnIm
         if(protectedPackages.length)throw Object.assign(new Error('Dependências recusadas porque tentariam substituir componentes centrais do runtime: '+[...new Set(protectedPackages)].join(', ')),{status:422,code:'CUSTOM_NODE_CORE_DEPENDENCY_CONFLICT'});}
       const staging=path.join(customRoot,'.multiai-staging-'+randomUUID());
       const dependencyFile=path.join(tempRoot,'validated-requirements.txt');
-      await fs.writeFile(dependencyFile,requirements.join('\\n'),{mode:0o600});
+      await fs.writeFile(dependencyFile,requirements.join(String.fromCharCode(10)),{mode:0o600});
       await fs.cp(packageRoot,staging,{recursive:true,errorOnExist:true,dereference:false});
       const marker={owner:'MultiAI Film Studio',name,repository:'https://github.com/'+repo.owner+'/'+repo.repository,ref,archiveSha256:hash,installedAt:new Date().toISOString(),pythonVersion:compat.pythonVersion,comfyVersion:compat.comfyVersion,dependencies:requirements,version:info.manifest?.version||null};
       await fs.writeFile(path.join(staging,MARKER),JSON.stringify(marker,null,2),{mode:0o600});
