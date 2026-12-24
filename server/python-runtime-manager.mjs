@@ -37,7 +37,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
   const results=[],seen=new Set();
   for(const executable of candidates){
    if(seen.has(executable))continue;seen.add(executable);
-   try{const {stdout}=await run(executable,launcherArgs(executable,['-c',probeCode]));const data=JSON.parse(stdout.trim().split(/\\r?\\n/).at(-1));results.push({...data,available:true,compatible:['torch','diffusers','transformers','accelerate','safetensors','PIL','imageio','imageio_ffmpeg'].every(name=>data.modules[name]),missing:['torch','diffusers','transformers','accelerate','safetensors','PIL','imageio','imageio_ffmpeg'].filter(name=>!data.modules[name]),managedEnvironment:path.resolve(data.executable)===path.resolve(envPython)});}
+   try{const {stdout}=await run(executable,launcherArgs(executable,['-c',probeCode]));const data=JSON.parse(stdout.trim().split(/\r?\n/).at(-1));results.push({...data,available:true,compatible:['torch','diffusers','transformers','accelerate','safetensors','PIL','imageio','imageio_ffmpeg'].every(name=>data.modules[name]),missing:['torch','diffusers','transformers','accelerate','safetensors','PIL','imageio','imageio_ffmpeg'].filter(name=>!data.modules[name]),managedEnvironment:path.resolve(data.executable)===path.resolve(envPython)});}
    catch(error){results.push({executable,available:false,compatible:false,error:String(error.message||error)});}
   }
   const preference=String(process.env.MULTIAI_PYTHON_PREFERENCE||'auto');
@@ -73,7 +73,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
   const worker=path.join(projectRoot,'server','python','diffusers_worker.py');
   const code="import runpy,sys; p=sys.argv[1]; sys.argv=[p]; runpy.run_path(p,run_name='__main__')";
   const request=JSON.stringify({operation,payload:{modelsRoot,...payload}});
-  const {stdout}=await run(state.selected.executable,['-c',code,worker],options.timeout||3600000,request+'\\n');
+  const {stdout}=await run(state.selected.executable,['-c',code,worker],options.timeout||3600000,request+'\n');
   const lines=stdout.trim().split(/\\r?\\n/);let result;
   try{result=JSON.parse(lines.at(-1));}catch{throw Object.assign(new Error('Resposta inválida do adaptador Diffusers: '+stdout.slice(-1000)),{status:502});}
   if(!result.ok)throw Object.assign(new Error(result.error||'Falha no adaptador Diffusers.'),{status:422,details:result});
