@@ -981,7 +981,8 @@ server.headersTimeout = 60 * 1000;
     if (url.pathname === '/api/comfyui/nodes/catalog' && req.method === 'GET') {
       try {
         const baseUrl = String(req.headers['x-comfyui-base-url'] || '').trim();
-        const catalog = await comfyNodeCatalog.get({ refresh: url.searchParams.get('refresh') === '1', baseUrl, runtime: baseUrl ? new URL(baseUrl).host : 'selected' });
+        const routingSettings = await comfyRouting.getSettings();
+        const catalog = await comfyNodeCatalog.get({ refresh: url.searchParams.get('refresh') === '1', baseUrl, runtime: baseUrl ? new URL(baseUrl).host : routingSettings.activeRuntime });
         const result = queryComfyNodeCatalog(catalog, { search: url.searchParams.get('search') || '', category: url.searchParams.get('category') || 'all', page: url.searchParams.get('page') || 1, pageSize: url.searchParams.get('pageSize') || 50 });
         return send(res, 200, { ...result, catalog: { runtime: catalog.runtime, generatedAt: catalog.generatedAt, total: catalog.total, counts: catalog.counts, cache: catalog.cache, warning: catalog.warning || null } });
       } catch (error) { return send(res, error.status || 503, { error: error.message || 'Não foi possível consultar /object_info.', code: error.code || 'COMFYUI_CATALOG_UNAVAILABLE' }); }
@@ -990,7 +991,8 @@ server.headersTimeout = 60 * 1000;
       try {
         const input = await bodyJson(req, 12 * 1024 * 1024);
         const baseUrl = String(req.headers['x-comfyui-base-url'] || '').trim();
-        const catalog = await comfyNodeCatalog.get({ baseUrl, runtime: baseUrl ? new URL(baseUrl).host : 'selected' });
+        const routingSettings = await comfyRouting.getSettings();
+        const catalog = await comfyNodeCatalog.get({ baseUrl, runtime: baseUrl ? new URL(baseUrl).host : routingSettings.activeRuntime });
         return send(res, 200, { ...diagnoseComfyWorkflowNodes(input.workflow, catalog, { format: input.format || 'auto' }), catalog: { stale: Boolean(catalog.cache?.stale), warning: catalog.warning || null } });
       } catch (error) { return send(res, error.status || 400, { error: error.message || 'Não foi possível diagnosticar o workflow.', code: error.code || 'COMFYUI_WORKFLOW_DIAGNOSIS_FAILED' }); }
     }
