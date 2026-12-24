@@ -73,12 +73,12 @@ export function diagnoseComfyWorkflowNodes(workflow, catalog, { format = 'auto' 
 export function createComfyNodeCatalogService({ fetchObjectInfo, ttlMs = 60_000, now = () => Date.now() }) {
   let cached = null; let cachedAt = 0; let inFlight = null;
   return {
-    async get({ refresh = false, runtime = 'selected' } = {}) {
+    async get({ refresh = false, runtime = 'selected', baseUrl = '' } = {}) {
       if (!refresh && cached && now()-cachedAt < ttlMs) return {...cached,cache:{hit:true,stale:false}};
       if (inFlight) return inFlight;
       inFlight = (async()=>{
         try {
-          const objectInfo = await fetchObjectInfo();
+          const objectInfo = await fetchObjectInfo({ baseUrl });
           const next = normalizeComfyNodeCatalog(objectInfo,{runtime});
           cached=next;cachedAt=now();
           return {...next,cache:{hit:false,stale:false}};
