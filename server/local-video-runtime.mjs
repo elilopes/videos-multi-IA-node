@@ -78,6 +78,7 @@ async function inspect(runtime,modelId){
 export function createLocalVideoRuntime({onGenerate}={}){
  const publishGenerated=async(result,input,outputPath)=>typeof onGenerate==='function'&&input.projectId&&!input.validationTest?await onGenerate(result,input,outputPath):result;
  const install=async(runtime,modelId)=>{
+  if(runtime==='comfyui')throw Object.assign(new Error('Instalação do runtime ComfyUI foi removida.'),{status:410,code:'COMFYUI_RUNTIME_DEPRECATED'});
   if(!['diffusers','native'].includes(runtime))throw Object.assign(new Error('Somente Diffusers e pipelines nativos possuem ambiente Python gerenciado.'),{status:400});
   if(runtime==='native'&&(!modelId||!registry[modelId]?.native||!registry[modelId]?.nativeSource))throw Object.assign(new Error('Este modelo ainda não possui adaptador nativo oficial integrado.'),{status:409});
   await ensureDirs();
