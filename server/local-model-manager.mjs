@@ -190,5 +190,20 @@ export function createLocalModelManager() {
     const result = { modelId, repository, revision: resolvedRevision, version: modelVersion, variant, files: manifest.files.length, totalBytes: manifest.totalBytes, manifestPath, integrity: 'verified', manifest };
     return result;
   };
-  return { download };
+  const list = async () => {
+    await fs.mkdir(MODELS, { recursive: true, mode: 0o700 });
+    const entries = await fs.readdir(MODELS, { withFileTypes: true });
+    const models = [];
+    for (const entry of entries.filter(item => item.isDirectory())) {
+      const modelDir = path.resolve(MODELS, entry.name);
+      try {
+        const manifest = JSON.parse(await fs.readFile(path.join(modelDir, 'multiai-model.json'), 'utf8'));
+        models.push({ id: entry.name, path: entry.name, name: manifest.modelVersion || entry.name, repository: manifest.repository || '', revision: manifest.revision || '', variant: manifest.variant || 'default', files: Array.isArray(manifest.files) ? manifest.files.length : 0, totalBytes: Number(manifest.totalBytes || 0), verified: manifest.schemaVersion === 1 });
+      } catch {
+        models.push({ id: entry.name, path: entry.name, name: entry.name, verified: false, files: 0, totalBytes: 0 });
+      }
+    }
+    return models.sort((a,b)=>a.name.localeCompare(b.name));
+  };
+  return { download, list };
 }
