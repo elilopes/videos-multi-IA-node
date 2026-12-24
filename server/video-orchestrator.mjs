@@ -81,7 +81,7 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
           if(current.providerId==='local'){
             if(typeof runLocalVideo!=='function')throw fail('Runtime local não está configurado.',503);
             result=await runLocalVideo({...item.payload,videoId:job.videoId,modelId:current.model,runtime:current.runtime,orchestratorJobId:job.id});
-            job.status='succeeded';job.providerId='local';job.model=current.model;job.localRuntime=current.runtime;job.resultUrl=result.resultUrl||null;job.resultStorageUri=result.resultStorageUri||null;job.finishedAt=now();
+            job.status='succeeded';job.providerId='local';job.model=current.model;job.localRuntime=current.runtime;job.resultUrl=result.resultUrl||null;job.resultStorageUri=result.resultStorageUri||null;job.resultAssetId=result.assetId||result.asset?.id||null;job.nativeWorkflowId=result.workflowId||null;job.finishedAt=now();
           }else try{result=await submitVideo({...item.payload,videoId:job.videoId,providerId:current.providerId,model:current.model,orchestratorJobId:job.id});}
           catch(first){
             if(!job.plan.fallback)throw first;
