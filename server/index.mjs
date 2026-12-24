@@ -991,7 +991,7 @@ server.headersTimeout = 60 * 1000;
         const input = await bodyJson(req, 12 * 1024 * 1024);
         const baseUrl = String(req.headers['x-comfyui-base-url'] || '').trim();
         const catalog = await comfyNodeCatalog.get({ baseUrl, runtime: baseUrl ? new URL(baseUrl).host : 'selected' });
-        return send(res, 200, diagnoseComfyWorkflowNodes(input.workflow, catalog, { format: input.format || 'auto' }));
+        return send(res, 200, { ...diagnoseComfyWorkflowNodes(input.workflow, catalog, { format: input.format || 'auto' }), catalog: { stale: Boolean(catalog.cache?.stale), warning: catalog.warning || null } });
       } catch (error) { return send(res, error.status || 400, { error: error.message || 'Não foi possível diagnosticar o workflow.', code: error.code || 'COMFYUI_WORKFLOW_DIAGNOSIS_FAILED' }); }
     }
     if (url.pathname === '/api/comfyui/routing' && req.method === 'GET') { try { return send(res, 200, await comfyRouting.getSettings()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar configuração de runtime.' }); } }
