@@ -47,6 +47,13 @@ def main():
     pipe.set_adapters(['multiai_lora'],adapter_weights=[float(p.get('loraScale',1.0))])
    if p.get('vaePath'):
     pipe.vae=AutoencoderKL.from_pretrained(checked(p['vaePath']),torch_dtype=dtype,local_files_only=True)
+   if p.get('controlnetPath'):
+    if not hasattr(pipe,'controlnet'): raise RuntimeError('O pipeline selecionado não expõe uma entrada ControlNet compatível.')
+    pipe.controlnet=ControlNetModel.from_pretrained(checked(p['controlnetPath']),torch_dtype=dtype,local_files_only=True)
+   scheduler_name=str(p.get('scheduler') or 'default').lower()
+   scheduler_classes={'euler':getattr(diffusers,'EulerDiscreteScheduler',None),'dpm++':getattr(diffusers,'DPMSolverMultistepScheduler',None),'ddim':getattr(diffusers,'DDIMScheduler',None),'heun':getattr(diffusers,'HeunDiscreteScheduler',None)}
+   if scheduler_name in scheduler_classes and scheduler_classes[scheduler_name] is not None:
+    pipe.scheduler=scheduler_classes[scheduler_name].from_config(pipe.scheduler.config)
    pipe.to(device)
    steps=max(1,min(100,int(p.get('steps',25))))
    seed=int(p.get('seed',-1));generator=torch.Generator(device=device).manual_seed(seed if seed>=0 else int.from_bytes(os.urandom(4),'little'))
