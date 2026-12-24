@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createServer } from 'node:http';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -133,50 +132,18 @@ test('Node web vault authenticates sessions and encrypts provider credentials', 
     });
     assert.equal(invalidServiceAccount.status, 400, 'non-service-account JSON must be rejected');
 
-    const comfyApiKey = 'comfyui-test-key-never-return-to-browser';
-    const comfySave = await fetch(origin + '/api/comfyui/credential', {
+    const retiredCredential = await fetch(origin + '/api/comfyui/credential', {
       method: 'PUT',
       headers: { ...headers, cookie, 'content-type': 'application/json' },
-      body: JSON.stringify({ apiKey: comfyApiKey }),
+      body: JSON.stringify({ apiKey: 'comfyui-test-key-never-store' }),
     });
-    assert.equal(comfySave.status, 200);
-    const comfyStatus = await fetch(origin + '/api/comfyui/credential', { headers: { ...headers, cookie } });
-    assert.deepEqual(await comfyStatus.json(), { configured: true, apiKey: '' }, 'ComfyUI secret status must never return the saved API key');
-
-    let upstreamRequest = null;
-    const upstream = createServer((req, res) => {
-      const chunks = [];
-      req.on('data', chunk => chunks.push(chunk));
-      req.on('end', () => {
-        upstreamRequest = {
-          path: req.url,
-          apiKey: req.headers['x-api-key'],
-          contentType: req.headers['content-type'] || '',
-          body: Buffer.concat(chunks).toString('latin1'),
-        };
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ name: 'test-reference.png' }));
-      });
+    assert.equal(retiredCredential.status, 410, 'legacy ComfyUI credential API must be permanently retired');
+    const retiredProxy = await fetch(origin + '/api/comfyui/proxy/upload/image', {
+      method: 'POST',
+      headers: { ...headers, cookie, 'content-type': 'application/json' },
+      body: new FormData(),
     });
-    await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
-    try {
-      const upstreamPort = upstream.address().port;
-      const form = new FormData();
-      form.append('image', new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }), 'test-reference.png');
-      const proxiedUpload = await fetch(origin + '/api/comfyui/proxy/upload/image', {
-        method: 'POST',
-        headers: { ...headers, cookie, 'x-comfyui-base-url': 'http://127.0.0.1:' + upstreamPort },
-        body: form,
-      });
-      assert.equal(proxiedUpload.status, 200);
-      assert.deepEqual(await proxiedUpload.json(), { name: 'test-reference.png' });
-      assert.equal(upstreamRequest.path, '/upload/image');
-      assert.equal(upstreamRequest.apiKey, comfyApiKey, 'backend proxy must attach the encrypted ComfyUI credential');
-      assert.match(upstreamRequest.contentType, /^multipart\/form-data; boundary=/);
-      assert.ok(upstreamRequest.body.includes('test-reference.png'), 'multipart upload body must be streamed to ComfyUI');
-    } finally {
-      await new Promise(resolve => upstream.close(resolve));
-    }
+    assert.equal(retiredProxy.status, 410, 'legacy ComfyUI proxy must be permanently retired');
 
     const badOrigin = await fetch(origin + '/api/session', {
       method: 'POST',
