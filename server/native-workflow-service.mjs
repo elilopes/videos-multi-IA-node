@@ -17,12 +17,13 @@ const builtins=Object.freeze({
   'core.output':{execute:({inputs})=>({value:inputs.value??inputs})},
 });
 
-export function createNativeWorkflowService({statePath,onJobState=()=>{},nodeTypes={}}={}) {
+export function createNativeWorkflowService({statePath,onJobState=()=>{},onResult=async({result})=>result,nodeTypes={}}={}) {
   const workflows=new Map();
   const jobs=new Map();
   const controllers=new Map();
   const registeredNodes={...builtins,...nodeTypes};
   let writeChain=Promise.resolve();
+  let executionChain=Promise.resolve();
   async function persist(){
     if(!statePath)return;
     const snapshot={version:1,workflows:[...workflows.values()],jobs:[...jobs.values()].slice(-200)};
@@ -56,7 +57,8 @@ export function createNativeWorkflowService({statePath,onJobState=()=>{},nodeTyp
   async function runJob(job,workflow,context,controller){
     Object.assign(job,{status:'running',updatedAt:new Date().toISOString()});await persist();onJobState(clone(job));
     try{
-      const result=await createWorkflowEngine({nodeTypes:registeredNodes,signal:controller.signal,onNodeState:state=>onJobState({...clone(job),node:state})}).execute(workflow,context);
+      let result=await createWorkflowEngine({nodeTypes:registeredNodes,signal:controller.signal,onNodeState:state=>onJobState({...clone(job),node:state})}).execute(workflow,context);
+      result=await onResult({job:clone(job),result,context});
       Object.assign(job,{status:'succeeded',result,updatedAt:new Date().toISOString()});
     }catch(error){Object.assign(job,{status:error.code==='WORKFLOW_CANCELLED'?'cancelled':'failed',error:{code:error.code||'WORKFLOW_EXECUTION_FAILED',message:error.message},updatedAt:new Date().toISOString()});}
     finally{controllers.delete(job.id);await persist();onJobState(clone(job));}
@@ -67,7 +69,7 @@ export function createNativeWorkflowService({statePath,onJobState=()=>{},nodeTyp
     const job={id:randomUUID(),workflowId,projectId:String(context.projectId||''),status:'queued',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),result:null,error:null};
     const controller=new AbortController();controllers.set(job.id,controller);jobs.set(job.id,job);
     await persist();onJobState(clone(job));
-    queueMicrotask(()=>{void runJob(job,workflow,context,controller);});
+    queueMicrotask(()=>{executionChain=executionChain.then(()=>runJob(job,workflow,context,controller)).catch(error=>{Object.assign(job,{status:'failed',error:{code:'NATIVE_WORKFLOW_QUEUE_FAILED',message:error.message},updatedAt:new Date().toISOString()});controllers.delete(job.id);return persist();});});
     return clone(job);
   }
   async function cancel(jobId){
