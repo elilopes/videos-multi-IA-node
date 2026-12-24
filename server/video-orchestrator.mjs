@@ -54,7 +54,7 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
   };
   const plan=input=>{
     if(input.providerId==='local'){
-      if(!validId(input.offlineModelId)||!['comfyui','diffusers','native'].includes(input.localRuntime))throw fail('Selecione um modelo offline e um runtime válido.');
+      if(!validId(input.offlineModelId)||!['diffusers','native'].includes(input.localRuntime))throw fail('Selecione um modelo offline e um runtime válido.');
       return {selected:{providerId:'local',model:input.offlineModelId,runtime:input.localRuntime,estimatedCost:0},fallback:null,options:[{providerId:'local',model:input.offlineModelId,runtime:input.localRuntime,estimatedCost:0}],pricingAvailable:true,estimatedCost:0};
     }
     const options=candidates(input);
