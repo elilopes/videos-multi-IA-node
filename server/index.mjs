@@ -1051,7 +1051,7 @@ server.headersTimeout = 60 * 1000;
       try { const input = await bodyJson(req, 12 * 1024 * 1024); return send(res, 201, { workflow: await nativeWorkflowService.save(input.workflow) }); }
       catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao salvar workflow nativo.', code: error.code || 'NATIVE_WORKFLOW_SAVE_FAILED' }); }
     }
-    const nativeWorkflowMatch = url.pathname.match(/^\\/api\\/workflows\\/native\\/([A-Za-z0-9_-]{1,128})(?:\\/(execute|jobs))?$/);
+    const nativeWorkflowMatch = url.pathname.match(/^\/api\/workflows\/native\/([A-Za-z0-9_-]{1,128})(?:\/(execute|jobs))?$/);
     if (nativeWorkflowMatch && req.method === 'GET' && !nativeWorkflowMatch[2]) {
       const workflow = nativeWorkflowService.get(nativeWorkflowMatch[1]);
       return workflow ? send(res, 200, { workflow }) : send(res, 404, { error: 'Workflow nativo não encontrado.' });
@@ -1062,7 +1062,7 @@ server.headersTimeout = 60 * 1000;
       catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha na execução nativa.', code: error.code || 'NATIVE_WORKFLOW_EXECUTION_FAILED' }); }
     }
     if (url.pathname === '/api/workflows/native/jobs' && req.method === 'GET') return send(res, 200, { jobs: nativeWorkflowService.listJobs({ projectId: String(url.searchParams.get('projectId') || '') }) });
-    const nativeJobMatch = url.pathname.match(/^\\/api\\/workflows\\/native\\/jobs\\/([a-f0-9-]{36})(?:\\/cancel)?$/);
+    const nativeJobMatch = url.pathname.match(/^\/api\/workflows\/native\/jobs\/([a-f0-9-]{36})(?:\/cancel)?$/);
     if (nativeJobMatch && req.method === 'GET' && !url.pathname.endsWith('/cancel')) {
       const job = nativeWorkflowService.getJob(nativeJobMatch[1]);
       return job ? send(res, 200, { job }) : send(res, 404, { error: 'Execução nativa não encontrada.' });
@@ -1088,7 +1088,7 @@ server.headersTimeout = 60 * 1000;
       try { const input = await bodyJson(req, 12 * 1024 * 1024); return send(res, 201, await nativeWorkflowStorage.save(input.workflow)); }
       catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao salvar workflow na pasta.' }); }
     }
-    const nativeWorkflowStorageMatch = url.pathname.match(/^\\/api\\/workflows\\/native\\/storage\\/workflows\\/([a-zA-Z0-9_-]{1,128})$/);
+    const nativeWorkflowStorageMatch = url.pathname.match(/^\/api\/workflows\/native\/storage\/workflows\/([a-zA-Z0-9_-]{1,128})$/);
     if (nativeWorkflowStorageMatch && req.method === 'DELETE') {
       try { return send(res, 200, await nativeWorkflowStorage.remove(String(url.searchParams.get('projectId') || ''), nativeWorkflowStorageMatch[1])); }
       catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao remover workflow da pasta.' }); }
