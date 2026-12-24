@@ -44,3 +44,18 @@ test('native service recovers workflows and marks in-flight jobs interrupted',as
   assert.equal(second.get('recover-me').id,'recover-me');
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('native service preserves imported unsupported graphs with legacy port names',async()=>{
+ const service=createNativeWorkflowService();
+ const workflow=createWorkflow({id:'legacy-graph',nodes:[
+  {id:'load',type:'image.load',status:'unsupported',executable:false,inputs:{image:'ref.png'}},
+  {id:'custom',type:'legacy.unsupported',status:'unsupported',executable:false,inputs:{}}
+ ],edges:[{id:'legacy-link',from:{node:'load',port:'0'},to:{node:'custom',port:'0'}}]});
+ const saved=await service.save(workflow);
+ assert.equal(saved.edges.length,1);
+ const job=await service.execute('legacy-graph');
+ let completed=service.getJob(job.id);
+ for(let attempt=0;attempt<50&&['queued','running'].includes(completed.status);attempt++){await new Promise(resolve=>setTimeout(resolve,10));completed=service.getJob(job.id);}
+ assert.equal(completed.status,'failed');
+ assert.match(completed.error.message,/não possui implementação nativa/);
+});
