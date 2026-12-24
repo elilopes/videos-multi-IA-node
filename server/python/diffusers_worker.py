@@ -1,4 +1,4 @@
-import json,sys,os,traceback,uuid
+import json,sys,os,traceback,uuid,inspect
 def respond(ok,data=None,error=None):
  print(json.dumps({'ok':ok,'data':data,'error':error},ensure_ascii=False,default=str),flush=True)
 def main():
@@ -51,12 +51,12 @@ def main():
     if not hasattr(pipe,'controlnet'): raise RuntimeError('O pipeline selecionado não expõe uma entrada ControlNet compatível.')
     pipe.controlnet=ControlNetModel.from_pretrained(checked(p['controlnetPath']),torch_dtype=dtype,local_files_only=True)
    scheduler_name=str(p.get('scheduler') or p.get('sampler') or 'default').lower()
-   scheduler_classes={'euler':getattr(diffusers,'EulerDiscreteScheduler',None),'dpm++':getattr(diffusers,'DPMSolverMultistepScheduler',None),'ddim':getattr(diffusers,'DDIMScheduler',None),'heun':getattr(diffusers,'HeunDiscreteScheduler',None)}
+   scheduler_classes={'euler':getattr(diffusers,'EulerDiscreteScheduler',None),'euler_a':getattr(diffusers,'EulerAncestralDiscreteScheduler',None),'dpm++':getattr(diffusers,'DPMSolverMultistepScheduler',None),'ddim':getattr(diffusers,'DDIMScheduler',None),'heun':getattr(diffusers,'HeunDiscreteScheduler',None),'lms':getattr(diffusers,'LMSDiscreteScheduler',None),'pndm':getattr(diffusers,'PNDMScheduler',None),'unipc':getattr(diffusers,'UniPCMultistepScheduler',None),'deis':getattr(diffusers,'DEISMultistepScheduler',None),'tcd':getattr(diffusers,'TangentialSchurDecompositionScheduler',None),'flowmatch_euler':getattr(diffusers,'FlowMatchEulerDiscreteScheduler',None)}
    if scheduler_name in scheduler_classes and scheduler_classes[scheduler_name] is not None:
     pipe.scheduler=scheduler_classes[scheduler_name].from_config(pipe.scheduler.config)
    pipe.to(device)
    steps=max(1,min(100,int(p.get('steps',25))))
-   seed=int(p.get('seed',-1));generator=torch.Generator(device=device).manual_seed(seed if seed>=0 else int.from_bytes(os.urandom(4),'little'))
+   seed=int(p.get('seed',-1));actual_seed=seed if seed>=0 else int.from_bytes(os.urandom(4),'little');generator=torch.Generator(device=device).manual_seed(actual_seed)
    kwargs={'prompt':prompt,'num_inference_steps':steps,'generator':generator}
    guidance=float(p.get('guidanceScale',7));kwargs['guidance_scale']=max(0,min(30,guidance))
    frames=max(8,min(241,int(p.get('frames',49))))
@@ -64,6 +64,17 @@ def main():
    if p.get('imagePath'):
     from PIL import Image
     kwargs['image']=Image.open(checked(p['imagePath'])).convert('RGB')
+   if p.get('controlImagePath'):
+    if not p.get('controlnetPath'):
+     raise RuntimeError('Uma imagem de controle exige um nó ControlNet conectado.')
+    from PIL import Image
+    control_image=Image.open(checked(p['controlImagePath'])).convert('RGB')
+    call_parameters=inspect.signature(pipe.__call__).parameters
+    if 'control_image' not in call_parameters:
+     raise RuntimeError('O pipeline '+pipe.__class__.__name__+' não aceita control_image; escolha um pipeline Diffusers com ControlNet compatível.')
+    kwargs['control_image']=control_image
+    if 'controlnet_conditioning_scale' in call_parameters:
+     kwargs['controlnet_conditioning_scale']=max(0.0,min(2.0,float(p.get('controlnetScale',1.0))))
    height=int(p.get('height',480));width=int(p.get('width',832))
    if 64<=height<=2048 and height%8==0: kwargs['height']=height
    if 64<=width<=2048 and width%8==0: kwargs['width']=width
@@ -77,7 +88,7 @@ def main():
    os.makedirs(outroot,exist_ok=True)
    filename='multiai-'+uuid.uuid4().hex+'.mp4';outputPath=os.path.join(outroot,filename)
    export_to_video(generated,outputPath,fps=max(1,min(60,int(p.get('fps',24)))))
-   respond(True,{'path':outputPath,'filename':filename,'frames':len(generated),'seed':seed,'modelPath':model,'device':device,'pipelineClass':pipe.__class__.__name__});return
+   respond(True,{'path':outputPath,'filename':filename,'frames':len(generated),'seed':actual_seed,'modelPath':model,'device':device,'pipelineClass':pipe.__class__.__name__});return
   if op=='load_image':
    from PIL import Image
    image=Image.open(checked(p['path'])).convert('RGB')
