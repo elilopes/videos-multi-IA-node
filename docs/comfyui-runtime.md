@@ -77,4 +77,4 @@ No painel de execução do projeto:
 - Cada arquivo precisa de um mapeamento `nodeId.inputName=nome-do-arquivo`; caminhos retornados pelo upload, incluindo subpastas, são preservados.
 - Outros custom nodes não são tratados como compatíveis por suposição. Eles precisam de um adaptador específico, e o painel interrompe a execução antes de enviar um grafo incompleto.
 
-**Limitação conhecida:** a expansão recursiva de subgrafos ainda não está implementada. Workflows com instâncias ou definições de subgrafo são identificados e bloqueados com diagnóstico explícito; exporte uma versão achatada pelo editor ComfyUI antes de executar pelo painel MultiAI. Isso evita descartar nós e conexões silenciosamente.
+**Subgrafos:** o conversor agora expande subgrafos de primeiro nível que usam entradas/saídas conectadas padrão do ComfyUI, remapeando IDs de nós e conexões antes da validação. A expansão recursiva de subgrafos aninhados e widgets expostos por `proxyWidgets` ainda não está habilitada; esses casos são bloqueados com diagnóstico explícito. Definições incompletas, portas inválidas e conexões quebradas também são bloqueadas, sem descartar nós silenciosamente.
