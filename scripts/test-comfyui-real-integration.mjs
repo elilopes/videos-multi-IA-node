@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { convertComfyVisualWorkflow } from '../src/lib/comfyui-workflow-converter.mjs';
 
 const baseUrl = (process.env.COMFYUI_URL || 'http://127.0.0.1:8189').replace(/\/$/, '');
-const timeoutMs = Number(process.env.COMFYUI_INTEGRATION_TIMEOUT_MS || 180000);
+const timeoutMs = Number(process.env.COMFYUI_INTEGRATION_TIMEOUT_MS || 240000);
 const startedAt = Date.now();
 
 async function request(path, options) {
@@ -22,7 +22,7 @@ async function waitForServer() {
   while (Date.now() - startedAt < timeoutMs) {
     try {
       const info = await request('/object_info');
-      if (info.MultiAITestSource && info.MultiAITestSink) return info;
+      if (info.MultiAITestSource && info.MultiAITestSink && info.MultiAITestPassThrough) return info;
       throw new Error('ComfyUI iniciou, mas os nós de integração não foram carregados.');
     } catch (error) {
       lastError = error;
@@ -32,27 +32,52 @@ async function waitForServer() {
   throw new Error('ComfyUI não ficou pronto dentro do prazo: ' + (lastError?.message || 'sem resposta'));
 }
 
+async function executeOnComfyUI(objectInfo, workflow, label, expectedValue) {
+  const converted = convertComfyVisualWorkflow(workflow, objectInfo);
+  assert.equal(converted.ok, true, label + ': conversão falhou: ' + JSON.stringify(converted.errors));
+  const queued = await request('/prompt', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      prompt: converted.prompt,
+      client_id: 'multiai-comfyui-real-integration',
+    }),
+  });
+  assert.ok(queued.prompt_id, label + ': ComfyUI não retornou prompt_id: ' + JSON.stringify(queued));
+
+  let historyEntry;
+  while (Date.now() - startedAt < timeoutMs) {
+    const history = await request('/history/' + encodeURIComponent(queued.prompt_id));
+    historyEntry = history[queued.prompt_id];
+    if (historyEntry) break;
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  assert.ok(historyEntry, label + ': ComfyUI não registrou o workflow no histórico.');
+  assert.equal(historyEntry.status?.completed, true, label + ': execução não concluída: ' + JSON.stringify(historyEntry.status));
+  const sinkOutput = historyEntry.outputs?.[Object.keys(converted.prompt).find(id => converted.prompt[id].class_type === 'MultiAITestSink')];
+  assert.ok(sinkOutput, label + ': nó de saída não apareceu no histórico: ' + JSON.stringify(historyEntry.outputs));
+  assert.ok(
+    JSON.stringify(sinkOutput).includes(String(expectedValue)),
+    label + ': resultado não contém ' + expectedValue + ': ' + JSON.stringify(sinkOutput),
+  );
+  return { promptId: queued.prompt_id, executedValue: expectedValue, promptNodes: Object.keys(converted.prompt).length };
+}
+
 const objectInfo = await waitForServer();
-const workflow = {
+
+const simpleWorkflow = {
   last_node_id: 2,
   last_link_id: 1,
   nodes: [
     {
-      id: 1,
-      type: 'MultiAITestSource',
-      mode: 0,
+      id: 1, type: 'MultiAITestSource', mode: 0,
       inputs: [{ name: 'value', type: 'INT', link: null, widget: { name: 'value' } }],
       outputs: [{ name: 'value', type: 'INT', links: [1] }],
-      widgets: [{ name: 'value' }],
-      widgets_values: [42],
+      widgets: [{ name: 'value' }], widgets_values: [42],
     },
     {
-      id: 2,
-      type: 'MultiAITestSink',
-      mode: 0,
-      inputs: [{ name: 'value', type: 'INT', link: 1 }],
-      outputs: [],
-      widgets_values: [],
+      id: 2, type: 'MultiAITestSink', mode: 0,
+      inputs: [{ name: 'value', type: 'INT', link: 1 }], outputs: [], widgets_values: [],
     },
   ],
   links: [[1, 1, 0, 2, 0, 'INT']],
@@ -60,42 +85,88 @@ const workflow = {
   version: 0.4,
 };
 
-const converted = convertComfyVisualWorkflow(workflow, objectInfo);
-assert.equal(converted.ok, true, 'Conversão do workflow visual falhou: ' + JSON.stringify(converted.errors));
-assert.deepEqual(converted.prompt['1'].inputs, { value: 42 });
-assert.deepEqual(converted.prompt['2'].inputs, { value: ['1', 0] });
-
-const queued = await request('/prompt', {
-  method: 'POST',
-  headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({
-    prompt: converted.prompt,
-    client_id: 'multiai-comfyui-real-integration',
-  }),
+const passA = '71000000-0000-0000-0000-000000000001';
+const passB = '71000000-0000-0000-0000-000000000002';
+const passDefinition = id => ({
+  id,
+  version: 1,
+  inputNode: { id: -10, bounding: [0, 0, 75, 100] },
+  outputNode: { id: -20, bounding: [0, 0, 75, 100] },
+  inputs: [{ id: id + '-input', name: 'value', type: 'INT' }],
+  outputs: [{ id: id + '-output', name: 'value', type: 'INT' }],
+  nodes: [{
+    id: 20, type: 'MultiAITestPassThrough', mode: 0,
+    inputs: [{ name: 'value', type: 'INT', link: 1 }],
+    outputs: [{ name: 'value', type: 'INT', links: [2] }],
+  }],
+  links: [
+    { id: 1, origin_id: -10, origin_slot: 0, target_id: 20, target_slot: 0, type: 'INT' },
+    { id: 2, origin_id: 20, origin_slot: 0, target_id: -20, target_slot: 0, type: 'INT' },
+  ],
 });
-assert.ok(queued.prompt_id, 'ComfyUI não retornou prompt_id: ' + JSON.stringify(queued));
 
-let historyEntry;
-while (Date.now() - startedAt < timeoutMs) {
-  const history = await request('/history/' + encodeURIComponent(queued.prompt_id));
-  historyEntry = history[queued.prompt_id];
-  if (historyEntry) break;
-  await new Promise(resolve => setTimeout(resolve, 1000));
-}
-assert.ok(historyEntry, 'ComfyUI não registrou o workflow no histórico.');
-assert.equal(historyEntry.status?.completed, true, 'ComfyUI não concluiu o workflow: ' + JSON.stringify(historyEntry.status));
-const sinkOutput = historyEntry.outputs?.['2'];
-assert.ok(sinkOutput, 'O nó de saída não apareceu no histórico: ' + JSON.stringify(historyEntry.outputs));
-assert.ok(
-  JSON.stringify(sinkOutput).includes('42'),
-  'O resultado executado pelo ComfyUI não contém o valor esperado 42: ' + JSON.stringify(sinkOutput),
-);
+const siblingSubgraphsWorkflow = {
+  id: '71000000-0000-0000-0000-000000000099',
+  version: 1,
+  state: { lastNodeId: 4, lastLinkId: 12, lastGroupId: 0, lastRerouteId: 0 },
+  nodes: [
+    { id: 1, type: 'MultiAITestSource', mode: 0, inputs: [{ name: 'value', type: 'INT', link: null, widget: { name: 'value' } }], widgets: [{ name: 'value' }], widgets_values: [42], outputs: [{ name: 'value', type: 'INT', links: [10] }] },
+    { id: 2, type: passA, mode: 0, inputs: [{ name: 'value', type: 'INT', link: 10 }], outputs: [{ name: 'value', type: 'INT', links: [11] }] },
+    { id: 3, type: passB, mode: 0, inputs: [{ name: 'value', type: 'INT', link: 11 }], outputs: [{ name: 'value', type: 'INT', links: [12] }] },
+    { id: 4, type: 'MultiAITestSink', mode: 0, inputs: [{ name: 'value', type: 'INT', link: 12 }], outputs: [] },
+  ],
+  links: [
+    { id: 10, origin_id: 1, origin_slot: 0, target_id: 2, target_slot: 0, type: 'INT' },
+    { id: 11, origin_id: 2, origin_slot: 0, target_id: 3, target_slot: 0, type: 'INT' },
+    { id: 12, origin_id: 3, origin_slot: 0, target_id: 4, target_slot: 0, type: 'INT' },
+  ],
+  definitions: { subgraphs: [passDefinition(passA), passDefinition(passB)] },
+};
+
+const proxyDefinitionId = '72000000-0000-0000-0000-000000000001';
+const proxyWidgetWorkflow = {
+  id: '72000000-0000-0000-0000-000000000099',
+  version: 1,
+  state: { lastNodeId: 2, lastLinkId: 20, lastGroupId: 0, lastRerouteId: 0 },
+  nodes: [
+    {
+      id: 10, type: proxyDefinitionId, mode: 0,
+      inputs: [], outputs: [{ name: 'value', type: 'INT', links: [20] }],
+      properties: { proxyWidgets: [['30', 'value']] },
+      widgets_values: [42],
+    },
+    {
+      id: 11, type: 'MultiAITestSink', mode: 0,
+      inputs: [{ name: 'value', type: 'INT', link: 20 }], outputs: [],
+    },
+  ],
+  links: [{ id: 20, origin_id: 10, origin_slot: 0, target_id: 11, target_slot: 0, type: 'INT' }],
+  definitions: { subgraphs: [{
+    id: proxyDefinitionId,
+    version: 1,
+    inputNode: { id: -10, bounding: [0, 0, 75, 100] },
+    outputNode: { id: -20, bounding: [0, 0, 75, 100] },
+    inputs: [],
+    outputs: [{ id: proxyDefinitionId + '-output', name: 'value', type: 'INT' }],
+    widgets: [{ id: 30, name: 'value' }],
+    nodes: [{
+      id: 30, type: 'MultiAITestSource', mode: 0,
+      inputs: [{ name: 'value', type: 'INT', link: null, widget: { name: 'value' } }],
+      widgets: [{ name: 'value' }], widgets_values: [0],
+      outputs: [{ name: 'value', type: 'INT', links: [1] }],
+    }],
+    links: [{ id: 1, origin_id: 30, origin_slot: 0, target_id: -20, target_slot: 0, type: 'INT' }],
+  }] },
+};
+
+const results = [];
+results.push(await executeOnComfyUI(objectInfo, simpleWorkflow, 'workflow visual simples', 42));
+results.push(await executeOnComfyUI(objectInfo, siblingSubgraphsWorkflow, 'cadeia de dois subgrafos irmãos no formato atual', 42));
+results.push(await executeOnComfyUI(objectInfo, proxyWidgetWorkflow, 'proxyWidgets exposto no formato atual', 42));
 
 console.log(JSON.stringify({
   ok: true,
   comfyui: baseUrl,
-  promptId: queued.prompt_id,
-  nodeTypes: ['MultiAITestSource', 'MultiAITestSink'],
-  executedValue: 42,
+  scenarios: results,
   elapsedMs: Date.now() - startedAt,
 }, null, 2));
