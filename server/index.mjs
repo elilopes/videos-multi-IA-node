@@ -987,8 +987,7 @@ server.headersTimeout = 60 * 1000;
       return send(res, 200, result);
     }
 
-    if ((url.pathname.startsWith('/api/comfyui/') && !url.pathname.startsWith('/api/workflows/native/storage')) ||
-        url.pathname === '/api/local-ai/comfyui-detect') {
+    if (url.pathname.startsWith('/api/comfyui/') || url.pathname === '/api/local-ai/comfyui-detect') {
       return send(res, 410, { error: 'A integração ComfyUI foi aposentada. Use a engine nativa MultiAI; a conversão de JSON legado permanece disponível.', code: 'COMFYUI_RUNTIME_DEPRECATED' });
     }
     if (url.pathname === '/api/local/models' && req.method === 'GET') { try { return send(res, 200, { models: await localModelManager.list() }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao listar modelos locais.' }); } }
