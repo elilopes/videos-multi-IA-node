@@ -3,67 +3,117 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 
 const run=(command,args,timeout=20000,input='',signal,env={})=>new Promise((resolve,reject)=>{
- const child=spawn(command,args,{windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...process.env,...env}});let stdout='',stderr='';
- const timer=setTimeout(()=>{child.kill('SIGKILL');reject(Object.assign(new Error('Tempo limite do processo Python/pip.'),{status:504}));},timeout);
- const abort=()=>{child.kill('SIGTERM');setTimeout(()=>{if(child.exitCode===null)child.kill('SIGKILL');},1500);reject(Object.assign(new Error('Execução Python cancelada.'),{status:499,code:'WORKFLOW_CANCELLED'}));};
- if(signal?.aborted){abort();return;}signal?.addEventListener('abort',abort,{once:true});
- child.stdout.on('data',chunk=>stdout+=chunk);child.stderr.on('data',chunk=>stderr+=chunk);
- child.on('error',error=>{clearTimeout(timer);signal?.removeEventListener('abort',abort);reject(error);});
- child.on('close',code=>{clearTimeout(timer);signal?.removeEventListener('abort',abort);code===0?resolve({stdout,stderr}):reject(Object.assign(new Error((stderr||stdout||'exit '+code).trim().slice(-4000)),{status:signal?.aborted?499:422,code:signal?.aborted?'WORKFLOW_CANCELLED':undefined}));});
+ const child=spawn(command,args,{windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...process.env,...env}});
+ let stdout='',stderr='',settled=false;
+ const timer=setTimeout(()=>{if(settled)return;settled=true;child.kill('SIGKILL');reject(Object.assign(new Error('Tempo limite do processo Python/pip.'),{status:504}));},timeout);
+ const abort=()=>{if(settled)return;settled=true;child.kill('SIGTERM');setTimeout(()=>{if(child.exitCode===null)child.kill('SIGKILL');},1500);reject(Object.assign(new Error('Execução Python cancelada.'),{status:499,code:'WORKFLOW_CANCELLED'}));};
+ if(signal?.aborted){abort();return;}
+ signal?.addEventListener('abort',abort,{once:true});
+ child.stdout.on('data',chunk=>stdout+=chunk);
+ child.stderr.on('data',chunk=>stderr+=chunk);
+ child.on('error',error=>{if(settled)return;settled=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);reject(error);});
+ child.on('close',code=>{
+  if(settled)return;settled=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);
+  code===0?resolve({stdout,stderr}):reject(Object.assign(new Error((stderr||stdout||'exit '+code).trim().slice(-4000)),{status:signal?.aborted?499:422,code:signal?.aborted?'WORKFLOW_CANCELLED':undefined}));
+ });
  if(input)child.stdin.end(input);else child.stdin.end();
 });
-const probeCode=`import json,sys,importlib.util,platform,importlib.metadata
-mods={}
-versions={}
-for package,dist in [('torch','torch'),('diffusers','diffusers'),('transformers','transformers'),('accelerate','accelerate'),('safetensors','safetensors'),('Pillow','Pillow'),('imageio','imageio'),('imageio-ffmpeg','imageio-ffmpeg'),('peft','peft')]:
- try: versions[package]=importlib.metadata.version(dist)
- except Exception: versions[package]=None
-for name in ('torch','diffusers','transformers','accelerate','safetensors','PIL','imageio','imageio_ffmpeg'):
- try: mods[name]=bool(importlib.util.find_spec(name))
- except Exception: mods[name]=False
-result={'python':sys.version.split()[0],'executable':sys.executable,'platform':platform.platform(),'modules':mods,'versions':versions,'torch':None,'devices':[]}
-if mods['torch']:
- import torch
- result['torch']=torch.__version__
- result['cuda']={'available':torch.cuda.is_available(),'version':torch.version.cuda}
- if torch.cuda.is_available():
-  result['devices']=[{'name':torch.cuda.get_device_name(i),'memoryTotalMB':round(torch.cuda.get_device_properties(i).total_memory/1048576)} for i in range(torch.cuda.device_count())]
- if hasattr(torch.backends,'mps'): result['mps']={'available':bool(torch.backends.mps.is_available())}
-print(json.dumps(result))`;
+
+const probeCode=[
+"import json,sys,importlib.util,platform,importlib.metadata",
+"mods={}",
+"versions={}",
+"for name in ('torch','diffusers','transformers','accelerate','safetensors','PIL','imageio','imageio_ffmpeg'):",
+" try: mods[name]=bool(importlib.util.find_spec(name))",
+" except Exception: mods[name]=False",
+"for name in ('torch','diffusers','transformers','accelerate','safetensors','Pillow','imageio','imageio-ffmpeg','peft'):",
+" try: versions[name]=importlib.metadata.version(name)",
+" except Exception: versions[name]=None",
+"result={'python':sys.version.split()[0],'executable':sys.executable,'platform':platform.platform(),'modules':mods,'versions':versions,'torch':None,'devices':[]}",
+"if mods['torch']:",
+" import torch",
+" result['torch']=torch.__version__",
+" result['cuda']={'available':torch.cuda.is_available(),'version':torch.version.cuda}",
+" if torch.cuda.is_available():",
+"  result['devices']=[{'name':torch.cuda.get_device_name(i),'memoryTotalMB':round(torch.cuda.get_device_properties(i).total_memory/1048576)} for i in range(torch.cuda.device_count())]",
+" if hasattr(torch.backends,'mps'): result['mps']={'available':bool(torch.backends.mps.is_available())}",
+"print(json.dumps(result))"
+].join('\\n');
+
 const versionTuple=value=>(String(value||'').match(/\\d+/g)||[]).slice(0,3).map(Number);
-const versionAtLeast=(value,minimum)=>{const a=versionTuple(value),b=versionTuple(minimum);if(!a.length)return false;for(let i=0;i<Math.max(a.length,b.length);i++){const x=a[i]||0,y=b[i]||0;if(x!==y)return x>y;}return true;};
+const versionAtLeast=(value,minimum)=>{
+ const a=versionTuple(value),b=versionTuple(minimum);
+ if(!a.length)return false;
+ for(let i=0;i<Math.max(a.length,b.length);i++){const x=a[i]||0,y=b[i]||0;if(x!==y)return x>y;}
+ return true;
+};
+
 export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot=path.join(projectRoot,'data','models')}={}){
  const cacheRoot=path.resolve(process.env.MULTIAI_MODEL_CACHE_PATH||path.join(projectRoot,'data','cache','diffusers'));
- const runtimeEnv={HF_HOME:path.join(cacheRoot,'huggingface'),HF_HUB_CACHE:path.join(cacheRoot,'huggingface','hub'),TRANSFORMERS_CACHE:path.join(cacheRoot,'huggingface','transformers'),TORCH_HOME:path.join(cacheRoot,'torch'),PIP_CACHE_DIR:path.join(cacheRoot,'pip')};
+ const runtimeEnv={
+  HF_HOME:path.join(cacheRoot,'huggingface'),
+  HF_HUB_CACHE:path.join(cacheRoot,'huggingface','hub'),
+  TRANSFORMERS_CACHE:path.join(cacheRoot,'huggingface','transformers'),
+  TORCH_HOME:path.join(cacheRoot,'torch'),
+  PIP_CACHE_DIR:path.join(cacheRoot,'pip')
+ };
  const envPath=path.resolve(process.env.MULTIAI_PYTHON_ENV_PATH||path.join(projectRoot,'data','python-runtime','venv'));
  const envPython=process.platform==='win32'?path.join(envPath,'Scripts','python.exe'):path.join(envPath,'bin','python');
  const candidates=[process.env.MULTIAI_PYTHON,process.env.PYTHON,envPython,process.platform==='win32'?'py':'python3','python'].filter(Boolean);
  let cached=null,provisionPromise=null;
  const launcherArgs=(executable,args)=>executable==='py'?['-3',...args]:args;
+
  async function detect({refresh=false}={}){
   if(cached&&!refresh)return structuredClone(cached);
   const results=[],seen=new Set();
   for(const executable of candidates){
-   if(seen.has(executable))continue;seen.add(executable);
-   try{const {stdout}=await run(executable,launcherArgs(executable,['-c',probeCode]));const data=JSON.parse(stdout.trim().split(/\r?\n/).at(-1));results.push({...data,available:true,compatible:['torch','diffusers','transformers','accelerate','safetensors','PIL','imageio','imageio_ffmpeg'].every(name=>data.modules[name]),missing:['torch','diffusers','transformers','accelerate','safetensors','PIL','imageio','imageio_ffmpeg'].filter(name=>!data.modules[name]),managedEnvironment:path.resolve(data.executable)===path.resolve(envPython)});}
-   catch(error){results.push({executable,available:false,compatible:false,error:String(error.message||error)});}
+   if(seen.has(executable))continue;
+   seen.add(executable);
+   try{
+    const {stdout}=await run(executable,launcherArgs(executable,['-c',probeCode]),20000,'',undefined,runtimeEnv);
+    const data=JSON.parse(stdout.trim().split(/\\r?\\n/).at(-1));
+    const required=['torch','diffusers','transformers','accelerate','safetensors','PIL','imageio','imageio_ffmpeg'];
+    const missing=required.filter(name=>!data.modules?.[name]);
+    const incompatible=[];
+    if(!versionAtLeast(data.python,'3.10')||versionAtLeast(data.python,'3.13'))incompatible.push('Python 3.10–3.12');
+    if(!versionAtLeast(data.versions?.torch,'2.2'))incompatible.push('PyTorch >=2.2');
+    if(!versionAtLeast(data.versions?.diffusers,'0.32'))incompatible.push('Diffusers >=0.32');
+    if(!versionAtLeast(data.versions?.transformers,'4.46'))incompatible.push('Transformers >=4.46');
+    if(!versionAtLeast(data.versions?.accelerate,'1.0'))incompatible.push('Accelerate >=1.0');
+    if(!versionAtLeast(data.versions?.safetensors,'0.4'))incompatible.push('Safetensors >=0.4');
+    results.push({...data,available:true,compatible:missing.length===0&&incompatible.length===0,missing,incompatible,managedEnvironment:path.resolve(data.executable)===path.resolve(envPython)});
+   }catch(error){results.push({executable,available:false,compatible:false,error:String(error.message||error)});}
   }
   const preference=String(process.env.MULTIAI_PYTHON_PREFERENCE||'auto');
   const compatible=results.filter(item=>item.compatible);
-  const preferred=preference==='isolated'?compatible.find(item=>item.managedEnvironment)||null:compatible.find(item=>!item.managedEnvironment)||compatible[0]||results.find(item=>item.modules?.torch)||results.find(item=>item.available)||null;
-  cached={platform:process.platform,arch:process.arch,host:'backend-node',modelsRoot,pythonEnvironment:envPath,cacheRoot,cacheDirectories:runtimeEnv,pythonCandidates:results,selected:preferred,compatible:Boolean(preferred?.compatible),localExecutionSupported:!['android','ios'].includes(process.platform)&&!['ia32','arm'].includes(process.arch),remoteProvidersAvailable:true,provisioning:'not-required',automaticInstall:process.env.MULTIAI_AUTO_PROVISION_PYTHON!=='false',notes:'Detecta e reutiliza Python/PyTorch/Diffusers existentes antes de criar o ambiente isolado gerenciado pelo MultiAI.'};
+  const preferred=preference==='isolated'
+   ?compatible.find(item=>item.managedEnvironment)||null
+   :compatible.find(item=>!item.managedEnvironment)||compatible[0]||results.find(item=>item.modules?.torch)||results.find(item=>item.available)||null;
+  cached={
+   platform:process.platform,arch:process.arch,host:'backend-node',modelsRoot,
+   pythonEnvironment:envPath,cacheRoot,cacheDirectories:runtimeEnv,
+   pythonCandidates:results,selected:preferred,compatible:Boolean(preferred?.compatible),
+   localExecutionSupported:!['android','ios'].includes(process.platform)&&!['ia32','arm'].includes(process.arch),
+   remoteProvidersAvailable:true,provisioning:'not-required',
+   automaticInstall:process.env.MULTIAI_AUTO_PROVISION_PYTHON!=='false',
+   notes:'Detecta e valida versões de Python/PyTorch/Diffusers antes de reutilizar o ambiente; pesos, Hub e wheels usam o cache compartilhado do MultiAI.'
+  };
   return structuredClone(cached);
  }
+
  async function provision(){
   if(provisionPromise)return provisionPromise;
   provisionPromise=(async()=>{
    const current=await detect({refresh:true});
    if(current.compatible&&process.env.MULTIAI_PYTHON_PREFERENCE!=='isolated')return {...current,provisioning:'reused-existing'};
-   if(['android','ios'].includes(process.platform)||process.arch==='ia32'||process.arch==='arm')throw Object.assign(new Error('Provisionamento Diffusers indisponível nesta arquitetura/plataforma. Use um backend local compatível ou provedores online.'),{status:501,code:'DIFFUSERS_PLATFORM_UNSUPPORTED',details:current});
-   if(process.env.MULTIAI_AUTO_PROVISION_PYTHON==='false')throw Object.assign(new Error('Nenhum ambiente compatível encontrado e o provisionamento automático está desativado por configuração.'),{status:503,code:'DIFFUSERS_RUNTIME_UNAVAILABLE',details:current});
+   if(['android','ios'].includes(process.platform)||process.arch==='ia32'||process.arch==='arm')
+    throw Object.assign(new Error('Provisionamento Diffusers indisponível nesta arquitetura/plataforma. Use um backend local compatível ou provedores online.'),{status:501,code:'DIFFUSERS_PLATFORM_UNSUPPORTED',details:current});
+   if(process.env.MULTIAI_AUTO_PROVISION_PYTHON==='false')
+    throw Object.assign(new Error('Nenhum ambiente compatível encontrado e o provisionamento automático está desativado por configuração.'),{status:503,code:'DIFFUSERS_RUNTIME_UNAVAILABLE',details:current});
    const base=current.pythonCandidates.find(item=>item.available)?.executable;
    if(!base)throw Object.assign(new Error('Python não foi encontrado. Instale Python ou configure MULTIAI_PYTHON; nenhum ambiente foi criado.'),{status:503,code:'PYTHON_NOT_FOUND',details:current});
-   await fs.mkdir(path.dirname(envPath),{recursive:true});await Promise.all(Object.values(runtimeEnv).map(directory=>fs.mkdir(directory,{recursive:true})));
+   await fs.mkdir(path.dirname(envPath),{recursive:true});
+   await Promise.all(Object.values(runtimeEnv).map(directory=>fs.mkdir(directory,{recursive:true})));
    await run(base,['-m','venv',envPath],600000,'',undefined,runtimeEnv);
    await run(envPython,['-m','pip','install','--cache-dir',runtimeEnv.PIP_CACHE_DIR,'--disable-pip-version-check','--upgrade','pip'],1200000,'',undefined,runtimeEnv);
    const installArgs=['-m','pip','install','--cache-dir',runtimeEnv.PIP_CACHE_DIR,'--disable-pip-version-check','torch','torchvision','diffusers','transformers','accelerate','safetensors','Pillow','imageio','imageio-ffmpeg','peft'];
@@ -76,6 +126,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
   })().finally(()=>{provisionPromise=null;});
   return provisionPromise;
  }
+
  async function invoke(operation,payload={},options={}){
   let state=await detect();
   if(!state.selected?.compatible)state=await provision();
@@ -83,9 +134,11 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
   const worker=path.join(projectRoot,'server','python','diffusers_worker.py');
   const code="import runpy,sys; p=sys.argv[1]; sys.argv=[p]; runpy.run_path(p,run_name='__main__')";
   const request=JSON.stringify({operation,payload:{modelsRoot,...payload}});
-  const {stdout}=await run(state.selected.executable,['-c',code,worker],options.timeout||3600000,request+'\n',options.signal);
-  const lines=stdout.trim().split(/\\r?\\n/);let result;
-  try{result=JSON.parse(lines.at(-1));}catch{throw Object.assign(new Error('Resposta inválida do adaptador Diffusers: '+stdout.slice(-1000)),{status:502});}
+  const {stdout}=await run(state.selected.executable,['-c',code,worker],options.timeout||3600000,request+'\\n',options.signal,runtimeEnv);
+  const lines=stdout.trim().split(/\\r?\\n/);
+  let result;
+  try{result=JSON.parse(lines.at(-1));}
+  catch{throw Object.assign(new Error('Resposta inválida do adaptador Diffusers: '+stdout.slice(-1000)),{status:502});}
   if(!result.ok)throw Object.assign(new Error(result.error||'Falha no adaptador Diffusers.'),{status:422,details:result});
   return result.data;
  }
