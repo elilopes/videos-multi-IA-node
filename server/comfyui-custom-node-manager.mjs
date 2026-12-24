@@ -40,6 +40,24 @@ for line in sys.stdin.read().splitlines():
  valid.append(str(req))
 print(json.dumps(valid))
 `;
+const PY_CHECK_REQUIREMENTS = String.raw`
+import json,sys
+try:
+ from packaging.requirements import Requirement
+ from packaging.version import Version
+except ImportError:
+ from pip._vendor.packaging.requirements import Requirement
+ from pip._vendor.packaging.version import Version
+from importlib.metadata import version,PackageNotFoundError
+missing=[]; incompatible=[]
+for raw in json.load(sys.stdin):
+ req=Requirement(raw)
+ if req.marker and not req.marker.evaluate(): continue
+ try: installed=version(req.name)
+ except PackageNotFoundError: missing.append(raw); continue
+ if req.specifier and Version(installed) not in req.specifier: incompatible.append({"requirement":raw,"installed":installed})
+print(json.dumps({"missing":missing,"incompatible":incompatible}))
+`;
 const PY_VERSION = "import sys; print('.'.join(map(str,sys.version_info[:3])))";
 const PY_COMFY = String.raw`
 import pathlib,re,sys
