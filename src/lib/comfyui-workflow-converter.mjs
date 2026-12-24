@@ -244,8 +244,8 @@ function expandComfySubgraphs(workflow) {
 
     // Apply promoted widget values from the parent subgraph instance to their concrete interior widgets.
     const proxyWidgets = instance?.properties?.proxyWidgets ?? instance?.proxyWidgets;
+    const exposedWidgets = Array.isArray(definition.widgets) ? definition.widgets : [];
     if (Array.isArray(proxyWidgets) && proxyWidgets.length) {
-      const exposedWidgets = Array.isArray(definition.widgets) ? definition.widgets : [];
       for (let index = 0; index < proxyWidgets.length; index++) {
         const mapping = proxyWidgets[index];
         if (!Array.isArray(mapping) || mapping.length < 2) {
@@ -481,7 +481,10 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}, options = 
         let hasWidgetValue = false;
         const isWidget = isWidgetSchema(definition, visualInput);
         if (isWidget) {
-          if (Array.isArray(widgetValues) && widgetIndexes.has(name)) {
+          if (isRecord(node.__comfyProxyWidgetValues) && Object.prototype.hasOwnProperty.call(node.__comfyProxyWidgetValues, name)) {
+            widgetValue = node.__comfyProxyWidgetValues[name];
+            hasWidgetValue = true;
+          } else if (Array.isArray(widgetValues) && widgetIndexes.has(name)) {
             const index = widgetIndexes.get(name);
             if (index < widgetValues.length) {
               widgetValue = widgetValues[index];
