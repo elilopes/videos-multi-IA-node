@@ -14,8 +14,11 @@ test('native workflow service saves and executes built-in graph',async()=>{
   const workflow=createWorkflow({id:'native-test',nodes:[{id:'a',type:'core.constant',inputs:{value:'hello'}},{id:'b',type:'core.output'}],edges:[{from:{node:'a',port:'value'},to:{node:'b',port:'value'}}],outputs:[{name:'result',node:'b',port:'value'}]});
   await service.save(workflow);
   const job=await service.execute('native-test');
-  assert.equal(job.status,'succeeded');
-  assert.equal(job.result.outputs.result,'hello');
+  assert.equal(job.status,'queued');
+  let completed=service.getJob(job.id);
+  for(let attempt=0;attempt<50&&['queued','running'].includes(completed.status);attempt++){await new Promise(resolve=>setTimeout(resolve,10));completed=service.getJob(job.id);}
+  assert.equal(completed.status,'succeeded');
+  assert.equal(completed.result.outputs.result,'hello');
   assert.equal(service.capabilities().runtimeDependency,null);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
@@ -24,8 +27,10 @@ test('native service preserves imported workflows but refuses to execute unsuppo
  const workflow=createWorkflow({id:'unsupported-test',nodes:[{id:'x',type:'legacy.unsupported',status:'unsupported',executable:false}]});
  await service.save(workflow);
  const job=await service.execute('unsupported-test');
- assert.equal(job.status,'failed');
- assert.match(job.error.message,/não possui implementação nativa/);
+ let completed=service.getJob(job.id);
+ for(let attempt=0;attempt<50&&['queued','running'].includes(completed.status);attempt++){await new Promise(resolve=>setTimeout(resolve,10));completed=service.getJob(job.id);}
+ assert.equal(completed.status,'failed');
+ assert.match(completed.error.message,/não possui implementação nativa/);
 });
 test('native service recovers workflows and marks in-flight jobs interrupted',async()=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-native-'));
