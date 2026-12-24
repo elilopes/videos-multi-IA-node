@@ -166,7 +166,7 @@ export function createComfyCustomNodeManager({getRuntime,fetchImpl=fetch,spawnIm
       if(!entry.isDirectory()||entry.name.startsWith('.')||entry.name==='__pycache__')continue;
       const target=path.join(customRoot,entry.name),stat=await fs.lstat(target);if(stat.isSymbolicLink())continue;
       const marker=JSON.parse(await fs.readFile(path.join(target,MARKER),'utf8').catch(()=> 'null'));
-      nodes.push({id:entry.name,name:marker?.name||entry.name,repository:marker?.repository||null,ref:marker?.ref||null,installedAt:marker?.installedAt||null,managed:marker?.owner==='MultiAI Film Studio',hasRequirements:Boolean(await fs.stat(path.join(target,'requirements.txt')).catch(()=>null))});
+      nodes.push({id:entry.name,name:marker?.name||entry.name,repository:marker?.repository||null,ref:marker?.ref||null,installedAt:marker?.installedAt||null,managed:marker?.owner==='MultiAI Film Studio',dependencies:Array.isArray(marker?.dependencies)?marker.dependencies:null,hasRequirements:Boolean(await fs.stat(path.join(target,'requirements.txt')).catch(()=>null))});
     }
     const pythonVersion=await run(python,['-c',PY_VERSION],{cwd:root,spawnImpl}),comfyVersion=(await run(python,['-c',PY_COMFY,root],{cwd:root,spawnImpl})).trim()||null;
     return {nodes:nodes.sort((a,b)=>a.name.localeCompare(b.name)),pythonVersion,comfyVersion,customNodesPath:customRoot};
@@ -221,7 +221,15 @@ export function createComfyCustomNodeManager({getRuntime,fetchImpl=fetch,spawnIm
   async function verify(){
     const inventory=await list(),{root,python}=await runtimePaths(getRuntime);
     const pipCheck=await run(python,['-m','pip','check'],{cwd:root,spawnImpl}).then(output=>({ok:true,output})).catch(error=>({ok:false,error:error.message}));
-    const nodes=inventory.nodes.map(node=>({...node,dependencyEnvironment:pipCheck.ok?'consistent':'conflict'}));
+    const nodes=[];
+    for(const node of inventory.nodes) {
+      let dependencyCheck={status:'untracked',missing:[],incompatible:[]};
+      if(node.managed&&Array.isArray(node.dependencies)) {
+        try { dependencyCheck={...JSON.parse(await run(python,['-c',PY_CHECK_REQUIREMENTS],{cwd:root,input:JSON.stringify(node.dependencies),spawnImpl})),status:'consistent'};if(dependencyCheck.missing.length||dependencyCheck.incompatible.length)dependencyCheck.status='issues'; }
+        catch(error) { dependencyCheck={status:'error',missing:[],incompatible:[],error:error.message}; }
+      }
+      nodes.push({...node,dependencyEnvironment:!pipCheck.ok?'conflict':dependencyCheck.status,dependencyCheck});
+    }
     return {...inventory,nodes,pipCheck,verifiedAt:new Date().toISOString()};
   }
   return {list,install:payload=>mutate('install',payload),update:payload=>mutate('update',payload),remove:payload=>mutate('remove',payload),verify};
