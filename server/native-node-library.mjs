@@ -1,0 +1,33 @@
+import path from 'node:path';
+import { promises as fs } from 'node:fs';
+
+const fail=(message,code='NATIVE_NODE_ERROR',status=400)=>Object.assign(new Error(message),{code,status});
+const safeModelPath=(root,value)=>{
+ const raw=String(value||'').trim();if(!raw||raw.length>1024)throw fail('Informe o caminho ou identificador do modelo.');
+ const resolved=path.resolve(root,raw);const relative=path.relative(path.resolve(root),resolved);
+ if(relative.startsWith('..')||path.isAbsolute(relative))throw fail('O caminho do modelo precisa permanecer dentro da biblioteca de modelos do MultiAI.','MODEL_PATH_FORBIDDEN',403);
+ return resolved;
+};
+const ensureFile=async file=>{const stat=await fs.stat(file).catch(()=>null);if(!stat?.isFile())throw fail('Arquivo de modelo não encontrado: '+path.basename(file),'MODEL_NOT_FOUND',404);return file;};
+
+export function createNativeNodeLibrary({pythonRuntime,modelsRoot=path.resolve('data/models')}={}){
+ const runtime=async()=>{if(!pythonRuntime)throw fail('Adaptador Python/Diffusers não configurado.','DIFFUSERS_RUNTIME_UNAVAILABLE',503);return pythonRuntime;};
+ const invoke=async(operation,payload)=>{const adapter=await runtime();return adapter.invoke(operation,{modelsRoot,...payload});};
+ const nodes={
+  'core.constant':{category:'Core',title:'Constant',execute:({node})=>({value:node.inputs?.value??null})},
+  'core.object':{category:'Core',title:'Object',execute:({inputs})=>({value:inputs})},
+  'core.merge':{category:'Core',title:'Merge',execute:({node,inputs})=>({value:{...(node.inputs?.base||{}),...inputs}})},
+  'core.concat':{category:'Core',title:'Concatenate',execute:({node,inputs})=>({value:(node.inputs?.separator??'').toString()+(Object.values(inputs).map(value=>value??'').join(node.inputs?.joinWith??''))})},
+  'core.select':{category:'Core',title:'Select',execute:({node,inputs})=>({value:inputs[String(node.inputs?.key||'')]??node.inputs?.default??null})},
+  'core.output':{category:'Core',title:'Output',execute:({inputs})=>({value:inputs.value??inputs})},
+  'model.checkpoint.load':{category:'Models',title:'Load Diffusion Model',execute:async({node})=>{const model=String(node.inputs?.model||node.inputs?.path||'');return {model:await invoke('load_model',{model:safeModelPath(modelsRoot,model),modelId:node.id})};}},
+  'model.lora.apply':{category:'Models',title:'Apply LoRA',execute:async({node,inputs})=>({pipeline:await invoke('apply_lora',{lora:safeModelPath(modelsRoot,node.inputs?.lora||node.inputs?.path),scale:Number(node.inputs?.scale??1),pipeline:inputs.pipeline||node.inputs?.pipeline})})},
+  'model.vae.load':{category:'Models',title:'Load VAE',execute:async({node,inputs})=>({vae:await invoke('load_vae',{vae:safeModelPath(modelsRoot,node.inputs?.vae||node.inputs?.path),pipeline:inputs.pipeline||node.inputs?.pipeline})})},
+  'model.controlnet.load':{category:'Models',title:'Load ControlNet',execute:async({node})=>({controlnet:await invoke('load_controlnet',{controlnet:safeModelPath(modelsRoot,node.inputs?.controlnet||node.inputs?.path)})})},
+  'sampling.k_sampler':{category:'Sampling',title:'Diffusers Sampler',execute:async({node,inputs,signal})=>{if(signal?.aborted)throw fail('Execução cancelada.','WORKFLOW_CANCELLED',499);return {result:await invoke('sample',{...node.inputs,...inputs,seed:Number(node.inputs?.seed??-1),steps:Number(node.inputs?.steps??25),guidanceScale:Number(node.inputs?.cfg??7),sampler:String(node.inputs?.sampler||'euler'),scheduler:String(node.inputs?.scheduler||'default')})};}},
+  'text.encode':{category:'Conditioning',title:'Text Prompt',execute:({node})=>({prompt:String(node.inputs?.text||'')})},
+  'video.generate':{category:'Video',title:'Generate Video',execute:async({node,inputs,signal})=>{if(signal?.aborted)throw fail('Execução cancelada.','WORKFLOW_CANCELLED',499);return {video:await invoke('generate_video',{...node.inputs,...inputs})};}},
+  'image.load':{category:'Image',title:'Load Image',execute:async({node})=>({image:await invoke('load_image',{path:safeModelPath(modelsRoot,node.inputs?.path)})})},
+ };
+ return {nodeTypes:nodes,catalog:()=>Object.entries(nodes).map(([type,spec])=>({type,category:spec.category,title:spec.title,execution:'native-adapter'})),capabilities:()=>({nodeCount:Object.keys(nodes).length,modelOperators:Object.keys(nodes).filter(type=>type.startsWith('model.')||type==='sampling.k_sampler'||type==='video.generate'),runtime:'PyTorch + Diffusers adapter'})};
+}
