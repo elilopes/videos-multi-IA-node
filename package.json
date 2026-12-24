@@ -12,7 +12,7 @@
     "start": "node server/dev.mjs",
     "server": "node server/index.mjs",
     "server:prod": "node server/index.mjs",
-    "test:server": "node --test server/*.test.mjs src/lib/*.test.mjs",
+    "test:server": "node scripts/test-server.mjs",
     "check:platform": "node scripts/check-platform.mjs",
     "prestart": "npm run check:platform",
     "predev": "npm run check:platform",
