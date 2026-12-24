@@ -183,10 +183,12 @@ const normalizeProxyWidgetMapping = mapping => {
       const targetDefinition = definitionsById.get(String(targetNode.type || targetNode.class_type || ''));
       if (targetDefinition) {
         const nestedWidgets = Array.isArray(targetDefinition.widgets) ? targetDefinition.widgets : [];
-        let nestedWidgetIndex = nestedWidgets.findIndex(item => String(item?.name) === widgetName);
         const nestedMappings = parseProxyWidgetMappings(targetNode?.properties?.proxyWidgets ?? targetNode?.proxyWidgets).mappings;
+        // For nested instances, widgets_values follows that instance's proxyWidgets
+        // order. Use descriptive definition metadata only as a fallback.
+        let nestedWidgetIndex = nestedMappings.findIndex(item => normalizeProxyWidgetMapping(item)?.widgetName === widgetName);
         if (nestedWidgetIndex < 0) {
-          nestedWidgetIndex = nestedMappings.findIndex(item => normalizeProxyWidgetMapping(item)?.widgetName === widgetName);
+          nestedWidgetIndex = nestedWidgets.findIndex(item => String(item?.name) === widgetName);
         }
         if (nestedWidgetIndex < 0) {
           errors.push(issue('unresolved_subgraph_proxy_widget', 'O subgrafo interno não expõe o widget "' + widgetName + '".', instance));
