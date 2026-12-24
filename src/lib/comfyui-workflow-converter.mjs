@@ -163,19 +163,15 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}, options = 
   const errors = [];
   const warnings = [];
   const prompt = {};
-  const nodes = Array.isArray(workflow?.nodes) ? workflow.nodes : [];
-  const rawLinks = Array.isArray(workflow?.links) ? workflow.links : [];
   if (!Array.isArray(workflow?.nodes) || !Array.isArray(workflow?.links)) {
     return { ok: false, prompt, errors: [issue('invalid_visual_graph', 'O JSON visual precisa conter arrays válidos de nodes e links.')], warnings, sourceFormat: 'visual' };
   }
+  const expanded = expandComfySubgraphs(workflow);
+  if (expanded.errors.length) return { ok: false, prompt, errors: expanded.errors, warnings, sourceFormat: 'visual' };
+  workflow = expanded.workflow;
+  const nodes = workflow.nodes;
+  const rawLinks = workflow.links;
   if (!nodes.length) return { ok: false, prompt, errors: [issue('empty_workflow', 'O workflow visual não contém nós.')], warnings, sourceFormat: 'visual' };
-
-  const subgraphs = workflow.definitions?.subgraphs;
-  const hasSubgraphDefinitions = (Array.isArray(subgraphs) && subgraphs.length > 0) || (isRecord(subgraphs) && Object.keys(subgraphs).length > 0);
-  const hasSubgraphInstances = Array.isArray(workflow.subgraphs) && workflow.subgraphs.length > 0;
-  if (hasSubgraphDefinitions || hasSubgraphInstances) {
-    errors.push(issue('unsupported_subgraphs', 'O workflow contém subgrafos reutilizáveis. Esta versão ainda não os expande recursivamente para o formato /prompt; abra o subgrafo no editor ComfyUI e exporte uma versão achatada antes de executar.'));
-  }
 
   const links = new Map();
   for (const raw of rawLinks) {
