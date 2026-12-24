@@ -222,3 +222,41 @@ test('retired ComfyUI local runtime cannot be selected by orchestrator',async()=
   await orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+
+test('native workflow jobs share the global video orchestrator queue and history',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-workflow-'));
+ let orchestrator;
+ try{
+  let received;
+  orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>false,runLocalVideo:async input=>{received=input;return {resultUrl:'/api/storage/objects/native-video?projectId=project_workflow',assetId:'native-video',workflowId:input.workflowId};}});
+  await orchestrator.recover();
+  const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_workflow',videoId:'video_workflow',providerId:'local',localRuntime:'workflow',workflowId:'native_workflow_1',prompt:'Render this workflow'}),send:(res,status,data)=>({status,data})});
+  assert.equal(result.status,202);assert.equal(result.data.plan.selected.runtime,'workflow');
+  for(let attempt=0;attempt<100&&orchestrator.list()[0]?.status!=='succeeded';attempt++)await new Promise(resolve=>setTimeout(resolve,10));
+  const job=orchestrator.list()[0];
+  assert.equal(received.workflowId,'native_workflow_1');assert.equal(received.runtime,'workflow');
+  assert.equal(job.status,'succeeded');assert.equal(job.workflowId,'native_workflow_1');assert.equal(job.nativeWorkflowId,'native_workflow_1');assert.equal(job.resultAssetId,'native-video');
+ }finally{await orchestrator?.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('running local workflow jobs can be cancelled through the central queue',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-workflow-cancel-'));
+ let orchestrator;
+ try{
+  let started=false,receivedSignal;
+  orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>false,runLocalVideo:async input=>new Promise((resolve,reject)=>{
+   started=true;receivedSignal=input.signal;
+   input.signal.addEventListener('abort',()=>reject(Object.assign(new Error('cancelled'),{code:'WORKFLOW_CANCELLED'})),{once:true});
+  })});
+  await orchestrator.recover();
+  const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_cancel',videoId:'video_cancel',providerId:'local',localRuntime:'workflow',workflowId:'workflow_cancel_1'}),send:(res,status,data)=>({status,data})});
+  assert.equal(result.status,202);
+  for(let attempt=0;attempt<100&&!started;attempt++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(started,true);
+  const response=await orchestrator.cancel(result.data.jobs[0].id);
+  assert.equal(response.status,'cancelling');assert.equal(receivedSignal.aborted,true);
+  for(let attempt=0;attempt<100&&orchestrator.list()[0]?.status!=='cancelled';attempt++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(orchestrator.list()[0].status,'cancelled');
+ }finally{await orchestrator?.close();await rm(dir,{recursive:true,force:true});}
+});
