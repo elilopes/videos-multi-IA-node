@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, AlertTriangle, CheckCircle2, Download, FileJson, Link2, Play, Plus, RefreshCw, Save, Trash2, Upload } from 'lucide-react';
 import type { Character, Project, Scene } from '../lib/types';
-import { db, makeId, now } from '../lib/db';
+import { db, now } from '../lib/db';
 
 type WorkflowNode={id:string;type:string;label?:string;inputs:Record<string,unknown>;metadata?:Record<string,unknown>;status?:string;executable?:boolean};
 type Workflow={format:'multiai.workflow';version:1;id:string;name:string;projectId?:string;nodes:WorkflowNode[];edges:Array<{id:string;from:{node:string;port:string};to:{node:string;port:string}}>;outputs:Array<{node:string;port?:string;name?:string}>};
