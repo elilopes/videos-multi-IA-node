@@ -4,12 +4,12 @@ import type { Character, Project, Scene } from '../lib/types';
 import { db, now } from '../lib/db';
 
 type WorkflowNode={id:string;type:string;label?:string;inputs:Record<string,unknown>;metadata?:Record<string,unknown>;status?:string;executable?:boolean};
-type Workflow={format:'multiai.workflow';version:1;id:string;name:string;projectId?:string;nodes:WorkflowNode[];edges:Array<{id:string;from:{node:string;port:string};to:{node:string;port:string}}>;outputs:Array<{node:string;port?:string;name?:string}>};
+type Workflow={format:'multiai.workflow';version:1;id:string;name:string;projectId?:string;nodes:WorkflowNode[];edges:Array<{id:string;from:{node:string;port:string};to:{node:string;port:string}}>;outputs:Array<{node:string;port?:string;name?:string}>;updatedAt?:string};
 type CatalogNode={type:string;category:string;title:string;execution:string};
 const newId=()=>globalThis.crypto?.randomUUID?.()||'node-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);
 const emptyWorkflow=(projectId:string):Workflow=>({format:'multiai.workflow',version:1,id:newId(),name:'Novo workflow',projectId,nodes:[],edges:[],outputs:[]});
 const api=async<T,>(url:string,init:RequestInit={}):Promise<T>=>{const headers=new Headers({'content-type':'application/json'});new Headers(init.headers).forEach((value,key)=>headers.set(key,value));const response=await fetch(url,{credentials:'same-origin',...init,headers});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'HTTP '+response.status);return data as T;};
-export default function ComfyUIPage({projects,scenes,characters,activeProjectId,onProjectChange,onRefresh,onNotice}:{projects:Project[];scenes:Scene[];characters:Character[];activeProjectId:string;onProjectChange:(id:string)=>void;onRefresh:()=>Promise<void>;onNotice:(message:string)=>void}){
+export default function ComfyUIPage({projects,scenes,characters,activeProjectId,onProjectChange,onNotice}:{projects:Project[];scenes:Scene[];characters:Character[];activeProjectId:string;onProjectChange:(id:string)=>void;onRefresh:()=>Promise<void>;onNotice:(message:string)=>void}){
  const [catalog,setCatalog]=useState<CatalogNode[]>([]),[workflow,setWorkflow]=useState<Workflow>(()=>emptyWorkflow(activeProjectId)),[selected,setSelected]=useState(''),[jobs,setJobs]=useState<any[]>([]),[saved,setSaved]=useState<Workflow[]>([]),[savedId,setSavedId]=useState(''),[runtime,setRuntime]=useState<any>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[report,setReport]=useState<any>(null),[newType,setNewType]=useState('core.constant'),[edgeFrom,setEdgeFrom]=useState(''),[edgeTo,setEdgeTo]=useState(''),[edgePort,setEdgePort]=useState('value'),[inputText,setInputText]=useState('{}');
  const fileRef=useRef<HTMLInputElement>(null);
  const current=workflow.nodes.find(node=>node.id===selected);
