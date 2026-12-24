@@ -28,6 +28,12 @@ test('diagnostica classes ausentes em workflow visual e API',()=>{
  const api=diagnoseComfyWorkflowNodes({'1':{class_type:'MissingApiNode'}},catalog);
  assert.equal(api.format,'api');assert.equal(api.missingCount,1);
 });
+test('diagnostica classes ausentes dentro de definições de subgrafos',()=>{
+ const catalog=normalizeComfyNodeCatalog(fixture);
+ const workflow={nodes:[{id:1,type:'abc-subgraph-uuid'}],definitions:{subgraphs:[{id:'abc-subgraph-uuid',nodes:[{id:2,type:'MissingInsideSubgraph'}]}]}};
+ const result=diagnoseComfyWorkflowNodes(workflow,catalog);
+ assert.equal(result.missingCount,1);assert.equal(result.missing[0].nodeType,'MissingInsideSubgraph');
+});
 test('usa cache e inventário stale quando runtime fica indisponível',async()=>{
  let time=0,calls=0,fail=false;const service=createComfyNodeCatalogService({now:()=>time,ttlMs:10,fetchObjectInfo:async()=>{calls++;if(fail)throw new Error('offline');return fixture;}});
  await service.get();await service.get();assert.equal(calls,1);time=20;fail=true;
