@@ -79,7 +79,8 @@ export function compareComfyVersions(left,right) {
   for(let i=0;i<Math.max(a.length,b.length);i++){const d=(a[i]||0)-(b[i]||0);if(d)return Math.sign(d);}
   return 0;
 }
-export function evaluateCustomNodeCompatibility({pythonVersion,comfyVersion,requiresPython,minComfyUIVersion,maxComfyUIVersion}) {
+export function evaluateCustomNodeCompatibility(input={}) {
+  const {pythonVersion,comfyVersion,requiresPython,minComfyUIVersion,maxComfyUIVersion}=input;
   const issues=[];
   if(requiresPython){
     if(!pythonVersion) issues.push({code:'PYTHON_VERSION_UNKNOWN',message:'Versão do Python desconhecida; requisito não validado.'});
@@ -93,7 +94,7 @@ export function evaluateCustomNodeCompatibility({pythonVersion,comfyVersion,requ
     }
   }
   for(const [key,op] of [['minComfyUIVersion','>='],['maxComfyUIVersion','<=']]){
-    const required=arguments[0]?.[key];
+    const required=key==='minComfyUIVersion'?minComfyUIVersion:maxComfyUIVersion;
     if(!required)continue;
     if(!comfyVersion)issues.push({code:'COMFYUI_VERSION_UNKNOWN',message:'O pacote exige ComfyUI '+op+' '+required+', mas a versão instalada não pôde ser identificada.'});
     else {const cmp=compareComfyVersions(comfyVersion,required);if((op==='>='&&cmp<0)||(op==='<='&&cmp>0))issues.push({code:'COMFYUI_VERSION_INCOMPATIBLE',message:'ComfyUI '+comfyVersion+' não atende ao requisito '+op+' '+required+'.'});}
