@@ -53,17 +53,21 @@ export function createNativeWorkflowService({statePath,onJobState=()=>{},nodeTyp
     workflows.set(stored.id,stored);
     return persist().then(()=>clone(stored));
   }
-  async function execute(workflowId,context={}){
-    const workflow=workflows.get(workflowId);
-    if(!workflow)throw Object.assign(new Error('Workflow nativo não encontrado.'),{status:404});
-    const job={id:randomUUID(),workflowId,projectId:String(context.projectId||''),status:'running',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),result:null,error:null};
-    const controller=new AbortController();controllers.set(job.id,controller);jobs.set(job.id,job);
-    await persist();onJobState(clone(job));
+  async function runJob(job,workflow,context,controller){
+    Object.assign(job,{status:'running',updatedAt:new Date().toISOString()});await persist();onJobState(clone(job));
     try{
       const result=await createWorkflowEngine({nodeTypes:registeredNodes,signal:controller.signal,onNodeState:state=>onJobState({...clone(job),node:state})}).execute(workflow,context);
       Object.assign(job,{status:'succeeded',result,updatedAt:new Date().toISOString()});
     }catch(error){Object.assign(job,{status:error.code==='WORKFLOW_CANCELLED'?'cancelled':'failed',error:{code:error.code||'WORKFLOW_EXECUTION_FAILED',message:error.message},updatedAt:new Date().toISOString()});}
     finally{controllers.delete(job.id);await persist();onJobState(clone(job));}
+  }
+  async function execute(workflowId,context={}){
+    const workflow=workflows.get(workflowId);
+    if(!workflow)throw Object.assign(new Error('Workflow nativo não encontrado.'),{status:404});
+    const job={id:randomUUID(),workflowId,projectId:String(context.projectId||''),status:'queued',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),result:null,error:null};
+    const controller=new AbortController();controllers.set(job.id,controller);jobs.set(job.id,job);
+    await persist();onJobState(clone(job));
+    queueMicrotask(()=>{void runJob(job,workflow,context,controller);});
     return clone(job);
   }
   async function cancel(jobId){
