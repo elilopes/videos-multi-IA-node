@@ -18,6 +18,24 @@ class MultiAITestSource:
         return (int(value),)
 
 
+class MultiAITestPassThrough:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "value": ("INT", {"forceInput": True}),
+            }
+        }
+
+    RETURN_TYPES = ("INT",)
+    RETURN_NAMES = ("value",)
+    FUNCTION = "execute"
+    CATEGORY = "multi_ai/integration"
+
+    def execute(self, value):
+        return (int(value),)
+
+
 class MultiAITestSink:
     @classmethod
     def INPUT_TYPES(cls):
@@ -39,9 +57,11 @@ class MultiAITestSink:
 NODE_CLASS_MAPPINGS = {
     "MultiAITestSource": MultiAITestSource,
     "MultiAITestSink": MultiAITestSink,
+    "MultiAITestPassThrough": MultiAITestPassThrough,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "MultiAITestSource": "MultiAI Integration Test Source",
     "MultiAITestSink": "MultiAI Integration Test Sink",
+    "MultiAITestPassThrough": "MultiAI Integration Test Pass Through",
 }
