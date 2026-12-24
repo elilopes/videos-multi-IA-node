@@ -12,8 +12,6 @@
     "start": "node server/dev.mjs",
     "server": "node server/index.mjs",
     "server:prod": "node server/index.mjs",
-    "comfyui:status": "node server/comfyui-runtime.mjs status",
-    "comfyui:install": "node server/comfyui-runtime.mjs install",
     "test:server": "node --test server/*.test.mjs src/lib/*.test.mjs",
     "check:platform": "node scripts/check-platform.mjs",
     "prestart": "npm run check:platform",
@@ -23,11 +21,10 @@
     "prebuild": "npm run check:platform",
     "prepreview": "npm run check:platform",
     "pretauri": "npm run check:platform",
-    "precomfyui:status": "npm run check:platform",
-    "precomfyui:install": "npm run check:platform",
     "pretest:server": "npm run check:platform",
     "preinstall": "node scripts/check-platform.mjs",
-    "test:sdk:typescript": "node --test sdks/typescript/test/*.test.mjs"
+    "test:sdk:typescript": "node --test sdks/typescript/test/*.test.mjs",
+    "test:workflow": "node --test server/workflow-engine.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
