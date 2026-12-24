@@ -1,0 +1,108 @@
+/**
+ * MultiAI native workflow engine.
+ * This module deliberately has no ComfyUI runtime, API, process, or source dependency.
+ */
+import { randomUUID } from 'node:crypto';
+
+export const WORKFLOW_FORMAT = 'multiai.workflow';
+export const WORKFLOW_VERSION = 1;
+
+const fail = (message, code='WORKFLOW_INVALID') => Object.assign(new Error(message), { code });
+const idPattern = /^[A-Za-z0-9_-]{1,128}$/;
+
+export function createWorkflow({ id=randomUUID(), name='Untitled workflow', nodes=[], edges=[], outputs=[] }={}) {
+  return { format: WORKFLOW_FORMAT, version: WORKFLOW_VERSION, id, name, nodes, edges, outputs };
+}
+
+export function validateWorkflow(workflow, { nodeTypes }={}) {
+  const errors=[];
+  if (!workflow || typeof workflow!=='object' || Array.isArray(workflow)) return { valid:false, errors:['Workflow precisa ser um objeto.'] };
+  if (workflow.format!==WORKFLOW_FORMAT) errors.push('Formato de workflow não reconhecido.');
+  if (workflow.version!==WORKFLOW_VERSION) errors.push('Versão de workflow não suportada: '+String(workflow.version));
+  if (!Array.isArray(workflow.nodes) || !Array.isArray(workflow.edges) || !Array.isArray(workflow.outputs)) errors.push('nodes, edges e outputs precisam ser arrays.');
+  const nodes=Array.isArray(workflow.nodes)?workflow.nodes:[];
+  const edges=Array.isArray(workflow.edges)?workflow.edges:[];
+  const ids=new Set();
+  for (const node of nodes) {
+    if (!node || typeof node!=='object' || !idPattern.test(String(node.id||''))) { errors.push('Nó com identificador inválido.'); continue; }
+    if (ids.has(node.id)) errors.push('Identificador de nó duplicado: '+node.id);
+    ids.add(node.id);
+    if (typeof node.type!=='string' || !node.type.trim()) errors.push('Nó '+node.id+' sem tipo.');
+    if (node.status==='unsupported' || node.executable===false) continue;
+    const spec=nodeTypes?.[node.type];
+    if (nodeTypes && !spec) errors.push('Tipo de nó não registrado: '+node.type);
+    if (spec && !spec.execute) errors.push('Tipo de nó sem executor: '+node.type);
+  }
+  const edgeIds=new Set();
+  for (const edge of edges) {
+    if (!edge || !ids.has(edge.from?.node) || !ids.has(edge.to?.node)) { errors.push('Conexão referencia nó inexistente.'); continue; }
+    const key=String(edge.id||[edge.from.node,edge.from.port,edge.to.node,edge.to.port].join(':'));
+    if (edgeIds.has(key)) errors.push('Conexão duplicada: '+key);
+    edgeIds.add(key);
+    if (edge.from.node===edge.to.node) errors.push('Conexão de um nó para ele mesmo não é permitida: '+edge.from.node);
+  }
+  for (const output of Array.isArray(workflow.outputs)?workflow.outputs:[]) {
+    if (!output || !ids.has(output.node)) errors.push('Saída referencia nó inexistente.');
+  }
+  if (errors.length) return { valid:false, errors };
+  try { topologicalOrder(workflow); } catch(error) { errors.push(error.message); }
+  return { valid:errors.length===0, errors };
+}
+
+export function topologicalOrder(workflow) {
+  const nodes=workflow.nodes||[];
+  const incoming=new Map(nodes.map(n=>[n.id,0]));
+  const outgoing=new Map(nodes.map(n=>[n.id,[]]));
+  for (const edge of workflow.edges||[]) {
+    if (!incoming.has(edge.from?.node)||!incoming.has(edge.to?.node)) throw fail('Conexão referencia nó inexistente.');
+    incoming.set(edge.to.node,incoming.get(edge.to.node)+1);
+    outgoing.get(edge.from.node).push(edge.to.node);
+  }
+  const queue=nodes.filter(n=>incoming.get(n.id)===0).map(n=>n.id);
+  const ordered=[];
+  while(queue.length){
+    const id=queue.shift(); ordered.push(id);
+    for(const next of outgoing.get(id)){incoming.set(next,incoming.get(next)-1);if(incoming.get(next)===0)queue.push(next);}
+  }
+  if(ordered.length!==nodes.length) throw fail('Workflow contém ciclo; a execução exige um grafo acíclico.','WORKFLOW_CYCLE');
+  return ordered;
+}
+
+export function createWorkflowEngine({ nodeTypes={}, onNodeState=()=>{}, signal }={}) {
+  return {
+    async execute(workflow, context={}) {
+      const validation=validateWorkflow(workflow,{nodeTypes});
+      if(!validation.valid) throw fail(validation.errors.join(' '));
+      const byId=new Map(workflow.nodes.map(node=>[node.id,node]));
+      const results=new Map();
+      const edges=workflow.edges||[];
+      for(const id of topologicalOrder(workflow)){
+        if(signal?.aborted) throw fail('Execução cancelada.','WORKFLOW_CANCELLED');
+        const node=byId.get(id);
+        if(node.status==='unsupported'||node.executable===false) throw fail('Nó '+id+' ('+node.type+') não possui implementação nativa.','WORKFLOW_UNSUPPORTED_NODE');
+        const spec=nodeTypes[node.type];
+        const inputs={...(node.inputs||{})};
+        for(const edge of edges.filter(item=>item.to.node===id)){
+          const source=results.get(edge.from.node);
+          inputs[edge.to.port]=source?.[edge.from.port] ?? source?.value;
+        }
+        onNodeState({nodeId:id,status:'running'});
+        try{
+          const value=await spec.execute({node,inputs,context,signal});
+          const normalized=value&&typeof value==='object'&&!Array.isArray(value)?value:{value};
+          results.set(id,normalized);
+          onNodeState({nodeId:id,status:'succeeded'});
+        }catch(error){
+          onNodeState({nodeId:id,status:'failed',error:String(error?.message||error)});
+          throw error;
+        }
+      }
+      const outputs={};
+      for(const output of workflow.outputs||[]){
+        const result=results.get(output.node);
+        outputs[output.name||output.node]=result?.[output.port||'value'] ?? result?.value ?? result;
+      }
+      return { workflowId:workflow.id, results:Object.fromEntries(results), outputs };
+    }
+  };
+}
