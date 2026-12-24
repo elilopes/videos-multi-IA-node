@@ -83,7 +83,6 @@ export function diagnoseComfyWorkflowNodes(workflow, catalog, { format = 'auto' 
   };
   if (visualNodes) {
     collect(visualNodes,'root');
-    for (const definition of definitionList) collect(definition?.nodes,String(definition?.id || definition?.uuid || 'definition'));
   } else {
     const apiGraph = isRecord(workflow.prompt) ? workflow.prompt : workflow;
     for (const [id,node] of Object.entries(apiGraph)) if(isRecord(node)) entries.push({id,type:String(node.class_type || node.type || '')});
