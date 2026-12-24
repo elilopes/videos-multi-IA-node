@@ -64,3 +64,17 @@ When the user selects a separately configured remote ComfyUI URL or a local serv
 Na aba ComfyUI, o usuário pode declarar se já existe uma instalação ComfyUI iniciada no computador e informar seu endereço. Quando essa opção está marcada, o roteador prioriza a instalação existente enquanto sua API estiver respondendo; se ela ficar indisponível, o runtime interno/fallback segue as regras configuradas. A declaração não substitui a verificação real de `/system_stats`.
 
 A opção **configurar automaticamente e iniciar o runtime interno** fica desativada por padrão. Ao selecionar **Não**, o backend não provisiona nem inicia o runtime por conta própria; os botões manuais de instalar, iniciar e parar continuam disponíveis na interface. Quando habilitada, o backend Node verifica a instalação gerenciada ao iniciar; se estiver ausente, provisiona ComfyUI, Python e dependências suportadas, e inicia o servidor. Isso pode consumir bastante espaço em disco, memória, rede e tempo de CPU/GPU. O processo ocorre no computador que hospeda o backend Node, não no dispositivo que apenas acessa a interface pelo navegador. Os modelos/checkpoints continuam fora da instalação automática.
+
+
+## Conversão de workflows visuais e entradas de mídia
+
+O conversor consulta `/object_info`, preserva o JSON visual original e só envia o prompt quando nós, widgets, conexões, slots e tipos de socket passam na validação. Valores COMBO fora das opções do servidor continuam bloqueados, exceto quando a entrada está explicitamente mapeada para um arquivo que será enviado na mesma execução.
+
+No painel de execução do projeto:
+- Imagens e máscaras usam o endpoint padrão `/upload/image`.
+- Vídeos têm adaptadores explícitos para `VHS_LoadVideo.video` e `VHS_LoadVideoFFmpeg.video`.
+- Áudios têm adaptador explícito para `VHS_LoadAudioUpload.audio`.
+- Cada arquivo precisa de um mapeamento `nodeId.inputName=nome-do-arquivo`; caminhos retornados pelo upload, incluindo subpastas, são preservados.
+- Outros custom nodes não são tratados como compatíveis por suposição. Eles precisam de um adaptador específico, e o painel interrompe a execução antes de enviar um grafo incompleto.
+
+**Limitação conhecida:** a expansão recursiva de subgrafos ainda não está implementada. Workflows com instâncias ou definições de subgrafo são identificados e bloqueados com diagnóstico explícito; exporte uma versão achatada pelo editor ComfyUI antes de executar pelo painel MultiAI. Isso evita descartar nós e conexões silenciosamente.
