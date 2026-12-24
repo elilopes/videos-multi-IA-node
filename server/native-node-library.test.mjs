@@ -1,0 +1,19 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import {createNativeNodeLibrary} from './native-node-library.mjs';
+
+test('native node library registers core, model, sampling and video node families',()=>{
+ const library=createNativeNodeLibrary({modelsRoot:path.resolve('data/models')});
+ const catalog=library.catalog();const types=new Set(catalog.map(item=>item.type));
+ for(const type of ['core.constant','model.checkpoint.load','model.lora.apply','model.vae.load','model.controlnet.load','sampling.k_sampler','video.generate'])assert.ok(types.has(type),type);
+ assert.ok(catalog.length>=13);
+});
+test('model loader rejects paths outside model library',async()=>{
+ const library=createNativeNodeLibrary({modelsRoot:path.resolve('data/models'),pythonRuntime:{invoke:async()=>{throw new Error('must not run');}}});
+ await assert.rejects(()=>library.nodeTypes['model.checkpoint.load'].execute({node:{id:'x',inputs:{model:'../../etc/passwd'}}}),/dentro da biblioteca/);
+});
+test('model operators fail explicitly without Python adapter',async()=>{
+ const library=createNativeNodeLibrary();
+ await assert.rejects(()=>library.nodeTypes['model.checkpoint.load'].execute({node:{id:'x',inputs:{model:'checkpoint'}}}),error=>error.code==='DIFFUSERS_RUNTIME_UNAVAILABLE');
+});
