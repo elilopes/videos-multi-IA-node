@@ -168,3 +168,12 @@ O gerenciador consulta as pastas reais de modelos do ComfyUI: checkpoints, LoRAs
 Downloads são executados no backend e somente para a instalação interna gerenciada. As fontes permitidas são HTTPS em Hugging Face, Civitai e GitHub; redirecionamentos são validados individualmente. Há limite de 25 GB, arquivo temporário, verificação SHA-256 quando fornecida, bloqueio de sobrescrita, validação de extensão e rename atômico. Por segurança, downloads automáticos aceitam somente .safetensors, .gguf e .onnx; formatos pickle como .ckpt, .pt, .pth e .bin são bloqueados.
 
 A compatibilidade é uma estimativa baseada na família do modelo, VRAM informada pelo PyTorch, RAM e tamanho do arquivo. Não garante que um workflow completo caiba na memória: resolução, batch, precisão, LoRAs, encoders, offload e nós customizados também influenciam. CPU permanece como fallback com aviso de desempenho. O gerenciador não apaga nem sobrescreve modelos e não modifica instalações externas/remotas.
+
+
+## Fila central de execução ComfyUI (5.6)
+
+Os workflows iniciados pelos módulos MultiAI passam por uma fila persistente no backend Node, compartilhada entre conversas, agentes, roteiro, storyboard, produção, timeline, personagens, editor e biblioteca. O agendador aplica limites globais e por projeto (configuráveis por \`MULTIAI_COMFYUI_MAX_CONCURRENT\` e \`MULTIAI_COMFYUI_PROJECT_CONCURRENT\`; padrão 1), acompanha a fila nativa do ComfyUI, registra posição, estado e horários, e mantém histórico de até 500 jobs.
+
+A fila persiste em \`data/comfyui-execution-queue.json\` (ou \`MULTIAI_COMFYUI_QUEUE_PATH\`), com gravação atômica e permissões restritas. Jobs pendentes são recuperados após reinício; submissões interrompidas são marcadas para retomada. Jobs com falha, interrupção ou cancelamento podem ser reenfileirados com o workflow original. Cancelamento remove jobs ainda pendentes no ComfyUI ou usa /interrupt somente depois de confirmar que o prompt é o item em execução. A interface exibe fila, slots, posição, histórico e ações de cancelar/retomar.
+
+A fila MultiAI coordena os workflows submetidos pelos módulos do Studio. Workflows iniciados diretamente no editor ComfyUI continuam sob a fila nativa do próprio ComfyUI. A concorrência padrão é 1 para que o cancelamento de uma execução ativa não interrompa outra execução gerenciada. O progresso detalhado por porcentagem depende de eventos do ComfyUI; esta etapa monitora estados e posição da fila, sem inventar percentuais.

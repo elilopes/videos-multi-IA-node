@@ -546,6 +546,15 @@ const comfyNodeCatalog = createComfyNodeCatalogService({
     return response.json();
   }
 });
+const { createComfyExecutionQueue } = await import('./comfyui-execution-queue.mjs');
+const comfyExecutionQueue = createComfyExecutionQueue({
+ statePath:path.resolve(process.env.MULTIAI_COMFYUI_QUEUE_PATH||path.join(ROOT,'data','comfyui-execution-queue.json')),
+ resolveEndpoint:(base,requestPath)=>comfyRouting.resolveEndpoint(base,requestPath),
+ rememberPrompt:(id,endpoint)=>comfyRouting.rememberPrompt(id,endpoint),
+ rememberHistory:(id,endpoint,body)=>comfyRouting.rememberHistory(id,endpoint,body),
+ getHeaders:async()=>{const vault=await readVault();let apiKey='';if(vault.comfyui)apiKey=String(JSON.parse(decrypt(vault.comfyui)).apiKey||'');return apiKey?{'X-API-Key':apiKey}:{};}
+});
+await comfyExecutionQueue.recover().catch(error=>process.stderr.write('ComfyUI queue recovery failed: '+error.message+'\\n'));
 const { createComfyModelManager } = await import('./comfyui-model-manager.mjs');
 const comfyModelManager = createComfyModelManager({getRuntime:()=>comfyRuntime.status(),fetchModelFolders:async()=>{
  const endpoint=await comfyRouting.resolveEndpoint('','/models'),vault=await readVault();let key='';if(vault.comfyui)key=String(JSON.parse(decrypt(vault.comfyui)).apiKey||'');const headers=key?{'X-API-Key':key}:{};
@@ -1024,6 +1033,11 @@ server.headersTimeout = 60 * 1000;
         return send(res, 200, { ...diagnoseComfyWorkflowNodes(input.workflow, catalog, { format: input.format || 'auto' }), catalog: { stale: Boolean(catalog.cache?.stale), warning: catalog.warning || null } });
       } catch (error) { return send(res, error.status || 400, { error: error.message || 'Não foi possível diagnosticar o workflow.', code: error.code || 'COMFYUI_WORKFLOW_DIAGNOSIS_FAILED' }); }
     }
+    if (url.pathname === '/api/comfyui/execution-jobs' && req.method === 'POST') { try { const input=await bodyJson(req,12*1024*1024); return send(res,202,await comfyExecutionQueue.enqueue(input)); } catch(error) { return send(res,error.status||400,{error:error.message||'Falha ao enfileirar workflow.',code:error.code||'COMFYUI_QUEUE_ERROR'}); } }
+    if (url.pathname === '/api/comfyui/execution-jobs' && req.method === 'GET') { try { return send(res,200,comfyExecutionQueue.snapshot(String(url.searchParams.get('projectId')||''))); } catch(error) { return send(res,500,{error:error.message}); } }
+    const comfyExecutionJobMatch=url.pathname.match(/^\/api\/comfyui\/execution-jobs\/([a-zA-Z0-9-]{36})(?:\/(cancel|retry))?$/);
+    if(comfyExecutionJobMatch&&req.method==='GET'&&!comfyExecutionJobMatch[2]){const job=comfyExecutionQueue.get(comfyExecutionJobMatch[1]);return job?send(res,200,{job}):send(res,404,{error:'Job ComfyUI não encontrado.'});}
+    if(comfyExecutionJobMatch&&req.method==='POST'&&comfyExecutionJobMatch[2]){try{const result=comfyExecutionJobMatch[2]==='cancel'?await comfyExecutionQueue.cancel(comfyExecutionJobMatch[1]):await comfyExecutionQueue.retry(comfyExecutionJobMatch[1]);return send(res,200,{job:result.job||result,queue:comfyExecutionQueue.snapshot()});}catch(error){return send(res,error.status||400,{error:error.message||'Falha na operação do job.',code:error.code||'COMFYUI_QUEUE_ERROR'});}}
     if (url.pathname === '/api/comfyui/models/catalog' && req.method === 'GET') { try { return send(res,200,await comfyModelManager.inventory()); } catch(error) { return send(res,error.status||503,{error:error.message,code:error.code}); } }
     if (url.pathname === '/api/comfyui/models/download' && req.method === 'POST') { try { return send(res,201,await comfyModelManager.download(await bodyJson(req,16*1024))); } catch(error) { return send(res,error.status||500,{error:error.message,code:error.code}); } }
     if (url.pathname === '/api/comfyui/models/validate' && req.method === 'POST') { try { return send(res,200,await comfyModelManager.validate()); } catch(error) { return send(res,error.status||503,{error:error.message,code:error.code}); } }
