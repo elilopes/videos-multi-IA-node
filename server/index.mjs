@@ -543,7 +543,8 @@ const nativeWorkflowService = createNativeWorkflowService({
       if (!media?.path) continue;
       const filename = path.basename(String(media.filename || media.path));
       const stored = await objectStorage.put(createReadStream(media.path), { projectId, filename, mimeType: 'video/mp4' });
-      const asset = { id: stored.id, projectId, runId: job.id, filename: stored.filename, mimeType: stored.mimeType, size: stored.size, providerId: 'local', model: String(media.modelPath || ''), sourceUrl: '/api/storage/objects/' + stored.id + '?projectId=' + encodeURIComponent(projectId), status: 'available', createdAt: stored.createdAt, updatedAt: stored.createdAt, workflowNodeId: nodeId };
+      await fs.unlink(media.path).catch(() => {});
+      const asset = { id: stored.id, projectId, runId: job.id, workflowId: job.workflowId, sceneId: String(context?.sceneId || ''), filename: stored.filename, mimeType: stored.mimeType, size: stored.size, providerId: 'local', model: path.basename(String(media.modelPath || '')), sourceUrl: '/api/storage/objects/' + stored.id + '?projectId=' + encodeURIComponent(projectId), status: 'available', createdAt: stored.createdAt, updatedAt: stored.createdAt, workflowNodeId: nodeId };
       assets.push(asset);
     }
     if (assets.length) await projectData.sync({ projectId, collections: { assets } });
