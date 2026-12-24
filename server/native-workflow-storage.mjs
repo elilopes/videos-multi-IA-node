@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 
 const validId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 
-export function createNativeWorkflowStorage({ configPath, legacyConfigPath = '', defaultDirectory = '' }) {
+export function createNativeWorkflowStorage({ configPath, defaultDirectory = '' }) {
   let settings = { directory: defaultDirectory };
   let loaded = false;
   let queue = Promise.resolve();
@@ -13,7 +13,7 @@ export function createNativeWorkflowStorage({ configPath, legacyConfigPath = '',
     loaded = true;
     try {
       let raw;
-      try { raw = await fs.readFile(configPath, 'utf8'); } catch (error) { if (error.code !== 'ENOENT' || !legacyConfigPath) throw error; raw = await fs.readFile(legacyConfigPath, 'utf8'); }
+      raw = await fs.readFile(configPath, 'utf8');
       const parsed = JSON.parse(raw);
       if (typeof parsed?.directory === 'string') settings.directory = parsed.directory;
     } catch (error) { if (error.code !== 'ENOENT') throw new Error('Configuração da biblioteca MultiAI ilegível; arquivo preservado.'); }
