@@ -67,9 +67,9 @@ with zipfile.ZipFile(archive) as z:
 `;
 
 export function parseGitHubRepository(value) {
-  const match=String(value||'').trim().match(/^https:\\/\\/github\\.com\\/([A-Za-z0-9_.-]+)\\/([A-Za-z0-9_.-]+?)(?:\\.git)?\\/?$/i);
+  const match=String(value||'').trim().match(/^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i);
   if(!match) throw Object.assign(new Error('Use um repositório público no formato https://github.com/autor/repositorio.'),{status:400,code:'INVALID_GITHUB_REPOSITORY'});
-  return {owner:match[1],repository:match[2].replace(/\\.git$/i,''),slug:match[2].replace(/\\.git$/i,'')};
+  return {owner:match[1],repository:match[2].replace(/\.git$/i,''),slug:match[2].replace(/\.git$/i,'')};
 }
 export function normalizeGitRef(value) {
   const ref=String(value||'main').trim();
@@ -77,7 +77,7 @@ export function normalizeGitRef(value) {
   return ref;
 }
 export function compareComfyVersions(left,right) {
-  const a=String(left||'').match(/\\d+/g)?.map(Number)||[], b=String(right||'').match(/\\d+/g)?.map(Number)||[];
+  const a=String(left||'').match(/\d+/g)?.map(Number)||[], b=String(right||'').match(/\d+/g)?.map(Number)||[];
   if(!a.length||!b.length)return null;
   for(let i=0;i<Math.max(a.length,b.length);i++){const d=(a[i]||0)-(b[i]||0);if(d)return Math.sign(d);}
   return 0;
@@ -88,7 +88,7 @@ export function evaluateCustomNodeCompatibility(input={}) {
   if(requiresPython){
     if(!pythonVersion) issues.push({code:'PYTHON_VERSION_UNKNOWN',message:'Versão do Python desconhecida; requisito não validado.'});
     else for(const spec of String(requiresPython).split(',').map(v=>v.trim()).filter(Boolean)){
-      const m=spec.match(/^(>=|<=|==|!=|>|<|~=)\\s*(\\d+(?:\\.\\d+){0,2})$/);
+      const m=spec.match(/^(>=|<=|==|!=|>|<|~=)\s*(\d+(?:\.\d+){0,2})$/);
       if(!m){issues.push({code:'PYTHON_SPEC_UNSUPPORTED',message:'Especificador Python não reconhecido: '+spec});continue;}
       const cmp=compareComfyVersions(pythonVersion,m[2]);
       const op=m[1];
