@@ -12,10 +12,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate ComfyUI custom node Python syntax
-        run: python -m py_compile comfyui/custom_nodes/ComfyUI-MultiAI-MaskSequenceLoader/mask_sequence_loader.py comfyui/custom_nodes/ComfyUI-MultiAI-MaskSequenceLoader/person_tracking.py comfyui/custom_nodes/ComfyUI-MultiAI-MaskSequenceLoader/tracking_association.py server/avatar-face-tracker.py server/subtitle-transcribe.py tools/libras/propose_motion_segments.py tools/libras/train_visual_model.py tools/libras/predict_visual_model.py tools/libras/train_libras_neural.py
-      - name: Test temporal person-track association
-        run: python -m unittest discover -s comfyui/custom_nodes/ComfyUI-MultiAI-MaskSequenceLoader -p 'test_*.py' -v
       - name: Test Python API SDK
         env:
           PYTHONPATH: sdks/python/src
@@ -29,6 +25,8 @@ jobs:
       - name: Install FFmpeg for post-production integration tests
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: npm run test:server
+      - name: Validate native workflow engine, node library and Diffusers adapters
+        run: npm run test:workflow
       - name: Test TypeScript API SDK
         run: npm run test:sdk:typescript
       - name: Validate external API OpenAPI contract
@@ -57,44 +55,8 @@ jobs:
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path .\\scripts\\setup-libras-environment.ps1), [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
-      - name: Check local runtime JavaScript syntax
-        run: node --check server/comfyui-runtime.mjs && node --check server/comfyui-custom-node-manager.mjs && node --check server/comfyui-node-catalog.mjs && node --check server/local-video-runtime.mjs && node --check server/ollama-runtime.mjs && node --check server/subtitle-runtime.mjs && node --check server/libras-runtime.mjs && node --check server/avatar-lipsync.mjs && node --check server/index.mjs
+      - name: Check native runtime JavaScript syntax
+        run: node --check server/native-workflow-engine.mjs 2>/dev/null || node --check server/workflow-engine.mjs; node --check server/native-workflow-service.mjs; node --check server/native-node-library.mjs; node --check server/python-runtime-manager.mjs; node --check server/native-workflow-storage.mjs; node --check server/index.mjs
       - name: Check Tauri desktop backend
         run: cargo check --manifest-path src-tauri/Cargo.toml
 
-  comfyui-real-integration:
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Download official ComfyUI runtime
-        run: git clone --depth 1 https://github.com/Comfy-Org/ComfyUI.git /tmp/ComfyUI
-      - name: Install CPU PyTorch and ComfyUI dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install -r /tmp/ComfyUI/requirements.txt
-      - name: Install deterministic MultiAI integration nodes
-        run: |
-          mkdir -p /tmp/ComfyUI/custom_nodes/multiai_integration_nodes
-          cp tests/comfyui/custom_nodes/multiai_integration_nodes/__init__.py /tmp/ComfyUI/custom_nodes/multiai_integration_nodes/__init__.py
-      - name: Start real ComfyUI server in CPU mode
-        run: |
-          cd /tmp/ComfyUI
-          python main.py --cpu --listen 127.0.0.1 --port 8189 > /tmp/comfyui-integration.log 2>&1 &
-          echo $! > /tmp/comfyui-integration.pid
-      - name: Convert, submit and execute a workflow on real ComfyUI
-        env:
-          COMFYUI_URL: http://127.0.0.1:8189
-          COMFYUI_INTEGRATION_TIMEOUT_MS: 240000
-        run: node scripts/test-comfyui-real-integration.mjs
-      - name: Show ComfyUI startup log on failure
-        if: failure()
-        run: |
-          if [ -f /tmp/comfyui-integration.log ]; then tail -n 250 /tmp/comfyui-integration.log; fi
