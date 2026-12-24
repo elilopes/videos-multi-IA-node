@@ -38,7 +38,6 @@ function expandComfySubgraphs(workflow) {
     .filter(isRecord).map(item => [String(item.id), String(item.subgraphId || '')]));
   const rootNodes = workflow.nodes;
   const rootLinks = workflow.links.map(normalizeGraphLink).filter(Boolean);
-  if (rootLinks.length !== workflow.links.length) return { workflow, errors: [issue('malformed_subgraph_parent_link', 'O workflow contém conexões inválidas ao expandir subgrafos.')] };
   const subgraphNodes = rootNodes.filter(node => {
     if (!isRecord(node)) return false;
     const type = String(node.type || node.class_type || '');
@@ -48,6 +47,7 @@ function expandComfySubgraphs(workflow) {
     if (definitions.length) return { workflow, errors: [issue('unsupported_subgraphs', 'O workflow contém definições de subgrafo sem instâncias identificáveis. Reexporte o arquivo pelo editor ComfyUI para preservar os vínculos entre instâncias e definições.')] };
     return { workflow, errors: [] };
   }
+  if (rootLinks.length !== workflow.links.length) return { workflow, errors: [issue('malformed_subgraph_parent_link', 'O workflow contém conexões inválidas ao expandir subgrafos.')] };
 
   const flattenedNodes = rootNodes.filter(node => !subgraphNodes.includes(node)).map(node => ({
     ...structuredClone(node),
