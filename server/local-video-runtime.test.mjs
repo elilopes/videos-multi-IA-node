@@ -79,14 +79,18 @@ test('worker verifies an actual MP4 stream with ffprobe when FFmpeg tools are av
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
-test('Diffusers worker exposes guarded LoRA, offload, dtype and quantization paths',async()=>{
+test('the native Diffusers worker is the only inference path and keeps guarded model adapters',async()=>{
  const {readFile}=await import('node:fs/promises');
- const worker=await readFile(new URL('./local_runtime_worker.py',import.meta.url),'utf8');
+ const worker=await readFile(new URL('./python/diffusers_worker.py',import.meta.url),'utf8');
+ const legacyWorker=await readFile(new URL('./local_runtime_worker.py',import.meta.url),'utf8');
  const manager=await readFile(new URL('./diffusers_runtime_manager.py',import.meta.url),'utf8');
  const runtime=await readFile(new URL('./local-video-runtime.mjs',import.meta.url),'utf8');
- for(const marker of ['DiffusersRuntimeManager','manager.unload()','manager-diagnostics'])assert.ok(worker.includes(marker),'Missing shared manager integration: '+marker);
+ for(const marker of ['DiffusersRuntimeManager','manager.load','manager.unload()','control_image','controlnet_conditioning_scale'])assert.ok(worker.includes(marker),'Missing central Diffusers worker integration: '+marker);
  for(const marker of ['enable_model_cpu_offload','enable_sequential_cpu_offload','load_lora_weights','set_adapters','BitsAndBytesConfig','local_files_only','bfloat16','empty_cache','ipc_collect','estimate_vram','PIPELINE_REGISTRY'])assert.ok(manager.includes(marker),'Missing Diffusers manager capability: '+marker);
- for(const marker of ["peft==0.14.0","bitsandbytes==0.45.5","diffusersOptions","--options-file"])assert.ok(runtime.includes(marker),'Missing runtime integration: '+marker);
+ assert.ok(!legacyWorker.includes('def generate(args):'),'Legacy worker must not contain a second Diffusers generation command.');
+ assert.ok(!legacyWorker.includes('preflight_diffusers'),'Legacy worker must not own a second Diffusers preflight path.');
+ assert.ok(runtime.includes('pythonRuntimeManager.provision()'));
+ assert.ok(runtime.includes('USE_NATIVE_WORKFLOW_ORCHESTRATOR'));
  assert.match(manager,/lora_root = \(root \/ "loras"\)\.resolve\(\)/);
  assert.match(manager,/lora_root not in target\.parents/);
 });

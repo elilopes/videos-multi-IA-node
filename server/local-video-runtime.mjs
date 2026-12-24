@@ -78,7 +78,7 @@ async function inspect(runtime,modelId){
 export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null}={}){
  const publishGenerated=async(result,input,outputPath)=>typeof onGenerate==='function'&&input.projectId&&!input.validationTest?await onGenerate(result,input,outputPath):result;
  const install=async(runtime,modelId)=>{
-  if(runtime==='diffusers'&&pythonRuntimeManager)return pythonRuntimeManager.provision();
+  if(runtime==='diffusers'){if(!pythonRuntimeManager)throw Object.assign(new Error('O gerenciador central Python/PyTorch/Diffusers não foi configurado.'),{status:503,code:'DIFFUSERS_RUNTIME_MANAGER_REQUIRED'});return pythonRuntimeManager.provision();}
   if(runtime==='comfyui')throw Object.assign(new Error('Instalação do runtime ComfyUI foi removida.'),{status:410,code:'COMFYUI_RUNTIME_DEPRECATED'});
   if(!['diffusers','native'].includes(runtime))throw Object.assign(new Error('Somente Diffusers e pipelines nativos possuem ambiente Python gerenciado.'),{status:400});
   if(runtime==='native'&&(!modelId||!registry[modelId]?.native||!registry[modelId]?.nativeSource))throw Object.assign(new Error('Este modelo ainda não possui adaptador nativo oficial integrado.'),{status:409});
@@ -163,7 +163,13 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null}={
   return {runtime,installed:true,modelId,sourceCommit,sourceDir,lock,diagnostics:result};
  };
  const validate=async({modelId,runtime})=>{
-  if(runtime==='diffusers'&&pythonRuntimeManager){if(!SAFE_ID.test(modelId)||!registry[modelId])throw Object.assign(new Error('Modelo offline desconhecido.'),{status:400});const [environment,weights]=await Promise.all([pythonRuntimeManager.detect(),verifyWeights(modelId)]);return {modelId,runtime,available:Boolean(environment.compatible&&weights.manifestValid&&weights.checksumsValid),pythonRuntime:environment,weights,installationCheck:{ok:Boolean(environment.compatible&&weights.manifestValid&&weights.checksumsValid),reason:!environment.compatible?'Ambiente compartilhado PyTorch/Diffusers indisponível.':!(weights.manifestValid&&weights.checksumsValid)?'Pesos locais ausentes ou inválidos.':'Ambiente e pesos validados.'}};}
+  if(runtime==='diffusers'){
+   if(!SAFE_ID.test(modelId)||!registry[modelId])throw Object.assign(new Error('Modelo offline desconhecido.'),{status:400});
+   const weights=await verifyWeights(modelId);
+   if(!pythonRuntimeManager)return {modelId,runtime,ready:false,available:false,weights,installationCheck:{ok:false,reason:'O gerenciador central Python/PyTorch/Diffusers não foi configurado.'},notes:'A validação Diffusers é realizada pelo gerenciador central.'};
+   const environment=await pythonRuntimeManager.detect();
+   return {modelId,runtime,ready:Boolean(environment.compatible&&weights.manifestValid&&weights.checksumsValid),available:Boolean(environment.compatible&&weights.manifestValid&&weights.checksumsValid),pythonRuntime:environment,weights,installationCheck:{ok:Boolean(environment.compatible&&weights.manifestValid&&weights.checksumsValid),reason:!environment.compatible?'Ambiente compartilhado PyTorch/Diffusers indisponível.':!(weights.manifestValid&&weights.checksumsValid)?'Pesos locais ausentes ou inválidos.':'Ambiente e pesos validados.'}};
+  }
   if(runtime==='comfyui')throw Object.assign(new Error('O runtime ComfyUI foi aposentado. Use Diffusers ou os provedores online.'),{status:410,code:'COMFYUI_RUNTIME_DEPRECATED'});
   if(!SAFE_ID.test(modelId)||!registry[modelId])throw Object.assign(new Error('Modelo offline desconhecido.'),{status:400});
   if(!registry[modelId].runtime.includes(runtime))throw Object.assign(new Error('Runtime não declarado para este modelo.'),{status:400});
@@ -212,46 +218,22 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null}={
  };
  const generate=async input=>{
   const {modelId,runtime}=input;
-  if(runtime==='diffusers'&&pythonRuntimeManager)throw Object.assign(new Error('Geração Diffusers é executada pelo orquestrador de workflows nativos; envie o job para /api/video-orchestrator/jobs.'),{status:409,code:'USE_NATIVE_WORKFLOW_ORCHESTRATOR'});
+  if(runtime==='diffusers')throw Object.assign(new Error('Geração Diffusers é executada exclusivamente pelo orquestrador de workflows nativos; envie o job para /api/video-orchestrator/jobs.'),{status:409,code:'USE_NATIVE_WORKFLOW_ORCHESTRATOR'});
   if(runtime==='comfyui')throw Object.assign(new Error('Geração pelo runtime ComfyUI foi desativada. Use a engine nativa MultiAI/Diffusers.'),{status:410,code:'COMFYUI_RUNTIME_DEPRECATED'});
+  if(runtime!=='native')throw Object.assign(new Error('Runtime de geração local não suportado.'),{status:400});
   if(input.transitionMode)throw Object.assign(new Error('Transição com quadro inicial e final ainda não está implementada nos adaptadores offline.'),{status:400});
-  if(runtime==='diffusers'&&input.mode==='image-to-video'&&modelId!=='svd'&&!registry[modelId]?.diffusersImageClass)throw Object.assign(new Error('Este modelo não declara um pipeline Diffusers imagem-para-vídeo.'),{status:400});
-  if(runtime==='diffusers'&&input.mode==='text-to-video'&&modelId==='svd')throw Object.assign(new Error('Stable Video Diffusion exige uma imagem inicial.'),{status:400});
   const check=await validate({modelId,runtime});
   if(!check.ready)throw Object.assign(new Error(check.notes||'Ambiente local não está pronto. Instale o runtime e os pesos, depois valide novamente.'),{status:409});
   const checkpointVariantModels=['skyv1','skyv2','skyv3','wan21-14b','wan22-14b','ltx23','minimax-h3','pyramid','opensora'];
-  if(runtime==='native'&&checkpointVariantModels.includes(modelId)&&input.modelVariant&&input.modelVariant!=='default'&&check.weights?.variant!==input.modelVariant)throw Object.assign(new Error('A variante de pesos instalada ('+(check.weights?.variant||'default')+') não corresponde à tarefa selecionada ('+modelVariant+'). Baixe e valide novamente a variante correta.'),{status:409});
-  if(runtime==='diffusers'&&['cog5','cog15'].includes(modelId)){const variant=check.weights?.variant||'default';if(input.mode==='image-to-video'&&variant!=='i2v')throw Object.assign(new Error('Para CogVideoX I2V, baixe e valide primeiro a variante oficial i2v deste modelo.'),{status:409});if(input.mode!=='image-to-video'&&variant==='i2v')throw Object.assign(new Error('Os pesos instalados são da variante I2V. Selecione imagem-para-vídeo ou baixe a variante T2V.'),{status:409});}
-  if(runtime==='native'){
-   const adapter=path.join(ROOT,'server','local-pipelines',modelId,'pipeline.py');
-   const payloadFile=path.join(DATA,'outputs','native-input-'+Date.now()+'.json');
-   const outputDir=path.join(DATA,'outputs');await fs.mkdir(outputDir,{recursive:true});
-   const output=path.join(outputDir,(input.validationTest?'validation-':'')+modelId+'-'+Date.now()+'.mp4');
-   await fs.writeFile(payloadFile,JSON.stringify({...input,modelPath:await modelPath(modelId),sourceCodePath:path.join(DATA,'sources',modelId),outputPath:output}),{mode:0o600});
-   try{await run(pythonFor('native',modelId),[path.join(ROOT,'server','local_runtime_worker.py'),'native','--adapter',adapter,'--payload-file',payloadFile]);}
-   finally{await fs.unlink(payloadFile).catch(()=>{});}
-   await fs.access(output);
-   return publishGenerated({id:'local-'+Date.now(),status:'succeeded',resultUrl:'/api/local/videos/'+path.basename(output),resultStorageUri:output,providerId:'local',model:modelId},input,output);
-  }
+  if(checkpointVariantModels.includes(modelId)&&input.modelVariant&&input.modelVariant!=='default'&&check.weights?.variant!==input.modelVariant)throw Object.assign(new Error('A variante de pesos instalada ('+(check.weights?.variant||'default')+') não corresponde à tarefa selecionada ('+input.modelVariant+'). Baixe e valide novamente a variante correta.'),{status:409});
+  const adapter=path.join(ROOT,'server','local-pipelines',modelId,'pipeline.py');
+  const payloadFile=path.join(DATA,'outputs','native-input-'+Date.now()+'.json');
   const outputDir=path.join(DATA,'outputs');await fs.mkdir(outputDir,{recursive:true});
   const output=path.join(outputDir,(input.validationTest?'validation-':'')+modelId+'-'+Date.now()+'.mp4');
-  const py=pythonFor('diffusers');
-  const args=[path.join(ROOT,'server','local_runtime_worker.py'),'generate','--model-id',modelId,'--model-path',(await modelPath(modelId)),'--prompt',String(input.prompt||''),'--output',output,'--duration',String(Math.max(1,Math.min(20,Number(input.durationSeconds)||5))),'--width',String(input.resolution==='1080p'?1920:['240p','480p'].includes(String(input.resolution).toLowerCase())?832:1280),'--height',String(input.resolution==='1080p'?1080:['240p','480p'].includes(String(input.resolution).toLowerCase())?480:720),'--mode',input.mode==='image-to-video'?'image-to-video':'text-to-video','--seed',String(Number.isFinite(Number(input.seed))?Number(input.seed):42)];
-  const diffusersOptions=input.diffusersOptions||{};
-  if(runtime==='diffusers'){
-   const allowedOffload=['none','model','sequential'];const allowedQuantization=['none','int8','int4','fp8'];const allowedDtype=['float16','bfloat16','float32'];
-   if(!allowedOffload.includes(diffusersOptions.offload||'none')||!allowedQuantization.includes(diffusersOptions.quantization||'none')||!allowedDtype.includes(diffusersOptions.dtype||'float16')||!Array.isArray(diffusersOptions.loras||[])||(diffusersOptions.loras||[]).length>8)throw Object.assign(new Error('Configuração Diffusers inválida.'),{status:400});
-   const optionsFile=path.join(DATA,'outputs','diffusers-options-'+Date.now()+'.json');await fs.writeFile(optionsFile,JSON.stringify({offload:diffusersOptions.offload||'none',quantization:diffusersOptions.quantization||'none',dtype:diffusersOptions.dtype||'float16',loras:diffusersOptions.loras||[]}),{mode:0o600});args.push('--options-file',optionsFile);input._diffusersOptionsFile=optionsFile;
-  }
-  if(input.validationTest)args.push('--test-mode');
-  let tempImage=null;
-  if(input.sourceImage){
-   const match=String(input.sourceImage).match(/^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/);
-   if(!match)throw Object.assign(new Error('Imagem de origem inválida.'),{status:400});
-   tempImage=path.join(DATA,'outputs','input-'+Date.now()+'.'+(match[1]==='jpeg'?'jpg':'png'));
-   await fs.writeFile(tempImage,Buffer.from(match[2],'base64'),{mode:0o600});args.push('--image-path',tempImage);
-  }
-  try{await run(py,args,{timeout:0});}finally{if(tempImage)await fs.unlink(tempImage).catch(()=>{});if(input._diffusersOptionsFile)await fs.unlink(input._diffusersOptionsFile).catch(()=>{});}
+  await fs.writeFile(payloadFile,JSON.stringify({...input,modelPath:await modelPath(modelId),sourceCodePath:path.join(DATA,'sources',modelId),outputPath:output}),{mode:0o600});
+  try{await run(pythonFor('native',modelId),[path.join(ROOT,'server','local_runtime_worker.py'),'native','--adapter',adapter,'--payload-file',payloadFile]);}
+  finally{await fs.unlink(payloadFile).catch(()=>{});}
+  await fs.access(output);
   return publishGenerated({id:'local-'+Date.now(),status:'succeeded',resultUrl:'/api/local/videos/'+path.basename(output),resultStorageUri:output,providerId:'local',model:modelId},input,output);
  };
  const testGeneration=async({modelId,runtime,sourceImage,sourceVideo,sourceAudio,referenceImages,modelVariant})=>{
