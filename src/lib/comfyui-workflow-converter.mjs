@@ -21,7 +21,7 @@ export function isComfyApiPrompt(value) {
  * This converter is intentionally conservative: unsupported constructs are
  * reported rather than silently discarded.
  */
-export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
+export function convertComfyVisualWorkflow(workflow, objectInfo = {}, options = {}) {
   const errors = [];
   const warnings = [];
   const prompt = {};
@@ -157,8 +157,11 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}) {
           else if (config.default !== undefined) apiInputs[name] = config.default;
           else errors.push(issue('missing_widget_value', 'Não foi possível identificar o valor do controle "' + name + '".', node, name));
           const comboOptions = Array.isArray(definition?.[0]) ? definition[0] : Array.isArray(config.options) ? config.options : null;
-          if (comboOptions && name in apiInputs && !comboOptions.some(option => Object.is(option, apiInputs[name]))) {
-            errors.push(issue('invalid_combo_value', 'O valor selecionado para "' + name + '" não existe nas opções retornadas por /object_info.', node, name));
+          const explicitlyMapped = options.allowComboInputs instanceof Set
+            ? options.allowComboInputs.has(id + '.' + name)
+            : Array.isArray(options.allowComboInputs) && options.allowComboInputs.includes(id + '.' + name);
+          if (comboOptions && name in apiInputs && !comboOptions.some(option => Object.is(option, apiInputs[name])) && !explicitlyMapped) {
+            errors.push(issue('invalid_combo_value', 'O valor selecionado para "' + name + '" não existe nas opções retornadas por /object_info. Para mídia que será enviada nesta execução, informe um mapeamento explícito.', node, name));
           }
         } else if (visualInput && 'value' in visualInput) {
           apiInputs[name] = visualInput.value;
