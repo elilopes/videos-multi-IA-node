@@ -608,6 +608,11 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}, options = 
           if (isRecord(node.__comfyProxyWidgetValues) && Object.prototype.hasOwnProperty.call(node.__comfyProxyWidgetValues, name)) {
             widgetValue = node.__comfyProxyWidgetValues[name];
             hasWidgetValue = true;
+            // The promoted value replaces the serialized default at this widget
+            // position. Count it as consumed even when the original export omitted
+            // per-node widget metadata and the converter must use schema order.
+            if (widgetIndexes.has(name)) consumedWidgetIndexes.add(widgetIndexes.get(name));
+            else fallbackWidgetIndex++;
           } else if (namedWidgetValues && Object.prototype.hasOwnProperty.call(namedWidgetValues, name)) {
             widgetValue = namedWidgetValues[name];
             hasWidgetValue = true;
