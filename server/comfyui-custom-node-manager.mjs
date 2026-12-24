@@ -9,18 +9,18 @@ const MARKER = '.multiai-custom-node.json';
 const PY_INSPECT = String.raw`
 import json, pathlib, sys, tomllib
 root=pathlib.Path(sys.argv[1])
-result={"requiresPython":None,"manifest":{},"hasInit":(root/"__init__.py").is_file(),"requirementsFile":(root/"requirements.txt").is_file()}
+result={"requiresPython":None,"projectDependencies":[],"manifest":{},"hasInit":(root/"__init__.py").is_file(),"requirementsFile":(root/"requirements.txt").is_file()}
 for name in ("multiai-node.json",".multiai-node.json"):
  p=root/name
  if p.is_file(): result["manifest"]=json.loads(p.read_text(encoding="utf-8")); break
 p=root/"pyproject.toml"
 if p.is_file():
- data=tomllib.loads(p.read_text(encoding="utf-8")); result["requiresPython"]=data.get("project",{}).get("requires-python")
+ data=tomllib.loads(p.read_text(encoding="utf-8")); project=data.get("project",{}); result["requiresPython"]=project.get("requires-python"); result["projectDependencies"]=project.get("dependencies",[])
 print(json.dumps(result))
 `;
 const PY_VALIDATE = String.raw`
 import json,sys
-from packaging.requirements import Requirement
+try:\n from packaging.requirements import Requirement\nexcept ImportError:\n from pip._vendor.packaging.requirements import Requirement
 valid=[]
 for line in sys.stdin.read().splitlines():
  item=line.strip()
@@ -126,7 +126,8 @@ async function inspectPackage(python,packageRoot,spawnImpl){
   if(!info.hasInit)throw Object.assign(new Error('O repositório não contém __init__.py na raiz do custom node.'),{status:422,code:'CUSTOM_NODE_ENTRYPOINT_MISSING'});
   const reqs=await fs.readFile(path.join(packageRoot,'requirements.txt'),'utf8').catch(()=> '');
   info.requirements=reqs;
-  info.validatedRequirements=JSON.parse(await run(python,['-c',PY_VALIDATE],{cwd:packageRoot,input:reqs,spawnImpl}));
+  const combined=[reqs,...(info.projectDependencies||[])].join('\\n');
+  info.validatedRequirements=JSON.parse(await run(python,['-c',PY_VALIDATE],{cwd:packageRoot,input:combined,spawnImpl}));
   return info;
 }
 async function compatibilityFor(python,root,info,spawnImpl){
@@ -178,16 +179,22 @@ export function createComfyCustomNodeManager({getRuntime,fetchImpl=fetch,spawnIm
       if(existing){const marker=JSON.parse(await fs.readFile(path.join(target,MARKER),'utf8').catch(()=> 'null'));if(marker?.owner!=='MultiAI Film Studio')throw Object.assign(new Error('Atualização bloqueada: diretório existente não é gerenciado pelo MultiAI.'),{status:403,code:'CUSTOM_NODE_NOT_MANAGED'});}
       tempRoot=await fs.mkdtemp(path.join(os.tmpdir(),'multiai-custom-node-'));
       const archive=path.join(tempRoot,'source.zip'),archiveUrl='https://codeload.github.com/'+repo.owner+'/'+repo.repository+'/zip/refs/heads/'+encodeURIComponent(ref);
-      const hash=await download(fetchImpl,archiveUrl,archive),extractRoot=path.join(tempRoot,'extract');await fs.mkdir(extractRoot);
+      let hash;try{hash=await download(fetchImpl,archiveUrl,archive);}catch(error){const tagUrl='https://codeload.github.com/'+repo.owner+'/'+repo.repository+'/zip/refs/tags/'+encodeURIComponent(ref);hash=await download(fetchImpl,tagUrl,archive).catch(()=>{throw error;});}const extractRoot=path.join(tempRoot,'extract');await fs.mkdir(extractRoot);
       const top=await run(python,['-c',PY_EXTRACT,archive,extractRoot],{cwd:root,spawnImpl}),packageRoot=path.join(extractRoot,top);
       const info=await inspectPackage(python,packageRoot,spawnImpl),compat=await compatibilityFor(python,root,info,spawnImpl),requirements=info.validatedRequirements;
-      if(requirements.length){await run(python,['-m','pip','check'],{cwd:root,spawnImpl});await run(python,['-m','pip','install','--dry-run','--report',path.join(tempRoot,'pip-report.json'),'-r',path.join(packageRoot,'requirements.txt')],{cwd:root,timeoutMs:600000,spawnImpl});}
+      if(requirements.length){await run(python,['-m','pip','check'],{cwd:root,spawnImpl});const reportPath=path.join(tempRoot,'pip-report.json');
+        await run(python,['-m','pip','install','--dry-run','--report',reportPath,'-r',dependencyFile],{cwd:root,timeoutMs:600000,spawnImpl});
+        const report=JSON.parse(await fs.readFile(reportPath,'utf8'));
+        const protectedPackages=(report.install||[]).map(item=>String(item.metadata?.name||'').toLowerCase().replace(/[-_.]+/g,'-')).filter(name=>['torch','torchvision','torchaudio','numpy','comfyui-frontend-package','comfyui-workflow-templates','comfyui-embedded-docs'].includes(name));
+        if(protectedPackages.length)throw Object.assign(new Error('Dependências recusadas porque tentariam substituir componentes centrais do runtime: '+[...new Set(protectedPackages)].join(', ')),{status:422,code:'CUSTOM_NODE_CORE_DEPENDENCY_CONFLICT'});}
       const staging=path.join(customRoot,'.multiai-staging-'+randomUUID());
+      const dependencyFile=path.join(tempRoot,'validated-requirements.txt');
+      await fs.writeFile(dependencyFile,requirements.join('\\n'),{mode:0o600});
       await fs.cp(packageRoot,staging,{recursive:true,errorOnExist:true,dereference:false});
       const marker={owner:'MultiAI Film Studio',name,repository:'https://github.com/'+repo.owner+'/'+repo.repository,ref,archiveSha256:hash,installedAt:new Date().toISOString(),pythonVersion:compat.pythonVersion,comfyVersion:compat.comfyVersion,dependencies:requirements,version:info.manifest?.version||null};
       await fs.writeFile(path.join(staging,MARKER),JSON.stringify(marker,null,2),{mode:0o600});
       if(requirements.length){
-        const args=['-m','pip','install','--disable-pip-version-check','--no-input'];if(kind==='update')args.push('--upgrade');args.push('-r',path.join(staging,'requirements.txt'));
+        const args=['-m','pip','install','--disable-pip-version-check','--no-input'];if(kind==='update')args.push('--upgrade');args.push('-r',dependencyFile);
         await run(python,args,{cwd:root,timeoutMs:900000,spawnImpl});await run(python,['-m','pip','check'],{cwd:root,timeoutMs:300000,spawnImpl});
       }
       let backup=null;if(existing){backup=path.join(customRoot,'.multiai-backup-'+randomUUID());await fs.rename(target,backup);}
