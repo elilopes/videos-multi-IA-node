@@ -58,7 +58,7 @@ jobs:
           [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path .\\scripts\\setup-libras-environment.ps1), [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
       - name: Check local runtime JavaScript syntax
-        run: node --check server/comfyui-runtime.mjs && node --check server/local-video-runtime.mjs && node --check server/ollama-runtime.mjs && node --check server/subtitle-runtime.mjs && node --check server/libras-runtime.mjs && node --check server/avatar-lipsync.mjs && node --check server/index.mjs
+        run: node --check server/comfyui-runtime.mjs && node --check server/comfyui-custom-node-manager.mjs && node --check server/comfyui-node-catalog.mjs && node --check server/local-video-runtime.mjs && node --check server/ollama-runtime.mjs && node --check server/subtitle-runtime.mjs && node --check server/libras-runtime.mjs && node --check server/avatar-lipsync.mjs && node --check server/index.mjs
       - name: Check Tauri desktop backend
         run: cargo check --manifest-path src-tauri/Cargo.toml
 
