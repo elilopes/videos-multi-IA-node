@@ -50,6 +50,6 @@ export function getComfyMediaUploadAdapter(nodeType, inputName, file) {
 export function getComfyUploadedInputValue(uploaded) {
   const name = String(uploaded?.name || '').trim();
   if (!name) throw new Error('ComfyUI não retornou o nome do arquivo enviado.');
-  const subfolder = String(uploaded?.subfolder || '').replace(/^\\/+|\\/+$/g, '');
+  const subfolder = String(uploaded?.subfolder || '').replace(/^\/+|\/+$/g, '');
   return subfolder ? subfolder + '/' + name : name;
 }
