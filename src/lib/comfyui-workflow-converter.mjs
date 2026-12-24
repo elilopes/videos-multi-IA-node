@@ -245,7 +245,7 @@ function expandComfySubgraphs(workflow) {
 
       if (fromVirtualInput) {
         if (toVirtualOutput) {
-          errors.push(issue('invalid_subgraph_passthrough', 'Uma conexão direta entre entrada e saída virtual não pode ser convertida sem um nó intermediário.', instance));
+          outputSources.set(Number(link.targetSlot), { inputSlot: Number(link.slot), type: link.type });
         } else if (targetIsChild) {
           const childResult = childResults.get(String(link.to));
           const targets = childResult.inputTargets.get(Number(link.targetSlot)) || [];
@@ -268,10 +268,14 @@ function expandComfySubgraphs(workflow) {
       } else if (targetIsChild) {
         const childResult = childResults.get(String(link.to));
         const targets = childResult.inputTargets.get(Number(link.targetSlot)) || [];
-        for (const target of targets) addLink(source.nodeId, source.slot, target.nodeId, target.slot, target.type || source.type || link.type);
+        for (const target of targets) {
+          if (source.inputSlot !== undefined) addInputTarget(source.inputSlot, target.nodeId, target.slot, target.type || source.type || link.type);
+          else addLink(source.nodeId, source.slot, target.nodeId, target.slot, target.type || source.type || link.type);
+        }
       } else {
         const target = idMap.get(String(link.to));
         if (!target) errors.push(issue('invalid_subgraph_link_target', 'Uma conexão aponta para um destino interno inexistente.', instance));
+        else if (source.inputSlot !== undefined) addInputTarget(source.inputSlot, target, link.targetSlot, source.type || link.type);
         else addLink(source.nodeId, source.slot, target, link.targetSlot, source.type || link.type);
       }
     }
@@ -356,11 +360,38 @@ function expandComfySubgraphs(workflow) {
         errors.push(issue('unresolved_subgraph_input_source', 'A origem de uma entrada conectada a um subgrafo não foi encontrada.'));
         continue;
       }
-      for (const target of targets) addRootLink(source.nodeId, source.slot, target.nodeId, target.slot, target.type || source.type || link.type);
+      if (source.inputSlot !== undefined) {
+        const upstream = rootLinks.find(candidate => String(candidate.to) === String(link.from) && Number(candidate.targetSlot) === Number(source.inputSlot));
+        if (!upstream) {
+          const input = subgraphNodes.find(item => String(item.id) === String(link.from))?.inputs?.[source.inputSlot];
+          if (isRecord(input) && 'value' in input) {
+            for (const target of targets) {
+              const targetInput = nodesById.get(target.nodeId)?.inputs?.[target.slot];
+              if (isRecord(targetInput)) targetInput.value = input.value;
+            }
+          } else errors.push(issue('unresolved_subgraph_passthrough_input', 'A entrada propagada por uma saída direta não possui conexão nem valor literal na instância externa.'));
+        } else {
+          const upstreamSource = childIds.has(String(upstream.from))
+            ? childResults.get(String(upstream.from))?.outputSources.get(Number(upstream.slot))
+            : { nodeId: String(upstream.from), slot: Number(upstream.slot), type: upstream.type };
+          if (!upstreamSource) errors.push(issue('unresolved_subgraph_passthrough_source', 'Não foi possível resolver a origem da entrada propagada.'));
+          else for (const target of targets) {
+            if (upstreamSource.inputSlot !== undefined) errors.push(issue('nested_subgraph_passthrough_chain', 'Uma cadeia de passthrough entre instâncias irmãs ainda não pode ser resolvida sem uma origem concreta.'));
+            else addRootLink(upstreamSource.nodeId, upstreamSource.slot, target.nodeId, target.slot, target.type || upstreamSource.type || link.type);
+          }
+        }
+      } else {
+        for (const target of targets) addRootLink(source.nodeId, source.slot, target.nodeId, target.slot, target.type || source.type || link.type);
+      }
     } else if (sourceIsChild) {
       const source = childResults.get(String(link.from))?.outputSources.get(Number(link.slot));
       if (!source) errors.push(issue('unresolved_subgraph_output', 'Uma saída do subgrafo não está conectada a um nó interno.', subgraphNodes.find(item => String(item.id) === String(link.from))));
-      else addRootLink(source.nodeId, source.slot, link.to, link.targetSlot, source.type || link.type);
+      else if (source.inputSlot !== undefined) {
+        const upstream = rootLinks.find(candidate => String(candidate.to) === String(link.from) && Number(candidate.targetSlot) === Number(source.inputSlot));
+        if (!upstream) errors.push(issue('unresolved_subgraph_passthrough_input', 'A saída direta do subgrafo depende de uma entrada externa sem conexão.'));
+        else if (childIds.has(String(upstream.from))) errors.push(issue('nested_subgraph_passthrough_chain', 'Uma cadeia de passthrough entre subgrafos irmãos ainda não pode ser resolvida.'));
+        else addRootLink(upstream.from, upstream.slot, link.to, link.targetSlot, source.type || upstream.type || link.type);
+      } else addRootLink(source.nodeId, source.slot, link.to, link.targetSlot, source.type || link.type);
     } else {
       addRootLink(link.from, link.slot, link.to, link.targetSlot, link.type);
     }
