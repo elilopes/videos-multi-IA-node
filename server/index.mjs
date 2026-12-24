@@ -1028,6 +1028,10 @@ server.headersTimeout = 60 * 1000;
     if (url.pathname.startsWith('/api/comfyui/') || url.pathname === '/api/local-ai/comfyui-detect') {
       return send(res, 410, { error: 'A integração ComfyUI foi aposentada. Use a engine nativa MultiAI; a conversão de JSON legado permanece disponível.', code: 'COMFYUI_RUNTIME_DEPRECATED' });
     }
+    if (url.pathname === '/api/local/models/download' && req.method === 'POST') {
+      try { const input = await bodyJson(req, 8192); return send(res, 200, await localModelManager.download({ modelId: input.modelId, revision: input.revision, variant: input.variant })); }
+      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao baixar modelo para a biblioteca nativa.', code: error.code || 'MODEL_DOWNLOAD_FAILED' }); }
+    }
     if (url.pathname === '/api/local/models' && req.method === 'GET') { try { return send(res, 200, { models: await localModelManager.list() }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao listar modelos locais.' }); } }
     if (url.pathname === '/api/local-ai/ollama' && req.method === 'GET') return send(res, 200, { result: await ollamaRuntime.detect() });
     if (url.pathname === '/api/workflows/native/capabilities' && req.method === 'GET') return send(res, 200, nativeWorkflowService.capabilities());
