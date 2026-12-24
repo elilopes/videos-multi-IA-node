@@ -17,9 +17,15 @@ def main():
    if os.path.commonpath([root,value])!=root: raise ValueError('Model path escapes MultiAI model directory')
    if not os.path.exists(value): raise FileNotFoundError(value)
    return value
+  def load_vae(path):
+   target=checked(path)
+   return AutoencoderKL.from_single_file(target,torch_dtype=dtype) if os.path.isfile(target) else AutoencoderKL.from_pretrained(target,torch_dtype=dtype,local_files_only=True)
+  def load_controlnet(path):
+   target=checked(path)
+   return ControlNetModel.from_single_file(target,torch_dtype=dtype) if os.path.isfile(target) else ControlNetModel.from_pretrained(target,torch_dtype=dtype,local_files_only=True)
   if op=='load_model':
    model=checked(p['modelPath'])
-   pipe=DiffusionPipeline.from_pretrained(model,torch_dtype=dtype,local_files_only=True)
+   pipe=DiffusionPipeline.from_single_file(model,torch_dtype=dtype) if os.path.isfile(model) else DiffusionPipeline.from_pretrained(model,torch_dtype=dtype,local_files_only=True)
    pipe.to(device)
    info={'modelPath':model,'pipelineClass':pipe.__class__.__name__,'device':device,'torch':torch.__version__,'diffusers':diffusers.__version__}
    del pipe
@@ -33,10 +39,10 @@ def main():
    del pipe
    respond(True,info);return
   if op=='load_vae':
-   vae=AutoencoderKL.from_pretrained(checked(p['vaePath']),torch_dtype=dtype,local_files_only=True)
+   vae=load_vae(p['vaePath'])
    respond(True,{'vaePath':p['vaePath'],'class':vae.__class__.__name__});return
   if op=='load_controlnet':
-   controlnet=ControlNetModel.from_pretrained(checked(p['controlnetPath']),torch_dtype=dtype,local_files_only=True)
+   controlnet=load_controlnet(p['controlnetPath'])
    respond(True,{'controlnetPath':p['controlnetPath'],'class':controlnet.__class__.__name__});return
   if op in ('sample','generate_video'):
    model=checked(p.get('modelPath'))
@@ -45,24 +51,31 @@ def main():
    manager=None
    model_id=str(p.get('modelId') or os.path.basename(model))
    mode='image-to-video' if p.get('imagePath') or p.get('mode')=='image-to-video' else 'text-to-video'
-   if model_id in ('cog2','cog5','cog15','svd'):
+   if model_id in ('cog2','cog5','cog15','svd') and os.path.isdir(model):
     from diffusers_runtime_manager import DiffusersRuntimeManager
     manager=DiffusersRuntimeManager()
-    options={'model_path':model,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none'),'dtype':str(p.get('dtype') or ('float16' if device=='cuda' else 'float32')),'device':'auto'}
+    options={'model_path':model,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none'),'dtype':str(p.get('dtype') or ('float16' if device=='cuda' else 'float32')),'device':str(p.get('device') or 'auto'),'loras':[{'name':item.get('name'),'weight':item.get('weight',1.0)} for item in p.get('loras',[]) if item.get('name')]}
     pipe=manager.load(model_id,model,mode,options)
     execution_device=manager.device
    else:
-    pipe=DiffusionPipeline.from_pretrained(model,torch_dtype=dtype,local_files_only=True)
+    pipe=DiffusionPipeline.from_single_file(model,torch_dtype=dtype) if os.path.isfile(model) else DiffusionPipeline.from_pretrained(model,torch_dtype=dtype,local_files_only=True)
     pipe.to(device)
     execution_device=device
-   if p.get('loraPath'):
-    pipe.load_lora_weights(checked(p['loraPath']),adapter_name='multiai_lora')
-    pipe.set_adapters(['multiai_lora'],adapter_weights=[float(p.get('loraScale',1.0))])
+   if manager is None:
+    loras=list(p.get('loras') or [])
+    if p.get('loraPath'): loras.append({'path':p['loraPath'],'weight':p.get('loraScale',1.0)})
+    names=[];weights=[]
+    for index,item in enumerate(loras):
+     lora_path=checked(item.get('path') or os.path.join(model,'loras',str(item.get('name') or '')))
+     adapter_name='multiai_lora_'+str(index);pipe.load_lora_weights(lora_path,adapter_name=adapter_name);names.append(adapter_name);weights.append(float(item.get('weight',1.0)))
+    if names: pipe.set_adapters(names,adapter_weights=weights)
    if p.get('vaePath'):
-    pipe.vae=AutoencoderKL.from_pretrained(checked(p['vaePath']),torch_dtype=dtype,local_files_only=True)
+    pipe.vae=load_vae(p['vaePath'])
    if p.get('controlnetPath'):
     if not hasattr(pipe,'controlnet'): raise RuntimeError('O pipeline selecionado não expõe uma entrada ControlNet compatível.')
-    pipe.controlnet=ControlNetModel.from_pretrained(checked(p['controlnetPath']),torch_dtype=dtype,local_files_only=True)
+    controlnet=load_controlnet(p['controlnetPath'])
+    if hasattr(pipe,'register_modules'): pipe.register_modules(controlnet=controlnet)
+    else: pipe.controlnet=controlnet
    scheduler_name=str(p.get('scheduler') or p.get('sampler') or 'default').lower()
    scheduler_classes={'euler':getattr(diffusers,'EulerDiscreteScheduler',None),'euler_a':getattr(diffusers,'EulerAncestralDiscreteScheduler',None),'dpm++':getattr(diffusers,'DPMSolverMultistepScheduler',None),'ddim':getattr(diffusers,'DDIMScheduler',None),'heun':getattr(diffusers,'HeunDiscreteScheduler',None),'lms':getattr(diffusers,'LMSDiscreteScheduler',None),'pndm':getattr(diffusers,'PNDMScheduler',None),'unipc':getattr(diffusers,'UniPCMultistepScheduler',None),'deis':getattr(diffusers,'DEISMultistepScheduler',None),'tcd':getattr(diffusers,'TangentialSchurDecompositionScheduler',None),'flowmatch_euler':getattr(diffusers,'FlowMatchEulerDiscreteScheduler',None)}
    if scheduler_name in scheduler_classes and scheduler_classes[scheduler_name] is not None:
@@ -83,7 +96,7 @@ def main():
     from PIL import Image
     control_image=Image.open(checked(p['controlImagePath'])).convert('RGB')
     call_parameters=inspect.signature(pipe.__call__).parameters
-    if 'control_image' not in call_parameters:
+    if 'control_image' not in call_parameters and not any(parameter.kind==inspect.Parameter.VAR_KEYWORD for parameter in call_parameters.values()):
      raise RuntimeError('O pipeline '+pipe.__class__.__name__+' não aceita control_image; escolha um pipeline Diffusers com ControlNet compatível.')
     kwargs['control_image']=control_image
     if 'controlnet_conditioning_scale' in call_parameters:
