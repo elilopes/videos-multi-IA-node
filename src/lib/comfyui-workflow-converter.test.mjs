@@ -297,3 +297,13 @@ test('allows an explicitly mapped dynamic media combo to be filled after upload'
   assert.equal(allowed.ok, true);
   assert.equal(allowed.prompt['44'].inputs.video, '');
 });
+
+test('blocks subgraph instances even when definitions are serialized separately', () => {
+  const result = convertComfyVisualWorkflow({
+    nodes: [{ id: 1, type: 'CheckpointLoaderSimple', mode: 0, inputs: [], widgets_values: ['model.safetensors'] }],
+    links: [],
+    subgraphs: [{ id: 'sg-1', subgraphId: 'definition-1' }],
+    definitions: { subgraphs: { 'definition-1': { nodes: [], links: [], inputs: [], outputs: [] } } },
+  }, objectInfo);
+  assert.ok(result.errors.some(item => item.code === 'unsupported_subgraphs'));
+});
