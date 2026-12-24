@@ -292,14 +292,14 @@ export default function App() {
       <div className="nav-label">SISTEMA</div>
       <nav>
         <SideButton active={page==='providers'} icon={<Bot/>} label="Provedores de IA" onClick={()=>setPage('providers')}/>
-        <SideButton active={page==='comfyui'} icon={<Cpu/>} label="ComfyUI" onClick={()=>setPage('comfyui')}/>
+        <SideButton active={page==='comfyui'} icon={<Cpu/>} label="Workflows nativos" onClick={()=>setPage('comfyui')}/>
         <SideButton active={page==='libras'} icon={<AudioLines/>} label="Central Libras" onClick={()=>setPage('libras')}/>
         <SideButton active={page==='settings'} icon={<Settings/>} label="Configurações" onClick={()=>setPage('settings')}/>
       </nav>
       <div className="sidebar-bottom"><div className="storage-card"><div className="storage-head"><HardDrive size={16}/> Armazenamento</div><div className="storage-track"><span/></div><small>Conteúdo local neste dispositivo</small></div><div className="profile"><div className="profile-avatar">EL</div><span><b>Meu perfil</b><small>Workspace pessoal</small></span></div></div>
     </aside>
     <main className="main-area">
-      <header className="topbar"><div className="breadcrumbs">Estúdio <ChevronRight size={14}/><strong>{page==='projects'?(currentProject?.title||'Projetos'):page==='overview'?'Visão geral':page==='providers'?'Provedores de IA':page==='comfyui'?'ComfyUI':page==='libras'?'Central Libras':'Configurações'}</strong>{page==='projects'&&currentProject&&<><ChevronRight size={14}/><span>{projectNav.find(n=>n.id===section)?.label}</span></>}</div>
+      <header className="topbar"><div className="breadcrumbs">Estúdio <ChevronRight size={14}/><strong>{page==='projects'?(currentProject?.title||'Projetos'):page==='overview'?'Visão geral':page==='providers'?'Provedores de IA':page==='comfyui'?'Workflows nativos':page==='libras'?'Central Libras':'Configurações'}</strong>{page==='projects'&&currentProject&&<><ChevronRight size={14}/><span>{projectNav.find(n=>n.id===section)?.label}</span></>}</div>
         <div className="top-actions"><label className="search"><Search size={16}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Buscar projetos..."/></label><button className="icon-button" title="Notificações"><Bell size={18}/></button><span className="top-divider"/><div className="runtime-toggle"><button className={runtime==='local'?'selected':''} onClick={()=>setRuntime('local')}><HardDrive size={14}/> Local</button><button className={runtime==='cloud'?'selected':''} onClick={()=>setRuntime('cloud')}><Cloud size={14}/> Nuvem</button></div></div>
       </header>
       <div className="content"><Suspense fallback={<div className="section-block" role="status">Carregando módulo...</div>}>
