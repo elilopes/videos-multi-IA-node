@@ -3,9 +3,10 @@ import { searchProjectHistory, syncProjectSnapshot, recordProjectEvent } from '.
 import { importScriptAssets } from './script-asset-import';
 import { isProviderEnabled } from './provider-preferences';
 import type { Project, Scene, Character } from './types';
+import { convertComfyVisualWorkflow } from './comfyui-workflow-converter.mjs';
 
 export type AgentToolId = 'project.inspect'|'project.search'|'script.analyze'|'script.import_assets'|'storyboard.create_scenes'|'library.create_assets'|'video.submit'|'comfyui.submit'|'timeline.inspect'|'timeline.edit'|'timeline.restore_version';
-export type AgentToolInput = {query?:string;script?:string;documentId?:string;genre?:string;format?:string;targetDuration?:string;scenes?:Array<{title:string;synopsis:string;characterNames?:string[];location?:string;productionNotes?:string;dialogue?:Array<{character:string;line:string}>}>;assets?:Array<{name:string;category:string;description?:string}>;prompt?:string;strategy?:'manual'|'automatic';providerId?:'kling'|'runway';durationSeconds?:5|10|15|30;resolution?:'240p'|'480p'|'720p'|'1080p'|'1440p'|'4K';quality?:'low'|'standard'|'high'|'ultra';sceneId?:string;negativePrompt?:string;width?:number;height?:number;frames?:number;seed?:number;sequenceId?:string;sequenceTitle?:string;clips?:Array<{id?:string;sceneId:string;videoId?:string;duration:number;transition?:'cut'|'fade'|'dissolve'|'wipe';transitionSeconds?:number;brightness?:number;contrast?:number;saturation?:number;audioGain?:number}>;audioTracks?:Array<{id:string;assetId:string;name:string;kind:'music'|'sfx'|'narration';startAt:number;duration:number;gain:number;fadeIn:number;fadeOut:number;muted?:boolean}>;visualEdits?:Array<{id?:string;kind:'overlay'|'mask';videoId:string;assetId?:string;startAt:number;duration:number;x:number;y:number;width:number;height:number;strength:number}>;versionId?:string;changeReason?:string};
+export type AgentToolInput = {query?:string;script?:string;documentId?:string;genre?:string;format?:string;targetDuration?:string;scenes?:Array<{title:string;synopsis:string;characterNames?:string[];location?:string;productionNotes?:string;dialogue?:Array<{character:string;line:string}>}>;assets?:Array<{name:string;category:string;description?:string}>;prompt?:string;workflowId?:string;strategy?:'manual'|'automatic';providerId?:'kling'|'runway';durationSeconds?:5|10|15|30;resolution?:'240p'|'480p'|'720p'|'1080p'|'1440p'|'4K';quality?:'low'|'standard'|'high'|'ultra';sceneId?:string;negativePrompt?:string;width?:number;height?:number;frames?:number;seed?:number;sequenceId?:string;sequenceTitle?:string;clips?:Array<{id?:string;sceneId:string;videoId?:string;duration:number;transition?:'cut'|'fade'|'dissolve'|'wipe';transitionSeconds?:number;brightness?:number;contrast?:number;saturation?:number;audioGain?:number}>;audioTracks?:Array<{id:string;assetId:string;name:string;kind:'music'|'sfx'|'narration';startAt:number;duration:number;gain:number;fadeIn:number;fadeOut:number;muted?:boolean}>;visualEdits?:Array<{id?:string;kind:'overlay'|'mask';videoId:string;assetId?:string;startAt:number;duration:number;x:number;y:number;width:number;height:number;strength:number}>;versionId?:string;changeReason?:string};
 export const agentStudioTools = [
 {id:'project.inspect',name:'Consultar projeto',description:'Lê cenas, personagens, roteiros, ativos, mídia, vídeos, jobs ComfyUI, configurações de produção e timeline.',approval:false},
 {id:'project.search',name:'Pesquisar histórico',description:'Pesquisa lexical/vetorial no histórico central do projeto.',approval:false},
@@ -92,20 +93,38 @@ export async function executeAgentTool(args:{toolId:AgentToolId;input:AgentToolI
   const prompt=clean(input.prompt);if(!prompt)throw new Error('Informe input.prompt para executar o workflow.');
   const sceneId=clean(input.sceneId);if(!sceneId)throw new Error('Informe input.sceneId para vincular o job a uma cena do projeto.');
   const scene=await db.scenes.get(sceneId);if(!scene||scene.projectId!==projectId)throw new Error('A cena selecionada não pertence ao projeto ativo.');
-  const settings=await db.comfySettings.get('default') as any;if(!settings?.baseUrl||!settings?.workflowJson)throw new Error('Configure a URL e importe um workflow API no painel ComfyUI antes de usar agentes.');
-  if(!settings.promptNodeId||!settings.promptInput)throw new Error('Mapeie o nó e a entrada do prompt no workflow ComfyUI.');
-  const workflow=JSON.parse(settings.workflowJson);const patch=(nodeId:string,inputName:string,value:unknown)=>{if(!nodeId)return;const node=workflow[nodeId];if(!node?.inputs||!(inputName in node.inputs))throw new Error('Mapeamento ComfyUI inválido: nó '+nodeId+', entrada '+inputName+'.');node.inputs[inputName]=value;};
-  patch(settings.promptNodeId,settings.promptInput,prompt);
+  const settings=await db.comfySettings.get('default') as any;if(!settings)throw new Error('Configure a conexão ComfyUI no painel.');
+  const saved=input.workflowId?await db.comfyWorkflows.get(input.workflowId):undefined;
+  if(input.workflowId&&(!saved||saved.projectId!==projectId))throw new Error('O workflow selecionado não pertence ao projeto.');
+  const format=saved?.format||'api';const workflowJson=saved?(format==='visual'?saved.workflowSourceJson:saved.workflowJson):settings.workflowJson;
+  if(!workflowJson)throw new Error('Importe um workflow para o projeto ou configure o workflow padrão.');
+  let workflow:any;
+  if(format==='visual'){
+   const infoResponse=await fetch('/api/comfyui/proxy/object_info',{credentials:'same-origin',headers:{'X-ComfyUI-Connection-Mode':settings.connectionMode||'local',...(settings.connectionMode==='remote'?{'X-ComfyUI-Base-URL':String(settings.baseUrl||'').replace(/\\/+$/,'')}:{})}});
+   const info=await infoResponse.json().catch(()=>({}));if(!infoResponse.ok)throw new Error('Não foi possível consultar /object_info para converter o workflow visual.');
+   const converted=convertComfyVisualWorkflow(JSON.parse(workflowJson),info);if(!converted.ok)throw new Error('Workflow visual inválido: '+converted.errors.slice(0,5).map((item:any)=>item.message).join('; '));workflow=converted.prompt;
+  }else{const parsed=JSON.parse(workflowJson);workflow=parsed?.prompt&&typeof parsed.prompt==='object'?parsed.prompt:parsed;}
+  const promptNodeId=settings.promptNodeId;const promptInput=settings.promptInput;
+  if(!promptNodeId||!promptInput)throw new Error('Mapeie o nó e a entrada do prompt no painel ComfyUI.');
+  const patch=(nodeId:string,inputName:string,value:unknown)=>{if(!nodeId)return;const node=workflow[nodeId];if(!node?.inputs||!(inputName in node.inputs))throw new Error('Mapeamento ComfyUI inválido: nó '+nodeId+', entrada '+inputName+'.');node.inputs[inputName]=value;};
+  const contextResponse=await fetch('/api/project-data/context/build',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId,sceneId,characterIds:scene.characterIds||[]})});
+  const contextData=await contextResponse.json().catch(()=>({}));if(!contextResponse.ok)throw new Error(contextData.error||'Falha ao montar contexto do projeto para o agente.');
+  const production=await db.productionSettings.get(projectId);const promptParts=[prompt];
+  if(production?.visualContinuity?.visualMemoryEnabled&&contextData.context?.promptAppendix)promptParts.push('CONTEXTO NARRATIVO E CONTINUIDADE DO PROJETO:\\n'+contextData.context.promptAppendix);
+  if(scene.synopsis)promptParts.push('CENA: '+scene.title+'\\n'+scene.synopsis);
+  patch(promptNodeId,promptInput,promptParts.join('\\n\\n'));
   if(input.negativePrompt&&settings.negativeNodeId)patch(settings.negativeNodeId,settings.negativeInput,input.negativePrompt);
   if(input.width&&settings.widthNodeId)patch(settings.widthNodeId,settings.widthInput,input.width);
   if(input.height&&settings.heightNodeId)patch(settings.heightNodeId,settings.heightInput,input.height);
   if(input.frames&&settings.framesNodeId)patch(settings.framesNodeId,settings.framesInput,input.frames);
   if(settings.seedNodeId)patch(settings.seedNodeId,settings.seedInput,typeof input.seed==='number'&&input.seed>=0?input.seed:Math.floor(Math.random()*2147483647));
-  const base=String(settings.baseUrl).trim().replace(/\/+$/,'');const response=await fetch(base+'/prompt',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({prompt:workflow,client_id:makeId()})});
+  const headers:Record<string,string>={'content-type':'application/json','X-ComfyUI-Connection-Mode':settings.connectionMode||'local'};
+  if(settings.connectionMode==='remote')headers['X-ComfyUI-Base-URL']=String(settings.baseUrl||'').replace(/\\/+$/,'');
+  const response=await fetch('/api/comfyui/proxy/prompt',{method:'POST',credentials:'same-origin',headers,body:JSON.stringify({prompt:workflow,client_id:makeId()})});
   const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error?.message||result.error||'ComfyUI recusou o workflow (HTTP '+response.status+').');if(!result.prompt_id)throw new Error('ComfyUI não retornou prompt_id.');
-  const timestamp=now();const run={id:makeId(),projectId,sceneId,promptId:result.prompt_id,workflowName:settings.workflowName||'Workflow do projeto',status:'queued' as const,createdAt:timestamp,updatedAt:timestamp,outputs:[],workflowSnapshot:JSON.stringify(workflow),promptText:prompt};
-  await db.comfyRuns.add(run);await db.scenes.update(sceneId,{status:'generating'});await recordProjectEvent({id:makeId(),projectId,type:'agent.comfyui.submitted',title:'Workflow ComfyUI enviado por agente',description:scene.title+' · '+String(settings.workflowName||'Workflow'),entityId:run.id,entityType:'comfyRun',createdAt:timestamp});await syncProjectSnapshot(projectId);
-  return {summary:'Workflow enviado ao ComfyUI. prompt_id: '+result.prompt_id+'. Acompanhe em ComfyUI > Histórico.',data:{runId:run.id,promptId:result.prompt_id,sceneId,workflowName:run.workflowName}};
+  const timestamp=now();const run={id:makeId(),projectId,sceneId,promptId:result.prompt_id,workflowName:saved?.name||settings.workflowName||'Workflow do projeto',status:'queued' as const,createdAt:timestamp,updatedAt:timestamp,outputs:[],workflowSnapshot:JSON.stringify(workflow),promptText:prompt};
+  await db.comfyRuns.add(run);await db.scenes.update(sceneId,{status:'generating'});await recordProjectEvent({id:makeId(),projectId,type:'agent.comfyui.submitted',title:'Workflow ComfyUI enviado por agente',description:scene.title+' · '+run.workflowName,entityId:run.id,entityType:'comfyRun',createdAt:timestamp,metadata:{workflowId:saved?.id,sourceModule:'agent'}});await syncProjectSnapshot(projectId);
+  return {summary:'Workflow do projeto enviado ao ComfyUI pelo proxy autenticado. prompt_id: '+result.prompt_id+'. Acompanhe em ComfyUI > Histórico.',data:{runId:run.id,promptId:result.prompt_id,sceneId,workflowId:saved?.id,workflowName:run.workflowName}};
  }
  if(toolId==='video.submit'){
   const prompt=clean(input.prompt);if(!prompt)throw new Error('Informe input.prompt para gerar vídeo.');

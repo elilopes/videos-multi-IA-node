@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Play, RefreshCw } from 'lucide-react';
 import { db, makeId, now } from '../lib/db';
+import { recordProjectEvent, syncProjectSnapshot } from '../lib/project-sync';
 import type { Scene } from '../lib/types';
 import { convertComfyVisualWorkflow } from '../lib/comfyui-workflow-converter.mjs';
 import { classifyComfyOutputAsset, getComfyMediaUploadAdapter, getComfyUploadedInputValue, parseComfyMediaMappings } from '../lib/comfyui-media-mapping.mjs';
 
 type Workflow={id:string;projectId:string;name:string;format:'api'|'visual';workflowJson:string;workflowSourceJson:string;createdAt:string;updatedAt:string;revision:number};
-type Run={id:string;projectId?:string;sceneId?:string;promptId:string;workflowName:string;status:'queued'|'running'|'completed'|'failed'|'cancelled';createdAt:string;updatedAt:string;outputs:string[];error?:string;workflowSnapshot?:string;promptText?:string};
+type Run={id:string;projectId?:string;sceneId?:string;promptId:string;workflowName:string;sourceModule?:string;timelineSequenceId?:string;status:'queued'|'running'|'completed'|'failed'|'cancelled';createdAt:string;updatedAt:string;outputs:string[];error?:string;workflowSnapshot?:string;promptText?:string};
 const readOutputs=(entry:any,base:string)=>{
  const result:string[]=[];
  for(const node of Object.values(entry?.outputs||{}) as any[])for(const group of ['videos','gifs','images','audio'])for(const item of node?.[group]||[]){
@@ -16,7 +17,7 @@ const readOutputs=(entry:any,base:string)=>{
  }
  return [...new Set(result)];
 };
-export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRefresh,initialPrompt}:{projectId:string;scenes:Scene[];onNotice:(message:string)=>void;onRefresh:()=>Promise<void>;initialPrompt?:string}){
+export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRefresh,initialPrompt,integrationSource='project'}:{projectId:string;scenes:Scene[];onNotice:(message:string)=>void;onRefresh:()=>Promise<void>;initialPrompt?:string;integrationSource?:'project'|'conversation'|'agent'|'script'|'storyboard'|'production'|'timeline'|'characters'|'editor'|'media'}){
  const [workflows,setWorkflows]=useState<Workflow[]>([]);
  const [workflowId,setWorkflowId]=useState('');
  const [sceneId,setSceneId]=useState('');
@@ -27,6 +28,8 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState('');
  const [runs,setRuns]=useState<Run[]>([]);
+ const [sequences,setSequences]=useState<any[]>([]);
+ const [timelineSequenceId,setTimelineSequenceId]=useState('');
  const [activePromptId,setActivePromptId]=useState('');
  const [connection,setConnection]=useState<any>(null);
  useEffect(()=>{if(initialPrompt?.trim())setPrompt(current=>current.trim()?current:initialPrompt.trim());},[initialPrompt]);
@@ -43,7 +46,7 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
   setWorkflows(all);if(!all.some(item=>item.id===workflowId))setWorkflowId(all[0]?.id||'');
   setRuns(await db.comfyRuns.where('projectId').equals(projectId).reverse().sortBy('createdAt'));
  };
- useEffect(()=>{void load();setSceneId('');},[projectId]);
+ useEffect(()=>{void load();setSceneId('');setTimelineSequenceId('');void db.productionSequences.where('projectId').equals(projectId).toArray().then(rows=>{setSequences(rows);setTimelineSequenceId(rows[0]?.id||'');});},[projectId]);
  useEffect(()=>{let alive=true;void db.comfySettings.get('default').then(value=>{if(alive)setConnection(value||{connectionMode:'local',baseUrl:'http://127.0.0.1:8189'});});return()=>{alive=false;};},[]);
  const request=async(path:string,init:RequestInit={})=>{
   const headers=new Headers({'content-type':'application/json','X-ComfyUI-Connection-Mode':connection?.connectionMode||'local'});
@@ -127,8 +130,8 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
    }
    const result=await request('/prompt',{method:'POST',body:JSON.stringify({prompt:graph,client_id:makeId()})});
    if(!result.prompt_id)throw new Error('ComfyUI não retornou prompt_id: '+JSON.stringify(result).slice(0,400));
-   const run:Run={id:makeId(),projectId,sceneId:scene.id,promptId:result.prompt_id,workflowName:selected.name,status:'queued',createdAt:now(),updatedAt:now(),outputs:[],workflowSnapshot:JSON.stringify(graph),promptText:prompt.trim()};
-   await db.comfyRuns.add(run);await db.scenes.update(scene.id,{status:'generating'});setActivePromptId(run.promptId);await refreshRuns();onNotice('Workflow enviado pelo painel do projeto. A execução ficará registrada no histórico ComfyUI.');
+   const run:Run={id:makeId(),projectId,sceneId:scene.id,promptId:result.prompt_id,workflowName:selected.name,sourceModule:integrationSource,timelineSequenceId:timelineSequenceId||undefined,status:'queued',createdAt:now(),updatedAt:now(),outputs:[],workflowSnapshot:JSON.stringify(graph),promptText:prompt.trim()};
+   await db.comfyRuns.add(run);await db.scenes.update(scene.id,{status:'generating'});await recordProjectEvent({id:makeId(),projectId,type:'comfyui.workflow.submitted',title:'Workflow ComfyUI enviado',description:selected.name+' · '+scene.title+' · origem: '+integrationSource,entityId:run.id,entityType:'comfyRun',createdAt:now(),metadata:{sourceModule:integrationSource,sceneId:scene.id,timelineSequenceId:timelineSequenceId||undefined}});void syncProjectSnapshot(projectId).catch(()=>{});setActivePromptId(run.promptId);await refreshRuns();onNotice('Workflow enviado pelo módulo '+integrationSource+'. A execução e os resultados serão vinculados ao projeto.');
   }catch(e){setError(e instanceof Error?e.message:String(e));setBusy(false);}
  };
  useEffect(()=>{
@@ -144,7 +147,7 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
     const run=await db.comfyRuns.where('promptId').equals(activePromptId).first();
     await db.comfyRuns.where('promptId').equals(activePromptId).modify({status,outputs,updatedAt:now(),error:failed?JSON.stringify(entry.status?.messages||[]).slice(0,1500):undefined});
     if(status==='completed'&&run){
-     let stored=0;
+     let stored=0;const storedVideoAssets:Array<{id:string;filename:string}> = [];
      for(const outputUrl of outputs){
       const filename=new URL(outputUrl).searchParams.get('filename')||'';
       const assetKind=classifyComfyOutputAsset({filename});
@@ -156,10 +159,22 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
        const upload=await fetch('/api/storage/objects/'+assetId+'?projectId='+encodeURIComponent(projectId)+'&filename='+encodeURIComponent(filename),{method:'PUT',credentials:'same-origin',headers:{'content-type':blob.type||(assetKind==='video'?'video/mp4':assetKind==='audio'?'audio/wav':'image/png')},body:blob});
        const uploaded=await upload.json().catch(()=>({}));if(!upload.ok)throw new Error(uploaded.error||'Falha ao arquivar vídeo.');
        await db.generatedAssets.put({id:assetId,projectId,runId:run.id,sourceUrl:'/api/storage/objects/'+assetId+'?projectId='+encodeURIComponent(projectId),filename:uploaded.object?.filename||filename,mimeType:uploaded.object?.mimeType||blob.type||(assetKind==='video'?'video/mp4':assetKind==='audio'?'audio/wav':'image/png'),size:blob.size,sceneId:run.sceneId,assetKind,providerId:'local',status:'available',createdAt:now(),updatedAt:now()});
-       stored++;
+       stored++;if(assetKind==='video')storedVideoAssets.push({id:assetId,filename:uploaded.object?.filename||filename});
       }catch(storageError){setError('Vídeo gerado, mas não foi arquivado automaticamente: '+(storageError instanceof Error?storageError.message:String(storageError)));}
      }
-     if(stored)onNotice(stored+' arquivo(s) de imagem, vídeo ou áudio foram arquivados na biblioteca de mídia do projeto.');
+     if(storedVideoAssets.length&&run.timelineSequenceId){
+      const sequence=await db.productionSequences.get(run.timelineSequenceId);
+      if(sequence&&sequence.projectId===projectId){
+       const existingClips=Array.isArray(sequence.clips)?sequence.clips:[];
+       const additions=storedVideoAssets.filter(asset=>!existingClips.some((clip:any)=>clip.assetId===asset.id)).map(asset=>({id:makeId(),sceneId:run.sceneId||'',assetId:asset.id,duration:scene?.durationSeconds||8,transition:'cut',transitionSeconds:.5,brightness:0,contrast:100,saturation:100,audioGain:100}));
+       if(additions.length){
+        const previous=await db.productionSequences.get(sequence.id);const versions=await db.timelineVersions.where('sequenceId').equals(sequence.id).toArray();const version=versions.reduce((n:number,item:any)=>Math.max(n,item.version),0)+1;const timestamp=now();
+        await db.transaction('rw',db.productionSequences,db.timelineVersions,async()=>{await db.timelineVersions.add({id:makeId(),projectId,sequenceId:sequence.id,version,title:previous?.title||sequence.title,clips:previous?.clips||[],videoTracks:previous?.videoTracks||[],audioTracks:previous?.audioTracks||[],visualEdits:previous?.visualEdits||[],reason:'Checkpoint antes de inserir saídas do ComfyUI',source:'user',createdAt:timestamp});await db.productionSequences.put({...sequence,clips:[...existingClips,...additions],videoTracks:sequence.videoTracks?.length?sequence.videoTracks:[{id:makeId(),name:'Vídeo 1'}],updatedAt:timestamp});});
+        await recordProjectEvent({id:makeId(),projectId,type:'comfyui.timeline.assets_added',title:'Saídas ComfyUI adicionadas à timeline',description:additions.length+' clipe(s) inserido(s) em '+sequence.title,entityId:sequence.id,entityType:'productionSequence',createdAt:timestamp,metadata:{assetIds:additions.map((clip:any)=>clip.assetId),runId:run.id}});
+       }
+      }
+     }
+     if(stored){onNotice(stored+' arquivo(s) de imagem, vídeo ou áudio arquivados na biblioteca do projeto.'+(storedVideoAssets.length&&run.timelineSequenceId?' Saídas de vídeo vinculadas à timeline selecionada.':''));void syncProjectSnapshot(projectId).catch(()=>{});}
     }
     if(status==='completed'&&run?.sceneId)await db.scenes.update(run.sceneId,{status:'ready'});
     if(status==='failed'&&run?.sceneId)await db.scenes.update(run.sceneId,{status:'draft'});
@@ -171,10 +186,11 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
   return()=>{stopped=true;window.clearInterval(timer);};
  },[activePromptId,connection,projectId]);
  return <section className="section-block">
-  <div className="section-heading"><div><h2>Executar workflow ComfyUI no projeto</h2><p>Workflows visuais são convertidos no momento da execução usando /object_info; o original permanece intacto. O grafo só é enviado quando todas as validações passam.</p></div><button className="secondary-button" onClick={()=>void load()}><RefreshCw size={14}/> Atualizar</button></div>
+  <div className="section-heading"><div><h2>Executar workflow ComfyUI no projeto</h2><p>Integração ativa: {integrationSource} · Workflows visuais são convertidos no momento da execução usando /object_info; o original permanece intacto. O grafo só é enviado quando todas as validações passam.</p></div><button className="secondary-button" onClick={()=>void load()}><RefreshCw size={14}/> Atualizar</button></div>
   {!workflows.length?<p className="planner-note">Nenhum workflow disponível. Importe e converta um workflow na página ComfyUI, ou configure a pasta da biblioteca nas Configurações Gerais.</p>:<>
    <label>Workflow<select value={workflowId} onChange={e=>setWorkflowId(e.target.value)}><option value="">Selecione…</option>{workflows.map(item=><option key={item.id} value={item.id}>{item.name} · {item.format==='api'?'API':'visual · conversão automática'}</option>)}</select></label>
    <label>Cena<select value={sceneId} onChange={e=>setSceneId(e.target.value)}><option value="">Selecione uma cena</option>{scenes.map(item=><option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
+   {sequences.length>0&&<label>Timeline de destino (opcional)<select value={timelineSequenceId} onChange={e=>setTimelineSequenceId(e.target.value)}><option value="">Não inserir automaticamente</option>{sequences.map(sequence=><option key={sequence.id} value={sequence.id}>{sequence.title}</option>)}</select><small>Vídeos gerados serão adicionados como clipes. Um checkpoint da sequência é criado antes da alteração; imagens e áudios permanecem na biblioteca de mídia.</small></label>}
    <label>Prompt<textarea rows={3} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Descreva o vídeo ou a alteração que deseja gerar."/></label>
    <label>Prompt negativo (opcional)<textarea rows={2} value={negative} onChange={e=>setNegative(e.target.value)}/></label>
    <label>Referências multimodais (imagens, máscaras, vídeos e áudios)<input type="file" accept="image/*,video/*,audio/*,.mp4,.webm,.mov,.m4v,.mkv,.avi,.wav,.mp3,.ogg,.m4a,.flac,.aac,.opus" multiple onChange={e=>setReferenceFiles(Array.from(e.target.files||[]))}/></label>
@@ -185,6 +201,6 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
   </>}
   {error&&<p className="error-text" role="alert">{error}</p>}
   {runs.length>0&&<div className="comfy-run-stats"><span>{runs.length} execuções do projeto</span><span>{runs.filter(r=>r.status==='running'||r.status==='queued').length} ativas</span><span>{runs.filter(r=>r.status==='completed').length} concluídas</span></div>}
-  {runs.slice(0,5).map(run=><article className="conversation-row" key={run.id}><div><strong>{run.workflowName}</strong><small>{run.status} · {new Date(run.updatedAt).toLocaleString('pt-BR')}</small>{run.error&&<small className="error-text">{run.error}</small>}{run.outputs?.length>0&&<small>{run.outputs.length} arquivo(s) de saída</small>}</div></article>)}
+  {runs.slice(0,5).map(run=><article className="conversation-row" key={run.id}><div><strong>{run.workflowName}</strong><small>Módulo: {run.sourceModule||'projeto'}{run.timelineSequenceId?' · timeline vinculada':''}</small><small>{run.status} · {new Date(run.updatedAt).toLocaleString('pt-BR')}</small>{run.error&&<small className="error-text">{run.error}</small>}{run.outputs?.length>0&&<small>{run.outputs.length} arquivo(s) de saída</small>}</div></article>)}
  </section>;
 }

@@ -150,3 +150,12 @@ O painel de execução de workflow aceita múltiplas referências por execução
 - Inpainting, upscale, restauração, geração de áudio/música/voz e edição de imagem/vídeo são executados pelos workflows e respectivos nós/modelos selecionados. O MultiAI não inventa um endpoint universal: a disponibilidade de cada operação depende do grafo e dos custom nodes instalados.
 
 A conversão visual continua consultando `/object_info`, preservando o workflow original e bloqueando nós/entradas incompatíveis. O upload de várias referências não significa que qualquer workflow aceite qualquer quantidade ou modalidade; a topologia e os sockets do workflow são a autoridade.
+
+
+## Integração dos workflows com os módulos MultiAI (etapa 5.4)
+
+O painel de execução de workflows é incorporado às áreas de conversas, agentes/AI Workbench, roteiros, produção, storyboard, personagens, timeline, biblioteca de mídia e editor. Cada execução registra o módulo de origem, projeto, cena e workflow, e o contexto da cena/personagens é obtido pelo serviço central de contexto do projeto.
+
+O agente `comfyui.submit` pode selecionar um workflow salvo no projeto (formato API ou visual). Workflows visuais são convertidos com `/object_info`; a execução usa o proxy autenticado do backend MultiAI, respeitando o runtime local/remoto configurado, sem expor credenciais no navegador nem chamar diretamente a URL do servidor.
+
+O painel pode vincular uma execução a uma sequência multipista. Quando o workflow termina, vídeos arquivados são inseridos como clipes na sequência selecionada; um checkpoint da timeline é gravado antes da alteração e um evento do projeto registra a operação. Imagens e áudios permanecem disponíveis na biblioteca de mídia para inserção deliberada pelo editor. O histórico central recebe eventos de submissão e conclusão; o estado do projeto continua sendo a fonte de verdade.
