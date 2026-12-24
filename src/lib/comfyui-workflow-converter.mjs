@@ -34,122 +34,307 @@ function expandComfySubgraphs(workflow) {
       ? Object.entries(definitionsValue).map(([id, value]) => ({ ...value, id: value?.id || id }))
       : [];
   const definitionsById = new Map(definitions.filter(isRecord).filter(item => typeof item.id === 'string').map(item => [item.id, item]));
-  const instances = new Map((Array.isArray(workflow?.subgraphs) ? workflow.subgraphs : [])
+  const rootInstances = new Map((Array.isArray(workflow?.subgraphs) ? workflow.subgraphs : [])
     .filter(isRecord).map(item => [String(item.id), String(item.subgraphId || '')]));
-  const rootNodes = workflow.nodes;
-  const rootLinks = workflow.links.map(normalizeGraphLink).filter(Boolean);
-  const subgraphNodes = rootNodes.filter(node => {
-    if (!isRecord(node)) return false;
-    const type = String(node.type || node.class_type || '');
-    return instances.has(String(node.id)) || definitionsById.has(type);
-  });
+  const errors = [];
+  const maxDepth = 64;
+  const maxExpandedNodes = 50000;
+  let expandedNodeCount = 0;
+
+  const getDefinitionId = (node, instances) =>
+    instances.get(String(node.id)) || String(node.type || node.class_type || '');
+  const isSubgraphNode = (node, instances) =>
+    isRecord(node) && (instances.has(String(node.id)) || definitionsById.has(String(node.type || node.class_type || '')));
+  const normalizeLinks = (links, owner) => {
+    if (!Array.isArray(links)) {
+      errors.push(issue('invalid_subgraph_links', 'A definição de subgrafo não possui uma lista válida de conexões.', owner));
+      return [];
+    }
+    const normalized = links.map(normalizeGraphLink);
+    if (normalized.some(link => !link || link.id === undefined || link.from === undefined || link.to === undefined ||
+        !Number.isInteger(Number(link.slot)) || Number(link.slot) < 0 ||
+        !Number.isInteger(Number(link.targetSlot)) || Number(link.targetSlot) < 0)) {
+      errors.push(issue('malformed_subgraph_link', 'Uma definição de subgrafo contém uma conexão inválida.', owner));
+      return [];
+    }
+    const ids = new Set();
+    for (const link of normalized) {
+      const id = String(link.id);
+      if (ids.has(id)) errors.push(issue('duplicate_subgraph_link_id', 'Uma definição de subgrafo contém IDs de conexão duplicados.', owner));
+      ids.add(id);
+    }
+    return normalized;
+  };
+  const cloneNode = (node, id) => {
+    const clone = structuredClone(node);
+    clone.id = id;
+    if (Array.isArray(clone.outputs)) clone.outputs = clone.outputs.map(output => isRecord(output) ? { ...output, links: [] } : output);
+    if (Array.isArray(clone.inputs)) clone.inputs = clone.inputs.map(input => isRecord(input) ? { ...input, link: null } : input);
+    return clone;
+  };
+  const makeLink = (id, from, slot, to, targetSlot, type) =>
+    [id, String(from), Number(slot), String(to), Number(targetSlot), type || '*'];
+
+  function expandDefinition(instance, definitionId, path, stack, depth) {
+    if (depth > maxDepth) {
+      errors.push(issue('subgraph_depth_limit', 'A hierarquia de subgrafos excede o limite de profundidade seguro (' + maxDepth + ').', instance));
+      return null;
+    }
+    if (stack.includes(definitionId)) {
+      errors.push(issue('recursive_subgraph_reference', 'Foi detectada uma referência circular entre definições de subgrafos: ' + [...stack, definitionId].join(' → ') + '.', instance));
+      return null;
+    }
+    const definition = definitionsById.get(definitionId);
+    if (!definition || !Array.isArray(definition.nodes) || !Array.isArray(definition.links) ||
+        !Array.isArray(definition.inputs) || !Array.isArray(definition.outputs)) {
+      errors.push(issue('invalid_subgraph_definition', 'A definição do subgrafo ' + definitionId + ' está incompleta (nodes, links, inputs ou outputs ausentes).', instance));
+      return null;
+    }
+    const localNodes = definition.nodes.filter(isRecord);
+    if (localNodes.length !== definition.nodes.length) {
+      errors.push(issue('malformed_subgraph_node', 'A definição contém nós internos inválidos.', instance));
+      return null;
+    }
+    const localLinks = normalizeLinks(definition.links, instance);
+    const childNodes = localNodes.filter(node => isSubgraphNode(node, new Map()));
+    const childResults = new Map();
+    const childIds = new Set(childNodes.map(node => String(node.id)));
+    const nextStack = [...stack, definitionId];
+    for (const child of childNodes) {
+      const childDefinitionId = getDefinitionId(child, new Map());
+      const childPath = path + '__' + String(child.id).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const result = expandDefinition(child, childDefinitionId, childPath, nextStack, depth + 1);
+      if (!result) return null;
+      childResults.set(String(child.id), result);
+    }
+
+    const normalNodes = localNodes.filter(node => !childIds.has(String(node.id)));
+    const idMap = new Map(normalNodes.map(node => [String(node.id), path + '__' + String(node.id)]));
+    const nodes = normalNodes.map(node => cloneNode(node, idMap.get(String(node.id))));
+    const nodesById = new Map(nodes.map(node => [String(node.id), node]));
+    const links = [];
+    const inputTargets = new Map();
+    const outputSources = new Map();
+    let nextLinkId = 1;
+    const addLink = (from, slot, to, targetSlot, type) => {
+      const source = nodesById.get(String(from));
+      const target = nodesById.get(String(to));
+      if (!source || !target) {
+        errors.push(issue('subgraph_link_endpoint_missing', 'Uma conexão expandida aponta para um nó ou slot inexistente.', instance));
+        return;
+      }
+      if (!Number.isInteger(Number(slot)) || !Number.isInteger(Number(targetSlot)) ||
+          !Array.isArray(source.outputs) || !isRecord(source.outputs[Number(slot)]) ||
+          !Array.isArray(target.inputs) || !isRecord(target.inputs[Number(targetSlot)])) {
+        errors.push(issue('subgraph_link_slot_missing', 'Uma conexão expandida aponta para um slot inexistente.', instance));
+        return;
+      }
+      const id = nextLinkId++;
+      links.push(makeLink(id, from, slot, to, targetSlot, type));
+      target.inputs[Number(targetSlot)].link = id;
+      source.outputs[Number(slot)].links.push(id);
+    };
+    const addInputTarget = (slot, target, targetSlot, type) => {
+      const key = Number(slot);
+      const list = inputTargets.get(key) || [];
+      list.push({ nodeId: String(target), slot: Number(targetSlot), type });
+      inputTargets.set(key, list);
+    };
+    const resolveSource = (nodeId, slot) => {
+      const child = childResults.get(String(nodeId));
+      if (child) return child.outputSources.get(Number(slot)) || null;
+      const mapped = idMap.get(String(nodeId));
+      return mapped ? { nodeId: mapped, slot: Number(slot), type: undefined } : null;
+    };
+
+    for (const childResult of childResults.values()) {
+      nodes.push(...childResult.nodes);
+      links.push(...childResult.links);
+      for (const childNode of childResult.nodes) nodesById.set(String(childNode.id), childNode);
+      nextLinkId = Math.max(nextLinkId, ...childResult.links.map(link => Number(link[0]) + 1), 1);
+    }
+
+    // Every nested instance receives values/connections through its own exposed input slots.
+    for (const child of childNodes) {
+      const childResult = childResults.get(String(child.id));
+      const incoming = localLinks.filter(link => String(link.to) === String(child.id));
+      const connectedSlots = new Set(incoming.map(link => Number(link.targetSlot)));
+      for (const [slot, targets] of childResult.inputTargets) {
+        if (connectedSlots.has(slot)) continue;
+        const input = Array.isArray(child.inputs) ? child.inputs[slot] : undefined;
+        for (const target of targets) {
+          const targetNode = nodesById.get(target.nodeId);
+          const targetInput = targetNode?.inputs?.[target.slot];
+          if (!isRecord(targetInput)) {
+            errors.push(issue('subgraph_input_slot_missing', 'Uma entrada exposta do subgrafo aponta para um slot interno inexistente.', child));
+            continue;
+          }
+          if (isRecord(input) && 'value' in input) targetInput.value = input.value;
+          else targetInput.value = null;
+        }
+      }
+    }
+
+    for (const link of localLinks) {
+      const fromVirtualInput = String(link.from) === 'inputs';
+      const toVirtualOutput = String(link.to) === 'outputs';
+      const sourceIsChild = childIds.has(String(link.from));
+      const targetIsChild = childIds.has(String(link.to));
+
+      if (fromVirtualInput) {
+        if (toVirtualOutput) {
+          errors.push(issue('invalid_subgraph_passthrough', 'Uma conexão direta entre entrada e saída virtual não pode ser convertida sem um nó intermediário.', instance));
+        } else if (targetIsChild) {
+          const childResult = childResults.get(String(link.to));
+          const targets = childResult.inputTargets.get(Number(link.targetSlot)) || [];
+          for (const target of targets) addInputTarget(link.slot, target.nodeId, target.slot, target.type || link.type);
+        } else {
+          const target = idMap.get(String(link.to));
+          if (!target) errors.push(issue('invalid_subgraph_input_target', 'Uma entrada do subgrafo aponta para um nó interno inexistente.', instance));
+          else addInputTarget(link.slot, target, link.targetSlot, link.type);
+        }
+        continue;
+      }
+
+      const source = resolveSource(link.from, link.slot);
+      if (!source) {
+        errors.push(issue('invalid_subgraph_output_source', 'Uma conexão usa uma saída de subgrafo que não pôde ser resolvida.', instance));
+        continue;
+      }
+      if (toVirtualOutput) {
+        outputSources.set(Number(link.targetSlot), source);
+      } else if (targetIsChild) {
+        const childResult = childResults.get(String(link.to));
+        const targets = childResult.inputTargets.get(Number(link.targetSlot)) || [];
+        for (const target of targets) addLink(source.nodeId, source.slot, target.nodeId, target.slot, target.type || source.type || link.type);
+      } else {
+        const target = idMap.get(String(link.to));
+        if (!target) errors.push(issue('invalid_subgraph_link_target', 'Uma conexão aponta para um destino interno inexistente.', instance));
+        else addLink(source.nodeId, source.slot, target, link.targetSlot, source.type || link.type);
+      }
+    }
+
+    expandedNodeCount += nodes.length;
+    if (expandedNodeCount > maxExpandedNodes) {
+      errors.push(issue('subgraph_node_limit', 'A expansão excedeu o limite de ' + maxExpandedNodes + ' nós para evitar consumo excessivo de memória.', instance));
+      return null;
+    }
+
+    // Apply promoted widget values from the parent subgraph instance to their concrete interior widgets.
+    const proxyWidgets = instance?.properties?.proxyWidgets ?? instance?.proxyWidgets;
+    if (Array.isArray(proxyWidgets) && proxyWidgets.length) {
+      const exposedWidgets = Array.isArray(definition.widgets) ? definition.widgets : [];
+      for (let index = 0; index < proxyWidgets.length; index++) {
+        const mapping = proxyWidgets[index];
+        if (!Array.isArray(mapping) || mapping.length < 2) {
+          errors.push(issue('invalid_subgraph_proxy_widget', 'O mapeamento proxyWidgets possui uma entrada inválida.', instance));
+          continue;
+        }
+        const [sourceNodeId, widgetName] = mapping.map(String);
+        const targetId = idMap.get(sourceNodeId) || [...childResults.values()].map(result => result.nodes).flat().find(node => String(node.id).endsWith('__' + sourceNodeId))?.id;
+        const targetNode = nodesById.get(String(targetId));
+        const exposed = exposedWidgets.find(item => String(item?.id) === sourceNodeId && String(item?.name) === widgetName);
+        const valueIndex = exposed ? exposedWidgets.indexOf(exposed) : index;
+        const value = Array.isArray(instance.widgets_values) ? instance.widgets_values[valueIndex] : undefined;
+        if (!targetNode || value === undefined) {
+          errors.push(issue('unresolved_subgraph_proxy_widget', 'Não foi possível localizar o widget interno "' + widgetName + '" ou seu valor exposto.', instance));
+          continue;
+        }
+        const metadata = Array.isArray(targetNode.widgets) ? targetNode.widgets : [];
+        const widgetIndex = metadata.findIndex(item => item?.name === widgetName);
+        if (widgetIndex < 0 || !Array.isArray(targetNode.widgets_values)) {
+          errors.push(issue('unresolved_subgraph_proxy_widget', 'O widget interno "' + widgetName + '" não possui metadados suficientes para receber o valor exposto.', instance));
+          continue;
+        }
+        targetNode.widgets_values[widgetIndex] = value;
+      }
+    }
+
+    return { nodes, links, inputTargets, outputSources };
+  }
+
+  const rootLinks = normalizeLinks(workflow.links, null);
+  if (errors.length) return { workflow, errors };
+  const rootNodes = workflow.nodes.filter(isRecord);
+  const subgraphNodes = rootNodes.filter(node => isSubgraphNode(node, rootInstances));
   if (!subgraphNodes.length) {
     if (definitions.length) return { workflow, errors: [issue('unsupported_subgraphs', 'O workflow contém definições de subgrafo sem instâncias identificáveis. Reexporte o arquivo pelo editor ComfyUI para preservar os vínculos entre instâncias e definições.')] };
     return { workflow, errors: [] };
   }
-  if (rootLinks.length !== workflow.links.length) return { workflow, errors: [issue('malformed_subgraph_parent_link', 'O workflow contém conexões inválidas ao expandir subgrafos.')] };
+  if (rootNodes.length !== workflow.nodes.length) return { workflow, errors: [issue('malformed_subgraph_parent_node', 'O workflow principal contém nós inválidos.')] };
 
-  const flattenedNodes = rootNodes.filter(node => !subgraphNodes.includes(node)).map(node => ({
-    ...structuredClone(node),
-    inputs: Array.isArray(node?.inputs) ? node.inputs.map(input => isRecord(input) ? { ...input, link: null } : input) : node?.inputs,
-    outputs: Array.isArray(node?.outputs) ? node.outputs.map(output => isRecord(output) ? { ...output, links: [] } : output) : node?.outputs,
-  }));
-  const flattenedLinks = [];
-  const outputMapByNode = new Map();
-  const subgraphIds = new Set(subgraphNodes.map(node => String(node.id)));
+  const childResults = new Map();
+  const childIds = new Set(subgraphNodes.map(node => String(node.id)));
+  const normalNodes = rootNodes.filter(node => !childIds.has(String(node.id)));
+  const idMap = new Map(normalNodes.map(node => [String(node.id), String(node.id)]));
+  const nodes = normalNodes.map(node => cloneNode(node, String(node.id)));
+  const nodesById = new Map(nodes.map(node => [String(node.id), node]));
+  const links = [];
   let nextLinkId = Math.max(0, ...rootLinks.map(link => Number(link.id)).filter(Number.isFinite)) + 1;
-  const addLink = (from, slot, to, targetSlot, type) => {
-    const id = nextLinkId++;
-    flattenedLinks.push([id, String(from), Number(slot), String(to), Number(targetSlot), type || '*']);
-    const target = flattenedNodes.find(node => String(node.id) === String(to));
-    if (target && Array.isArray(target.inputs) && isRecord(target.inputs[targetSlot])) target.inputs[targetSlot].link = id;
-    const source = flattenedNodes.find(node => String(node.id) === String(from));
-    if (source && Array.isArray(source.outputs) && isRecord(source.outputs[slot])) {
-      const current = Array.isArray(source.outputs[slot].links) ? source.outputs[slot].links.filter(value => value !== null) : [];
-      source.outputs[slot].links = [...current, id];
+  const addRootLink = (from, slot, to, targetSlot, type) => {
+    const source = nodesById.get(String(from));
+    const target = nodesById.get(String(to));
+    if (!source || !target || !Array.isArray(source.outputs) || !isRecord(source.outputs[Number(slot)]) ||
+        !Array.isArray(target.inputs) || !isRecord(target.inputs[Number(targetSlot)])) {
+      errors.push(issue('subgraph_link_endpoint_missing', 'Uma conexão do workflow expandido aponta para um nó ou slot inexistente.'));
+      return;
     }
+    const id = nextLinkId++;
+    links.push(makeLink(id, from, slot, to, targetSlot, type));
+    target.inputs[Number(targetSlot)].link = id;
+    source.outputs[Number(slot)].links.push(id);
   };
+  for (const node of subgraphNodes) {
+    const definitionId = getDefinitionId(node, rootInstances);
+    const result = expandDefinition(node, definitionId, 'sg' + String(node.id).replace(/[^a-zA-Z0-9_-]/g, '_'), [], 1);
+    if (!result) continue;
+    childResults.set(String(node.id), result);
+    nodes.push(...result.nodes);
+    for (const childNode of result.nodes) nodesById.set(String(childNode.id), childNode);
+    links.push(...result.links);
+    nextLinkId = Math.max(nextLinkId, ...result.links.map(link => Number(link[0]) + 1), 1);
+  }
+  if (errors.length) return { workflow, errors };
 
   for (const node of subgraphNodes) {
-    const instanceId = String(node.id);
-    const definitionId = instances.get(instanceId) || String(node.type || node.class_type || '');
-    const definition = definitionsById.get(definitionId);
-    if (!definition || !Array.isArray(definition.nodes) || !Array.isArray(definition.links) ||
-        !Array.isArray(definition.inputs) || !Array.isArray(definition.outputs)) {
-      return { workflow, errors: [issue('invalid_subgraph_definition', 'A definição do subgrafo ' + definitionId + ' está incompleta (nodes, links, inputs ou outputs ausentes).', node)] };
-    }
-    if (definition.nodes.some(inner => {
-      if (!isRecord(inner)) return false;
-      const innerType = String(inner.type || inner.class_type || '');
-      return definitionsById.has(innerType) || (Array.isArray(definition.subgraphs) && definition.subgraphs.some(item => String(item.id) === String(inner.id)));
-    })) {
-      return { workflow, errors: [issue('nested_subgraph_not_supported', 'Este subgrafo contém outro subgrafo aninhado. A expansão recursiva será habilitada após validar o encadeamento de entradas e saídas entre níveis.', node)] };
-    }
-    if (Array.isArray(node.proxyWidgets) && node.proxyWidgets.length || Array.isArray(definition.widgets) && definition.widgets.length) {
-      return { workflow, errors: [issue('subgraph_proxy_widgets_not_supported', 'Este subgrafo expõe widgets internos (proxyWidgets). A conversão atual aceita entradas e saídas conectadas, mas não altera widgets internos por proxy.', node)] };
-    }
-
-    const incoming = new Map();
-    for (const link of rootLinks.filter(item => String(item.to) === instanceId)) incoming.set(Number(link.targetSlot), link);
-    const prefix = 'sg' + instanceId.replace(/[^a-zA-Z0-9_-]/g, '_') + '__';
-    const internalId = value => prefix + String(value);
-    const internalNodes = definition.nodes.filter(isRecord).map(inner => {
-      const clone = structuredClone(inner);
-      clone.id = internalId(inner.id);
-      if (Array.isArray(clone.outputs)) clone.outputs = clone.outputs.map(output => isRecord(output) ? { ...output, links: [] } : output);
-      if (Array.isArray(clone.inputs)) clone.inputs = clone.inputs.map(input => isRecord(input) ? { ...input, link: null } : input);
-      return clone;
-    });
-    flattenedNodes.push(...internalNodes);
-    const internalById = new Map(definition.nodes.filter(isRecord).map(inner => [String(inner.id), internalId(inner.id)]));
-    const outputSources = new Map();
-    for (const raw of definition.links) {
-      const link = normalizeGraphLink(raw);
-      if (!link || link.id === undefined || link.from === undefined || link.to === undefined) {
-        return { workflow, errors: [issue('malformed_subgraph_link', 'O subgrafo ' + definitionId + ' contém uma conexão inválida.', node)] };
-      }
-      if (String(link.from) === 'inputs') {
-        const outer = incoming.get(Number(link.slot));
-        const innerTarget = internalById.get(String(link.to));
-        if (!innerTarget) return { workflow, errors: [issue('invalid_subgraph_input_target', 'Uma entrada do subgrafo aponta para um nó interno inexistente.', node)] };
-        const targetNode = flattenedNodes.find(item => String(item.id) === innerTarget);
-        const targetInput = targetNode?.inputs?.[Number(link.targetSlot)];
-        if (!isRecord(targetInput)) return { workflow, errors: [issue('invalid_subgraph_input_slot', 'Uma entrada do subgrafo aponta para um slot interno inexistente.', node)] };
-        if (outer) {
-          const sourceNode = flattenedNodes.find(item => String(item.id) === String(outer.from));
-          if (!sourceNode) return { workflow, errors: [issue('subgraph_input_source_unresolved', 'A origem de uma entrada conectada ao subgrafo não foi encontrada.', node)] };
-          addLink(outer.from, outer.slot, innerTarget, link.targetSlot, link.type || outer.type);
-        } else {
-          const outerInput = Array.isArray(node.inputs) ? node.inputs[Number(link.slot)] : undefined;
-          if (isRecord(outerInput) && 'value' in outerInput) targetInput.value = outerInput.value;
-          else targetInput.value = null;
-        }
-      } else if (String(link.to) === 'outputs') {
-        outputSources.set(Number(link.targetSlot), { nodeId: internalById.get(String(link.from)), slot: Number(link.slot), type: link.type });
-      } else {
-        const source = internalById.get(String(link.from));
-        const target = internalById.get(String(link.to));
-        if (!source || !target) return { workflow, errors: [issue('dangling_subgraph_link', 'Uma conexão interna do subgrafo aponta para um nó inexistente.', node)] };
-        addLink(source, link.slot, target, link.targetSlot, link.type);
+    const result = childResults.get(String(node.id));
+    const incoming = rootLinks.filter(link => String(link.to) === String(node.id));
+    const connectedSlots = new Set(incoming.map(link => Number(link.targetSlot)));
+    for (const [slot, targets] of result.inputTargets) {
+      if (connectedSlots.has(slot)) continue;
+      const input = Array.isArray(node.inputs) ? node.inputs[slot] : undefined;
+      for (const target of targets) {
+        const targetInput = nodesById.get(target.nodeId)?.inputs?.[target.slot];
+        if (!isRecord(targetInput)) errors.push(issue('subgraph_input_slot_missing', 'Uma entrada exposta aponta para um slot interno inexistente.', node));
+        else if (isRecord(input) && 'value' in input) targetInput.value = input.value;
+        else targetInput.value = null;
       }
     }
-    outputMapByNode.set(instanceId, outputSources);
   }
-
   for (const link of rootLinks) {
-    const sourceIsSubgraph = subgraphIds.has(String(link.from));
-    const targetIsSubgraph = subgraphIds.has(String(link.to));
-    if (targetIsSubgraph) continue;
-    if (sourceIsSubgraph) {
-      const output = outputMapByNode.get(String(link.from))?.get(Number(link.slot));
-      if (!output?.nodeId) return { workflow, errors: [issue('unresolved_subgraph_output', 'Uma saída do subgrafo não está conectada a um nó interno.', rootNodes.find(item => String(item?.id) === String(link.from)))] };
-      addLink(output.nodeId, output.slot, link.to, link.targetSlot, output.type || link.type);
+    const sourceIsChild = childIds.has(String(link.from));
+    const targetIsChild = childIds.has(String(link.to));
+    if (targetIsChild) {
+      const targets = childResults.get(String(link.to))?.inputTargets.get(Number(link.targetSlot)) || [];
+      const source = sourceIsChild
+        ? childResults.get(String(link.from))?.outputSources.get(Number(link.slot))
+        : { nodeId: String(link.from), slot: Number(link.slot), type: link.type };
+      if (!source) {
+        errors.push(issue('unresolved_subgraph_input_source', 'A origem de uma entrada conectada a um subgrafo não foi encontrada.'));
+        continue;
+      }
+      for (const target of targets) addRootLink(source.nodeId, source.slot, target.nodeId, target.slot, target.type || source.type || link.type);
+    } else if (sourceIsChild) {
+      const source = childResults.get(String(link.from))?.outputSources.get(Number(link.slot));
+      if (!source) errors.push(issue('unresolved_subgraph_output', 'Uma saída do subgrafo não está conectada a um nó interno.', subgraphNodes.find(item => String(item.id) === String(link.from))));
+      else addRootLink(source.nodeId, source.slot, link.to, link.targetSlot, source.type || link.type);
     } else {
-      addLink(link.from, link.slot, link.to, link.targetSlot, link.type);
+      addRootLink(link.from, link.slot, link.to, link.targetSlot, link.type);
     }
   }
+  if (errors.length) return { workflow, errors };
 
-  const expanded = { ...workflow, nodes: flattenedNodes, links: flattenedLinks };
+  const expanded = { ...workflow, nodes, links };
   delete expanded.subgraphs;
   if (isRecord(expanded.definitions)) {
     expanded.definitions = { ...expanded.definitions };
