@@ -135,7 +135,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
   const code="import runpy,sys; p=sys.argv[1]; sys.argv=[p]; runpy.run_path(p,run_name='__main__')";
   const request=JSON.stringify({operation,payload:{modelsRoot,...payload}});
   const {stdout}=await run(state.selected.executable,['-c',code,worker],options.timeout||3600000,request+'\n',options.signal,runtimeEnv);
-  const lines=stdout.trim().split(/\\r?\\n/);
+  const lines=stdout.trim().split(/\r?\n/);
   let result;
   try{result=JSON.parse(lines.at(-1));}
   catch{throw Object.assign(new Error('Resposta inválida do adaptador Diffusers: '+stdout.slice(-1000)),{status:502});}
