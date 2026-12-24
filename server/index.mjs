@@ -585,7 +585,7 @@ const vectorIndex = await createVectorIndexService({ indexPath: path.resolve(pro
 const objectStorage = createObjectStorageService({ root: path.resolve(process.env.MULTIAI_OBJECT_STORAGE_PATH || path.join(ROOT, 'data', 'object-storage')) });
 const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
 const videoAIUpscaling = createVideoAIUpscalingService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_AI_UPSCALE_PATH || path.join(ROOT, 'data', 'ai-upscales')) });
-const videoAIEnhancement = createVideoAIEnhancementService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_AI_ENHANCEMENT_PATH || path.join(ROOT, 'data', 'ai-enhancements')), resolveComfyUIEndpoint: requestPath => comfyRouting.resolveEndpoint('', requestPath), rememberComfyUIPrompt: comfyRouting.rememberPrompt, rememberComfyUIHistory: comfyRouting.rememberHistory });
+const videoAIEnhancement = createVideoAIEnhancementService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_AI_ENHANCEMENT_PATH || path.join(ROOT, 'data', 'ai-enhancements')) });
 const localVideoRuntime = createLocalVideoRuntime({onGenerate:async(result,input,outputPath)=>{
   const projectId=String(input.projectId||'');
   if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!outputPath)return result;
