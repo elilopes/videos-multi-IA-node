@@ -165,12 +165,12 @@ export function createComfyCustomNodeManager({getRuntime,fetchImpl=fetch,spawnIm
   }
   async function mutate(kind,payload={}){
     if(busy)throw Object.assign(new Error('Outra operação de custom nodes está em andamento.'),{status:409,code:'CUSTOM_NODE_OPERATION_BUSY'});
-    busy=true;let tempRoot=null;
+    busy=true;let tempRoot=null,stagingPath=null;
     try{
       const {root,python,customRoot}=await runtimePaths(getRuntime);
       if(kind==='remove'){
-        const name=safeName(payload.name),target=path.join(customRoot,name),real=await fs.realpath(target).catch(()=>null);
-        if(!real||!inside(customRoot,real))throw Object.assign(new Error('Custom node não encontrado.'),{status:404,code:'CUSTOM_NODE_NOT_FOUND'});
+        const name=safeName(payload.name),target=path.join(customRoot,name),targetStat=await fs.lstat(target).catch(()=>null),real=await fs.realpath(target).catch(()=>null);
+        if(!targetStat||targetStat.isSymbolicLink()||!real||!inside(customRoot,real))throw Object.assign(new Error('Custom node não encontrado.'),{status:404,code:'CUSTOM_NODE_NOT_FOUND'});
         const marker=JSON.parse(await fs.readFile(path.join(real,MARKER),'utf8').catch(()=> 'null'));
         if(marker?.owner!=='MultiAI Film Studio')throw Object.assign(new Error('Remoção bloqueada: nó não gerenciado pelo MultiAI. Faça backup e remova manualmente.'),{status:403,code:'CUSTOM_NODE_NOT_MANAGED'});
         await fs.rm(real,{recursive:true,force:false});
@@ -195,16 +195,16 @@ export function createComfyCustomNodeManager({getRuntime,fetchImpl=fetch,spawnIm
       await fs.writeFile(dependencyFile,requirements.join(String.fromCharCode(10)),{mode:0o600});
       await fs.cp(packageRoot,staging,{recursive:true,errorOnExist:true,dereference:false});
       const marker={owner:'MultiAI Film Studio',name,repository:'https://github.com/'+repo.owner+'/'+repo.repository,ref,archiveSha256:hash,installedAt:new Date().toISOString(),pythonVersion:compat.pythonVersion,comfyVersion:compat.comfyVersion,dependencies:requirements,version:info.manifest?.version||null};
-      await fs.writeFile(path.join(staging,MARKER),JSON.stringify(marker,null,2),{mode:0o600});
+      await fs.writeFile(path.join(stagingPath,MARKER),JSON.stringify(marker,null,2),{mode:0o600});
       if(requirements.length){
         const args=['-m','pip','install','--disable-pip-version-check','--no-input'];if(kind==='update')args.push('--upgrade');args.push('-r',dependencyFile);
         await run(python,args,{cwd:root,timeoutMs:900000,spawnImpl});await run(python,['-m','pip','check'],{cwd:root,timeoutMs:300000,spawnImpl});
       }
       let backup=null;if(existing){backup=path.join(customRoot,'.multiai-backup-'+randomUUID());await fs.rename(target,backup);}
-      try{await fs.rename(staging,target);}catch(error){if(backup)await fs.rename(backup,target).catch(()=>{});throw error;}
+      try{await fs.rename(stagingPath,target);stagingPath=null;}catch(error){if(backup)await fs.rename(backup,target).catch(()=>{});throw error;}
       if(backup)await fs.rm(backup,{recursive:true,force:true});
       return {installed:name,updated:Boolean(existing),repository:marker.repository,ref,archiveSha256:hash,dependenciesInstalled:requirements.length,dependencies:requirements,compatibility:compat,restartRequired:true};
-    }finally{if(tempRoot)await fs.rm(tempRoot,{recursive:true,force:true}).catch(()=>{});busy=false;}
+    }finally{if(stagingPath)await fs.rm(stagingPath,{recursive:true,force:true}).catch(()=>{});if(tempRoot)await fs.rm(tempRoot,{recursive:true,force:true}).catch(()=>{});busy=false;}
   }
   async function verify(){
     const inventory=await list(),{root,python}=await runtimePaths(getRuntime);
