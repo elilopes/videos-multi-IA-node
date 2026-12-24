@@ -50,7 +50,8 @@ export function createNativeWorkflowService({statePath,onNodeState=()=>{},onResu
     if(!workflow)throw Object.assign(new Error('Workflow nativo não encontrado.'),{status:404});
     const job={id:options.jobId||context.orchestratorJobId||'inline',workflowId,projectId:String(context.projectId||''),status:'running',createdAt:new Date().toISOString()};
     const result=await createWorkflowEngine({nodeTypes:registeredNodes,signal:options.signal,onNodeState:state=>onNodeState({...job,node:state})}).execute(workflow,context);
-    return onResult({job,result,context});
+    if(options.signal?.aborted)throw Object.assign(new Error('Execução cancelada antes da publicação do resultado.'),{status:499,code:'WORKFLOW_CANCELLED'});
+    return onResult({job,result,context,signal:options.signal});
   }
   return {
     recover,

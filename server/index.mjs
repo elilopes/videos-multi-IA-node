@@ -1099,7 +1099,7 @@ server.headersTimeout = 60 * 1000;
       } catch (error) { return send(res,error.status||400,{error:error.message||'Falha ao enfileirar workflow nativo.',code:error.code||'NATIVE_WORKFLOW_EXECUTION_FAILED'}); }
     }
     const toNativeWorkflowJob=job=>({...job,workflowId:job.workflowId||job.nativeWorkflowId||null,status:job.status==='submitting'?'running':job.status});
-    const nativeWorkflowJobs=()=>videoOrchestrator.list().filter(job=>['workflow','diffusers'].includes(job.plan?.selected?.runtime)).map(toNativeWorkflowJob);
+    const nativeWorkflowJobs=()=>videoOrchestrator.list().filter(job=>['workflow','diffusers','native'].includes(job.plan?.selected?.runtime)).map(toNativeWorkflowJob);
     if (url.pathname === '/api/workflows/native/jobs' && req.method === 'GET') {
       const projectId=String(url.searchParams.get('projectId')||'');
       return send(res,200,{jobs:nativeWorkflowJobs().filter(job=>!projectId||job.projectId===projectId)});

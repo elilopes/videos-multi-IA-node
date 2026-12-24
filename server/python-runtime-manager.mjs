@@ -5,8 +5,8 @@ import fs from 'node:fs/promises';
 const run=(command,args,timeout=20000,input='',signal,env={})=>new Promise((resolve,reject)=>{
  const child=spawn(command,args,{windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...process.env,...env}});
  let stdout='',stderr='',settled=false;
- const timer=setTimeout(()=>{if(settled)return;settled=true;child.kill('SIGKILL');reject(Object.assign(new Error('Tempo limite do processo Python/pip.'),{status:504}));},timeout);
- const abort=()=>{if(settled)return;settled=true;child.kill('SIGTERM');setTimeout(()=>{if(child.exitCode===null)child.kill('SIGKILL');},1500);reject(Object.assign(new Error('Execução Python cancelada.'),{status:499,code:'WORKFLOW_CANCELLED'}));};
+ const timer=setTimeout(()=>{if(settled)return;settled=true;signal?.removeEventListener('abort',abort);child.kill('SIGKILL');reject(Object.assign(new Error('Tempo limite do processo Python/pip.'),{status:504}));},timeout);
+ const abort=()=>{if(settled)return;settled=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);child.kill('SIGTERM');setTimeout(()=>{if(child.exitCode===null)child.kill('SIGKILL');},1500);reject(Object.assign(new Error('Execução Python cancelada.'),{status:499,code:'WORKFLOW_CANCELLED'}));};
  if(signal?.aborted){abort();return;}
  signal?.addEventListener('abort',abort,{once:true});
  child.stdout.on('data',chunk=>stdout+=chunk);
