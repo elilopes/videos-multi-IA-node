@@ -697,3 +697,73 @@ test('rejects malformed stringified proxyWidgets instead of dropping exposed val
   assert.equal(result.ok, false);
   assert.ok(result.errors.some(item => item.code === 'invalid_subgraph_proxy_widget'));
 });
+
+
+test('resolves long chains of sibling passthrough subgraphs and preserves fan-out', () => {
+  const ids = [
+    '50000000-0000-0000-0000-000000000001',
+    '50000000-0000-0000-0000-000000000002',
+    '50000000-0000-0000-0000-000000000003',
+  ];
+  const info = {
+    ClipSource: { input: { required: {} }, output: ['CLIP'] },
+    ClipSink: { input: { required: { clip: ['CLIP', { forceInput: true }] } } },
+  };
+  const definition = id => ({
+    id,
+    inputs: [{ id: 0, name: 'clip', type: 'CLIP' }],
+    outputs: [{ id: 0, name: 'clip', type: 'CLIP' }],
+    nodes: [],
+    links: [[1, 'inputs', 0, 'outputs', 0, 'CLIP']],
+  });
+  const result = convertComfyVisualWorkflow({
+    nodes: [
+      { id: 1, type: 'ClipSource', mode: 0, inputs: [], outputs: [{ links: [10] }] },
+      ...ids.map((type, index) => ({
+        id: index + 2, type, mode: 0,
+        inputs: [{ name: 'clip', link: index === 0 ? 10 : 10 + index }],
+        outputs: [{ links: [11 + index] }],
+      })),
+      { id: 10, type: 'ClipSink', mode: 0, inputs: [{ name: 'clip', link: 14 }], outputs: [] },
+      { id: 11, type: 'ClipSink', mode: 0, inputs: [{ name: 'clip', link: 15 }], outputs: [] },
+    ],
+    links: [
+      [10, 1, 0, 2, 0, 'CLIP'],
+      [11, 2, 0, 3, 0, 'CLIP'],
+      [12, 3, 0, 4, 0, 'CLIP'],
+      [14, 4, 0, 10, 0, 'CLIP'],
+      [15, 4, 0, 11, 0, 'CLIP'],
+    ],
+    definitions: { subgraphs: Object.fromEntries(ids.map(id => [id, definition(id)])) },
+  }, info);
+  assert.equal(result.ok, true);
+  const sinks = Object.values(result.prompt).filter(node => node.class_type === 'ClipSink');
+  assert.equal(sinks.length, 2);
+  assert.deepEqual(sinks.map(node => node.inputs.clip), [['1', 0], ['1', 0]]);
+});
+
+test('rejects cyclic passthrough chains between sibling subgraphs', () => {
+  const a = '50000000-0000-0000-0000-000000000011';
+  const b = '50000000-0000-0000-0000-000000000012';
+  const info = {
+    ClipSink: { input: { required: { clip: ['CLIP', { forceInput: true }] } } },
+  };
+  const definition = id => ({
+    id,
+    inputs: [{ id: 0, name: 'clip', type: 'CLIP' }],
+    outputs: [{ id: 0, name: 'clip', type: 'CLIP' }],
+    nodes: [],
+    links: [[1, 'inputs', 0, 'outputs', 0, 'CLIP']],
+  });
+  const result = convertComfyVisualWorkflow({
+    nodes: [
+      { id: 1, type: a, inputs: [{ name: 'clip', link: 2 }], outputs: [{ links: [1] }] },
+      { id: 2, type: b, inputs: [{ name: 'clip', link: 1 }], outputs: [{ links: [2] }] },
+      { id: 3, type: 'ClipSink', inputs: [{ name: 'clip', link: 3 }], outputs: [] },
+    ],
+    links: [[1, 1, 0, 2, 0, 'CLIP'], [2, 2, 0, 1, 0, 'CLIP'], [3, 1, 0, 3, 0, 'CLIP']],
+    definitions: { subgraphs: { [a]: definition(a), [b]: definition(b) } },
+  }, info);
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some(item => item.code === 'recursive_passthrough_chain'));
+});
