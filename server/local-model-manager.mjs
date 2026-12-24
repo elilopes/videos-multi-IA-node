@@ -4,10 +4,9 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { createComfyUIModelInstaller } from './comfyui-model-installer.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const MODELS = path.resolve(process.env.MULTIAI_MODELS_PATH || path.join(ROOT, 'modelos'));
+const MODELS = path.resolve(process.env.MULTIAI_MODELS_PATH || path.join(ROOT, 'data', 'models'));
 const SAFE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 // Explicit allowlist: only model repositories reviewed as official sources are downloadable.
@@ -105,8 +104,8 @@ async function downloadFile(url, destination, expectedSize) {
 }
 
 export function createLocalModelManager() {
-  const comfyInstaller = createComfyUIModelInstaller();
-  const download = async ({ modelId, revision = 'main', variant = 'default', installComfyUI = false }) => {
+    const download = async ({ modelId, revision = 'main', variant = 'default', installComfyUI = false }) => {
+    if (installComfyUI) throw Object.assign(new Error('Instalação em pastas/runtime ComfyUI foi removida. Os modelos são armazenados na biblioteca nativa MultiAI.'), { status: 410, code: 'COMFYUI_INSTALL_REMOVED' });
     if (!SAFE_ID.test(String(modelId || ''))) throw Object.assign(new Error('ID de modelo inválido.'), { status: 400 });
     const source = SOURCES[modelId];
     if (!source) throw Object.assign(new Error('Este modelo ainda não possui um repositório oficial único validado para download automático. Use os links oficiais ou importe os pesos manualmente.'), { status: 409 });
@@ -189,8 +188,7 @@ export function createLocalModelManager() {
     await fs.writeFile(tempManifest, JSON.stringify(manifest, null, 2), { mode: 0o600 });
     await fs.rename(tempManifest, manifestPath);
     const result = { modelId, repository, revision: resolvedRevision, version: modelVersion, variant, files: manifest.files.length, totalBytes: manifest.totalBytes, manifestPath, integrity: 'verified', manifest };
-    if (installComfyUI) result.comfyui = await comfyInstaller.install({ modelId, modelDir, manifest });
     return result;
   };
-  return { download, detectComfyUI: comfyInstaller.detect };
+  return { download };
 }
