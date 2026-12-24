@@ -533,6 +533,8 @@ const comfyRuntime = createComfyUIRuntime();
 const { createComfyUIRouting } = await import('./comfyui-routing.mjs');
 const comfyRouting = createComfyUIRouting({ getInternalStatus: () => comfyRuntime.status() });
 const { createComfyNodeCatalogService, queryComfyNodeCatalog, diagnoseComfyWorkflowNodes } = await import('./comfyui-node-catalog.mjs');
+const { createComfyCustomNodeManager } = await import('./comfyui-custom-node-manager.mjs');
+const comfyCustomNodeManager = createComfyCustomNodeManager({ getRuntime: () => comfyRuntime.status() });
 const comfyNodeCatalog = createComfyNodeCatalogService({
   fetchObjectInfo: async ({ baseUrl = '' } = {}) => {
     const endpoint = await comfyRouting.resolveEndpoint(baseUrl, '/object_info');
@@ -978,6 +980,26 @@ server.headersTimeout = 60 * 1000;
     if (url.pathname === '/api/local-ai/ollama' && req.method === 'GET') return send(res, 200, { result: await ollamaRuntime.detect() });
     if (url.pathname === '/api/local-ai/comfyui-detect' && req.method === 'GET') { try { return send(res, 200, { result: await localModelManager.detectComfyUI() }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao detectar ComfyUI.' }); } }
     if (url.pathname === '/api/comfyui/runtime' && req.method === 'GET') { try { return send(res, 200, await comfyRuntime.status()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar runtime ComfyUI.' }); } }
+    if (url.pathname === '/api/comfyui/custom-nodes' && req.method === 'GET') {
+      try { return send(res, 200, await comfyCustomNodeManager.list()); }
+      catch (error) { return send(res, error.status || 503, { error: error.message || 'Falha ao listar custom nodes.', code: error.code || 'CUSTOM_NODE_LIST_FAILED' }); }
+    }
+    if (url.pathname === '/api/comfyui/custom-nodes/verify' && req.method === 'POST') {
+      try { return send(res, 200, await comfyCustomNodeManager.verify()); }
+      catch (error) { return send(res, error.status || 503, { error: error.message || 'Falha ao verificar dependências.', code: error.code || 'CUSTOM_NODE_VERIFY_FAILED' }); }
+    }
+    if (url.pathname === '/api/comfyui/custom-nodes/install' && req.method === 'POST') {
+      try { const input = await bodyJson(req, 64 * 1024); return send(res, 200, await comfyCustomNodeManager.install(input)); }
+      catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao instalar custom node.', code: error.code || 'CUSTOM_NODE_INSTALL_FAILED', details: error.details || null }); }
+    }
+    if (url.pathname === '/api/comfyui/custom-nodes/update' && req.method === 'POST') {
+      try { const input = await bodyJson(req, 64 * 1024); return send(res, 200, await comfyCustomNodeManager.update(input)); }
+      catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao atualizar custom node.', code: error.code || 'CUSTOM_NODE_UPDATE_FAILED', details: error.details || null }); }
+    }
+    if (url.pathname === '/api/comfyui/custom-nodes/remove' && req.method === 'POST') {
+      try { const input = await bodyJson(req, 16 * 1024); return send(res, 200, await comfyCustomNodeManager.remove(input)); }
+      catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao remover custom node.', code: error.code || 'CUSTOM_NODE_REMOVE_FAILED' }); }
+    }
     if (url.pathname === '/api/comfyui/nodes/catalog' && req.method === 'GET') {
       try {
         const baseUrl = String(req.headers['x-comfyui-base-url'] || '').trim();
