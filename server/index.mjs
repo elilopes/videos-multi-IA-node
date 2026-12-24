@@ -632,7 +632,7 @@ const runNativeDiffusersVideo=async input=>{
     nodes.push({id:'image',type:'image.load',label:'Reference image',inputs:{path:path.relative(pythonRuntimeManager.modelsRoot,temporaryImage)}});
     edges.push({id:'image-to-video',from:{node:'image',port:'image'},to:{node:'video',port:'image'}});
   }
-  const workflow=createWorkflow({id:'orchestrator-'+randomBytes(12).toString('hex'),name:'Local Diffusers · '+modelId,projectId,nodes,edges,outputs:[{node:'video',port:'video',name:'video'}]});
+  const workflow=createWorkflow({id:'orchestrator-'+randomBytes(12).toString('hex'),name:'Local Diffusers · '+modelId,nodes,edges,outputs:[{node:'video',port:'video',name:'video'}]});workflow.projectId=projectId;
   try{
     await nativeWorkflowService.save(workflow);
     const submitted=await nativeWorkflowService.execute(workflow.id,{projectId,sceneId:String(input.sceneId||''),prompt,source:'video-orchestrator'});
