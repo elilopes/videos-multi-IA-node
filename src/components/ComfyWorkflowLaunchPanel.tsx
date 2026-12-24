@@ -3,6 +3,7 @@ import { Play, RefreshCw } from 'lucide-react';
 import { db, makeId, now } from '../lib/db';
 import type { Scene } from '../lib/types';
 import { convertComfyVisualWorkflow } from '../lib/comfyui-workflow-converter.mjs';
+import { getComfyMediaUploadAdapter, getComfyUploadedInputValue, parseComfyMediaMappings } from '../lib/comfyui-media-mapping.mjs';
 
 type Workflow={id:string;projectId:string;name:string;format:'api'|'visual';workflowJson:string;workflowSourceJson:string;createdAt:string;updatedAt:string;revision:number};
 type Run={id:string;projectId?:string;sceneId?:string;promptId:string;workflowName:string;status:'queued'|'running'|'completed'|'failed'|'cancelled';createdAt:string;updatedAt:string;outputs:string[];error?:string;workflowSnapshot?:string;promptText?:string};
@@ -67,7 +68,8 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
    if(selected.format==='visual'){
     const visual=JSON.parse(selected.workflowSourceJson);
     const objectInfo=await request('/object_info');
-    const converted=convertComfyVisualWorkflow(visual,objectInfo);
+    const mappings=parseComfyMediaMappings(referenceMappings);
+    const converted=convertComfyVisualWorkflow(visual,objectInfo,{allowComboInputs:new Set(mappings.map(item=>item.nodeId+'.'+item.inputName))});
     if(!converted.ok){
      const details=converted.errors.slice(0,12).map((item:any)=>[
       '['+item.code+']',
@@ -95,28 +97,27 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
    if(scene.synopsis)promptParts.push('CONTEXTO DA CENA: '+scene.synopsis);
    node.inputs[settings.promptInput]=promptParts.join('\n\n');
    if(settings.negativeNodeId&&graph[settings.negativeNodeId]?.inputs&&settings.negativeInput in graph[settings.negativeNodeId].inputs)graph[settings.negativeNodeId].inputs[settings.negativeInput]=negative;
-   // Upload explicit image references (including masks and first/last-frame stills)
-   // before queueing. Video upload is intentionally not guessed: custom video nodes
-   // use different upload protocols and must be mapped by a later adapter.
-   const mappingLines=referenceMappings.split('\n').map(line=>line.trim()).filter(Boolean);
-   if(mappingLines.length&&!referenceFiles.length)throw new Error('Há mapeamentos de mídia, mas nenhum arquivo foi selecionado.');
+   // Uploads explicitos: imagens pelo endpoint padrão e vídeos/áudios apenas
+   // nos nós de upload conhecidos do VideoHelperSuite.
+   const mappings=parseComfyMediaMappings(referenceMappings);
+   if(mappings.length&&!referenceFiles.length)throw new Error('Há mapeamentos de mídia, mas nenhum arquivo foi selecionado.');
    const uploadedByName=new Map<string,string>();
    for(const file of referenceFiles){
-    if(!file.type.startsWith('image/'))throw new Error('O envio direto nesta versão aceita imagens e máscaras. Para vídeo, use um nó de entrada já disponível no servidor ComfyUI.');
-    const form=new FormData();form.append('image',file,file.name);form.append('type','input');form.append('overwrite','true');
-    const uploaded=await request('/upload/image',{method:'POST',body:form});
-    if(typeof uploaded.name!=='string'||!uploaded.name)throw new Error('ComfyUI não retornou o nome do arquivo enviado: '+file.name);
-    uploadedByName.set(file.name,uploaded.name);
+    const fileMappings=mappings.filter(item=>item.fileName===file.name);
+    const firstMapping=fileMappings[0];
+    const targetNode=firstMapping?graph[firstMapping.nodeId]:null;
+    const adapter=getComfyMediaUploadAdapter(targetNode?.class_type,firstMapping?.inputName,file);
+    if(!adapter)throw new Error('Não há adaptador de upload seguro para '+file.name+'. Imagens são aceitas em entradas mapeadas; vídeos exigem VHS_LoadVideo/VHS_LoadVideoFFmpeg e a entrada video; áudio exige VHS_LoadAudioUpload e a entrada audio.');
+    const form=new FormData();form.append(adapter.formField,file,file.name);form.append('type',adapter.uploadType);form.append('overwrite','true');
+    const uploaded=await request(adapter.endpoint,{method:'POST',body:form});
+    uploadedByName.set(file.name,getComfyUploadedInputValue(uploaded));
    }
-   for(const line of mappingLines){
-    const match=line.match(/^([^.\s]+)\.([^=\s]+)\s*=\s*(.+)$/);
-    if(!match)throw new Error('Mapeamento inválido: '+line+'. Use nodeId.inputName=nome-do-arquivo.');
-    const [,nodeId,inputName,fileName]=match;
-    const target=graph[nodeId];
-    if(!target?.inputs||!(inputName in target.inputs))throw new Error('O nó '+nodeId+' não possui a entrada API '+inputName+'.');
-    const uploadedName=uploadedByName.get(fileName.trim());
-    if(!uploadedName)throw new Error('Arquivo não selecionado para o mapeamento: '+fileName.trim());
-    target.inputs[inputName]=uploadedName;
+   for(const mapping of mappings){
+    const target=graph[mapping.nodeId];
+    if(!target?.inputs||!(mapping.inputName in target.inputs))throw new Error('O nó '+mapping.nodeId+' não possui a entrada API '+mapping.inputName+'.');
+    const uploadedName=uploadedByName.get(mapping.fileName);
+    if(!uploadedName)throw new Error('Arquivo não selecionado para o mapeamento: '+mapping.fileName);
+    target.inputs[mapping.inputName]=uploadedName;
    }
    const result=await request('/prompt',{method:'POST',body:JSON.stringify({prompt:graph,client_id:makeId()})});
    if(!result.prompt_id)throw new Error('ComfyUI não retornou prompt_id: '+JSON.stringify(result).slice(0,400));
@@ -169,10 +170,10 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
    <label>Cena<select value={sceneId} onChange={e=>setSceneId(e.target.value)}><option value="">Selecione uma cena</option>{scenes.map(item=><option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
    <label>Prompt<textarea rows={3} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Descreva o vídeo ou a alteração que deseja gerar."/></label>
    <label>Prompt negativo (opcional)<textarea rows={2} value={negative} onChange={e=>setNegative(e.target.value)}/></label>
-   <label>Imagens de referência, máscaras e quadros inicial/final<input type="file" accept="image/*" multiple onChange={e=>setReferenceFiles(Array.from(e.target.files||[]))}/></label>
+   <label>Imagens, vídeos e áudios de referência<input type="file" accept="image/*,video/*,audio/*,.mp4,.webm,.mov,.m4v,.mkv,.avi,.wav,.mp3,.ogg,.m4a,.flac,.aac,.opus" multiple onChange={e=>setReferenceFiles(Array.from(e.target.files||[]))}/></label>
    {referenceFiles.length>0&&<p className="planner-note">{referenceFiles.map(file=>file.name).join(' · ')}</p>}
-   <label>Mapeamento das imagens (opcional)<textarea rows={3} value={referenceMappings} onChange={e=>setReferenceMappings(e.target.value)} placeholder={'Um mapeamento por linha. Ex.:\n12.image=referencia.png\n18.image=mascara.png'}/></label>
-   <p className="planner-note">O arquivo é enviado para a pasta input do ComfyUI. Informe o ID do nó e o nome da entrada no formato API. Vídeos e protocolos específicos de custom nodes ainda não são enviados por este painel.</p>
+   <label>Mapeamento das imagens (opcional)<textarea rows={3} value={referenceMappings} onChange={e=>setReferenceMappings(e.target.value)} placeholder={'Um mapeamento por linha. Ex.:\n12.image=referencia.png\n18.video=entrada.mp4\n22.audio=trilha.wav'}/></label>
+   <p className="planner-note">Os arquivos são enviados para input. Imagens usam o endpoint padrão; vídeos e áudios usam adaptadores explícitos para VHS_LoadVideo/VHS_LoadVideoFFmpeg e VHS_LoadAudioUpload. Informe nodeId.inputName=nome-do-arquivo. Outros custom nodes precisam de adaptador próprio.</p>
    <div className="context-inline-actions"><button className="primary-button" disabled={busy||!connection||!selected||!scene||!prompt.trim()} onClick={()=>void execute()}><Play size={14}/>{busy?' Executando…':' Executar workflow na cena'}</button><span className="planner-note">{connection?.connectionMode==='remote'?'Servidor remoto configurado':'Runtime local principal / fallback configurado'}</span></div>
   </>}
   {error&&<p className="error-text" role="alert">{error}</p>}
