@@ -61,11 +61,33 @@ export function queryComfyNodeCatalog(catalog, { search = '', category = 'all', 
 export function diagnoseComfyWorkflowNodes(workflow, catalog, { format = 'auto' } = {}) {
   if (!isRecord(workflow)) throw Object.assign(new Error('Workflow deve ser um objeto JSON.'), { status:400, code:'INVALID_WORKFLOW' });
   const visualNodes = Array.isArray(workflow.nodes) ? workflow.nodes : null;
-  const apiGraph = isRecord(workflow.prompt) ? workflow.prompt : workflow;
-  const entries = visualNodes
-    ? visualNodes.filter(isRecord).map(node=>({id:String(node.id ?? ''),type:String(node.type || node.class_type || '')}))
-    : Object.entries(apiGraph).filter(([,node])=>isRecord(node)).map(([id,node])=>({id,type:String(node.class_type || node.type || '')}));
-  const installed = new Set(catalog.nodes.map(node=>node.id));
+  const definitions = workflow.definitions?.subgraphs;
+  const definitionList = Array.isArray(definitions) ? definitions : isRecord(definitions) ? Object.values(definitions) : [];
+  const definitionIds = new Set(definitionList.filter(isRecord).map(item=>String(item.id || item.uuid || '')));
+  const entries = [];
+  const seenGraphs = new Set();
+  const collect = (nodes, graphKey) => {
+    if (!Array.isArray(nodes) || seenGraphs.has(graphKey)) return;
+    seenGraphs.add(graphKey);
+    for (const node of nodes) {
+      if (!isRecord(node)) continue;
+      const type = String(node.type || node.class_type || '');
+      if (type && !definitionIds.has(type)) entries.push({id:String(node.id ?? ''),type});
+      const childId = String(node.type || node.subgraphId || node.properties?.['ue_properties']?.widget_ue_connectable || '');
+      if (childId && definitionIds.has(childId)) {
+        const child = definitionList.find(item=>String(item.id || item.uuid || '')===childId);
+        collect(child?.nodes,childId);
+      }
+    }
+  };
+  if (visualNodes) {
+    collect(visualNodes,'root');
+    for (const definition of definitionList) collect(definition?.nodes,String(definition?.id || definition?.uuid || 'definition'));
+  } else {
+    const apiGraph = isRecord(workflow.prompt) ? workflow.prompt : workflow;
+    for (const [id,node] of Object.entries(apiGraph)) if(isRecord(node)) entries.push({id,type:String(node.class_type || node.type || '')});
+  }
+  const installed = new Set(catalog.nodes.map(node => node.id));
   const unique = new Map();
   for (const item of entries) if(item.type && !installed.has(item.type)) unique.set(item.type,{nodeType:item.type,nodeIds:[...(unique.get(item.type)?.nodeIds||[]),item.id].filter(Boolean)});
   return { status:'complete',format:format==='auto'?(visualNodes?'visual':'api'):format,checkedNodes:entries.length,missingCount:unique.size,missing:[...unique.values()].sort((a,b)=>a.nodeType.localeCompare(b.nodeType)).map(item=>({...item,suggestion:'Verifique o pacote custom node que registra esta classe e reinicie o ComfyUI.'})) };
