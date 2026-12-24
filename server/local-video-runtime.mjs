@@ -78,6 +78,7 @@ async function inspect(runtime,modelId){
 export function createLocalVideoRuntime({onGenerate}={}){
  const publishGenerated=async(result,input,outputPath)=>typeof onGenerate==='function'&&input.projectId&&!input.validationTest?await onGenerate(result,input,outputPath):result;
  const install=async(runtime,modelId)=>{
+  if(runtime==='diffusers'&&pythonRuntimeManager)return pythonRuntimeManager.provision();
   if(runtime==='comfyui')throw Object.assign(new Error('Instalação do runtime ComfyUI foi removida.'),{status:410,code:'COMFYUI_RUNTIME_DEPRECATED'});
   if(!['diffusers','native'].includes(runtime))throw Object.assign(new Error('Somente Diffusers e pipelines nativos possuem ambiente Python gerenciado.'),{status:400});
   if(runtime==='native'&&(!modelId||!registry[modelId]?.native||!registry[modelId]?.nativeSource))throw Object.assign(new Error('Este modelo ainda não possui adaptador nativo oficial integrado.'),{status:409});
@@ -162,6 +163,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   return {runtime,installed:true,modelId,sourceCommit,sourceDir,lock,diagnostics:result};
  };
  const validate=async({modelId,runtime})=>{
+  if(runtime==='diffusers'&&pythonRuntimeManager){if(!SAFE_ID.test(modelId)||!registry[modelId])throw Object.assign(new Error('Modelo offline desconhecido.'),{status:400});const [environment,weights]=await Promise.all([pythonRuntimeManager.detect(),verifyWeights(modelId)]);return {modelId,runtime,available:Boolean(environment.compatible&&weights.valid),pythonRuntime:environment,weights,installationCheck:{ok:Boolean(environment.compatible&&weights.valid),reason:!environment.compatible?'Ambiente compartilhado PyTorch/Diffusers indisponível.':!weights.valid?'Pesos locais ausentes ou inválidos.':'Ambiente e pesos validados.'}};}
   if(runtime==='comfyui')throw Object.assign(new Error('O runtime ComfyUI foi aposentado. Use Diffusers ou os provedores online.'),{status:410,code:'COMFYUI_RUNTIME_DEPRECATED'});
   if(!SAFE_ID.test(modelId)||!registry[modelId])throw Object.assign(new Error('Modelo offline desconhecido.'),{status:400});
   if(!registry[modelId].runtime.includes(runtime))throw Object.assign(new Error('Runtime não declarado para este modelo.'),{status:400});
@@ -210,6 +212,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
  };
  const generate=async input=>{
   const {modelId,runtime}=input;
+  if(runtime==='diffusers'&&pythonRuntimeManager)throw Object.assign(new Error('Geração Diffusers é executada pelo orquestrador de workflows nativos; envie o job para /api/video-orchestrator/jobs.'),{status:409,code:'USE_NATIVE_WORKFLOW_ORCHESTRATOR'});
   if(runtime==='comfyui')throw Object.assign(new Error('Geração pelo runtime ComfyUI foi desativada. Use a engine nativa MultiAI/Diffusers.'),{status:410,code:'COMFYUI_RUNTIME_DEPRECATED'});
   if(input.transitionMode)throw Object.assign(new Error('Transição com quadro inicial e final ainda não está implementada nos adaptadores offline.'),{status:400});
   if(runtime==='diffusers'&&input.mode==='image-to-video'&&modelId!=='svd'&&!registry[modelId]?.diffusersImageClass)throw Object.assign(new Error('Este modelo não declara um pipeline Diffusers imagem-para-vídeo.'),{status:400});
