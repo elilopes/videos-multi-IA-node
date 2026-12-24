@@ -32,6 +32,14 @@ export function validateWorkflow(workflow, { nodeTypes }={}) {
     const spec=nodeTypes?.[node.type];
     if (nodeTypes && !spec) errors.push('Tipo de nó não registrado: '+node.type);
     if (spec && !spec.execute) errors.push('Tipo de nó sem executor: '+node.type);
+    if (spec?.inputs) {
+      const configured=node.inputs&&typeof node.inputs==='object'&&!Array.isArray(node.inputs)?node.inputs:{};
+      for (const [name,definition] of Object.entries(spec.inputs)) {
+        const connected=edges.some(edge=>edge.to.node===node.id&&edge.to.port===name);
+        if (definition.required && configured[name]===undefined && !connected) errors.push('Entrada obrigatória ausente: '+node.id+'.'+name);
+        if (configured[name]!==undefined && definition.type && typeof configured[name]!==definition.type) errors.push('Tipo inválido na entrada '+node.id+'.'+name+'; esperado '+definition.type+'.');
+      }
+    }
   }
   const edgeIds=new Set();
   for (const edge of edges) {
@@ -40,6 +48,12 @@ export function validateWorkflow(workflow, { nodeTypes }={}) {
     if (edgeIds.has(key)) errors.push('Conexão duplicada: '+key);
     edgeIds.add(key);
     if (edge.from.node===edge.to.node) errors.push('Conexão de um nó para ele mesmo não é permitida: '+edge.from.node);
+    const sourceNode=nodes.find(item=>item.id===edge.from.node);
+    const targetNode=nodes.find(item=>item.id===edge.to.node);
+    const sourceSpec=nodeTypes?.[sourceNode?.type];
+    const targetSpec=nodeTypes?.[targetNode?.type];
+    if (sourceSpec?.outputs && !sourceSpec.outputs.includes(String(edge.from.port))) errors.push('Porta de saída inexistente: '+sourceNode.id+'.'+edge.from.port);
+    if (targetSpec?.inputs && !Object.prototype.hasOwnProperty.call(targetSpec.inputs,String(edge.to.port))) errors.push('Porta de entrada inexistente: '+targetNode.id+'.'+edge.to.port);
   }
   for (const output of Array.isArray(workflow.outputs)?workflow.outputs:[]) {
     if (!output || !ids.has(output.node)) errors.push('Saída referencia nó inexistente.');
