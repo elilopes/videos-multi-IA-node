@@ -45,7 +45,7 @@ export default function OfflineVideoModelsPanel({onNotice}:{onNotice:(message:st
   if(!selected)return;setBusy(action);setError('');
   try{
    if(action==='download'){
-    const response=await fetch('/api/local-ai/download-model',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({modelId:selected.id,variant})});
+    const response=await fetch('/api/local/models/download',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({modelId:selected.id,variant})});
     const data=await readApiJson(response);onNotice('Snapshot oficial baixado e verificado: '+selected.id+'.');await refresh();return data;
    }
    if(action==='prepare'){
