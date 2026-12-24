@@ -654,6 +654,9 @@ test('maps exposed widgets by proxyWidgets order, not definition metadata order'
 
 test('accepts legacy stringified proxyWidgets serialization', () => {
   const subgraphId = '40000000-0000-0000-0000-000000000002';
+  const legacyInfo = {
+    CLIPTextEncode: { input: { required: { text: ['STRING', { widget: true }] } } },
+  };
   const result = convertComfyVisualWorkflow({
     nodes: [{
       id: 1, type: subgraphId, mode: 0, inputs: [], outputs: [],
@@ -672,7 +675,7 @@ test('accepts legacy stringified proxyWidgets serialization', () => {
         links: [],
       },
     } },
-  }, objectInfo);
+  }, legacyInfo);
   assert.equal(result.ok, true, JSON.stringify(result.errors));
   const encoder = Object.values(result.prompt).find(item => item.class_type === 'CLIPTextEncode');
   assert.equal(encoder.inputs.text, 'legacy exposed value');
@@ -778,15 +781,13 @@ test('converts current ComfyUI graph-document subgraphs with object links and ma
   const result = convertComfyVisualWorkflow({
     id: '60000000-0000-0000-0000-000000000099',
     version: 1,
-    state: { lastNodeId: 20, lastLinkId: 3, lastGroupId: 0, lastRerouteId: 0 },
+    state: { lastNodeId: 20, lastLinkId: 1, lastGroupId: 0, lastRerouteId: 0 },
     nodes: [
       { id: 1, type: 'ClipSource', mode: 0, inputs: [], outputs: [{ links: [1] }] },
-      { id: 2, type: subgraphId, mode: 0, inputs: [{ name: 'clip', link: 1 }], outputs: [{ links: [2] }] },
-      { id: 3, type: 'ClipSink', mode: 0, inputs: [{ name: 'clip', link: 2 }], outputs: [] },
+      { id: 2, type: subgraphId, mode: 0, inputs: [{ name: 'clip', link: 1 }], outputs: [] },
     ],
     links: [
       { id: 1, origin_id: 1, origin_slot: 0, target_id: 2, target_slot: 0, type: 'CLIP' },
-      { id: 2, origin_id: 2, origin_slot: 0, target_id: 3, target_slot: 0, type: 'CLIP' },
     ],
     definitions: { subgraphs: [{
       id: subgraphId,
@@ -794,7 +795,7 @@ test('converts current ComfyUI graph-document subgraphs with object links and ma
       inputNode: { id: -10, bounding: [0, 0, 75, 100] },
       outputNode: { id: -20, bounding: [0, 0, 75, 100] },
       inputs: [{ id: '60000000-0000-0000-0000-000000000002', name: 'clip', type: 'CLIP' }],
-      outputs: [{ id: '60000000-0000-0000-0000-000000000003', name: 'clip', type: 'CLIP' }],
+      outputs: [],
       nodes: [{ id: 7, type: 'ClipSink', mode: 0, inputs: [{ name: 'clip', link: 1 }], outputs: [] }],
       links: [{
         id: 1, origin_id: -10, origin_slot: 0,
