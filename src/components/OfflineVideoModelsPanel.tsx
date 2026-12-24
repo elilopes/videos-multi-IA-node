@@ -50,7 +50,7 @@ export default function OfflineVideoModelsPanel({onNotice}:{onNotice:(message:st
    }
    if(action==='prepare'){
     if(runtime==='diffusers'){const response=await fetch('/api/local/python-runtime/provision',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:'{}'});const data=await readApiJson(response);setPython(data);onNotice('Ambiente PyTorch/Diffusers pronto: '+(data.selected?.executable||'ambiente gerenciado'));}
-    else{const response=await fetch('/api/local-ai/install',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({runtime:'native',modelId:selected.id})});const data=await readApiJson(response);onNotice('Adaptador nativo preparado para '+selected.id+'.');}
+    else{const response=await fetch('/api/local-ai/install',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({runtime:'native',modelId:selected.id})});await readApiJson(response);onNotice('Adaptador nativo preparado para '+selected.id+'.');}
     await refresh();return;
    }
    if(action==='validate'){
@@ -70,7 +70,7 @@ export default function OfflineVideoModelsPanel({onNotice}:{onNotice:(message:st
    <label>Runtime<select value={runtime} onChange={event=>chooseRuntime(selected,event.target.value as Runtime)}>{selected.runtimes.map(item=><option key={item} value={item}>{item==='diffusers'?'PyTorch + Diffusers':'Adaptador nativo do modelo'}</option>)}</select></label>
    <label>Variante<input value={variant} onChange={event=>setVariant(event.target.value)} placeholder="default, t2v, i2v…"/></label>
    <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button className="primary-button" disabled={!!busy} onClick={()=>void request('download')}>{busy==='download'?<LoaderCircle size={14}/> :<Download size={14}/>} Baixar pesos oficiais</button><button className="secondary-button" disabled={!!busy} onClick={()=>void request('prepare')}>{busy==='prepare'?<LoaderCircle size={14}/>:<Cpu size={14}/>} Preparar runtime</button><button className="secondary-button" disabled={!!busy} onClick={()=>void request('validate')}>{busy==='validate'?<LoaderCircle size={14}/>:<CheckCircle2 size={14}/>} Validar</button></div>
-   <div><strong>Requisitos</strong><p>{selected.limitations.join(' ')}</p><p>Geração estimada: {durationLimit(selected.id)}</p></div>
+   <div><strong>Requisitos</strong><p>{selected.limitations.join(' ')}</p></div>
    <div><strong>Downloads oficiais</strong>{selected.downloads.map(item=><p key={item.url}><a href={item.url} target="_blank" rel="noreferrer">{item.label} <ExternalLink size={12}/></a></p>)}</div>
   </div>}
  </section>;
