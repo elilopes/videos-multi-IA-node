@@ -462,6 +462,45 @@ test('routes proxyWidgets values into their concrete nested node widget', () => 
   assert.equal(encoder.inputs.text, 'value from outer node');
 });
 
+
+test('propagates proxyWidgets through nested subgraph instances to the deepest widget', () => {
+  const outerId = '20000000-0000-0000-0000-000000000009';
+  const innerId = '20000000-0000-0000-0000-000000000010';
+  const info = {
+    TextNode: { input: { required: { text: ['STRING', { widget: true }] } } },
+  };
+  const result = convertComfyVisualWorkflow({
+    nodes: [{
+      id: 1, type: outerId, mode: 0, inputs: [], outputs: [],
+      properties: { proxyWidgets: [['20', 'text']] },
+      widgets_values: ['value promoted through two subgraphs'],
+    }],
+    links: [],
+    definitions: { subgraphs: {
+      [outerId]: {
+        id: outerId, inputs: [], outputs: [], widgets: [{ id: 20, name: 'text' }],
+        nodes: [{
+          id: 20, type: innerId, mode: 0, inputs: [], outputs: [],
+          properties: { proxyWidgets: [['8', 'text']] },
+          widgets_values: ['inner default'],
+        }],
+        links: [],
+      },
+      [innerId]: {
+        id: innerId, inputs: [], outputs: [], widgets: [{ id: 8, name: 'text' }],
+        nodes: [{
+          id: 8, type: 'TextNode', mode: 0, inputs: [{ name: 'text', link: null }],
+          widgets: [{ name: 'text' }], widgets_values: ['deep default'], outputs: [],
+        }],
+        links: [],
+      },
+    } },
+  }, info);
+  assert.equal(result.ok, true);
+  const textNode = Object.values(result.prompt).find(node => node.class_type === 'TextNode');
+  assert.equal(textNode.inputs.text, 'value promoted through two subgraphs');
+});
+
 test('rejects circular subgraph definitions with an explicit diagnostic', () => {
   const a = '20000000-0000-0000-0000-000000000005';
   const b = '20000000-0000-0000-0000-000000000006';
