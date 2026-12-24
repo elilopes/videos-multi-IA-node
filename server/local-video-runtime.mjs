@@ -166,7 +166,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   if(runtime==='comfyui')throw Object.assign(new Error('O runtime ComfyUI foi aposentado. Use Diffusers ou os provedores online.'),{status:410,code:'COMFYUI_RUNTIME_DEPRECATED'});
   if(!SAFE_ID.test(modelId)||!registry[modelId])throw Object.assign(new Error('Modelo offline desconhecido.'),{status:400});
   if(!registry[modelId].runtime.includes(runtime))throw Object.assign(new Error('Runtime não declarado para este modelo.'),{status:400});
-  const [environment,weights]=await Promise.all([inspect(runtime==='comfyui'?'diffusers':runtime,runtime==='native'?modelId:undefined),verifyWeights(modelId)]);
+  const [environment,weights]=await Promise.all([inspect(runtime,runtime==='native'?modelId:undefined),verifyWeights(modelId)]);
   const nativeDir=path.join(ROOT,'server','local-pipelines',modelId);
   const nativeSourceDir=path.join(DATA,'sources',modelId);
   const nativeAdapter=runtime==='native'?Boolean(registry[modelId].native&&await fs.access(path.join(nativeDir,'pipeline.py')).then(()=>true).catch(()=>false)):undefined;
@@ -184,7 +184,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
     installationCheck=JSON.parse(stdout);
    }catch(error){installationCheck={ok:false,error:String(error.message||error).slice(-6000)};}
   }
-  const available=runtime==='comfyui'?false:environment.installed&&environment.pythonSupported&&environment.torch?.available&&environment.dependencyCheck?.ok!==false&&(environment.cuda?.available!==true||environment.cuda?.allocationTest===true);
+  const available=environment.installed&&environment.pythonSupported&&environment.torch?.available&&environment.dependencyCheck?.ok!==false&&(environment.cuda?.available!==true||environment.cuda?.allocationTest===true);
   const platformCompatible=runtime!=='native'||!registry[modelId].nativeLinuxOnly||process.platform==='linux';
   const runtimePythonVersion=String(typeof environment.python==='string'?environment.python:environment.python?.version||'');
   const modelPythonCompatible=runtime!=='native'||!registry[modelId].nativePythonVersion||runtimePythonVersion===registry[modelId].nativePythonVersion||runtimePythonVersion.startsWith(registry[modelId].nativePythonVersion+'.');
@@ -209,79 +209,9 @@ export function createLocalVideoRuntime({onGenerate}={}){
   await fs.writeFile(temporary,JSON.stringify(manifest,null,2),{mode:0o600});await fs.rename(temporary,manifestPath);
   return {modelId,revision:manifest.revision,files:manifest.files.length,manifestPath};
  };
- const runComfyUI=async input=>{
-  const settings=input.comfySettings;
-  if(!settings||typeof settings.workflowJson!=='string'||!settings.workflowJson.trim())throw Object.assign(new Error('Importe e salve um workflow API na página ComfyUI antes de usar este runtime.'),{status:409});
-  const base=new URL(String(settings.baseUrl||'http://127.0.0.1:8188'));
-  const allowedHosts=new Set(['localhost','127.0.0.1','::1']);
-  const configured=process.env.MULTIAI_COMFYUI_BASE_URL;
-  if(configured){if(base.origin!==new URL(configured).origin)throw Object.assign(new Error('A URL ComfyUI não corresponde a MULTIAI_COMFYUI_BASE_URL.'),{status:403});}
-  else if(!allowedHosts.has(base.hostname))throw Object.assign(new Error('Por segurança, ComfyUI remoto exige configurar MULTIAI_COMFYUI_BASE_URL no backend.'),{status:403});
-  if(!['http:','https:'].includes(base.protocol)||base.username||base.password)throw Object.assign(new Error('URL ComfyUI inválida.'),{status:400});
-  const headers={};if(typeof settings.apiKey==='string'&&settings.apiKey.trim())headers['X-API-Key']=settings.apiKey.trim();
-  let workflow;try{workflow=JSON.parse(settings.workflowJson);}catch{throw Object.assign(new Error('Workflow ComfyUI contém JSON inválido.'),{status:400});}
-  if(workflow?.prompt&&typeof workflow.prompt==='object')workflow=workflow.prompt;
-  const patch=(nodeId,inputName,value)=>{if(!nodeId)return;const node=workflow?.[String(nodeId)];if(!node?.inputs||!(inputName in node.inputs))throw Object.assign(new Error('Mapeamento ComfyUI inválido: nó '+nodeId+', entrada '+inputName+'.'),{status:400});node.inputs[inputName]=value;};
-  patch(settings.promptNodeId,settings.promptInput||'text',input.prompt);
-  const outputWidth=input.resolution==='1080p'?1920:['240p','480p'].includes(String(input.resolution).toLowerCase())?832:1280;
-  const outputHeight=input.resolution==='1080p'?1080:['240p','480p'].includes(String(input.resolution).toLowerCase())?480:720;
-  patch(settings.widthNodeId,settings.widthInput||'width',outputWidth);
-  patch(settings.heightNodeId,settings.heightInput||'height',outputHeight);
-  patch(settings.framesNodeId,settings.framesInput||'length',Math.max(16,Math.min(241,Math.round((Number(input.durationSeconds)||5)*24))));
-  let uploadedImage=null;
-  if(input.sourceImage){
-   const match=String(input.sourceImage).match(/^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/);
-   if(!match)throw Object.assign(new Error('Imagem de referência inválida para ComfyUI.'),{status:400});
-   const blob=new Blob([Buffer.from(match[2],'base64')],{type:match[1]==='jpeg'?'image/jpeg':'image/png'});
-   const form=new FormData();form.append('image',blob,'multiai-reference.'+(match[1]==='jpeg'?'jpg':'png'));form.append('overwrite','true');
-   const uploaded=await fetch(new URL('/upload/image',base),{method:'POST',headers,body:form});
-   if(!uploaded.ok)throw Object.assign(new Error('ComfyUI falhou ao receber a imagem (HTTP '+uploaded.status+').'),{status:502});
-   uploadedImage=await uploaded.json();
-   patch(settings.imageNodeId,settings.imageInput||'image',uploadedImage.name);
-  }
-  const submitted=await fetch(new URL('/prompt',base),{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify({prompt:workflow,client_id:randomUUID()})});
-  const submitBody=await submitted.json().catch(()=>({}));
-  if(!submitted.ok||!submitBody.prompt_id)throw Object.assign(new Error('ComfyUI não aceitou o workflow: '+JSON.stringify(submitBody).slice(0,700)),{status:502});
-  const promptId=submitBody.prompt_id;const deadline=Date.now()+30*60*1000;
-  while(Date.now()<deadline){
-   await new Promise(resolve=>setTimeout(resolve,2500));
-   const historyResponse=await fetch(new URL('/history/'+encodeURIComponent(promptId),base),{headers});
-   if(!historyResponse.ok)continue;
-   const history=await historyResponse.json();const entry=history?.[promptId];if(!entry)continue;
-   const status=entry.status?.status_str;
-   if(status==='error'||entry.status?.messages?.some(message=>message?.[0]==='execution_error'))throw Object.assign(new Error('ComfyUI informou falha: '+JSON.stringify(entry.status?.messages||[]).slice(0,1000)),{status:502});
-   if(status==='success'||entry.status?.completed){
-    for(const node of Object.values(entry.outputs||{})){
-     for(const file of [...(node?.videos||[]),...(node?.gifs||[])]){
-      if(!file?.filename||!/\.(mp4|webm|mov|m4v)$/i.test(file.filename))continue;
-      const query=new URLSearchParams({filename:file.filename,subfolder:file.subfolder||'',type:file.type||'output'});
-      return {id:'comfyui-'+promptId,status:'succeeded',providerId:'local',model:input.modelId,resultUrl:new URL('/view?'+query.toString(),base).toString(),promptId,uploadedImage};
-     }
-    }
-    throw Object.assign(new Error('Workflow terminou, mas não retornou um arquivo de vídeo.'),{status:502});
-   }
-  }
-  throw Object.assign(new Error('Tempo limite aguardando a execução do ComfyUI. Prompt ID: '+promptId),{status:504});
- };
  const generate=async input=>{
   const {modelId,runtime}=input;
   if(runtime==='comfyui')throw Object.assign(new Error('Geração pelo runtime ComfyUI foi desativada. Use a engine nativa MultiAI/Diffusers.'),{status:410,code:'COMFYUI_RUNTIME_DEPRECATED'});
-  if(runtime==='comfyui'){
-   const result=await runComfyUI(input);
-   if(typeof onGenerate!=='function'||!input.projectId||input.validationTest)return result;
-   const remote=new URL(result.resultUrl);
-   const headers={};if(typeof input.comfySettings?.apiKey==='string'&&input.comfySettings.apiKey.trim())headers['X-API-Key']=input.comfySettings.apiKey.trim();
-   const response=await fetch(remote,{headers,signal:AbortSignal.timeout(30*60*1000)});
-   if(!response.ok)throw Object.assign(new Error('Não foi possível baixar o MP4 concluído pelo ComfyUI (HTTP '+response.status+').'),{status:502});
-   const outputDir=path.join(DATA,'outputs');await fs.mkdir(outputDir,{recursive:true});
-   const output=path.join(outputDir,'comfyui-'+Date.now()+'.mp4');
-   let size=0;
-   const limit=new Transform({transform(chunk,encoding,callback){size+=chunk.length;if(size>250*1024*1024)return callback(Object.assign(new Error('O MP4 do ComfyUI excede o limite de 250 MiB do armazenamento central.'),{status:413}));callback(null,chunk);}});
-   try{
-    await pipeline(Readable.fromWeb(response.body),limit,createWriteStream(output,{flags:'wx',mode:0o600}));
-    return await publishGenerated({...result,resultStorageUri:output},input,output);
-   }catch(error){await fs.rm(output,{force:true});throw error;}
-  }
   if(input.transitionMode)throw Object.assign(new Error('Transição com quadro inicial e final ainda não está implementada nos adaptadores offline.'),{status:400});
   if(runtime==='diffusers'&&input.mode==='image-to-video'&&modelId!=='svd'&&!registry[modelId]?.diffusersImageClass)throw Object.assign(new Error('Este modelo não declara um pipeline Diffusers imagem-para-vídeo.'),{status:400});
   if(runtime==='diffusers'&&input.mode==='text-to-video'&&modelId==='svd')throw Object.assign(new Error('Stable Video Diffusion exige uma imagem inicial.'),{status:400});
@@ -322,7 +252,7 @@ export function createLocalVideoRuntime({onGenerate}={}){
   try{await run(py,args,{timeout:0});}finally{if(tempImage)await fs.unlink(tempImage).catch(()=>{});if(input._diffusersOptionsFile)await fs.unlink(input._diffusersOptionsFile).catch(()=>{});}
   return publishGenerated({id:'local-'+Date.now(),status:'succeeded',resultUrl:'/api/local/videos/'+path.basename(output),resultStorageUri:output,providerId:'local',model:modelId},input,output);
  };
- const testGeneration=async({modelId,runtime,sourceImage,sourceVideo,sourceAudio,referenceImages,comfySettings,modelVariant})=>{
+ const testGeneration=async({modelId,runtime,sourceImage,sourceVideo,sourceAudio,referenceImages,modelVariant})=>{
   if(!SAFE_ID.test(String(modelId||''))||!registry[modelId])throw Object.assign(new Error('Modelo offline desconhecido.'),{status:400});
   if(!registry[modelId].runtime.includes(runtime))throw Object.assign(new Error('Runtime não declarado para este modelo.'),{status:400});
   if(!['native','diffusers'].includes(runtime))throw Object.assign(new Error('Runtime de validação desconhecido ou aposentado.'),{status:400});
@@ -348,26 +278,10 @@ export function createLocalVideoRuntime({onGenerate}={}){
   const generated=await generate(input);
   let outputPath=generated.resultStorageUri;
   let resultUrl=generated.resultUrl;
-  if(runtime==='comfyui'){
-   const remoteUrl=new URL(generated.resultUrl);
-   const baseUrl=new URL(String(comfySettings?.baseUrl||'http://127.0.0.1:8188'));
-   if(remoteUrl.origin!==baseUrl.origin)throw Object.assign(new Error('O vídeo retornado pelo ComfyUI não pertence ao servidor configurado.'),{status:502});
-   if(!/\.mp4$/i.test(remoteUrl.searchParams.get('filename')||''))throw Object.assign(new Error('Para validar o ComfyUI, configure o nó de saída para produzir MP4.'),{status:409});
-   const response=await fetch(remoteUrl,{headers:comfySettings?.apiKey?{'X-API-Key':String(comfySettings.apiKey)}:{}});
-   if(!response.ok)throw Object.assign(new Error('Não foi possível baixar o vídeo de teste do ComfyUI (HTTP '+response.status+').'),{status:502});
-   const declaredSize=Number(response.headers.get('content-length')||0);
-   if(declaredSize>256*1024*1024)throw Object.assign(new Error('O vídeo de teste do ComfyUI excede o limite de 256 MiB.'),{status:413});
-   const bytes=Buffer.from(await response.arrayBuffer());
-   if(bytes.length>256*1024*1024)throw Object.assign(new Error('O vídeo de teste do ComfyUI excede o limite de 256 MiB.'),{status:413});
-   const outputDir=path.join(DATA,'outputs');await fs.mkdir(outputDir,{recursive:true});
-   outputPath=path.join(outputDir,'validation-comfyui-'+modelId+'-'+Date.now()+'.mp4');
-   await fs.writeFile(outputPath,bytes,{mode:0o600});
-   resultUrl='/api/local/videos/'+path.basename(outputPath);
-  }
-  const py=runtime==='comfyui'?PYTHON:pythonFor(runtime,runtime==='native'?modelId:undefined);
+  const py=pythonFor(runtime,runtime==='native'?modelId:undefined);
   const {stdout}=await run(py,[path.join(ROOT,'server','local_runtime_worker.py'),'verify-video','--video',outputPath],{timeout:0});
   const verification=JSON.parse(stdout);const {path:verifiedPath,...verificationSummary}=verification;
-  const report={status:'passed',modelId,runtime,generatedAt:new Date().toISOString(),installationCheck:runtime!=='comfyui'?(await validate({modelId,runtime})).installationCheck:undefined,verification:verificationSummary,resultUrl};
+  const report={status:'passed',modelId,runtime,generatedAt:new Date().toISOString(),installationCheck:(await validate({modelId,runtime})).installationCheck,verification:verificationSummary,resultUrl};
   const reportDir=path.join(DATA,'outputs','validation-reports');await fs.mkdir(reportDir,{recursive:true});
   await fs.writeFile(path.join(reportDir,modelId+'-latest-validation.json'),JSON.stringify(report,null,2),{mode:0o600});
   const tests=(await fs.readdir(path.join(DATA,'outputs'))).filter(name=>name.startsWith('validation-'+modelId+'-')&&name.endsWith('.mp4')).sort();
