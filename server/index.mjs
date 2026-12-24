@@ -635,16 +635,20 @@ const runNativeDiffusersVideo=async input=>{
   const workflow=createWorkflow({id:'orchestrator-'+randomBytes(12).toString('hex'),name:'Local Diffusers · '+modelId,nodes,edges,outputs:[{node:'video',port:'video',name:'video'}]});workflow.projectId=projectId;
   try{
     await nativeWorkflowService.save(workflow);
-    const submitted=await nativeWorkflowService.execute(workflow.id,{projectId,sceneId:String(input.sceneId||''),prompt,source:'video-orchestrator'});
-    const deadline=Date.now()+Number(process.env.MULTIAI_LOCAL_DIFFUSERS_TIMEOUT_MS||7200000);let job=nativeWorkflowService.getJob(submitted.id);
-    while(job&&['queued','running'].includes(job.status)&&Date.now()<deadline){await new Promise(resolve=>setTimeout(resolve,500));job=nativeWorkflowService.getJob(submitted.id);}
-    if(!job||['queued','running'].includes(job.status)){await nativeWorkflowService.cancel(submitted.id).catch(()=>{});throw Object.assign(new Error('Tempo limite aguardando a geração local Diffusers.'),{status:504});}
-    if(job.status!=='succeeded')throw Object.assign(new Error(job.error?.message||'Geração local Diffusers falhou.'),{status:422,details:job.error});
-    const asset=job.result?.assets?.[0];if(!asset)throw Object.assign(new Error('A geração terminou, mas o vídeo não foi sincronizado com a biblioteca do projeto.'),{status:500});
-    return {id:job.id,resultUrl:asset.sourceUrl,resultStorageUri:asset.sourceUrl,assetId:asset.id,asset,workflowId:workflow.id};
+    const result=await nativeWorkflowService.executeInline(workflow.id,{projectId,sceneId:String(input.sceneId||''),prompt,source:'video-orchestrator',orchestratorJobId:input.orchestratorJobId},{jobId:input.orchestratorJobId,signal:input.signal});
+    const asset=result?.assets?.[0];if(!asset)throw Object.assign(new Error('A geração terminou, mas o vídeo não foi sincronizado com a biblioteca do projeto.'),{status:500});
+    return {id:input.orchestratorJobId,resultUrl:asset.sourceUrl,resultStorageUri:asset.sourceUrl,assetId:asset.id,asset,workflowId:workflow.id};
   }finally{if(temporaryImage)await fs.unlink(temporaryImage).catch(()=>{});}
 };
-const videoOrchestrator = createVideoOrchestrator({ statePath: path.resolve(process.env.MULTIAI_VIDEO_ORCHESTRATOR_PATH || path.join(ROOT, 'data', 'video-orchestrator.json')), submitVideo: submitWithContinuity, runLocalVideo: input => input.runtime==='diffusers'?runNativeDiffusersVideo(input):localVideoRuntime.generate(input), getVideoJobs: () => videoJobs.list(), isConfigured: id => configuredVideoProviders.has(id) });
+const runNativeWorkflow=async input=>{
+  const projectId=String(input.projectId||'');const workflowId=String(input.workflowId||'');
+  if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId)||!workflowId)throw Object.assign(new Error('Execução de workflow exige projeto e workflow válidos.'),{status:400});
+  const workflow=nativeWorkflowService.get(workflowId);if(!workflow)throw Object.assign(new Error('Workflow nativo não encontrado.'),{status:404});
+  const result=await nativeWorkflowService.executeInline(workflowId,{projectId,sceneId:String(input.sceneId||''),prompt:String(input.prompt||''),source:'video-orchestrator',orchestratorJobId:input.orchestratorJobId},{jobId:input.orchestratorJobId,signal:input.signal});
+  const asset=result?.assets?.[0];if(!asset)throw Object.assign(new Error('O workflow não publicou um vídeo na biblioteca do projeto.'),{status:422});
+  return {resultUrl:asset.sourceUrl,resultStorageUri:asset.sourceUrl,assetId:asset.id,asset,workflowId};
+};
+const videoOrchestrator = createVideoOrchestrator({ statePath: path.resolve(process.env.MULTIAI_VIDEO_ORCHESTRATOR_PATH || path.join(ROOT, 'data', 'video-orchestrator.json')), submitVideo: submitWithContinuity, runLocalVideo: input => input.runtime==='workflow'?runNativeWorkflow(input):input.runtime==='diffusers'?runNativeDiffusersVideo(input):localVideoRuntime.generate(input), getVideoJobs: () => videoJobs.list(), isConfigured: id => configuredVideoProviders.has(id) });
 await videoOrchestrator.recover().catch(error => process.stderr.write('Video orchestrator recovery failed: ' + error.message + '\\n'));
 const externalApiSecurity = createExternalApiSecurity({
   storePath: path.resolve(process.env.MULTIAI_EXTERNAL_CLIENTS_PATH || path.join(ROOT, 'data', 'external-api-clients.json')),
@@ -1062,18 +1066,29 @@ server.headersTimeout = 60 * 1000;
     }
     if (nativeWorkflowMatch && req.method === 'DELETE' && !nativeWorkflowMatch[2]) return send(res, 200, await nativeWorkflowService.remove(nativeWorkflowMatch[1]));
     if (nativeWorkflowMatch && req.method === 'POST' && nativeWorkflowMatch[2] === 'execute') {
-      try { const input = await bodyJson(req, 65536); return send(res, 202, { job: await nativeWorkflowService.execute(nativeWorkflowMatch[1], input.context || {}) }); }
-      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha na execução nativa.', code: error.code || 'NATIVE_WORKFLOW_EXECUTION_FAILED' }); }
+      try {
+        const input=await bodyJson(req,65536);const context=input.context||{};const workflow=nativeWorkflowService.get(nativeWorkflowMatch[1]);
+        if(!workflow)return send(res,404,{error:'Workflow nativo não encontrado.'});
+        const projectId=String(context.projectId||workflow.projectId||'');if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId))return send(res,400,{error:'projectId é obrigatório para enfileirar o workflow no orquestrador.'});
+        const videoId=String(context.videoId||'workflow-'+randomBytes(10).toString('hex'));
+        const queued=await videoOrchestrator.enqueue({providerId:'local',localRuntime:'workflow',workflowId:nativeWorkflowMatch[1],projectId,videoId,prompt:String(context.prompt||workflow.name||''),sceneId:String(context.sceneId||''),strategy:'manual'});
+        return send(res,202,{job:queued.jobs[0],queuePosition:queued.queuePosition,plan:queued.plan});
+      } catch (error) { return send(res,error.status||400,{error:error.message||'Falha ao enfileirar workflow nativo.',code:error.code||'NATIVE_WORKFLOW_EXECUTION_FAILED'}); }
     }
-    if (url.pathname === '/api/workflows/native/jobs' && req.method === 'GET') return send(res, 200, { jobs: nativeWorkflowService.listJobs({ projectId: String(url.searchParams.get('projectId') || '') }) });
-    const nativeJobMatch = url.pathname.match(/^\/api\/workflows\/native\/jobs\/([a-f0-9-]{36})(?:\/cancel)?$/);
+    const toNativeWorkflowJob=job=>({...job,workflowId:job.workflowId||job.nativeWorkflowId||null,status:job.status==='submitting'?'running':job.status});
+    const nativeWorkflowJobs=()=>videoOrchestrator.list().filter(job=>['workflow','diffusers'].includes(job.plan?.selected?.runtime)).map(toNativeWorkflowJob);
+    if (url.pathname === '/api/workflows/native/jobs' && req.method === 'GET') {
+      const projectId=String(url.searchParams.get('projectId')||'');
+      return send(res,200,{jobs:nativeWorkflowJobs().filter(job=>!projectId||job.projectId===projectId)});
+    }
+    const nativeJobMatch = url.pathname.match(/^\\/api\\/workflows\\/native\\/jobs\\/([a-f0-9-]{36})(?:\\/cancel)?$/);
     if (nativeJobMatch && req.method === 'GET' && !url.pathname.endsWith('/cancel')) {
-      const job = nativeWorkflowService.getJob(nativeJobMatch[1]);
-      return job ? send(res, 200, { job }) : send(res, 404, { error: 'Execução nativa não encontrada.' });
+      const job=nativeWorkflowJobs().find(item=>item.id===nativeJobMatch[1]);
+      return job?send(res,200,{job}):send(res,404,{error:'Execução nativa não encontrada.'});
     }
     if (nativeJobMatch && req.method === 'POST' && url.pathname.endsWith('/cancel')) {
-      try { return send(res, 200, { job: await nativeWorkflowService.cancel(nativeJobMatch[1]) }); }
-      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao cancelar execução.' }); }
+      try { return send(res,200,{job:await videoOrchestrator.cancel(nativeJobMatch[1])}); }
+      catch (error) { return send(res,error.status||400,{error:error.message||'Falha ao cancelar execução.'}); }
     }
 
     if (url.pathname === '/api/workflows/native/storage' && req.method === 'GET') {

@@ -26,7 +26,7 @@ function pricingFromEnv(raw=process.env.MULTIAI_VIDEO_PRICING_JSON||'{}'){
 export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,getVideoJobs=()=>[],isConfigured,pricing=pricingFromEnv(),maxConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_CONCURRENT||3),maxProjectConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_PROJECT_CONCURRENT||2)}){
   const globalLimit=Number.isFinite(maxConcurrent)?Math.max(1,Math.min(32,Math.floor(maxConcurrent))):3;
   const projectLimit=Number.isFinite(maxProjectConcurrent)?Math.max(1,Math.min(globalLimit,Math.floor(maxProjectConcurrent))):Math.min(2,globalLimit);
-  let jobs=[];let budgets={};let idempotency={};let queue=[];let active=0;let timer;let refreshing=false;const activeByProject=new Map();const pendingTasks=new Set();let chain=Promise.resolve();
+  let jobs=[];let budgets={};let idempotency={};let queue=[];let active=0;let timer;let refreshing=false;const activeByProject=new Map();const pendingTasks=new Set();const controllers=new Map();let chain=Promise.resolve();
   const persist=()=>{chain=chain.then(async()=>{await fs.mkdir(path.dirname(statePath),{recursive:true,mode:0o700});const tmp=statePath+'.'+process.pid+'.tmp';await fs.writeFile(tmp,JSON.stringify({version:2,jobs,budgets,idempotency}),{mode:0o600});await fs.rename(tmp,statePath);await fs.chmod(statePath,0o600).catch(()=>{});});return chain;};
   const cost=(provider,model,duration)=>{const rate=pricing?.[provider]?.[model];return Number.isFinite(rate)?Math.round(rate*duration*10000)/10000:null;};
   const candidates=input=>{
@@ -54,8 +54,13 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
   };
   const plan=input=>{
     if(input.providerId==='local'){
-      if(!validId(input.offlineModelId)||!['diffusers','native'].includes(input.localRuntime))throw fail('Selecione um modelo offline e um runtime válido.');
-      return {selected:{providerId:'local',model:input.offlineModelId,runtime:input.localRuntime,estimatedCost:0},fallback:null,options:[{providerId:'local',model:input.offlineModelId,runtime:input.localRuntime,estimatedCost:0}],pricingAvailable:true,estimatedCost:0};
+      const runtime=String(input.localRuntime||'diffusers');
+      if(runtime==='workflow'){
+        if(!validId(input.workflowId))throw fail('Selecione um workflow nativo válido.');
+        return {selected:{providerId:'local',model:'native-workflow',runtime,estimatedCost:0},fallback:null,options:[{providerId:'local',model:'native-workflow',runtime,estimatedCost:0}],pricingAvailable:true,estimatedCost:0};
+      }
+      if(!validId(input.offlineModelId)||!['diffusers','native'].includes(runtime))throw fail('Selecione um modelo offline e um runtime válido.');
+      return {selected:{providerId:'local',model:input.offlineModelId,runtime,estimatedCost:0},fallback:null,options:[{providerId:'local',model:input.offlineModelId,runtime,estimatedCost:0}],pricingAvailable:true,estimatedCost:0};
     }
     const options=candidates(input);
     if(!options.length){if(input.strategy==='manual'&&input.providerId){const providerId=input.providerId;const model=input.models?.[providerId]||(providerId==='veo'?'veo-3.1-fast-generate-001':providerId==='runway'?'Gen-4.5':providerId==='kling'?'kling-4.0':'');const validation=validateVideoGenerationRequest({...input,providerId,model,durationSeconds:Number(input.durationSeconds||(providerId==='veo'?8:5))});if(!validation.valid)throw fail(validation.errors.join(' '));throw fail('O provedor/modelo selecionado não atende às demais condições desta geração. Confira os requisitos do endpoint antes de enviar.');}throw fail('Nenhum provedor de vídeo compatível está configurado no cofre.');}
@@ -76,11 +81,12 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
       const task=(async()=>{
         const job=jobs.find(j=>j.id===item.id);if(!job)return;
         job.status='submitting';job.startedAt=now();await persist();
-        let current=job.plan.selected;let result;let keepSlot=false;
+        let current=job.plan.selected;let result;let keepSlot=false;let localController=null;
         try{
           if(current.providerId==='local'){
             if(typeof runLocalVideo!=='function')throw fail('Runtime local não está configurado.',503);
-            result=await runLocalVideo({...item.payload,videoId:job.videoId,modelId:current.model,runtime:current.runtime,orchestratorJobId:job.id});
+            localController=new AbortController();controllers.set(job.id,localController);
+            result=await runLocalVideo({...item.payload,videoId:job.videoId,modelId:current.model,runtime:current.runtime,orchestratorJobId:job.id,signal:localController.signal});
             job.status='succeeded';job.providerId='local';job.model=current.model;job.localRuntime=current.runtime;job.resultUrl=result.resultUrl||null;job.resultStorageUri=result.resultStorageUri||null;job.resultAssetId=result.assetId||result.asset?.id||null;job.nativeWorkflowId=result.workflowId||null;job.finishedAt=now();
           }else try{result=await submitVideo({...item.payload,videoId:job.videoId,providerId:current.providerId,model:current.model,orchestratorJobId:job.id});}
           catch(first){
@@ -90,8 +96,8 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
             result=await submitVideo({...item.payload,providerId:current.providerId,model:current.model,orchestratorJobId:job.id});
           }
           if(current.providerId!=='local'){job.status='submitted';job.videoJobId=result.id;job.providerId=current.providerId;job.model=current.model;job.actualEstimatedCost=current.estimatedCost;job.finishedAt=now();keepSlot=true;}
-        }catch(error){job.status='failed';job.error=String(error.message||error).slice(0,1000);job.finishedAt=now();}
-        finally{job.updatedAt=now();if(!keepSlot){active--;activeByProject.set(item.projectId,Math.max(0,(activeByProject.get(item.projectId)||1)-1));}await persist();pump();}
+        }catch(error){job.status=localController?.signal.aborted||error.code==='WORKFLOW_CANCELLED'?'cancelled':'failed';job.error=job.status==='cancelled'?null:String(error.message||error).slice(0,1000);job.finishedAt=now();}
+        finally{controllers.delete(job.id);job.updatedAt=now();if(!keepSlot){active--;activeByProject.set(item.projectId,Math.max(0,(activeByProject.get(item.projectId)||1)-1));}await persist();pump();}
       })();
       pendingTasks.add(task);
       void task.finally(()=>pendingTasks.delete(task));
@@ -156,7 +162,7 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
     for(let n=0;n<count;n++){
       const id=randomUUID();const planForVariant=plan(input);
       const variantVideoId=Array.isArray(input.variantVideoIds)&&validId(input.variantVideoIds[n])?input.variantVideoIds[n]:input.videoId;
-      const job={id,projectId:input.projectId,videoId:variantVideoId,sceneId:input.sceneId||null,variant:n+1,variantsCount:count,status:'queued',plan:planForVariant,reservedCost:unit===null&&selectedPlan.fallback?.estimatedCost==null?null:reserveUnit,createdAt:now(),updatedAt:now()};
+      const job={id,projectId:input.projectId,videoId:variantVideoId,sceneId:input.sceneId||null,workflowId:input.workflowId||null,variant:n+1,variantsCount:count,status:'queued',plan:planForVariant,reservedCost:unit===null&&selectedPlan.fallback?.estimatedCost==null?null:reserveUnit,createdAt:now(),updatedAt:now()};
       job.payload={...input,videoId:variantVideoId,variantVideoIds:undefined,variantsCount:undefined};jobs.unshift(job);queue.push({id,projectId:input.projectId,payload:job.payload});
       created.push(safeJob(job));
     }
@@ -171,15 +177,16 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
     const job=jobs.find(item=>item.id===id);
     if(!job)throw fail('Job não encontrado.',404);
     if(terminal.has(job.status))return safeJob(job);
-    if(job.status!=='queued')throw fail('Este job já foi submetido ao provedor ou está em execução; o cancelamento remoto não é garantido por este orquestrador.',409);
-    queue=queue.filter(item=>item.id!==id);
-    job.status='cancelled';
-    job.cancelledAt=now();
-    job.updatedAt=job.cancelledAt;
-    job.error=null;
-    await persist();
-    pump();
-    return safeJob(job);
+    if(job.status==='queued'){
+      queue=queue.filter(item=>item.id!==id);
+      job.status='cancelled';job.cancelledAt=now();job.updatedAt=job.cancelledAt;job.error=null;
+      await persist();pump();return safeJob(job);
+    }
+    const controller=controllers.get(id);
+    if(controller&&job.plan?.selected?.providerId==='local'){
+      controller.abort();job.status='cancelling';job.updatedAt=now();await persist();return safeJob(job);
+    }
+    throw fail('O provedor remoto já recebeu o job; o cancelamento remoto não é garantido por este orquestrador.',409);
   };
   const retry=async id=>{
     const job=jobs.find(j=>j.id===id);if(!job)throw fail('Job não encontrado.',404);

@@ -1,10 +1,9 @@
 /**
- * Native MultiAI workflow service: persistence, safe built-in nodes and execution jobs.
- * No ComfyUI source, process, API, or runtime is used here.
+ * Native MultiAI workflow definitions and inline graph execution.
+ * Job scheduling and history belong exclusively to the video orchestrator.
  */
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { createWorkflowEngine, validateWorkflow } from './workflow-engine.mjs';
 
 const clone=value=>JSON.parse(JSON.stringify(value));
@@ -17,16 +16,13 @@ const builtins=Object.freeze({
   'core.output':{execute:({inputs})=>({value:inputs.value??inputs})},
 });
 
-export function createNativeWorkflowService({statePath,onJobState=()=>{},onResult=async({result})=>result,nodeTypes={}}={}) {
+export function createNativeWorkflowService({statePath,onNodeState=()=>{},onResult=async({result})=>result,nodeTypes={}}={}) {
   const workflows=new Map();
-  const jobs=new Map();
-  const controllers=new Map();
   const registeredNodes={...builtins,...nodeTypes};
   let writeChain=Promise.resolve();
-  let executionChain=Promise.resolve();
   async function persist(){
     if(!statePath)return;
-    const snapshot={version:1,workflows:[...workflows.values()],jobs:[...jobs.values()].slice(-200)};
+    const snapshot={version:2,workflows:[...workflows.values()]};
     writeChain=writeChain.then(async()=>{
       await fs.mkdir(path.dirname(statePath),{recursive:true});
       const temp=statePath+'.'+process.pid+'.tmp';
@@ -39,56 +35,29 @@ export function createNativeWorkflowService({statePath,onJobState=()=>{},onResul
     if(!statePath)return;
     try{
       const data=JSON.parse(await fs.readFile(statePath,'utf8'));
-      if(data?.version!==1)return;
+      if(![1,2].includes(data?.version))return;
       for(const item of Array.isArray(data.workflows)?data.workflows:[])if(item?.id)workflows.set(item.id,item);
-      for(const item of Array.isArray(data.jobs)?data.jobs:[])if(item?.id){
-        const recovered={...item,status:['queued','running'].includes(item.status)?'interrupted':item.status};
-        jobs.set(item.id,recovered);
-      }
     }catch(error){if(error.code!=='ENOENT')throw new Error('Não foi possível recuperar os workflows nativos: '+error.message);}
   }
-  function save(workflow){
+  async function save(workflow){
     const validation=validateWorkflow(workflow,{nodeTypes:registeredNodes});
     if(!validation.valid)throw Object.assign(new Error(validation.errors.join(' ')),{status:400,code:'NATIVE_WORKFLOW_INVALID'});
     const stored={...clone(workflow),updatedAt:new Date().toISOString()};
-    workflows.set(stored.id,stored);
-    return persist().then(()=>clone(stored));
+    workflows.set(stored.id,stored);await persist();return clone(stored);
   }
-  async function runJob(job,workflow,context,controller){
-    Object.assign(job,{status:'running',updatedAt:new Date().toISOString()});await persist();onJobState(clone(job));
-    try{
-      let result=await createWorkflowEngine({nodeTypes:registeredNodes,signal:controller.signal,onNodeState:state=>onJobState({...clone(job),node:state})}).execute(workflow,context);
-      result=await onResult({job:clone(job),result,context});
-      Object.assign(job,{status:'succeeded',result,updatedAt:new Date().toISOString()});
-    }catch(error){Object.assign(job,{status:error.code==='WORKFLOW_CANCELLED'?'cancelled':'failed',error:{code:error.code||'WORKFLOW_EXECUTION_FAILED',message:error.message},updatedAt:new Date().toISOString()});}
-    finally{controllers.delete(job.id);await persist();onJobState(clone(job));}
-  }
-  async function execute(workflowId,context={}){
+  async function executeInline(workflowId,context={},options={}){
     const workflow=workflows.get(workflowId);
     if(!workflow)throw Object.assign(new Error('Workflow nativo não encontrado.'),{status:404});
-    const job={id:randomUUID(),workflowId,projectId:String(context.projectId||''),status:'queued',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),result:null,error:null};
-    const controller=new AbortController();controllers.set(job.id,controller);jobs.set(job.id,job);
-    await persist();onJobState(clone(job));
-    queueMicrotask(()=>{executionChain=executionChain.then(()=>runJob(job,workflow,context,controller)).catch(error=>{Object.assign(job,{status:'failed',error:{code:'NATIVE_WORKFLOW_QUEUE_FAILED',message:error.message},updatedAt:new Date().toISOString()});controllers.delete(job.id);return persist();});});
-    return clone(job);
-  }
-  async function cancel(jobId){
-    const job=jobs.get(jobId);
-    if(!job)throw Object.assign(new Error('Execução não encontrada.'),{status:404});
-    const controller=controllers.get(jobId);
-    if(controller)controller.abort();
-    return clone(job);
+    const job={id:options.jobId||context.orchestratorJobId||'inline',workflowId,projectId:String(context.projectId||''),status:'running',createdAt:new Date().toISOString()};
+    const result=await createWorkflowEngine({nodeTypes:registeredNodes,signal:options.signal,onNodeState:state=>onNodeState({...job,node:state})}).execute(workflow,context);
+    return onResult({job,result,context});
   }
   return {
     recover,
-    capabilities:()=>({format:'multiai.workflow',version:1,execution:'native',runtimeDependency:null,registeredNodeTypes:Object.keys(registeredNodes),modelOperators:Object.keys(nodeTypes).filter(type=>type.startsWith('model.')||type.startsWith('sampling.')||type==='video.generate'),modelExecution:'adapter-dependent'}),
-    save,
-    get:id=>clone(workflows.get(id)||null),
+    capabilities:()=>({format:'multiai.workflow',version:1,execution:'video-orchestrator',runtimeDependency:null,registeredNodeTypes:Object.keys(registeredNodes),modelOperators:Object.keys(nodeTypes).filter(type=>type.startsWith('model.')||type.startsWith('sampling.')||type==='video.generate'),modelExecution:'adapter-dependent'}),
+    save,get:id=>clone(workflows.get(id)||null),
     list:({projectId}={})=>[...workflows.values()].filter(item=>!projectId||item.projectId===projectId).map(clone),
     remove:async id=>{const removed=workflows.delete(id);if(removed)await persist();return {removed};},
-    execute,
-    getJob:id=>clone(jobs.get(id)||null),
-    listJobs:({projectId}={})=>[...jobs.values()].filter(item=>!projectId||item.projectId===projectId).map(clone),
-    cancel,
+    executeInline,
   };
 }
