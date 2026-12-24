@@ -3,13 +3,13 @@ import { Play, RefreshCw } from 'lucide-react';
 import { db, makeId, now } from '../lib/db';
 import type { Scene } from '../lib/types';
 import { convertComfyVisualWorkflow } from '../lib/comfyui-workflow-converter.mjs';
-import { getComfyMediaUploadAdapter, getComfyUploadedInputValue, parseComfyMediaMappings } from '../lib/comfyui-media-mapping.mjs';
+import { classifyComfyOutputAsset, getComfyMediaUploadAdapter, getComfyUploadedInputValue, parseComfyMediaMappings } from '../lib/comfyui-media-mapping.mjs';
 
 type Workflow={id:string;projectId:string;name:string;format:'api'|'visual';workflowJson:string;workflowSourceJson:string;createdAt:string;updatedAt:string;revision:number};
 type Run={id:string;projectId?:string;sceneId?:string;promptId:string;workflowName:string;status:'queued'|'running'|'completed'|'failed'|'cancelled';createdAt:string;updatedAt:string;outputs:string[];error?:string;workflowSnapshot?:string;promptText?:string};
 const readOutputs=(entry:any,base:string)=>{
  const result:string[]=[];
- for(const node of Object.values(entry?.outputs||{}) as any[])for(const group of ['videos','gifs','images'])for(const item of node?.[group]||[]){
+ for(const node of Object.values(entry?.outputs||{}) as any[])for(const group of ['videos','gifs','images','audio'])for(const item of node?.[group]||[]){
   if(!item?.filename)continue;
   const query=new URLSearchParams({filename:item.filename,subfolder:item.subfolder||'',type:item.type||'output'});
   result.push(base+'/view?'+query.toString());
@@ -147,18 +147,19 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
      let stored=0;
      for(const outputUrl of outputs){
       const filename=new URL(outputUrl).searchParams.get('filename')||'';
-      if(!/\.(mp4|webm|mov|m4v)$/i.test(filename))continue;
+      const assetKind=classifyComfyOutputAsset({filename});
+      if(!assetKind)continue;
       try{
        const media=await fetch(outputUrl,{credentials:'same-origin'});if(!media.ok)continue;
        const blob=await media.blob();if(!blob.size)continue;
        const assetId=makeId();
-       const upload=await fetch('/api/storage/objects/'+assetId+'?projectId='+encodeURIComponent(projectId)+'&filename='+encodeURIComponent(filename),{method:'PUT',credentials:'same-origin',headers:{'content-type':blob.type||'video/mp4'},body:blob});
+       const upload=await fetch('/api/storage/objects/'+assetId+'?projectId='+encodeURIComponent(projectId)+'&filename='+encodeURIComponent(filename),{method:'PUT',credentials:'same-origin',headers:{'content-type':blob.type||(assetKind==='video'?'video/mp4':assetKind==='audio'?'audio/wav':'image/png')},body:blob});
        const uploaded=await upload.json().catch(()=>({}));if(!upload.ok)throw new Error(uploaded.error||'Falha ao arquivar vídeo.');
-       await db.generatedAssets.put({id:assetId,projectId,runId:run.id,sourceUrl:'/api/storage/objects/'+assetId+'?projectId='+encodeURIComponent(projectId),filename:uploaded.object?.filename||filename,mimeType:uploaded.object?.mimeType||blob.type||'video/mp4',size:blob.size,sceneId:run.sceneId,assetKind:'video',providerId:'local',status:'available',createdAt:now(),updatedAt:now()});
+       await db.generatedAssets.put({id:assetId,projectId,runId:run.id,sourceUrl:'/api/storage/objects/'+assetId+'?projectId='+encodeURIComponent(projectId),filename:uploaded.object?.filename||filename,mimeType:uploaded.object?.mimeType||blob.type||(assetKind==='video'?'video/mp4':assetKind==='audio'?'audio/wav':'image/png'),size:blob.size,sceneId:run.sceneId,assetKind,providerId:'local',status:'available',createdAt:now(),updatedAt:now()});
        stored++;
       }catch(storageError){setError('Vídeo gerado, mas não foi arquivado automaticamente: '+(storageError instanceof Error?storageError.message:String(storageError)));}
      }
-     if(stored)onNotice(stored+' vídeo(s) do workflow foram arquivados na biblioteca de mídia do projeto.');
+     if(stored)onNotice(stored+' arquivo(s) de imagem, vídeo ou áudio foram arquivados na biblioteca de mídia do projeto.');
     }
     if(status==='completed'&&run?.sceneId)await db.scenes.update(run.sceneId,{status:'ready'});
     if(status==='failed'&&run?.sceneId)await db.scenes.update(run.sceneId,{status:'draft'});
@@ -176,10 +177,10 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
    <label>Cena<select value={sceneId} onChange={e=>setSceneId(e.target.value)}><option value="">Selecione uma cena</option>{scenes.map(item=><option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
    <label>Prompt<textarea rows={3} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Descreva o vídeo ou a alteração que deseja gerar."/></label>
    <label>Prompt negativo (opcional)<textarea rows={2} value={negative} onChange={e=>setNegative(e.target.value)}/></label>
-   <label>Imagens, vídeos e áudios de referência<input type="file" accept="image/*,video/*,audio/*,.mp4,.webm,.mov,.m4v,.mkv,.avi,.wav,.mp3,.ogg,.m4a,.flac,.aac,.opus" multiple onChange={e=>setReferenceFiles(Array.from(e.target.files||[]))}/></label>
+   <label>Referências multimodais (imagens, máscaras, vídeos e áudios)<input type="file" accept="image/*,video/*,audio/*,.mp4,.webm,.mov,.m4v,.mkv,.avi,.wav,.mp3,.ogg,.m4a,.flac,.aac,.opus" multiple onChange={e=>setReferenceFiles(Array.from(e.target.files||[]))}/></label>
    {referenceFiles.length>0&&<p className="planner-note">{referenceFiles.map(file=>file.name).join(' · ')}</p>}
-   <label>Mapeamento das imagens (opcional)<textarea rows={3} value={referenceMappings} onChange={e=>setReferenceMappings(e.target.value)} placeholder={'Um mapeamento por linha. Ex.:\n12.image=referencia.png\n18.video=entrada.mp4\n22.audio=trilha.wav'}/></label>
-   <p className="planner-note">Os arquivos são enviados para input. Imagens usam o endpoint padrão; vídeos e áudios usam adaptadores explícitos para VHS_LoadVideo/VHS_LoadVideoFFmpeg e VHS_LoadAudioUpload. Informe nodeId.inputName=nome-do-arquivo. Outros custom nodes precisam de adaptador próprio.</p>
+   <label>Mapeamento das entradas de mídia (opcional)<textarea rows={3} value={referenceMappings} onChange={e=>setReferenceMappings(e.target.value)} placeholder={'Um mapeamento por linha. Ex.:\n12.image=referencia.png\n18.video=entrada.mp4\n22.audio=trilha.wav'}/></label>
+   <p className="planner-note">Cada arquivo pode alimentar uma ou mais entradas do workflow. Imagens e máscaras usam /upload/image; vídeos usam adaptadores explícitos VHS_LoadVideo/VHS_LoadVideoFFmpeg.video; áudio usa VHS_LoadAudioUpload.audio. Informe nodeId.inputName=nome-do-arquivo. Custom nodes não reconhecidos são bloqueados em vez de receberem um upload presumido. As saídas de imagem, vídeo e áudio são arquivadas na biblioteca do projeto.</p>
    <div className="context-inline-actions"><button className="primary-button" disabled={busy||!connection||!selected||!scene||!prompt.trim()} onClick={()=>void execute()}><Play size={14}/>{busy?' Executando…':' Executar workflow na cena'}</button><span className="planner-note">{connection?.connectionMode==='remote'?'Servidor remoto configurado':'Runtime local principal / fallback configurado'}</span></div>
   </>}
   {error&&<p className="error-text" role="alert">{error}</p>}

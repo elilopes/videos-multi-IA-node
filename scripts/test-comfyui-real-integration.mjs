@@ -191,7 +191,7 @@ try {
   });
   const installed = await manager.install({ repository: 'https://github.com/multiai-test/ComfyUI-TestCustomNode', ref: 'main', name: 'multiai-test-custom-node' });
   assert.equal(installed.installed, 'multiai-test-custom-node');
-  assert.equal(installed.compatibility.compatible, true);
+  assert.equal(installed.compatibility.compatibility.compatible, true);
   const inventory = await manager.list();
   assert.ok(inventory.nodes.some(node => node.id === 'multiai-test-custom-node' && node.managed));
   const updated = await manager.update({ repository: 'https://github.com/multiai-test/ComfyUI-TestCustomNode', ref: 'main', name: 'multiai-test-custom-node' });

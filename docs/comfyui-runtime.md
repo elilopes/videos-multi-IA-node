@@ -136,3 +136,17 @@ A instalação de dependências pode alterar pacotes no ambiente virtual compart
 - `POST /api/comfyui/custom-nodes/verify`
 
 Todas as alterações exigem reiniciar o ComfyUI para carregar ou descarregar classes Python. O inventário de nós da etapa 5.1 continua sendo a fonte de confirmação de quais classes foram realmente registradas após a reinicialização.
+
+
+## Execução multimodal em workflows de projeto (etapa 5.3)
+
+O painel de execução de workflow aceita múltiplas referências por execução e associa cada arquivo a uma ou mais entradas do grafo com o formato `nodeId.inputName=nome-do-arquivo`. O mesmo workflow pode combinar imagem de referência, máscara, vídeo e áudio, desde que os nós e sockets correspondentes existam no grafo e tenham adaptador de upload explícito.
+
+- Imagens e máscaras: upload padrão ComfyUI em `/upload/image`; os sockets de máscara são identificados por nomes conhecidos (`mask`, `mask_image`, `image_mask`).
+- Vídeo: adaptadores explícitos para `VHS_LoadVideo.video`, `VHS_LoadVideoFFmpeg.video` e `LoadVideoUpload.video`.
+- Áudio: adaptador explícito para `VHS_LoadAudioUpload.audio`.
+- Nós personalizados sem adaptador conhecido não recebem uploads por tentativa: a execução é bloqueada antes de enviar o prompt.
+- A saída do histórico ComfyUI é inspecionada para imagens, vídeos, GIFs e áudio; arquivos reconhecidos são copiados para a biblioteca de mídia do projeto com o tipo correto.
+- Inpainting, upscale, restauração, geração de áudio/música/voz e edição de imagem/vídeo são executados pelos workflows e respectivos nós/modelos selecionados. O MultiAI não inventa um endpoint universal: a disponibilidade de cada operação depende do grafo e dos custom nodes instalados.
+
+A conversão visual continua consultando `/object_info`, preservando o workflow original e bloqueando nós/entradas incompatíveis. O upload de várias referências não significa que qualquer workflow aceite qualquer quantidade ou modalidade; a topologia e os sockets do workflow são a autoridade.

@@ -1,4 +1,5 @@
 const VIDEO_EXTENSIONS = new Set(['mp4', 'webm', 'mov', 'm4v', 'mkv', 'avi', 'gif']);
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'tif', 'tiff', 'avif']);
 const AUDIO_EXTENSIONS = new Set(['wav', 'mp3', 'ogg', 'm4a', 'flac', 'aac', 'opus']);
 
 function extensionOf(file) {
@@ -30,8 +31,10 @@ export function getComfyMediaUploadAdapter(nodeType, inputName, file) {
   const mime = String(file?.type || '').toLowerCase();
   const extension = extensionOf(file);
 
-  if (mime.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'tif', 'tiff'].includes(extension)) {
-    return { kind: 'image', endpoint: '/upload/image', formField: 'image', uploadType: 'input' };
+  const isImage = mime.startsWith('image/') || IMAGE_EXTENSIONS.has(extension);
+  const isMaskSocket = ['mask', 'mask_image', 'image_mask'].includes(input);
+  if (isImage && (isMaskSocket || input === 'image' || input === 'images' || input === 'reference' || input === 'ref_image' || input === 'source_image')) {
+    return { kind: 'image', role: isMaskSocket ? 'mask' : 'reference', endpoint: '/upload/image', formField: 'image', uploadType: 'input' };
   }
 
   if ((type === 'VHS_LoadVideo' || type === 'VHS_LoadVideoFFmpeg' || type === 'LoadVideoUpload') &&
@@ -39,11 +42,20 @@ export function getComfyMediaUploadAdapter(nodeType, inputName, file) {
     return { kind: 'video', endpoint: '/upload/image', formField: 'image', uploadType: 'input' };
   }
 
-  if (type === 'VHS_LoadAudioUpload' && input === 'audio' &&
+  if (['VHS_LoadAudioUpload'].includes(type) && input === 'audio' &&
       (mime.startsWith('audio/') || AUDIO_EXTENSIONS.has(extension))) {
     return { kind: 'audio', endpoint: '/upload/image', formField: 'image', uploadType: 'input' };
   }
 
+  return null;
+}
+
+export function classifyComfyOutputAsset(item = {}) {
+  const name = String(item.filename || '').toLowerCase();
+  const mime = String(item.mimeType || item.mime_type || item.type || '').toLowerCase();
+  if (mime.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|avi|gif)$/.test(name)) return 'video';
+  if (mime.startsWith('audio/') || /\.(wav|mp3|ogg|m4a|flac|aac|opus)$/.test(name)) return 'audio';
+  if (mime.startsWith('image/') || /\.(png|jpe?g|webp|bmp|tiff?|avif)$/.test(name)) return 'image';
   return null;
 }
 
