@@ -19,10 +19,13 @@ test('native workflow service saves and executes built-in graph',async()=>{
   assert.equal(service.capabilities().runtimeDependency,null);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
-test('native service rejects imported workflows containing unsupported nodes',async()=>{
+test('native service preserves imported workflows but refuses to execute unsupported nodes',async()=>{
  const service=createNativeWorkflowService();
  const workflow=createWorkflow({id:'unsupported-test',nodes:[{id:'x',type:'legacy.unsupported',status:'unsupported',executable:false}]});
- await assert.rejects(()=>service.save(workflow),/não registrado|não possui executor/);
+ await service.save(workflow);
+ const job=await service.execute('unsupported-test');
+ assert.equal(job.status,'failed');
+ assert.match(job.error.message,/não possui implementação nativa/);
 });
 test('native service recovers workflows and marks in-flight jobs interrupted',async()=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-native-'));
