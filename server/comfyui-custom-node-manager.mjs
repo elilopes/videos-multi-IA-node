@@ -185,15 +185,18 @@ export function createComfyCustomNodeManager({getRuntime,fetchImpl=fetch,spawnIm
       let hash;try{hash=await download(fetchImpl,archiveUrl,archive);}catch(error){const tagUrl='https://codeload.github.com/'+repo.owner+'/'+repo.repository+'/zip/refs/tags/'+encodeURIComponent(ref);hash=await download(fetchImpl,tagUrl,archive).catch(()=>{throw error;});}const extractRoot=path.join(tempRoot,'extract');await fs.mkdir(extractRoot);
       const top=await run(python,['-c',PY_EXTRACT,archive,extractRoot],{cwd:root,spawnImpl}),packageRoot=path.join(extractRoot,top);
       const info=await inspectPackage(python,packageRoot,spawnImpl),compat=await compatibilityFor(python,root,info,spawnImpl),requirements=info.validatedRequirements;
-      if(requirements.length){await run(python,['-m','pip','check'],{cwd:root,spawnImpl});const reportPath=path.join(tempRoot,'pip-report.json');
+      const dependencyFile=path.join(tempRoot,'validated-requirements.txt');
+      await fs.writeFile(dependencyFile,requirements.join(String.fromCharCode(10)),{mode:0o600});
+      if(requirements.length){
+        await run(python,['-m','pip','check'],{cwd:root,spawnImpl});
+        const reportPath=path.join(tempRoot,'pip-report.json');
         await run(python,['-m','pip','install','--dry-run','--report',reportPath,'-r',dependencyFile],{cwd:root,timeoutMs:600000,spawnImpl});
         const report=JSON.parse(await fs.readFile(reportPath,'utf8'));
         const protectedPackages=(report.install||[]).map(item=>String(item.metadata?.name||'').toLowerCase().replace(/[-_.]+/g,'-')).filter(name=>['torch','torchvision','torchaudio','numpy','comfyui-frontend-package','comfyui-workflow-templates','comfyui-embedded-docs'].includes(name));
-        if(protectedPackages.length)throw Object.assign(new Error('Dependências recusadas porque tentariam substituir componentes centrais do runtime: '+[...new Set(protectedPackages)].join(', ')),{status:422,code:'CUSTOM_NODE_CORE_DEPENDENCY_CONFLICT'});}
-      const staging=path.join(customRoot,'.multiai-staging-'+randomUUID());
-      const dependencyFile=path.join(tempRoot,'validated-requirements.txt');
-      await fs.writeFile(dependencyFile,requirements.join(String.fromCharCode(10)),{mode:0o600});
-      await fs.cp(packageRoot,staging,{recursive:true,errorOnExist:true,dereference:false});
+        if(protectedPackages.length)throw Object.assign(new Error('Dependências recusadas porque tentariam substituir componentes centrais do runtime: '+[...new Set(protectedPackages)].join(', ')),{status:422,code:'CUSTOM_NODE_CORE_DEPENDENCY_CONFLICT'});
+      }
+      stagingPath=path.join(customRoot,'.multiai-staging-'+randomUUID());
+      await fs.cp(packageRoot,stagingPath,{recursive:true,errorOnExist:true,dereference:false});
       const marker={owner:'MultiAI Film Studio',name,repository:'https://github.com/'+repo.owner+'/'+repo.repository,ref,archiveSha256:hash,installedAt:new Date().toISOString(),pythonVersion:compat.pythonVersion,comfyVersion:compat.comfyVersion,dependencies:requirements,version:info.manifest?.version||null};
       await fs.writeFile(path.join(stagingPath,MARKER),JSON.stringify(marker,null,2),{mode:0o600});
       if(requirements.length){
