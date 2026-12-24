@@ -1,0 +1,48 @@
+name: Real Diffusers Inference
+on:
+  workflow_dispatch:
+    inputs:
+      device:
+        description: "Dispositivo de inferência (auto, cuda, mps ou cpu)"
+        required: false
+        default: "auto"
+jobs:
+  real-inference:
+    if: ${{ vars.MULTIAI_REAL_INFERENCE_MODEL_PATH != '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: [self-hosted, linux, x64, gpu]
+            platform: linux-cuda
+          - runner: [self-hosted, windows, x64, gpu]
+            platform: windows-cuda
+          - runner: [self-hosted, macOS, arm64, mps]
+            platform: macos-mps
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run real local video inference and validate MP4
+        run: npm run test:real-inference
+        env:
+          MULTIAI_REAL_INFERENCE_MODEL_PATH: ${{ vars.MULTIAI_REAL_INFERENCE_MODEL_PATH }}
+          MULTIAI_REAL_INFERENCE_MODEL_ID: ${{ vars.MULTIAI_REAL_INFERENCE_MODEL_ID }}
+          MULTIAI_REAL_INFERENCE_PROMPT: ${{ vars.MULTIAI_REAL_INFERENCE_PROMPT }}
+          MULTIAI_REAL_INFERENCE_IMAGE_PATH: ${{ vars.MULTIAI_REAL_INFERENCE_IMAGE_PATH }}
+          MULTIAI_REAL_INFERENCE_DEVICE: ${{ inputs.device }}
+          MULTIAI_MODELS_ROOT: ${{ vars.MULTIAI_MODELS_ROOT }}
+          MULTIAI_PYTHON: ${{ vars.MULTIAI_PYTHON }}
+          MULTIAI_PYTHON_ENV_PATH: ${{ vars.MULTIAI_PYTHON_ENV_PATH }}
+          MULTIAI_MODEL_CACHE_PATH: ${{ vars.MULTIAI_MODEL_CACHE_PATH }}
+          MULTIAI_TORCH_INDEX_URL: ${{ vars.MULTIAI_TORCH_INDEX_URL }}
+      - name: Upload real inference artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-diffusers-inference-${{ matrix.platform }}
+          path: data/native-workflow-results/*.mp4
+          if-no-files-found: ignore
