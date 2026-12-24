@@ -23,10 +23,10 @@ const probeCode=[
 "import json,sys,importlib.util,platform,importlib.metadata",
 "mods={}",
 "versions={}",
-"for name in ('torch','diffusers','transformers','accelerate','safetensors','PIL','imageio','imageio_ffmpeg'):",
+"for name in ('torch','torchvision','diffusers','transformers','accelerate','safetensors','PIL','imageio','imageio_ffmpeg','peft','bitsandbytes'):",
 " try: mods[name]=bool(importlib.util.find_spec(name))",
 " except Exception: mods[name]=False",
-"for name in ('torch','diffusers','transformers','accelerate','safetensors','Pillow','imageio','imageio-ffmpeg','peft'):",
+"for name in ('torch','torchvision','diffusers','transformers','accelerate','safetensors','Pillow','imageio','imageio-ffmpeg','peft','bitsandbytes'):",
 " try: versions[name]=importlib.metadata.version(name)",
 " except Exception: versions[name]=None",
 "result={'python':sys.version.split()[0],'executable':sys.executable,'platform':platform.platform(),'modules':mods,'versions':versions,'torch':None,'devices':[]}",
@@ -72,7 +72,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
    try{
     const {stdout}=await run(executable,launcherArgs(executable,['-c',probeCode]),20000,'',undefined,runtimeEnv);
     const data=JSON.parse(stdout.trim().split(/\r?\n/).at(-1));
-    const required=['torch','diffusers','transformers','accelerate','safetensors','PIL','imageio','imageio_ffmpeg'];
+    const required=['torch','torchvision','diffusers','transformers','accelerate','safetensors','PIL','imageio','imageio_ffmpeg','peft'];
     const missing=required.filter(name=>!data.modules?.[name]);
     const incompatible=[];
     if(!versionAtLeast(data.python,'3.10')||versionAtLeast(data.python,'3.13'))incompatible.push('Python 3.10–3.12');
@@ -81,6 +81,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
     if(!versionAtLeast(data.versions?.transformers,'4.46'))incompatible.push('Transformers >=4.46');
     if(!versionAtLeast(data.versions?.accelerate,'1.0'))incompatible.push('Accelerate >=1.0');
     if(!versionAtLeast(data.versions?.safetensors,'0.4'))incompatible.push('Safetensors >=0.4');
+    if(!versionAtLeast(data.versions?.peft,'0.13'))incompatible.push('PEFT >=0.13');
     results.push({...data,available:true,compatible:missing.length===0&&incompatible.length===0,missing,incompatible,managedEnvironment:path.resolve(data.executable)===path.resolve(envPython)});
    }catch(error){results.push({executable,available:false,compatible:false,error:String(error.message||error)});}
   }
@@ -92,7 +93,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
   cached={
    platform:process.platform,arch:process.arch,host:'backend-node',modelsRoot,
    pythonEnvironment:envPath,cacheRoot,cacheDirectories:runtimeEnv,
-   pythonCandidates:results,selected:preferred,compatible:Boolean(preferred?.compatible),
+   pythonCandidates:results,selected:preferred,compatible:Boolean(preferred?.compatible),features:{peft:Boolean(preferred?.modules?.peft),bitsandbytes:Boolean(preferred?.modules?.bitsandbytes)},
    localExecutionSupported:!['android','ios'].includes(process.platform)&&!['ia32','arm'].includes(process.arch),
    remoteProvidersAvailable:true,provisioning:'not-required',
    automaticInstall:process.env.MULTIAI_AUTO_PROVISION_PYTHON!=='false',
@@ -105,7 +106,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
   if(provisionPromise)return provisionPromise;
   provisionPromise=(async()=>{
    const current=await detect({refresh:true});
-   if(current.compatible&&process.env.MULTIAI_PYTHON_PREFERENCE!=='isolated')return {...current,provisioning:'reused-existing'};
+   if(current.compatible&&(process.env.MULTIAI_PYTHON_PREFERENCE!=='isolated'||current.selected?.managedEnvironment))return {...current,provisioning:current.selected?.managedEnvironment?'reused-isolated':'reused-existing'};
    if(['android','ios'].includes(process.platform)||process.arch==='ia32'||process.arch==='arm')
     throw Object.assign(new Error('Provisionamento Diffusers indisponível nesta arquitetura/plataforma. Use um backend local compatível ou provedores online.'),{status:501,code:'DIFFUSERS_PLATFORM_UNSUPPORTED',details:current});
    if(process.env.MULTIAI_AUTO_PROVISION_PYTHON==='false')
@@ -118,6 +119,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
    await run(envPython,['-m','pip','install','--cache-dir',runtimeEnv.PIP_CACHE_DIR,'--disable-pip-version-check','--upgrade','pip'],1200000,'',undefined,runtimeEnv);
    const installArgs=['-m','pip','install','--cache-dir',runtimeEnv.PIP_CACHE_DIR,'--disable-pip-version-check','torch','torchvision','diffusers','transformers','accelerate','safetensors','Pillow','imageio','imageio-ffmpeg','peft'];
    if(process.env.MULTIAI_TORCH_INDEX_URL)installArgs.push('--index-url',process.env.MULTIAI_TORCH_INDEX_URL);
+   if(process.env.MULTIAI_INSTALL_BITSANDBYTES==='true'&&process.platform==='linux')installArgs.push('bitsandbytes');
    await run(envPython,installArgs,7200000,'',undefined,runtimeEnv);
    cached=null;
    const installed=await detect({refresh:true});

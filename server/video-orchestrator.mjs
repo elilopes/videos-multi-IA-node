@@ -184,7 +184,7 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
     }
     const controller=controllers.get(id);
     if(controller&&job.plan?.selected?.providerId==='local'){
-      controller.abort();job.status='cancelling';job.updatedAt=now();await persist();return safeJob(job);
+      controller.abort();job.status='cancelling';job.updatedAt=now();const response=safeJob(job);await persist();return response;
     }
     throw fail('O provedor remoto já recebeu o job; o cancelamento remoto não é garantido por este orquestrador.',409);
   };
