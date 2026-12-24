@@ -5,7 +5,7 @@ import { normalizeComfyNodeCatalog, queryComfyNodeCatalog, diagnoseComfyWorkflow
 const fixture={
   LoadImage:{display_name:'Load Image',category:'image',input:{required:{image:[['a.png','b.png']] }},output:['IMAGE']},
   VHS_LoadVideo:{category:'video',input:{required:{video:['STRING',{forceInput:true}]}},output:['IMAGE','INT']},
-  LoadAudio:{category:'audio',input:{optional:{audio:['COMBO',{default:'x.wav'}]}},output:['AUDIO']},
+  LoadAudio:{category:'audio',input:{optional:{audio:[['x.wav'],{default:'x.wav'}]}},output:['AUDIO']},
   InpaintModelConditioning:{category:'conditioning',input:{required:{mask:['MASK'],grow_mask_by:['INT',{default:6,min:0,max:64,step:1}]}},output:['CONDITIONING']},
   UpscaleModelLoader:{category:'loaders',input:{required:{model_name:[['4x.pth']]}},output:['UPSCALE_MODEL']},
   CustomNode:{category:'custom/unknown',input:{required:{payload:['MY_CUSTOM_TYPE']}},output:['MY_CUSTOM_TYPE']},
