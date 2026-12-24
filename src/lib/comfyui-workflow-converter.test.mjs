@@ -615,3 +615,85 @@ test('resolves a passthrough nested inside another subgraph', () => {
   const sink = Object.values(result.prompt).find(node => node.class_type === 'ClipSink');
   assert.deepEqual(sink.inputs.clip, ['1', 0]);
 });
+
+
+test('maps exposed widgets by proxyWidgets order, not definition metadata order', () => {
+  const subgraphId = '40000000-0000-0000-0000-000000000001';
+  const info = {
+    TextSeedNode: { input: { required: {
+      text: ['STRING', { widget: true }],
+      seed: ['INT', { widget: true }],
+    } } },
+  };
+  const result = convertComfyVisualWorkflow({
+    nodes: [{
+      id: 1, type: subgraphId, mode: 0, inputs: [], outputs: [],
+      properties: { proxyWidgets: [['8', 'text'], ['8', 'seed']] },
+      widgets_values: ['promoted prompt', 987654],
+    }],
+    links: [],
+    definitions: { subgraphs: {
+      [subgraphId]: {
+        id: subgraphId, inputs: [], outputs: [],
+        // Deliberately reversed: values belong to proxyWidgets serialization order.
+        widgets: [{ id: 8, name: 'seed' }, { id: 8, name: 'text' }],
+        nodes: [{
+          id: 8, type: 'TextSeedNode', mode: 0,
+          inputs: [{ name: 'text', link: null }, { name: 'seed', link: null }],
+          widgets_values: ['default prompt', 1], outputs: [],
+        }],
+        links: [],
+      },
+    } },
+  }, info);
+  assert.equal(result.ok, true);
+  const node = Object.values(result.prompt).find(item => item.class_type === 'TextSeedNode');
+  assert.equal(node.inputs.text, 'promoted prompt');
+  assert.equal(node.inputs.seed, 987654);
+});
+
+test('accepts legacy stringified proxyWidgets serialization', () => {
+  const subgraphId = '40000000-0000-0000-0000-000000000002';
+  const result = convertComfyVisualWorkflow({
+    nodes: [{
+      id: 1, type: subgraphId, mode: 0, inputs: [], outputs: [],
+      properties: { proxyWidgets: '[["8","text"]]' },
+      widgets_values: ['legacy exposed value'],
+    }],
+    links: [],
+    definitions: { subgraphs: {
+      [subgraphId]: {
+        id: subgraphId, inputs: [], outputs: [], widgets: [{ id: 8, name: 'text' }],
+        nodes: [{
+          id: 8, type: 'CLIPTextEncode', mode: 0,
+          inputs: [{ name: 'text', link: null }, { name: 'clip', link: null }],
+          widgets_values: ['default'], outputs: [],
+        }],
+        links: [],
+      },
+    } },
+  }, objectInfo);
+  assert.equal(result.ok, true);
+  const encoder = Object.values(result.prompt).find(item => item.class_type === 'CLIPTextEncode');
+  assert.equal(encoder.inputs.text, 'legacy exposed value');
+});
+
+test('rejects malformed stringified proxyWidgets instead of dropping exposed values', () => {
+  const subgraphId = '40000000-0000-0000-0000-000000000003';
+  const result = convertComfyVisualWorkflow({
+    nodes: [{
+      id: 1, type: subgraphId, mode: 0, inputs: [], outputs: [],
+      properties: { proxyWidgets: 'not-json' }, widgets_values: ['value'],
+    }],
+    links: [],
+    definitions: { subgraphs: {
+      [subgraphId]: {
+        id: subgraphId, inputs: [], outputs: [], widgets: [{ id: 8, name: 'text' }],
+        nodes: [{ id: 8, type: 'CLIPTextEncode', inputs: [{ name: 'text', link: null }], widgets_values: ['default'], outputs: [] }],
+        links: [],
+      },
+    } },
+  }, objectInfo);
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some(item => item.code === 'invalid_subgraph_proxy_widget'));
+});
