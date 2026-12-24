@@ -73,7 +73,7 @@ def _dtype(torch, name: str):
     value = getattr(torch, DTYPES[name])
     if name == "bfloat16" and torch.cuda.is_available() and not torch.cuda.is_bf16_supported():
         raise RuntimeError("A GPU não oferece suporte BF16.")
-    if name == "float16" and not torch.cuda.is_available():
+    if name == "float16" and not torch.cuda.is_available() and not (hasattr(torch.backends, "mps") and torch.backends.mps.is_available()):
         return torch.float32
     return value
 
@@ -93,7 +93,7 @@ def memory_snapshot(torch=None) -> dict[str, Any]:
                "usedBytes": int(vm.used), "percent": float(vm.percent)}
     except Exception as exc:
         ram = {"available": False, "reason": str(exc)[:300]}
-    result = {"ram": ram, "cuda": {"available": False, "devices": []}}
+    result = {"ram": ram, "cuda": {"available": False, "devices": []}, "mps": {"available": bool(torch is not None and hasattr(torch.backends, 'mps') and torch.backends.mps.is_available())}}
     if torch is not None and torch.cuda.is_available():
         result["cuda"]["available"] = True
         for index in range(torch.cuda.device_count()):
@@ -154,6 +154,7 @@ class DiffusersRuntimeManager:
             result["memory"] = memory_snapshot(torch)
             result["features"] = {
                 "cuda": bool(torch.cuda.is_available()),
+                "mps": bool(hasattr(torch.backends, 'mps') and torch.backends.mps.is_available()),
                 "bf16": bool(torch.cuda.is_available() and torch.cuda.is_bf16_supported()),
                 "bitsandbytes": _has_module("bitsandbytes"),
                 "peft": _has_module("peft"),
@@ -208,12 +209,18 @@ class DiffusersRuntimeManager:
         quantization = options.get("quantization", "none")
         dtype_name = options.get("dtype", "float16" if torch.cuda.is_available() else "float32")
         placement = options.get("device", "auto")
-        if offload not in OFFLOADS or placement not in {"auto", "cpu", "cuda"}:
+        if offload not in OFFLOADS or placement not in {"auto", "cpu", "cuda", "mps"}:
             raise RuntimeError("Placement ou estratégia de offload inválida.")
-        if offload != "none" and placement == "cpu":
-            raise RuntimeError("CPU offload requer pipeline com execução CUDA; selecione device=auto/cuda.")
+        mps_available = bool(hasattr(torch.backends, 'mps') and torch.backends.mps.is_available())
         if placement == "cuda" and not torch.cuda.is_available():
             raise RuntimeError("CUDA foi solicitado, mas não está disponível.")
+        if placement == "mps" and not mps_available:
+            raise RuntimeError("MPS foi solicitado, mas não está disponível.")
+        resolved_device = placement if placement != "auto" else ("cuda" if torch.cuda.is_available() else "mps" if mps_available else "cpu")
+        if offload != "none" and resolved_device != "cuda":
+            raise RuntimeError("CPU offload do Diffusers requer execução CUDA; selecione device=auto/cuda.")
+        if quantization != "none" and resolved_device != "cuda":
+            raise RuntimeError("Quantização bitsandbytes requer CUDA neste runtime.")
         dtype = _dtype(torch, dtype_name)
         if quantization != "none" and offload != "none":
             raise RuntimeError("Este adaptador não homologou CPU offload combinado com componentes bitsandbytes quantizados; desative offload ou quantização.")
@@ -237,7 +244,7 @@ class DiffusersRuntimeManager:
         self.unload()
         self.pipeline = pipeline_class.from_pretrained(model_path, **load_kwargs)
         self.model_id, self.spec, self.options = model_id, spec, options
-        self.device = "cuda" if torch.cuda.is_available() and placement != "cpu" else "cpu"
+        self.device = resolved_device
         self._apply_loras(options.get("loras", []))
         if self.device == "cuda":
             if offload == "model":
@@ -246,6 +253,8 @@ class DiffusersRuntimeManager:
                 self.pipeline.enable_sequential_cpu_offload()
             elif quant_config is None:
                 self.pipeline.to("cuda")
+        elif self.device == "mps" and quant_config is None:
+            self.pipeline.to("mps")
         return self.pipeline
 
     def _apply_loras(self, loras: list[dict[str, Any]]):
@@ -319,6 +328,8 @@ class DiffusersRuntimeManager:
                 torch.cuda.empty_cache()
                 if hasattr(torch.cuda, "ipc_collect"):
                     torch.cuda.ipc_collect()
+            if hasattr(torch.backends, 'mps') and torch.backends.mps.is_available() and hasattr(torch, 'mps'):
+                torch.mps.empty_cache()
         except Exception:
             pass
 

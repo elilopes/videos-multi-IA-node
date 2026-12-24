@@ -7,7 +7,11 @@ def main():
   request=json.load(sys.stdin);op=request.get('operation');p=request.get('payload') or {}
   import torch,diffusers
   device='cuda' if torch.cuda.is_available() else ('mps' if hasattr(torch.backends,'mps') and torch.backends.mps.is_available() else 'cpu')
-  dtype=torch.float16 if device=='cuda' else torch.float32
+  requested_device=str(p.get('device') or 'auto').lower()
+  if requested_device in ('cpu','cuda','mps'): device=requested_device
+  if device=='cuda' and not torch.cuda.is_available(): raise RuntimeError('CUDA foi solicitado, mas não está disponível neste ambiente PyTorch.')
+  if device=='mps' and not (hasattr(torch.backends,'mps') and torch.backends.mps.is_available()): raise RuntimeError('MPS foi solicitado, mas não está disponível neste ambiente PyTorch.')
+  dtype=torch.float16 if device in ('cuda','mps') else torch.float32
   if op=='inspect':
    respond(True,{'torch':torch.__version__,'diffusers':diffusers.__version__,'device':device});return
   from diffusers import DiffusionPipeline,AutoencoderKL,ControlNetModel
@@ -54,7 +58,7 @@ def main():
    if model_id in ('cog2','cog5','cog15','svd') and os.path.isdir(model):
     from diffusers_runtime_manager import DiffusersRuntimeManager
     manager=DiffusersRuntimeManager()
-    options={'model_path':model,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none'),'dtype':str(p.get('dtype') or ('float16' if device=='cuda' else 'float32')),'device':str(p.get('device') or 'auto'),'loras':[{'name':item.get('name'),'weight':item.get('weight',1.0)} for item in p.get('loras',[]) if item.get('name')]}
+    options={'model_path':model,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none'),'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'device':str(p.get('device') or 'auto'),'loras':[{'name':item.get('name'),'weight':item.get('weight',1.0)} for item in p.get('loras',[]) if item.get('name')]}
     pipe=manager.load(model_id,model,mode,options)
     execution_device=manager.device
    else:
@@ -86,7 +90,7 @@ def main():
     pipe.scheduler=scheduler_classes[scheduler_name].from_config(pipe.scheduler.config)
    if manager is None: pass
    steps=max(1,min(100,int(p.get('steps',25))))
-   seed=int(p.get('seed',-1));actual_seed=seed if seed>=0 else int.from_bytes(os.urandom(4),'little');generator=torch.Generator(device=execution_device).manual_seed(actual_seed)
+   seed=int(p.get('seed',-1));actual_seed=seed if seed>=0 else int.from_bytes(os.urandom(4),'little');generator=torch.Generator(device='cpu' if execution_device=='mps' else execution_device).manual_seed(actual_seed)
    kwargs={'prompt':prompt,'num_inference_steps':steps,'generator':generator}
    guidance=float(p.get('guidanceScale',7));kwargs['guidance_scale']=max(0,min(30,guidance))
    frames=max(8,min(241,int(p.get('frames',49))))
