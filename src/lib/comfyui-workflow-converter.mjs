@@ -65,6 +65,28 @@ function expandComfySubgraphs(workflow) {
     }
     return normalized;
   };
+  const rebuildExpandedLinks = (expandedNodes, expandedLinks, owner) => {
+    const byId = new Map(expandedNodes.map(node => [String(node.id), node]));
+    for (const node of expandedNodes) {
+      if (Array.isArray(node.inputs)) for (const input of node.inputs) if (isRecord(input)) input.link = null;
+      if (Array.isArray(node.outputs)) for (const output of node.outputs) if (isRecord(output)) output.links = [];
+    }
+    const rebuilt = [];
+    for (const raw of expandedLinks) {
+      const link = normalizeGraphLink(raw);
+      const source = byId.get(String(link?.from));
+      const target = byId.get(String(link?.to));
+      if (!link || !source || !target || !isRecord(source.outputs?.[Number(link.slot)]) || !isRecord(target.inputs?.[Number(link.targetSlot)])) {
+        errors.push(issue('subgraph_link_endpoint_missing', 'Uma conexão expandida aponta para um nó ou slot inexistente.', owner));
+        continue;
+      }
+      const id = rebuilt.length + 1;
+      rebuilt.push(makeLink(id, link.from, link.slot, link.to, link.targetSlot, link.type));
+      target.inputs[Number(link.targetSlot)].link = id;
+      source.outputs[Number(link.slot)].links.push(id);
+    }
+    return rebuilt;
+  };
   const cloneNode = (node, id) => {
     const clone = structuredClone(node);
     clone.id = id;
@@ -242,15 +264,17 @@ function expandComfySubgraphs(workflow) {
         }
         const metadata = Array.isArray(targetNode.widgets) ? targetNode.widgets : [];
         const widgetIndex = metadata.findIndex(item => item?.name === widgetName);
-        if (widgetIndex < 0 || !Array.isArray(targetNode.widgets_values)) {
-          errors.push(issue('unresolved_subgraph_proxy_widget', 'O widget interno "' + widgetName + '" não possui metadados suficientes para receber o valor exposto.', instance));
-          continue;
+        if (widgetIndex >= 0 && Array.isArray(targetNode.widgets_values)) {
+          targetNode.widgets_values[widgetIndex] = value;
+        } else {
+          targetNode.__comfyProxyWidgetValues = { ...(targetNode.__comfyProxyWidgetValues || {}), [widgetName]: value };
         }
-        targetNode.widgets_values[widgetIndex] = value;
       }
     }
 
-    return { nodes, links, inputTargets, outputSources };
+    if (exposedWidgets.length && !Array.isArray(proxyWidgets)) errors.push(issue('subgraph_proxy_widget_mapping_missing', 'A definição expõe widgets, mas a instância não contém proxyWidgets para mapear seus valores.', instance));
+    const rebuiltLinks = rebuildExpandedLinks(nodes, links, instance);
+    return { nodes, links: rebuiltLinks, inputTargets, outputSources };
   }
 
   const rootLinks = normalizeLinks(workflow.links, null);
@@ -334,7 +358,9 @@ function expandComfySubgraphs(workflow) {
   }
   if (errors.length) return { workflow, errors };
 
-  const expanded = { ...workflow, nodes, links };
+  const rebuiltRootLinks = rebuildExpandedLinks(nodes, links, null);
+  if (errors.length) return { workflow, errors };
+  const expanded = { ...workflow, nodes, links: rebuiltRootLinks };
   delete expanded.subgraphs;
   if (isRecord(expanded.definitions)) {
     expanded.definitions = { ...expanded.definitions };
