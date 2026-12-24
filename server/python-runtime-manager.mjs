@@ -12,7 +12,7 @@ const run=(command,args,timeout=20000,input='')=>new Promise((resolve,reject)=>{
 });
 const probeCode=`import json,sys,importlib.util,platform
 mods={}
-for name in ('torch','diffusers','transformers','accelerate','safetensors','PIL','imageio'):
+for name in ('torch','diffusers','transformers','accelerate','safetensors','PIL','imageio','imageio_ffmpeg'):
  try: mods[name]=bool(importlib.util.find_spec(name))
  except Exception: mods[name]=False
 result={'python':sys.version.split()[0],'executable':sys.executable,'platform':platform.platform(),'modules':mods,'torch':None,'devices':[]}
@@ -35,7 +35,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
   const results=[],seen=new Set();
   for(const executable of candidates){
    if(seen.has(executable))continue;seen.add(executable);
-   try{const {stdout}=await run(executable,launcherArgs(executable,['-c',probeCode]));const data=JSON.parse(stdout.trim().split(/\\r?\\n/).at(-1));results.push({...data,available:true,compatible:Boolean(data.modules.torch&&data.modules.diffusers),missing:['torch','diffusers','transformers','accelerate','safetensors'].filter(name=>!data.modules[name]),managedEnvironment:path.resolve(data.executable)===path.resolve(envPython)});}
+   try{const {stdout}=await run(executable,launcherArgs(executable,['-c',probeCode]));const data=JSON.parse(stdout.trim().split(/\\r?\\n/).at(-1));results.push({...data,available:true,compatible:['torch','diffusers','transformers','accelerate','safetensors','PIL','imageio','imageio_ffmpeg'].every(name=>data.modules[name]),missing:['torch','diffusers','transformers','accelerate','safetensors','PIL','imageio','imageio_ffmpeg'].filter(name=>!data.modules[name]),managedEnvironment:path.resolve(data.executable)===path.resolve(envPython)});}
    catch(error){results.push({executable,available:false,compatible:false,error:String(error.message||error)});}
   }
   const preference=String(process.env.MULTIAI_PYTHON_PREFERENCE||'auto');
