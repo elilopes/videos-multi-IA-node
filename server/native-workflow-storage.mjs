@@ -12,7 +12,9 @@ export function createNativeWorkflowStorage({ configPath, legacyConfigPath = '',
     if (loaded) return;
     loaded = true;
     try {
-      let raw;\n      try { raw = await fs.readFile(configPath, 'utf8'); } catch (error) { if (error.code !== 'ENOENT' || !legacyConfigPath) throw error; raw = await fs.readFile(legacyConfigPath, 'utf8'); }\n      const parsed = JSON.parse(raw);
+      let raw;
+      try { raw = await fs.readFile(configPath, 'utf8'); } catch (error) { if (error.code !== 'ENOENT' || !legacyConfigPath) throw error; raw = await fs.readFile(legacyConfigPath, 'utf8'); }
+      const parsed = JSON.parse(raw);
       if (typeof parsed?.directory === 'string') settings.directory = parsed.directory;
     } catch (error) { if (error.code !== 'ENOENT') throw new Error('Configuração da biblioteca MultiAI ilegível; arquivo preservado.'); }
   }
