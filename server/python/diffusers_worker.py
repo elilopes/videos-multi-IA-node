@@ -72,7 +72,11 @@ def main():
    if p.get('vaePath'):
     pipe.vae=load_vae(p['vaePath'])
    if p.get('controlnetPath'):
-    if not hasattr(pipe,'controlnet'): raise RuntimeError('O pipeline selecionado não expõe uma entrada ControlNet compatível.')
+    if not p.get('controlImagePath'):
+     raise RuntimeError('ControlNet exige uma imagem conectada à entrada controlImage.')
+    call_parameters=inspect.signature(pipe.__call__).parameters
+    if 'control_image' not in call_parameters and not any(parameter.kind==inspect.Parameter.VAR_KEYWORD for parameter in call_parameters.values()):
+     raise RuntimeError('O pipeline '+pipe.__class__.__name__+' não aceita control_image; escolha um pipeline Diffusers de vídeo compatível com ControlNet.')
     controlnet=load_controlnet(p['controlnetPath'])
     if hasattr(pipe,'register_modules'): pipe.register_modules(controlnet=controlnet)
     else: pipe.controlnet=controlnet
