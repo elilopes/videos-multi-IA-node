@@ -8,13 +8,13 @@ type Props = {
   projectId:string; name:string; format:WorkflowFormat; workflowJson:string; workflowSourceJson:string;
   onLoad:(workflow:SavedWorkflow)=>void; onNotice:(message:string)=>void;
 };
-export default function ComfyWorkflowLibrary({projectId,name,format,workflowJson,workflowSourceJson,onLoad,onNotice}:Props) {
+export default function NativeWorkflowLibrary({projectId,name,format,workflowJson,workflowSourceJson,onLoad,onNotice}:Props) {
   const [items,setItems]=useState<SavedWorkflow[]>([]);
   const [selected,setSelected]=useState('');
   const [busy,setBusy]=useState(false);
   const refresh=async()=>{
     if(!projectId){setItems([]);return;}
-    const local=await db.comfyWorkflows.where('projectId').equals(projectId).toArray();
+    const local=await db.nativeWorkflows.where('projectId').equals(projectId).toArray();
     let remote:SavedWorkflow[]=[];
     try{
       const response=await fetch('/api/workflows/native/storage/workflows?projectId='+encodeURIComponent(projectId),{credentials:'same-origin'});
@@ -42,7 +42,7 @@ export default function ComfyWorkflowLibrary({projectId,name,format,workflowJson
       const existing=items.find(item=>item.name.toLocaleLowerCase()===name.trim().toLocaleLowerCase());
       const timestamp=now();
       const record:SavedWorkflow={id:existing?.id||makeId(),projectId,name:name.trim()||'Workflow sem nome',format,workflowJson,workflowSourceJson,createdAt:existing?.createdAt||timestamp,updatedAt:timestamp,revision:(existing?.revision||0)+1};
-      await db.comfyWorkflows.put(record);
+      await db.nativeWorkflows.put(record);
       let folderSaved=false;
       try{const response=await fetch('/api/workflows/native/storage/workflows',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({workflow:record})});const data=await response.json().catch(()=>({}));if(response.ok)folderSaved=true;else if(response.status!==409)throw new Error(data.error||'Falha ao salvar cópia na pasta.');}catch(error){onNotice('Workflow salvo no navegador, mas a cópia na pasta falhou: '+String(error));}
       await refresh();setSelected(record.id);
@@ -53,13 +53,13 @@ export default function ComfyWorkflowLibrary({projectId,name,format,workflowJson
   const duplicate=async()=>{
     if(!current)return;
     const copy:SavedWorkflow={...current,id:makeId(),name:current.name+' (cópia)',createdAt:now(),updatedAt:now(),revision:1};
-    await db.comfyWorkflows.add(copy);
+    await db.nativeWorkflows.add(copy);
     try{await fetch('/api/workflows/native/storage/workflows',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({workflow:copy})});}catch{}
     await refresh();setSelected(copy.id);onNotice('Cópia do workflow criada.');
   };
   const remove=async()=>{
     if(!current||!window.confirm('Excluir este workflow salvo neste projeto?'))return;
-    await db.comfyWorkflows.delete(current.id);
+    await db.nativeWorkflows.delete(current.id);
     try{await fetch('/api/workflows/native/storage/workflows?projectId='+encodeURIComponent(projectId)+'&id='+encodeURIComponent(current.id),{method:'DELETE',credentials:'same-origin'});}catch{}
     setSelected('');await refresh();onNotice('Workflow removido da biblioteca do projeto.');
   };

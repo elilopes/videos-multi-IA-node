@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { FolderOpen, Save, RefreshCw, HardDrive } from 'lucide-react';
 
 type StorageSettings={configured:boolean;directory:string;storage?:string};
-export default function ComfyWorkflowStorageSettings({onNotice}:{onNotice:(message:string)=>void}){
+export default function NativeWorkflowStorageSettings({onNotice}:{onNotice:(message:string)=>void}){
  const [directory,setDirectory]=useState('');
  const [current,setCurrent]=useState<StorageSettings>({configured:false,directory:''});
  const [busy,setBusy]=useState(false);

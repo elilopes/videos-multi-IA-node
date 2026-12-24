@@ -6,8 +6,8 @@ import { hydrateProjectSnapshot, recordProjectEvent, searchProjectHistory, syncP
 import { providers, type ProviderDefinition } from './lib/providers';
 const ProductionPlanner = lazy(() => import('./components/ProductionPlanner'));
 const NativeWorkflowEditor = lazy(() => import('./components/NativeWorkflowEditor'));
-const ComfyWorkflowStorageSettings = lazy(() => import('./components/ComfyWorkflowStorageSettings'));
-const ComfyWorkflowLaunchPanel = lazy(() => import('./components/ComfyWorkflowLaunchPanel'));
+const NativeWorkflowStorageSettings = lazy(() => import('./components/ComfyWorkflowStorageSettings'));
+const NativeWorkflowLaunchPanel = lazy(() => import('./components/ComfyWorkflowLaunchPanel'));
 const ContextManagerPanel = lazy(() => import('./components/ContextManagerPanel'));
 const VideoJobsPanel = lazy(() => import('./components/VideoJobsPanel'));
 const MediaLibraryPanel = lazy(() => import('./components/MediaLibraryPanel'));
