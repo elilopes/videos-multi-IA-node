@@ -287,3 +287,13 @@ test('rejects links whose known ComfyUI socket types are incompatible', () => {
   const wildcard = convertComfyVisualWorkflow(makeGraph('AnyConsumer'), typedInfo);
   assert.equal(wildcard.ok, true);
 });
+
+test('allows an explicitly mapped dynamic media combo to be filled after upload', () => {
+  const info = { VHS_LoadVideo: { input: { required: { video: [['existing.mp4'], { vhs_path_extensions: ['mp4'] }] } } } };
+  const workflow = { nodes: [{ id: 44, type: 'VHS_LoadVideo', mode: 0, inputs: [{ name: 'video', link: null }], widgets_values: [''] }], links: [] };
+  const blocked = convertComfyVisualWorkflow(workflow, info);
+  assert.ok(blocked.errors.some(item => item.code === 'invalid_combo_value'));
+  const allowed = convertComfyVisualWorkflow(workflow, info, { allowComboInputs: new Set(['44.video']) });
+  assert.equal(allowed.ok, true);
+  assert.equal(allowed.prompt['44'].inputs.video, '');
+});
