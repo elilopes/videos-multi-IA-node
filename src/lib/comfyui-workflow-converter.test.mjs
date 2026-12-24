@@ -344,7 +344,7 @@ test('flattens a connected ComfyUI subgraph into API-compatible nodes and links'
   assert.equal(expandedNode.inputs.text, 'inside subgraph');
 });
 
-test('reports nested subgraphs and exposed proxy widgets instead of dropping their behavior', () => {
+test('reports missing proxy widget mappings instead of silently dropping exposed controls', () => {
   const nestedId = '10000000-0000-0000-0000-000000000002';
   const innerId = '10000000-0000-0000-0000-000000000003';
   const result = convertComfyVisualWorkflow({
@@ -355,7 +355,91 @@ test('reports nested subgraphs and exposed proxy widgets instead of dropping the
       [innerId]: { id: innerId, inputs: [], outputs: [], nodes: [], links: [] },
     } },
   }, objectInfo);
-  assert.ok(result.errors.some(item => item.code === 'subgraph_proxy_widgets_not_supported'));
+  assert.ok(result.errors.some(item => item.code === 'subgraph_proxy_widget_mapping_missing'));
+});
+
+
+test('recursively expands subgraphs nested through three levels', () => {
+  const outerId = '20000000-0000-0000-0000-000000000001';
+  const middleId = '20000000-0000-0000-0000-000000000002';
+  const innerId = '20000000-0000-0000-0000-000000000003';
+  const info = {
+    ClipSource: { input: { required: {} }, output: ['CLIP'] },
+    CLIPTextEncode: { input: { required: { text: ['STRING', { widget: true }], clip: ['CLIP', { forceInput: true }] } }, output: ['CONDITIONING'] },
+    ConditioningSink: { input: { required: { conditioning: ['CONDITIONING', { forceInput: true }] } } },
+  };
+  const result = convertComfyVisualWorkflow({
+    nodes: [
+      { id: 1, type: 'ClipSource', mode: 0, inputs: [], outputs: [{ links: [1] }] },
+      { id: 2, type: outerId, mode: 0, inputs: [{ name: 'clip', link: 1 }], outputs: [{ links: [2] }] },
+      { id: 3, type: 'ConditioningSink', mode: 0, inputs: [{ name: 'conditioning', link: 2 }], outputs: [] },
+    ],
+    links: [[1, 1, 0, 2, 0, 'CLIP'], [2, 2, 0, 3, 0, 'CONDITIONING']],
+    definitions: { subgraphs: {
+      [outerId]: {
+        id: outerId, inputs: [{ id: 0, name: 'clip', type: 'CLIP' }], outputs: [{ id: 0, name: 'conditioning', type: 'CONDITIONING' }],
+        nodes: [{ id: 10, type: middleId, mode: 0, inputs: [{ name: 'clip', link: 11 }], outputs: [{ links: [12] }] }],
+        links: [[11, 'inputs', 0, 10, 0, 'CLIP'], [12, 10, 0, 'outputs', 0, 'CONDITIONING']],
+      },
+      [middleId]: {
+        id: middleId, inputs: [{ id: 0, name: 'clip', type: 'CLIP' }], outputs: [{ id: 0, name: 'conditioning', type: 'CONDITIONING' }],
+        nodes: [{ id: 20, type: innerId, mode: 0, inputs: [{ name: 'clip', link: 21 }], outputs: [{ links: [22] }] }],
+        links: [[21, 'inputs', 0, 20, 0, 'CLIP'], [22, 20, 0, 'outputs', 0, 'CONDITIONING']],
+      },
+      [innerId]: {
+        id: innerId, inputs: [{ id: 0, name: 'clip', type: 'CLIP' }], outputs: [{ id: 0, name: 'conditioning', type: 'CONDITIONING' }],
+        nodes: [{ id: 30, type: 'CLIPTextEncode', mode: 0, inputs: [{ name: 'text', link: null }, { name: 'clip', link: 31 }], widgets: [{ name: 'text' }], widgets_values: ['three levels deep'], outputs: [{ links: [32] }] }],
+        links: [[31, 'inputs', 0, 30, 1, 'CLIP'], [32, 30, 0, 'outputs', 0, 'CONDITIONING']],
+      },
+    } },
+  }, info);
+  assert.equal(result.ok, true);
+  const encoder = Object.values(result.prompt).find(node => node.class_type === 'CLIPTextEncode');
+  const sink = Object.values(result.prompt).find(node => node.class_type === 'ConditioningSink');
+  assert.ok(encoder);
+  assert.equal(encoder.inputs.text, 'three levels deep');
+  assert.deepEqual(encoder.inputs.clip, ['1', 0]);
+  assert.deepEqual(sink.inputs.conditioning, [Object.keys(result.prompt).find(id => result.prompt[id].class_type === 'CLIPTextEncode'), 0]);
+});
+
+test('routes proxyWidgets values into their concrete nested node widget', () => {
+  const subgraphId = '20000000-0000-0000-0000-000000000004';
+  const info = {
+    CLIPTextEncode: { input: { required: { text: ['STRING', { widget: true }] } }, output: ['CONDITIONING'] },
+  };
+  const result = convertComfyVisualWorkflow({
+    nodes: [{
+      id: 5, type: subgraphId, mode: 0, inputs: [], outputs: [],
+      properties: { proxyWidgets: [['8', 'text']] },
+      widgets_values: ['value from outer node'],
+    }],
+    links: [],
+    definitions: { subgraphs: {
+      [subgraphId]: {
+        id: subgraphId, inputs: [], outputs: [], widgets: [{ id: 8, name: 'text' }],
+        nodes: [{ id: 8, type: 'CLIPTextEncode', mode: 0, inputs: [{ name: 'text', link: null }], widgets: [{ name: 'text' }], widgets_values: ['inner default'], outputs: [{ links: [] }] }],
+        links: [],
+      },
+    } },
+  }, info);
+  assert.equal(result.ok, true);
+  const encoder = Object.values(result.prompt).find(node => node.class_type === 'CLIPTextEncode');
+  assert.equal(encoder.inputs.text, 'value from outer node');
+});
+
+test('rejects circular subgraph definitions with an explicit diagnostic', () => {
+  const a = '20000000-0000-0000-0000-000000000005';
+  const b = '20000000-0000-0000-0000-000000000006';
+  const result = convertComfyVisualWorkflow({
+    nodes: [{ id: 1, type: a, mode: 0, inputs: [], outputs: [] }],
+    links: [],
+    definitions: { subgraphs: {
+      [a]: { id: a, inputs: [], outputs: [], nodes: [{ id: 2, type: b, inputs: [], outputs: [] }], links: [] },
+      [b]: { id: b, inputs: [], outputs: [], nodes: [{ id: 3, type: a, inputs: [], outputs: [] }], links: [] },
+    } },
+  }, objectInfo);
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some(item => item.code === 'recursive_subgraph_reference'));
 });
 
 test('expands multiple instances of the same subgraph with isolated node and link IDs', () => {
