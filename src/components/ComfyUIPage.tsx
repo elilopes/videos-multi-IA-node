@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, AlertTriangle, CheckCircle2, Download, FileJson, Link2, Play, Plus, RefreshCw, Save, Trash2, Upload } from 'lucide-react';
 import type { Character, Project, Scene } from '../lib/types';
+import { db, makeId, now } from '../lib/db';
 
 type WorkflowNode={id:string;type:string;label?:string;inputs:Record<string,unknown>;metadata?:Record<string,unknown>;status?:string;executable?:boolean};
 type Workflow={format:'multiai.workflow';version:1;id:string;name:string;projectId?:string;nodes:WorkflowNode[];edges:Array<{id:string;from:{node:string;port:string};to:{node:string;port:string}}>;outputs:Array<{node:string;port?:string;name?:string}>};
@@ -21,7 +22,11 @@ export default function ComfyUIPage({projects,scenes,characters,activeProjectId,
    api<{jobs:any[]}>('/api/workflows/native/jobs?projectId='+encodeURIComponent(activeProjectId)).catch(()=>({jobs:[]})),
    api<{workflows:Workflow[]}>('/api/workflows/native?projectId='+encodeURIComponent(activeProjectId)).catch(()=>({workflows:[]})),
   ]);
-  setCatalog(nodes.nodes||[]);setRuntime(hardware);setJobs(jobData.jobs||[]);setSaved(workflowData.workflows||[]);
+  setCatalog(nodes.nodes||[]);setRuntime(hardware);setJobs(jobData.jobs||[]);
+  const localRows=await db.comfyWorkflows.where('projectId').equals(activeProjectId).toArray();
+  const localNative:Workflow[]=[];
+  for(const row of localRows){try{const parsed=JSON.parse(row.workflowJson||row.workflowSourceJson||'{}');if(parsed?.format==='multiai.workflow'&&parsed?.version===1)localNative.push(parsed);}catch{}}
+  const merged=new Map<string,Workflow>();for(const item of [...(workflowData.workflows||[]),...localNative])merged.set(item.id,item);setSaved([...merged.values()].sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||''))));
  },[activeProjectId]);
  useEffect(()=>{void refresh().catch(e=>setError(String(e)));},[refresh]);
  useEffect(()=>{const timer=window.setInterval(()=>{void refresh().catch(()=>{});},3000);return()=>window.clearInterval(timer);},[refresh]);
@@ -30,11 +35,17 @@ export default function ComfyUIPage({projects,scenes,characters,activeProjectId,
  const updateNode=(nodeId:string,patch:Partial<WorkflowNode>)=>setWorkflow(old=>({...old,nodes:old.nodes.map(node=>node.id===nodeId?{...node,...patch}:node)}));
  const addNode=()=>{const spec=catalog.find(item=>item.type===newType);if(!spec)return;const id=newId();const node:WorkflowNode={id,type:spec.type,label:spec.title,inputs:{}};setWorkflow(old=>({...old,nodes:[...old.nodes,node]}));setSelected(id);};
  const removeNode=(id:string)=>{setWorkflow(old=>({...old,nodes:old.nodes.filter(node=>node.id!==id),edges:old.edges.filter(edge=>edge.from.node!==id&&edge.to.node!==id),outputs:old.outputs.filter(output=>output.node!==id)}));if(selected===id)setSelected('');};
- const save=async()=>{setBusy(true);setError('');try{const result=await api<{workflow:Workflow}>('/api/workflows/native',{method:'POST',body:JSON.stringify({workflow:{...workflow,projectId:activeProjectId}})});setWorkflow(result.workflow);setSaved(old=>[result.workflow,...old.filter(item=>item.id!==result.workflow.id)]);setSavedId(result.workflow.id);onNotice('Workflow nativo salvo no backend MultiAI.');}catch(e){setError(String(e));}finally{setBusy(false);}};
+ const save=async()=>{setBusy(true);setError('');try{const result=await api<{workflow:Workflow}>('/api/workflows/native',{method:'POST',body:JSON.stringify({workflow:{...workflow,projectId:activeProjectId}})});setWorkflow(result.workflow);setSaved(old=>[result.workflow,...old.filter(item=>item.id!==result.workflow.id)]);setSavedId(result.workflow.id);
+  const timestamp=now();await db.comfyWorkflows.put({id:result.workflow.id,projectId:activeProjectId,name:result.workflow.name,format:'api',workflowJson:JSON.stringify(result.workflow),workflowSourceJson:JSON.stringify(result.workflow),createdAt:timestamp,updatedAt:timestamp,revision:1});
+  await api('/api/workflows/native/storage/workflows',{method:'POST',body:JSON.stringify({workflow:result.workflow})}).catch(()=>null);
+  onNotice('Workflow nativo salvo no backend e na biblioteca local do navegador.');}catch(e){setError(String(e));}finally{setBusy(false);}};
  const execute=async()=>{setBusy(true);setError('');try{await save();const result=await api<{job:any}>('/api/workflows/native/'+encodeURIComponent(workflow.id)+'/execute',{method:'POST',body:JSON.stringify({context:{projectId:activeProjectId}})});setJobs(old=>[result.job,...old.filter(item=>item.id!==result.job.id)]);onNotice('Execução nativa enviada.');}catch(e){setError(String(e));}finally{setBusy(false);}};
  const connect=()=>{if(!edgeFrom||!edgeTo||edgeFrom===edgeTo)return;setWorkflow(old=>({...old,edges:[...old.edges,{id:newId(),from:{node:edgeFrom,port:'value'},to:{node:edgeTo,port:edgePort||'value'}}]}));};
  const applyInputs=()=>{try{const parsed=JSON.parse(inputText);if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('As entradas precisam ser um objeto JSON.');updateNode(selected,{inputs:parsed});setError('');}catch(e){setError('JSON de entradas inválido: '+String(e));}};
- const importFile=async(file?:File)=>{if(!file)return;setBusy(true);setError('');try{const source=JSON.parse(await file.text());const converted=await api<any>('/api/workflows/native/import',{method:'POST',body:JSON.stringify({workflow:source,name:file.name.replace(/\\.json$/i,'')})});const saved=await api<{workflow:Workflow}>('/api/workflows/native',{method:'POST',body:JSON.stringify({workflow:{...converted.workflow,projectId:activeProjectId}})});setWorkflow(saved.workflow);setSelected(saved.workflow.nodes[0]?.id||'');setReport(converted.report);onNotice('JSON importado e preservado no formato interno MultiAI.');}catch(e){setError(String(e));}finally{setBusy(false);if(fileRef.current)fileRef.current.value='';}};
+ const importFile=async(file?:File)=>{if(!file)return;setBusy(true);setError('');try{const source=JSON.parse(await file.text());const converted=await api<any>('/api/workflows/native/import',{method:'POST',body:JSON.stringify({workflow:source,name:file.name.replace(/\\.json$/i,'')})});const saved=await api<{workflow:Workflow}>('/api/workflows/native',{method:'POST',body:JSON.stringify({workflow:{...converted.workflow,projectId:activeProjectId}})});setWorkflow(saved.workflow);setSelected(saved.workflow.nodes[0]?.id||'');setReport(converted.report);
+  const timestamp=now();await db.comfyWorkflows.put({id:saved.workflow.id,projectId:activeProjectId,name:saved.workflow.name,format:'api',workflowJson:JSON.stringify(saved.workflow),workflowSourceJson:JSON.stringify(saved.workflow),createdAt:timestamp,updatedAt:timestamp,revision:1});
+  await api('/api/workflows/native/storage/workflows',{method:'POST',body:JSON.stringify({workflow:saved.workflow})}).catch(()=>null);
+  onNotice('JSON importado e preservado no formato interno MultiAI.');}catch(e){setError(String(e));}finally{setBusy(false);if(fileRef.current)fileRef.current.value='';}};
  const exportJson=()=>{const blob=new Blob([JSON.stringify(workflow,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const anchor=document.createElement('a');anchor.href=url;anchor.download=(workflow.name||'workflow-multiai').replace(/[^a-z0-9._-]+/gi,'-')+'.json';anchor.click();URL.revokeObjectURL(url);};
  const groups=useMemo(()=>{const map=new Map<string,CatalogNode[]>();for(const item of catalog){const list=map.get(item.category)||[];list.push(item);map.set(item.category,list);}return [...map.entries()];},[catalog]);
  return <section className="comfy-page">
