@@ -1000,6 +1000,13 @@ server.headersTimeout = 60 * 1000;
       } catch (error) { result.torchHardware = { available: false, accelerator: 'cpu', device: 'CPU', reason: error.message }; }
       return send(res, 200, result);
     }
+
+    if (url.pathname === '/api/comfyui/runtime/install' || url.pathname === '/api/comfyui/runtime/start' ||
+        url.pathname === '/api/comfyui/execution-jobs' || url.pathname.startsWith('/api/comfyui/execution-jobs/') ||
+        url.pathname.startsWith('/api/comfyui/proxy/') || url.pathname === COMFYUI_EDITOR_PREFIX ||
+        url.pathname.startsWith(COMFYUI_EDITOR_PREFIX + '/')) {
+      return send(res, 410, { error: 'O runtime e a execução legados do ComfyUI foram desativados. Importe o JSON e execute pelo mecanismo nativo MultiAI quando todos os nós tiverem adaptadores nativos.', code: 'COMFYUI_RUNTIME_DEPRECATED' });
+    }
     if (url.pathname === '/api/local-ai/ollama' && req.method === 'GET') return send(res, 200, { result: await ollamaRuntime.detect() });
     if (url.pathname === '/api/workflows/native/capabilities' && req.method === 'GET') return send(res, 200, nativeWorkflowService.capabilities());
     if (url.pathname === '/api/workflows/native/import' && req.method === 'POST') {
@@ -1726,14 +1733,5 @@ server.on('upgrade', (req, socket, head) => {
 
 server.listen(PORT, HOST, () => {
   process.stdout.write('MultiAI Node secure backend listening on ' + HOST + ':' + PORT + '\\n');
-  void comfyRouting.getSettings().then(async preferences => {
-    if (!preferences.internalAutoStartEnabled || preferences.externalPrimary) return;
-    process.stdout.write('[ComfyUI] Configuração automática habilitada pelo usuário.\\n');
-    try {
-      await comfyRuntime.autoConfigureAndStart(preferences.pythonExecutable || '');
-      process.stdout.write('[ComfyUI] Configuração automática concluída.\\n');
-    } catch (error) {
-      process.stderr.write('[ComfyUI] Configuração/inicialização automática falhou: ' + error.message + '\\n');
-    }
-  }).catch(error => process.stderr.write('[ComfyUI] Não foi possível ler preferências de inicialização: ' + error.message + '\\n'));
+  process.stdout.write('[MultiAI] Workflows nativos habilitados; inicialização automática do runtime legado desativada.\\n');
 });
