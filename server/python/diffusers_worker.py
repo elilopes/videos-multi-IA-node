@@ -1,4 +1,5 @@
 import json,sys,os,traceback,uuid,inspect
+sys.path.insert(0,os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 def respond(ok,data=None,error=None):
  print(json.dumps({'ok':ok,'data':data,'error':error},ensure_ascii=False,default=str),flush=True)
 def main():
@@ -41,7 +42,19 @@ def main():
    model=checked(p.get('modelPath'))
    prompt=str(p.get('prompt') or '').strip()
    if not prompt: raise ValueError('O prompt do pipeline de vídeo está vazio.')
-   pipe=DiffusionPipeline.from_pretrained(model,torch_dtype=dtype,local_files_only=True)
+   manager=None
+   model_id=str(p.get('modelId') or os.path.basename(model))
+   mode='image-to-video' if p.get('imagePath') or p.get('mode')=='image-to-video' else 'text-to-video'
+   if model_id in ('cog2','cog5','cog15','svd'):
+    from diffusers_runtime_manager import DiffusersRuntimeManager
+    manager=DiffusersRuntimeManager()
+    options={'model_path':model,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none'),'dtype':str(p.get('dtype') or ('float16' if device=='cuda' else 'float32')),'device':'auto'}
+    pipe=manager.load(model_id,model,mode,options)
+    execution_device=manager.device
+   else:
+    pipe=DiffusionPipeline.from_pretrained(model,torch_dtype=dtype,local_files_only=True)
+    pipe.to(device)
+    execution_device=device
    if p.get('loraPath'):
     pipe.load_lora_weights(checked(p['loraPath']),adapter_name='multiai_lora')
     pipe.set_adapters(['multiai_lora'],adapter_weights=[float(p.get('loraScale',1.0))])
@@ -54,9 +67,9 @@ def main():
    scheduler_classes={'euler':getattr(diffusers,'EulerDiscreteScheduler',None),'euler_a':getattr(diffusers,'EulerAncestralDiscreteScheduler',None),'dpm++':getattr(diffusers,'DPMSolverMultistepScheduler',None),'ddim':getattr(diffusers,'DDIMScheduler',None),'heun':getattr(diffusers,'HeunDiscreteScheduler',None),'lms':getattr(diffusers,'LMSDiscreteScheduler',None),'pndm':getattr(diffusers,'PNDMScheduler',None),'unipc':getattr(diffusers,'UniPCMultistepScheduler',None),'deis':getattr(diffusers,'DEISMultistepScheduler',None),'tcd':getattr(diffusers,'TangentialSchurDecompositionScheduler',None),'flowmatch_euler':getattr(diffusers,'FlowMatchEulerDiscreteScheduler',None)}
    if scheduler_name in scheduler_classes and scheduler_classes[scheduler_name] is not None:
     pipe.scheduler=scheduler_classes[scheduler_name].from_config(pipe.scheduler.config)
-   pipe.to(device)
+   if manager is None: pass
    steps=max(1,min(100,int(p.get('steps',25))))
-   seed=int(p.get('seed',-1));actual_seed=seed if seed>=0 else int.from_bytes(os.urandom(4),'little');generator=torch.Generator(device=device).manual_seed(actual_seed)
+   seed=int(p.get('seed',-1));actual_seed=seed if seed>=0 else int.from_bytes(os.urandom(4),'little');generator=torch.Generator(device=execution_device).manual_seed(actual_seed)
    kwargs={'prompt':prompt,'num_inference_steps':steps,'generator':generator}
    guidance=float(p.get('guidanceScale',7));kwargs['guidance_scale']=max(0,min(30,guidance))
    frames=max(8,min(241,int(p.get('frames',49))))
@@ -88,7 +101,9 @@ def main():
    os.makedirs(outroot,exist_ok=True)
    filename='multiai-'+uuid.uuid4().hex+'.mp4';outputPath=os.path.join(outroot,filename)
    export_to_video(generated,outputPath,fps=max(1,min(60,int(p.get('fps',24)))))
-   respond(True,{'path':outputPath,'filename':filename,'frames':len(generated),'seed':actual_seed,'modelPath':model,'device':device,'pipelineClass':pipe.__class__.__name__});return
+   pipeline_class=pipe.__class__.__name__
+   if manager is not None: manager.unload()
+   respond(True,{'path':outputPath,'filename':filename,'frames':len(generated),'seed':actual_seed,'modelPath':model,'device':execution_device,'pipelineClass':pipeline_class});return
   if op=='load_image':
    from PIL import Image
    image=Image.open(checked(p['path'])).convert('RGB')
