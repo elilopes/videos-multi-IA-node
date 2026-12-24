@@ -160,7 +160,7 @@
 
 .native-graph-canvas{position:relative;height:640px;min-height:420px;overflow:hidden;border:1px solid #383543;border-radius:10px;background-color:#111116;background-image:radial-gradient(#44404f 1px,transparent 1px);background-size:22px 22px;touch-action:none;user-select:none}
 .native-graph-viewport{position:absolute;left:0;top:0;width:1800px;height:1200px;transform-origin:0 0;will-change:transform}
-.native-graph-wires{position:absolute;left:0;top:0;overflow:visible;pointer-events:none;color:#a78bfa}
+.native-graph-wires{position:absolute;left:0;top:0;overflow:visible;color:#a78bfa}
 .native-graph-node{position:absolute;box-sizing:border-box;display:block;padding:12px 11px 14px;border:1px solid #494453;border-radius:10px;background:linear-gradient(160deg,#25232d,#191820);color:#f0edf6;box-shadow:0 8px 22px #0005;cursor:grab}
 .native-graph-node:active{cursor:grabbing}
 .native-graph-node.selected{border-color:#a78bfa;box-shadow:0 0 0 2px #a78bfa35,0 8px 22px #0007}

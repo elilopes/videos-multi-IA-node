@@ -6,7 +6,6 @@ type WorkflowEdge={id:string;from:{node:string;port:string};to:{node:string;port
 type CatalogNode={type:string;category:string;title:string;inputs?:Record<string,{type?:string;required?:boolean}>;outputs?:string[];outputTypes?:Record<string,string>};
 type Position={x:number;y:number};
 type DragState={kind:'node';nodeId:string;startX:number;startY:number;origin:Position}|{kind:'pan';startX:number;startY:number;origin:Position}|null;
-const newId=()=>globalThis.crypto?.randomUUID?.()||'edge-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);
 const width=248;
 const nodeHeight=(node:WorkflowNode,spec?:CatalogNode)=>92+Math.max(Object.keys(spec?.inputs||{}).length,spec?.outputs?.length||1)*20;
 const positionOf=(node:WorkflowNode,index:number):Position=>{
@@ -74,7 +73,7 @@ export default function NativeWorkflowCanvas({nodes,edges,catalog,selectedNodeId
     {edges.map(edge=>{
      const from=nodeById.get(edge.from.node),to=nodeById.get(edge.to.node);if(!from||!to)return null;
      const a=portPoint(from,edge.from.port,'output'),b=portPoint(to,edge.to.port,'input'),curve=Math.max(70,Math.abs(b.x-a.x)*.45);
-     return <g key={edge.id}><path d={'M '+a.x+' '+a.y+' C '+(a.x+curve)+' '+a.y+', '+(b.x-curve)+' '+b.y+', '+b.x+' '+b.y} fill="none" stroke="currentColor" strokeWidth="2.4" opacity=".62" markerEnd="url(#native-graph-arrow)"/><circle cx={(a.x+b.x)/2} cy={(a.y+b.y)/2} r="4" fill="currentColor" opacity=".45"/></g>;
+     return <g key={edge.id}><path d={'M '+a.x+' '+a.y+' C '+(a.x+curve)+' '+a.y+', '+(b.x-curve)+' '+b.y+', '+b.x+' '+b.y} fill="none" stroke="currentColor" strokeWidth="2.4" opacity=".62" markerEnd="url(#native-graph-arrow)" pointerEvents="stroke" onDoubleClick={()=>onRemoveEdge(edge.id)}><title>Duplo clique para remover esta conexão</title></path><circle cx={(a.x+b.x)/2} cy={(a.y+b.y)/2} r="4" fill="currentColor" opacity=".45"/></g>;
     })}
    </svg>
    {nodes.map((node,index)=>{
