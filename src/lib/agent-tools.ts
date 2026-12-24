@@ -100,7 +100,7 @@ export async function executeAgentTool(args:{toolId:AgentToolId;input:AgentToolI
   if(!workflowJson)throw new Error('Importe um workflow para o projeto ou configure o workflow padrão.');
   let workflow:any;
   if(format==='visual'){
-   const infoResponse=await fetch('/api/comfyui/proxy/object_info',{credentials:'same-origin',headers:{'X-ComfyUI-Connection-Mode':settings.connectionMode||'local',...(settings.connectionMode==='remote'?{'X-ComfyUI-Base-URL':String(settings.baseUrl||'').replace(/\\/+$/,'')}:{})}});
+   const infoResponse=await fetch('/api/comfyui/proxy/object_info',{credentials:'same-origin',headers:{'X-ComfyUI-Connection-Mode':settings.connectionMode||'local',...(settings.connectionMode==='remote'?{'X-ComfyUI-Base-URL':String(settings.baseUrl||'').replace(/\/+$/,'')}:{})}});
    const info=await infoResponse.json().catch(()=>({}));if(!infoResponse.ok)throw new Error('Não foi possível consultar /object_info para converter o workflow visual.');
    const converted=convertComfyVisualWorkflow(JSON.parse(workflowJson),info);if(!converted.ok)throw new Error('Workflow visual inválido: '+converted.errors.slice(0,5).map((item:any)=>item.message).join('; '));workflow=converted.prompt;
   }else{const parsed=JSON.parse(workflowJson);workflow=parsed?.prompt&&typeof parsed.prompt==='object'?parsed.prompt:parsed;}
@@ -119,7 +119,7 @@ export async function executeAgentTool(args:{toolId:AgentToolId;input:AgentToolI
   if(input.frames&&settings.framesNodeId)patch(settings.framesNodeId,settings.framesInput,input.frames);
   if(settings.seedNodeId)patch(settings.seedNodeId,settings.seedInput,typeof input.seed==='number'&&input.seed>=0?input.seed:Math.floor(Math.random()*2147483647));
   const headers:Record<string,string>={'content-type':'application/json','X-ComfyUI-Connection-Mode':settings.connectionMode||'local'};
-  if(settings.connectionMode==='remote')headers['X-ComfyUI-Base-URL']=String(settings.baseUrl||'').replace(/\\/+$/,'');
+  if(settings.connectionMode==='remote')headers['X-ComfyUI-Base-URL']=String(settings.baseUrl||'').replace(/\/+$/,'');
   const response=await fetch('/api/comfyui/proxy/prompt',{method:'POST',credentials:'same-origin',headers,body:JSON.stringify({prompt:workflow,client_id:makeId()})});
   const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error?.message||result.error||'ComfyUI recusou o workflow (HTTP '+response.status+').');if(!result.prompt_id)throw new Error('ComfyUI não retornou prompt_id.');
   const timestamp=now();const run={id:makeId(),projectId,sceneId,promptId:result.prompt_id,workflowName:saved?.name||settings.workflowName||'Workflow do projeto',status:'queued' as const,createdAt:timestamp,updatedAt:timestamp,outputs:[],workflowSnapshot:JSON.stringify(workflow),promptText:prompt};
