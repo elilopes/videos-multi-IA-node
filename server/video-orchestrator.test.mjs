@@ -218,7 +218,7 @@ test('retired ComfyUI local runtime cannot be selected by orchestrator',async()=
  try{
   const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>false,runLocalVideo:async()=>({})});
   await orchestrator.recover();
-  await assert.rejects(()=>orchestrator.estimate({providerId:'local',offlineModelId:'cog2',localRuntime:'comfyui'}),/runtime válido/);
+  assert.throws(()=>orchestrator.estimate({providerId:'local',offlineModelId:'cog2',localRuntime:'comfyui'}),/runtime válido/);
   await orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });
