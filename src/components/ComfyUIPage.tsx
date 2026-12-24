@@ -10,19 +10,20 @@ const newId=()=>globalThis.crypto?.randomUUID?.()||'node-'+Date.now().toString(3
 const emptyWorkflow=(projectId:string):Workflow=>({format:'multiai.workflow',version:1,id:newId(),name:'Novo workflow',projectId,nodes:[],edges:[],outputs:[]});
 const api=async<T,>(url:string,init:RequestInit={}):Promise<T>=>{const headers=new Headers({'content-type':'application/json'});new Headers(init.headers).forEach((value,key)=>headers.set(key,value));const response=await fetch(url,{credentials:'same-origin',...init,headers});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'HTTP '+response.status);return data as T;};
 export default function ComfyUIPage({projects,scenes,characters,activeProjectId,onProjectChange,onNotice}:{projects:Project[];scenes:Scene[];characters:Character[];activeProjectId:string;onProjectChange:(id:string)=>void;onRefresh:()=>Promise<void>;onNotice:(message:string)=>void}){
- const [catalog,setCatalog]=useState<CatalogNode[]>([]),[workflow,setWorkflow]=useState<Workflow>(()=>emptyWorkflow(activeProjectId)),[selected,setSelected]=useState(''),[jobs,setJobs]=useState<any[]>([]),[saved,setSaved]=useState<Workflow[]>([]),[savedId,setSavedId]=useState(''),[runtime,setRuntime]=useState<any>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[report,setReport]=useState<any>(null),[newType,setNewType]=useState('core.constant'),[edgeFrom,setEdgeFrom]=useState(''),[edgeTo,setEdgeTo]=useState(''),[edgePort,setEdgePort]=useState('value'),[inputText,setInputText]=useState('{}');
+ const [catalog,setCatalog]=useState<CatalogNode[]>([]),[workflow,setWorkflow]=useState<Workflow>(()=>emptyWorkflow(activeProjectId)),[selected,setSelected]=useState(''),[jobs,setJobs]=useState<any[]>([]),[saved,setSaved]=useState<Workflow[]>([]),[savedId,setSavedId]=useState(''),[runtime,setRuntime]=useState<any>(null),[models,setModels]=useState<any[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[report,setReport]=useState<any>(null),[newType,setNewType]=useState('core.constant'),[edgeFrom,setEdgeFrom]=useState(''),[edgeTo,setEdgeTo]=useState(''),[edgePort,setEdgePort]=useState('value'),[inputText,setInputText]=useState('{}');
  const fileRef=useRef<HTMLInputElement>(null);
  const current=workflow.nodes.find(node=>node.id===selected);
  const projectScenes=useMemo(()=>scenes.filter(scene=>scene.projectId===activeProjectId),[scenes,activeProjectId]);
  const projectCharacters=useMemo(()=>characters.filter(character=>character.projectId===activeProjectId),[characters,activeProjectId]);
  const refresh=useCallback(async()=>{
-  const [nodes,hardware,jobData,workflowData]=await Promise.all([
+  const [nodes,hardware,jobData,workflowData,modelData]=await Promise.all([
    api<{nodes:CatalogNode[]}>('/api/workflows/native/nodes'),
    api<any>('/api/local/python-runtime').catch(()=>null),
    api<{jobs:any[]}>('/api/workflows/native/jobs?projectId='+encodeURIComponent(activeProjectId)).catch(()=>({jobs:[]})),
    api<{workflows:Workflow[]}>('/api/workflows/native?projectId='+encodeURIComponent(activeProjectId)).catch(()=>({workflows:[]})),
+   api<{models:any[]}>('/api/local/models').catch(()=>({models:[]})),
   ]);
-  setCatalog(nodes.nodes||[]);setRuntime(hardware);setJobs(jobData.jobs||[]);
+  setCatalog(nodes.nodes||[]);setRuntime(hardware);setJobs(jobData.jobs||[]);setModels(modelData.models||[]);
   const localRows=await db.comfyWorkflows.where('projectId').equals(activeProjectId).toArray();
   const localNative:Workflow[]=[];
   for(const row of localRows){try{const parsed=JSON.parse(row.workflowJson||row.workflowSourceJson||'{}');if(parsed?.format==='multiai.workflow'&&parsed?.version===1)localNative.push(parsed);}catch{}}
@@ -73,6 +74,7 @@ export default function ComfyUIPage({projects,scenes,characters,activeProjectId,
    <aside className="comfy-panel">
     <h3>Ambiente Diffusers</h3>{runtime?.selected?<><p><CheckCircle2 size={15}/> Python detectado: {runtime.selected.executable}</p><p>PyTorch: {runtime.selected.torch||'não instalado'}</p><p>Diffusers: {runtime.selected.modules?.diffusers?'disponível':'ausente'}</p><p>Compatível: {runtime.compatible?'sim':'não'}</p></>:<p className="comfy-muted">Nenhum ambiente Python compatível foi detectado.</p>}
     <p className="comfy-muted">O MultiAI verifica ambientes existentes antes de provisionar. Nenhuma instalação ou duplicação automática é feita nesta etapa.</p>
+    <h3>Modelos locais</h3>{models.length?models.map(model=><button className="comfy-node" key={model.id} onClick={()=>{if(!current)return;const field=current.type==='model.lora.apply'?'lora':current.type==='model.vae.load'?'vae':current.type==='model.controlnet.load'?'controlnet':current.type==='image.load'?'path':'model';const next={...(current.inputs||{}),[field]:model.path};updateNode(current.id,{inputs:next});setInputText(JSON.stringify(next,null,2));}}><strong>{model.name}</strong><small>{model.path} · {model.verified?'manifest verificado':'importado/manual'}</small></button>):<p className="comfy-muted">Nenhum modelo na pasta data/models. Configure ou baixe modelos oficiais na biblioteca de modelos.</p>}
     <h3>Jobs recentes</h3>{jobs.slice(0,8).map(job=><div className="comfy-edge" key={job.id}><strong>{job.status}</strong><small>{job.id.slice(0,8)} · {job.workflowId}</small>{job.error?.message&&<small className="warning">{job.error.message}</small>}</div>)}{!jobs.length&&<p className="comfy-muted">Nenhuma execução registrada.</p>}
     <h3>Contexto do projeto</h3><p>{projectScenes.length} cenas · {projectCharacters.length} personagens</p>
    </aside>
