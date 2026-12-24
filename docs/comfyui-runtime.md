@@ -159,3 +159,12 @@ O painel de execução de workflows é incorporado às áreas de conversas, agen
 O agente `comfyui.submit` pode selecionar um workflow salvo no projeto (formato API ou visual). Workflows visuais são convertidos com `/object_info`; a execução usa o proxy autenticado do backend MultiAI, respeitando o runtime local/remoto configurado, sem expor credenciais no navegador nem chamar diretamente a URL do servidor.
 
 O painel pode vincular uma execução a uma sequência multipista. Quando o workflow termina, vídeos arquivados são inseridos como clipes na sequência selecionada; um checkpoint da timeline é gravado antes da alteração e um evento do projeto registra a operação. Imagens e áudios permanecem disponíveis na biblioteca de mídia para inserção deliberada pelo editor. O histórico central recebe eventos de submissão e conclusão; o estado do projeto continua sendo a fonte de verdade.
+
+
+## Gerenciamento de modelos (5.5)
+
+O gerenciador consulta as pastas reais de modelos do ComfyUI: checkpoints, LoRAs, VAE, ControlNet, encoders de texto/CLIP, diffusion models/UNet, upscalers e embeddings. O diagnóstico compara entradas de loaders de workflows API com o inventário e identifica nó, entrada, arquivo e pasta sugerida.
+
+Downloads são executados no backend e somente para a instalação interna gerenciada. As fontes permitidas são HTTPS em Hugging Face, Civitai e GitHub; redirecionamentos são validados individualmente. Há limite de 25 GB, arquivo temporário, verificação SHA-256 quando fornecida, bloqueio de sobrescrita, validação de extensão e rename atômico. Por segurança, downloads automáticos aceitam somente .safetensors, .gguf e .onnx; formatos pickle como .ckpt, .pt, .pth e .bin são bloqueados.
+
+A compatibilidade é uma estimativa baseada na família do modelo, VRAM informada pelo PyTorch, RAM e tamanho do arquivo. Não garante que um workflow completo caiba na memória: resolução, batch, precisão, LoRAs, encoders, offload e nós customizados também influenciam. CPU permanece como fallback com aviso de desempenho. O gerenciador não apaga nem sobrescreve modelos e não modifica instalações externas/remotas.

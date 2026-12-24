@@ -546,6 +546,12 @@ const comfyNodeCatalog = createComfyNodeCatalogService({
     return response.json();
   }
 });
+const { createComfyModelManager } = await import('./comfyui-model-manager.mjs');
+const comfyModelManager = createComfyModelManager({getRuntime:()=>comfyRuntime.status(),fetchModelFolders:async()=>{
+ const endpoint=await comfyRouting.resolveEndpoint('','/models'),vault=await readVault();let key='';if(vault.comfyui)key=String(JSON.parse(decrypt(vault.comfyui)).apiKey||'');const headers=key?{'X-API-Key':key}:{};
+ const response=await fetch(endpoint+'/models',{headers,signal:AbortSignal.timeout(20000)});if(!response.ok)throw Object.assign(new Error('ComfyUI /models HTTP '+response.status),{status:502});const listed=await response.json();if(!Array.isArray(listed))throw Error('Resposta inválida de /models.');
+ const allowed=['checkpoints','loras','vae','controlnet','text_encoders','clip','diffusion_models','unet','upscale_models','embeddings'],result={};await Promise.all(allowed.map(async folder=>{try{const r=await fetch(endpoint+'/models/'+encodeURIComponent(folder),{headers,signal:AbortSignal.timeout(15000)});if(r.ok){const a=await r.json();result[folder]=Array.isArray(a)?a.map(x=>typeof x==='string'?x:String(x?.name||'')).filter(Boolean):[];}else result[folder]=[];}catch{result[folder]=[];}}));return result;
+}});
 const { createComfyWorkflowStorage } = await import('./comfyui-workflow-storage.mjs');
 const comfyWorkflowStorage = createComfyWorkflowStorage({ configPath: path.resolve(process.env.MULTIAI_COMFYUI_WORKFLOW_SETTINGS_PATH || path.join(ROOT, 'data', 'comfyui-workflow-storage.json')), defaultDirectory: process.env.MULTIAI_COMFYUI_WORKFLOWS_PATH || '' });
 const ollamaRuntime = createOllamaRuntime();
@@ -1018,6 +1024,10 @@ server.headersTimeout = 60 * 1000;
         return send(res, 200, { ...diagnoseComfyWorkflowNodes(input.workflow, catalog, { format: input.format || 'auto' }), catalog: { stale: Boolean(catalog.cache?.stale), warning: catalog.warning || null } });
       } catch (error) { return send(res, error.status || 400, { error: error.message || 'Não foi possível diagnosticar o workflow.', code: error.code || 'COMFYUI_WORKFLOW_DIAGNOSIS_FAILED' }); }
     }
+    if (url.pathname === '/api/comfyui/models/catalog' && req.method === 'GET') { try { return send(res,200,await comfyModelManager.inventory()); } catch(error) { return send(res,error.status||503,{error:error.message,code:error.code}); } }
+    if (url.pathname === '/api/comfyui/models/download' && req.method === 'POST') { try { return send(res,201,await comfyModelManager.download(await bodyJson(req,16*1024))); } catch(error) { return send(res,error.status||500,{error:error.message,code:error.code}); } }
+    if (url.pathname === '/api/comfyui/models/validate' && req.method === 'POST') { try { return send(res,200,await comfyModelManager.validate()); } catch(error) { return send(res,error.status||503,{error:error.message,code:error.code}); } }
+    if (url.pathname === '/api/comfyui/models/diagnose' && req.method === 'POST') { try { const input=await bodyJson(req,12*1024*1024); return send(res,200,await comfyModelManager.diagnose(input.workflow)); } catch(error) { return send(res,error.status||400,{error:error.message,code:error.code}); } }
     if (url.pathname === '/api/comfyui/routing' && req.method === 'GET') { try { return send(res, 200, await comfyRouting.getSettings()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar configuração de runtime.' }); } }
     if (url.pathname === '/api/comfyui/routing' && req.method === 'PUT') { try { const input = await bodyJson(req, 8192); return send(res, 200, await comfyRouting.updateSettings(input)); } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao salvar configuração de runtime.' }); } }
     if (url.pathname === '/api/comfyui/workflow-storage' && req.method === 'GET') { try { return send(res, 200, await comfyWorkflowStorage.getSettings()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar a pasta de workflows.' }); } }
