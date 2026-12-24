@@ -28,6 +28,7 @@ export function validateWorkflow(workflow, { nodeTypes }={}) {
     if (ids.has(node.id)) errors.push('Identificador de nó duplicado: '+node.id);
     ids.add(node.id);
     if (typeof node.type!=='string' || !node.type.trim()) errors.push('Nó '+node.id+' sem tipo.');
+    if (node.inputs!==undefined && (!node.inputs || typeof node.inputs!=='object' || Array.isArray(node.inputs))) errors.push('Entradas do nó '+node.id+' precisam ser um objeto.');
     if (node.status==='unsupported' || node.executable===false) continue;
     const spec=nodeTypes?.[node.type];
     if (nodeTypes && !spec) errors.push('Tipo de nó não registrado: '+node.type);
@@ -52,11 +53,16 @@ export function validateWorkflow(workflow, { nodeTypes }={}) {
     const targetNode=nodes.find(item=>item.id===edge.to.node);
     const sourceSpec=nodeTypes?.[sourceNode?.type];
     const targetSpec=nodeTypes?.[targetNode?.type];
-    if (sourceSpec?.outputs && !sourceSpec.outputs.includes(String(edge.from.port))) errors.push('Porta de saída inexistente: '+sourceNode.id+'.'+edge.from.port);
-    if (targetSpec?.inputs && !Object.prototype.hasOwnProperty.call(targetSpec.inputs,String(edge.to.port))) errors.push('Porta de entrada inexistente: '+targetNode.id+'.'+edge.to.port);
+    if (sourceNode?.status!=='unsupported' && sourceNode?.executable!==false && sourceSpec?.outputs && !sourceSpec.outputs.includes(String(edge.from.port))) errors.push('Porta de saída inexistente: '+sourceNode.id+'.'+edge.from.port);
+    if (targetNode?.status!=='unsupported' && targetNode?.executable!==false && targetSpec?.inputs && !Object.prototype.hasOwnProperty.call(targetSpec.inputs,String(edge.to.port))) errors.push('Porta de entrada inexistente: '+targetNode.id+'.'+edge.to.port);
   }
   for (const output of Array.isArray(workflow.outputs)?workflow.outputs:[]) {
     if (!output || !ids.has(output.node)) errors.push('Saída referencia nó inexistente.');
+  }
+  for (const output of Array.isArray(workflow.outputs)?workflow.outputs:[]) {
+    const node=nodes.find(item=>item.id===output?.node);
+    const spec=nodeTypes?.[node?.type];
+    if (node?.status!=='unsupported' && node?.executable!==false && spec?.outputs && !spec.outputs.includes(String(output.port||'value'))) errors.push('Porta de saída do workflow inexistente: '+node.id+'.'+String(output.port||'value'));
   }
   if (errors.length) return { valid:false, errors };
   try { topologicalOrder(workflow); } catch(error) { errors.push(error.message); }
