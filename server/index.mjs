@@ -1,5 +1,4 @@
 import http from 'node:http';
-import https from 'node:https';
 import nodemailer from 'nodemailer';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
@@ -8,8 +7,6 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCipheriv, createDecipheriv, createHmac, createSign, createPrivateKey, createHash, randomBytes, timingSafeEqual, scryptSync } from 'node:crypto';
-import { isLocalComfyProxyRequest } from './comfyui-security.mjs';
-import { COMFYUI_EDITOR_PREFIX, mapComfyUIEditorPath, mapComfyUIEditorWebSocketPath, rewriteComfyUIEditorHtml } from './comfyui-editor-proxy.mjs';
 import { estimateVideoGeneration, listVideoModelCapabilities } from './video-capabilities.mjs';
 import { getProviderAccountStatuses } from './provider-account-status.mjs';
 import { createExternalApiSecurity } from './external-api-security.mjs';
@@ -530,45 +527,17 @@ const { createOllamaRuntime } = await import('./ollama-runtime.mjs');
 const localModelManager = createLocalModelManager();
 const { createNativeWorkflowService } = await import('./native-workflow-service.mjs');
 const { convertComfyWorkflow } = await import('./workflow-import-comfyui.mjs');
+const { createPythonRuntimeManager } = await import('./python-runtime-manager.mjs');
+const { createNativeNodeLibrary } = await import('./native-node-library.mjs');
+const pythonRuntimeManager = createPythonRuntimeManager({ projectRoot: ROOT, modelsRoot: path.resolve(process.env.MULTIAI_MODELS_PATH || path.join(ROOT, 'data', 'models')) });
+const nativeNodeLibrary = createNativeNodeLibrary({ pythonRuntime: pythonRuntimeManager, modelsRoot: pythonRuntimeManager.modelsRoot });
 const nativeWorkflowService = createNativeWorkflowService({
+  nodeTypes: nativeNodeLibrary.nodeTypes,
   statePath: path.resolve(process.env.MULTIAI_NATIVE_WORKFLOWS_PATH || path.join(ROOT, 'data', 'native-workflows.json')),
   onJobState: state => process.stdout.write('[MultiAI native workflow] ' + state.status + ' ' + (state.id || state.node?.nodeId || '') + '\\n')
 });
 await nativeWorkflowService.recover();
 
-const { createComfyUIRuntime } = await import('./comfyui-runtime.mjs');
-const comfyRuntime = createComfyUIRuntime();
-const { createComfyUIRouting } = await import('./comfyui-routing.mjs');
-const comfyRouting = createComfyUIRouting({ getInternalStatus: () => comfyRuntime.status() });
-const { createComfyNodeCatalogService, queryComfyNodeCatalog, diagnoseComfyWorkflowNodes } = await import('./comfyui-node-catalog.mjs');
-const { createComfyCustomNodeManager } = await import('./comfyui-custom-node-manager.mjs');
-const comfyCustomNodeManager = createComfyCustomNodeManager({ getRuntime: () => comfyRuntime.status() });
-const comfyNodeCatalog = createComfyNodeCatalogService({
-  fetchObjectInfo: async ({ baseUrl = '' } = {}) => {
-    const endpoint = await comfyRouting.resolveEndpoint(baseUrl, '/object_info');
-    const vault = await readVault();
-    let apiKey = '';
-    if (vault.comfyui) apiKey = String(JSON.parse(decrypt(vault.comfyui)).apiKey || '');
-    const response = await fetch(endpoint + '/object_info', { headers: apiKey ? { 'X-API-Key': apiKey } : {}, signal: AbortSignal.timeout(20000) });
-    if (!response.ok) throw Object.assign(new Error('ComfyUI /object_info respondeu HTTP ' + response.status + '.'), { status: 502 });
-    return response.json();
-  }
-});
-const { createComfyExecutionQueue } = await import('./comfyui-execution-queue.mjs');
-const comfyExecutionQueue = createComfyExecutionQueue({
- statePath:path.resolve(process.env.MULTIAI_COMFYUI_QUEUE_PATH||path.join(ROOT,'data','comfyui-execution-queue.json')),
- resolveEndpoint:(base,requestPath)=>comfyRouting.resolveEndpoint(base,requestPath),
- rememberPrompt:(id,endpoint)=>comfyRouting.rememberPrompt(id,endpoint),
- rememberHistory:(id,endpoint,body)=>comfyRouting.rememberHistory(id,endpoint,body),
- getHeaders:async()=>{const vault=await readVault();let apiKey='';if(vault.comfyui)apiKey=String(JSON.parse(decrypt(vault.comfyui)).apiKey||'');return apiKey?{'X-API-Key':apiKey}:{};}
-});
-await comfyExecutionQueue.recover().catch(error=>process.stderr.write('ComfyUI queue recovery failed: '+error.message+'\\n'));
-const { createComfyModelManager } = await import('./comfyui-model-manager.mjs');
-const comfyModelManager = createComfyModelManager({getRuntime:()=>comfyRuntime.status(),fetchModelFolders:async()=>{
- const endpoint=await comfyRouting.resolveEndpoint('','/models'),vault=await readVault();let key='';if(vault.comfyui)key=String(JSON.parse(decrypt(vault.comfyui)).apiKey||'');const headers=key?{'X-API-Key':key}:{};
- const response=await fetch(endpoint+'/models',{headers,signal:AbortSignal.timeout(20000)});if(!response.ok)throw Object.assign(new Error('ComfyUI /models HTTP '+response.status),{status:502});const listed=await response.json();if(!Array.isArray(listed))throw Error('Resposta inválida de /models.');
- const allowed=['checkpoints','loras','vae','controlnet','text_encoders','clip','diffusion_models','unet','upscale_models','embeddings'],result={};await Promise.all(allowed.map(async folder=>{try{const r=await fetch(endpoint+'/models/'+encodeURIComponent(folder),{headers,signal:AbortSignal.timeout(15000)});if(r.ok){const a=await r.json();result[folder]=Array.isArray(a)?a.map(x=>typeof x==='string'?x:String(x?.name||'')).filter(Boolean):[];}else result[folder]=[];}catch{result[folder]=[];}}));return result;
-}});
 const { createComfyWorkflowStorage } = await import('./comfyui-workflow-storage.mjs');
 const comfyWorkflowStorage = createComfyWorkflowStorage({ configPath: path.resolve(process.env.MULTIAI_COMFYUI_WORKFLOW_SETTINGS_PATH || path.join(ROOT, 'data', 'comfyui-workflow-storage.json')), defaultDirectory: process.env.MULTIAI_COMFYUI_WORKFLOWS_PATH || '' });
 const ollamaRuntime = createOllamaRuntime();
@@ -969,7 +938,7 @@ server.headersTimeout = 60 * 1000;
       return send(res, 200, { configured: true, authenticated: true }, { 'set-cookie': cookie(sessionToken(expiry), TTL) });
     }
     if (url.pathname === '/api/session' && req.method === 'DELETE') return send(res, 200, { authenticated: false }, { 'set-cookie': cookie('', 0) });
-    if (!authenticated(req) && !isLocalComfyProxyRequest(req, url, sameOrigin, process.env.MULTIAI_COMFYUI_URL || 'http://127.0.0.1:8188')) return send(res, 401, { error: 'Sessão expirada ou não autenticada.' });
+    if (!authenticated(req)) return send(res, 401, { error: 'Sessão expirada ou não autenticada.' });
     if (url.pathname === '/api/local/hardware' && req.method === 'GET') {
       const gib = value => Math.round((value / (1024 ** 3)) * 10) / 10;
       const userAgent = String(req.headers['user-agent'] || '');
@@ -991,20 +960,17 @@ server.headersTimeout = 60 * 1000;
         result.cuda = { available: false, detail: 'nvidia-smi indisponível. Verifique driver NVIDIA/CUDA; GPUs AMD/Apple/Intel não são identificadas por esta verificação.' };
       }
       try {
-        const comfyStatus = await comfyRuntime.status();
-        result.torchHardware = comfyStatus.torchHardware || null;
-        if (result.torchHardware?.devices?.length && !result.gpu.length) {
-          result.gpu = result.torchHardware.devices.map(device => ({ name: device.name, memoryTotalMB: device.memoryTotalMB, backend: device.backend }));
-        }
-        result.cuda = { available: result.torchHardware?.accelerator === 'cuda', detail: result.torchHardware?.available ? 'PyTorch confirmou o backend ' + result.torchHardware.accelerator + '.' : (result.torchHardware?.reason || 'PyTorch usará CPU.') };
+        const runtime = await pythonRuntimeManager.detect();
+        result.torchHardware = runtime.selected ? { available: Boolean(runtime.selected.modules?.torch), accelerator: runtime.selected.cuda?.available ? 'cuda' : runtime.selected.mps?.available ? 'mps' : 'cpu', device: runtime.selected.cuda?.available ? 'CUDA' : runtime.selected.mps?.available ? 'Apple MPS' : 'CPU', devices: runtime.selected.devices || [], python: runtime.selected.executable, torchVersion: runtime.selected.torch, diffusersAvailable: Boolean(runtime.selected.modules?.diffusers), missing: runtime.selected.missing || [] } : { available: false, accelerator: 'cpu', device: 'CPU', reason: 'Nenhum ambiente Python compatível foi detectado.' };
+        if (result.torchHardware.devices?.length && !result.gpu.length) result.gpu = result.torchHardware.devices;
+        result.pythonRuntime = { compatible: runtime.compatible, selected: runtime.selected?.executable || null, candidates: runtime.pythonCandidates.length, provisioning: runtime.provisioning };
       } catch (error) { result.torchHardware = { available: false, accelerator: 'cpu', device: 'CPU', reason: error.message }; }
       return send(res, 200, result);
     }
 
     if ((url.pathname.startsWith('/api/comfyui/') && !url.pathname.startsWith('/api/comfyui/workflow-storage')) ||
-        url.pathname === COMFYUI_EDITOR_PREFIX || url.pathname.startsWith(COMFYUI_EDITOR_PREFIX + '/') ||
         url.pathname === '/api/local-ai/comfyui-detect') {
-      return send(res, 410, { error: 'A integração de runtime, APIs, processos, catálogo remoto e custom nodes do ComfyUI foi desativada. Use os endpoints de workflows nativos do MultiAI; a conversão de JSON legado permanece disponível.', code: 'COMFYUI_RUNTIME_DEPRECATED' });
+      return send(res, 410, { error: 'A integração ComfyUI foi aposentada. Use a engine nativa MultiAI; a conversão de JSON legado permanece disponível.', code: 'COMFYUI_RUNTIME_DEPRECATED' });
     }
     if (url.pathname === '/api/local-ai/ollama' && req.method === 'GET') return send(res, 200, { result: await ollamaRuntime.detect() });
     if (url.pathname === '/api/workflows/native/capabilities' && req.method === 'GET') return send(res, 200, nativeWorkflowService.capabilities());
@@ -1640,95 +1606,7 @@ server.headersTimeout = 60 * 1000;
     return send(res, 404, { error: 'Endpoint não encontrado.' });
   } catch (error) { return send(res, error.status || 500, { error: error.message || 'Erro interno.' }); }
 });
-server.on('upgrade', (req, socket, head) => {
-  let requestUrl;
-  try { requestUrl = new URL(req.url || '/', 'http://multiai.local'); } catch { socket.destroy(); return; }
-  const upstreamPath = mapComfyUIEditorWebSocketPath(requestUrl.pathname, requestUrl.search);
-  if (upstreamPath === null) { socket.destroy(); return; }
-  if (!sameOrigin(req) || !authenticated(req)) {
-    socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
-    return;
-  }
-  const websocketKey = String(req.headers['sec-websocket-key'] || '');
-  if (String(req.headers.upgrade || '').toLowerCase() !== 'websocket' || !/^[A-Za-z0-9+/]{22}==$/.test(websocketKey)) {
-    socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
-    return;
-  }
-  (async () => {
-    const target = new URL(await comfyRouting.resolveEndpoint('', upstreamPath));
-    const loopback = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(target.hostname.toLowerCase());
-    if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password || target.search || target.hash ||
-        target.pathname.split('/').some(part => part === '.' || part === '..') ||
-        (target.protocol === 'http:' && !loopback) ||
-        (target.protocol === 'https:' && !loopback && process.env.MULTIAI_COMFYUI_ALLOW_REMOTE !== 'true')) {
-      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
-      return;
-    }
-    let apiKey = '';
-    try {
-      const vault = await readVault();
-      if (vault.comfyui) apiKey = String(JSON.parse(decrypt(vault.comfyui)).apiKey || '');
-    } catch {
-      socket.end('HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
-      return;
-    }
-    const prefix = target.pathname.replace(/\/+$/, '');
-    const headers = {
-      host: target.host,
-      connection: 'Upgrade',
-      upgrade: 'websocket',
-      origin: target.origin,
-      'sec-websocket-key': websocketKey,
-      'sec-websocket-version': req.headers['sec-websocket-version'] || '13',
-    };
-    for (const name of ['sec-websocket-protocol', 'sec-websocket-extensions']) if (req.headers[name]) headers[name] = req.headers[name];
-    if (apiKey) headers['X-API-Key'] = apiKey;
-    const transport = target.protocol === 'https:' ? https : http;
-    const upstream = transport.request({
-      hostname: target.hostname.replace('[', '').replace(']', ''),
-      port: target.port || undefined,
-      protocol: target.protocol,
-      method: 'GET',
-      path: prefix + upstreamPath,
-      headers,
-      timeout: 30000,
-    });
-    let websocketUpgraded = false;
-    upstream.on('upgrade', (response, upstreamSocket, upstreamHead) => {
-      websocketUpgraded = true;
-      upstream.setTimeout(0);
-      let handshake = 'HTTP/1.1 ' + (response.statusCode || 101) + ' ' + (response.statusMessage || 'Switching Protocols') + '\r\n';
-      for (const name of ['upgrade', 'connection', 'sec-websocket-accept', 'sec-websocket-protocol', 'sec-websocket-extensions']) {
-        if (response.headers[name]) handshake += name + ': ' + response.headers[name] + '\r\n';
-      }
-      socket.write(handshake + '\r\n');
-      if (upstreamHead?.length) socket.write(upstreamHead);
-      if (head?.length) upstreamSocket.write(head);
-      upstreamSocket.on('error', () => socket.destroy());
-      socket.on('error', () => upstreamSocket.destroy());
-      socket.on('close', () => upstreamSocket.destroy());
-      upstreamSocket.on('close', () => socket.destroy());
-      upstreamSocket.pipe(socket);
-      socket.pipe(upstreamSocket);
-    });
-    upstream.on('response', response => {
-      socket.write('HTTP/1.1 ' + (response.statusCode || 502) + ' ' + (response.statusMessage || 'Bad Gateway') + '\r\nConnection: close\r\n\r\n');
-      response.pipe(socket);
-      response.once('end', () => socket.end());
-    });
-    upstream.on('timeout', () => upstream.destroy(new Error('Tempo limite no WebSocket do ComfyUI.')));
-    upstream.on('error', error => {
-      if (socket.destroyed) return;
-      if (websocketUpgraded) { socket.destroy(); return; }
-      socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
-      process.stderr.write('[ComfyUI WebSocket] ' + error.message + '\n');
-    });
-    upstream.end();
-  })().catch(error => {
-    if (!socket.destroyed) socket.end('HTTP/1.1 ' + (error.status || 502) + ' Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
-    process.stderr.write('[ComfyUI WebSocket] ' + error.message + '\n');
-  });
-});
+server.on('upgrade', (_req, socket) => socket.destroy());
 
 server.listen(PORT, HOST, () => {
   process.stdout.write('MultiAI Node secure backend listening on ' + HOST + ':' + PORT + '\\n');
