@@ -19,13 +19,13 @@ def main():
    return value
   def load_vae(path):
    target=checked(path)
-   return AutoencoderKL.from_single_file(target,torch_dtype=dtype) if os.path.isfile(target) else AutoencoderKL.from_pretrained(target,torch_dtype=dtype,local_files_only=True)
+   return AutoencoderKL.from_single_file(target,torch_dtype=dtype,local_files_only=True) if os.path.isfile(target) else AutoencoderKL.from_pretrained(target,torch_dtype=dtype,local_files_only=True)
   def load_controlnet(path):
    target=checked(path)
-   return ControlNetModel.from_single_file(target,torch_dtype=dtype) if os.path.isfile(target) else ControlNetModel.from_pretrained(target,torch_dtype=dtype,local_files_only=True)
+   return ControlNetModel.from_single_file(target,torch_dtype=dtype,local_files_only=True) if os.path.isfile(target) else ControlNetModel.from_pretrained(target,torch_dtype=dtype,local_files_only=True)
   if op=='load_model':
    model=checked(p['modelPath'])
-   pipe=DiffusionPipeline.from_single_file(model,torch_dtype=dtype) if os.path.isfile(model) else DiffusionPipeline.from_pretrained(model,torch_dtype=dtype,local_files_only=True)
+   pipe=DiffusionPipeline.from_single_file(model,torch_dtype=dtype,local_files_only=True) if os.path.isfile(model) else DiffusionPipeline.from_pretrained(model,torch_dtype=dtype,local_files_only=True)
    pipe.to(device)
    info={'modelPath':model,'pipelineClass':pipe.__class__.__name__,'device':device,'torch':torch.__version__,'diffusers':diffusers.__version__}
    del pipe
