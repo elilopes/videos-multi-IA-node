@@ -51,7 +51,7 @@ test('rejects bypassed nodes and unresolved links', () => {
 test('blocks subgraph definitions and unmapped dynamic widget values', () => {
   const result = convertComfyVisualWorkflow({ nodes: [{ id: 1, type: 'CheckpointLoaderSimple', mode: 0, inputs: [], widgets_values: ['a', 'extra'] }], links: [], definitions: { subgraphs: [{}] } }, objectInfo);
   assert.equal(result.ok, false);
-  assert.ok(result.errors.some(item => item.code === 'subgraph_definitions'));
+  assert.ok(result.errors.some(item => item.code === 'unsupported_subgraphs'));
   assert.ok(result.errors.some(item => item.code === 'unmapped_dynamic_widgets'));
 });
 
