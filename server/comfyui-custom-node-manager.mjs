@@ -106,7 +106,7 @@ export function evaluateCustomNodeCompatibility(input={}) {
     const required=key==='minComfyUIVersion'?minComfyUIVersion:maxComfyUIVersion;
     if(!required)continue;
     if(!comfyVersion)issues.push({code:'COMFYUI_VERSION_UNKNOWN',message:'O pacote exige ComfyUI '+op+' '+required+', mas a versão instalada não pôde ser identificada.'});
-    else {const cmp=compareComfyVersions(comfyVersion,required);if((op==='>='&&cmp<0)||(op==='<='&&cmp>0))issues.push({code:'COMFYUI_VERSION_INCOMPATIBLE',message:'ComfyUI '+comfyVersion+' não atende ao requisito '+op+' '+required+'.'});}
+    else {const cmp=compareComfyVersions(comfyVersion,required);if(cmp===null)issues.push({code:'COMFYUI_VERSION_UNKNOWN',message:'A versão ComfyUI detectada não pôde ser comparada com '+required+'.'});else if((op==='>='&&cmp<0)||(op==='<='&&cmp>0))issues.push({code:'COMFYUI_VERSION_INCOMPATIBLE',message:'ComfyUI '+comfyVersion+' não atende ao requisito '+op+' '+required+'.'});}
   }
   return {compatible:issues.length===0,issues};
 }
