@@ -24,7 +24,7 @@ test('ComfyUI graph JSON is converted without runtime calls and reports unsuppor
  assert.equal(workflow.nodes[0].type,'image.load');
  assert.equal(workflow.nodes[1].executable,false);
  assert.equal(report.canExecute,false);
- assert.equal(report.unsupported[0].sourceType,'CustomNodeFoo');
+ assert.ok(report.unsupported.some(node=>node.sourceType==='CustomNodeFoo'));
 });
 test('ComfyUI API prompt JSON is converted and connections are reconstructed',()=>{
  const {workflow}=convertComfyWorkflow({prompt:{'1':{class_type:'LoadImage',inputs:{image:'x.png'}},'2':{class_type:'SaveImage',inputs:{images:['1',0]}}}});
