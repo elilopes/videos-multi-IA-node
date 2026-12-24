@@ -194,7 +194,7 @@ export function createLocalModelManager() {
     await fs.mkdir(MODELS, { recursive: true, mode: 0o700 });
     const entries = await fs.readdir(MODELS, { withFileTypes: true });
     const models = [];
-    for (const entry of entries.filter(item => item.isDirectory())) {
+    for (const entry of entries.filter(item => item.isDirectory() && !item.name.startsWith('.'))) {
       const modelDir = path.resolve(MODELS, entry.name);
       try {
         const manifest = JSON.parse(await fs.readFile(path.join(modelDir, 'multiai-model.json'), 'utf8'));
