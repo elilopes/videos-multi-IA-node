@@ -402,6 +402,41 @@ test('recursively expands subgraphs nested through three levels', () => {
   assert.deepEqual(sink.inputs.conditioning, [Object.keys(result.prompt).find(id => result.prompt[id].class_type === 'CLIPTextEncode'), 0]);
 });
 
+
+test('reconnects links between sibling subgraph instances after recursive expansion', () => {
+  const subgraphA = '20000000-0000-0000-0000-000000000007';
+  const subgraphB = '20000000-0000-0000-0000-000000000008';
+  const info = {
+    ClipSource: { input: { required: {} }, output: ['CLIP'] },
+    ClipPassThrough: { input: { required: { clip: ['CLIP', { forceInput: true }] } }, output: ['CLIP'] },
+    ClipSink: { input: { required: { clip: ['CLIP', { forceInput: true }] } } },
+  };
+  const definition = id => ({
+    id,
+    inputs: [{ id: 0, name: 'clip', type: 'CLIP' }],
+    outputs: [{ id: 0, name: 'clip', type: 'CLIP' }],
+    nodes: [{ id: 1, type: 'ClipPassThrough', mode: 0, inputs: [{ name: 'clip', link: 1 }], outputs: [{ links: [2] }] }],
+    links: [[1, 'inputs', 0, 1, 0, 'CLIP'], [2, 1, 0, 'outputs', 0, 'CLIP']],
+  });
+  const result = convertComfyVisualWorkflow({
+    nodes: [
+      { id: 1, type: 'ClipSource', mode: 0, inputs: [], outputs: [{ links: [10] }] },
+      { id: 2, type: subgraphA, mode: 0, inputs: [{ name: 'clip', link: 10 }], outputs: [{ links: [11] }] },
+      { id: 3, type: subgraphB, mode: 0, inputs: [{ name: 'clip', link: 11 }], outputs: [{ links: [12] }] },
+      { id: 4, type: 'ClipSink', mode: 0, inputs: [{ name: 'clip', link: 12 }], outputs: [] },
+    ],
+    links: [[10, 1, 0, 2, 0, 'CLIP'], [11, 2, 0, 3, 0, 'CLIP'], [12, 3, 0, 4, 0, 'CLIP']],
+    definitions: { subgraphs: { [subgraphA]: definition(subgraphA), [subgraphB]: definition(subgraphB) } },
+  }, info);
+  assert.equal(result.ok, true);
+  const sink = Object.values(result.prompt).find(node => node.class_type === 'ClipSink');
+  const passes = Object.entries(result.prompt).filter(([, node]) => node.class_type === 'ClipPassThrough');
+  assert.equal(passes.length, 2);
+  assert.deepEqual(passes[0][1].inputs.clip, ['1', 0]);
+  assert.deepEqual(passes[1][1].inputs.clip, [passes[0][0], 0]);
+  assert.deepEqual(sink.inputs.clip, [passes[1][0], 0]);
+});
+
 test('routes proxyWidgets values into their concrete nested node widget', () => {
   const subgraphId = '20000000-0000-0000-0000-000000000004';
   const info = {
