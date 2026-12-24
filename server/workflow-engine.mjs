@@ -55,6 +55,12 @@ export function validateWorkflow(workflow, { nodeTypes }={}) {
     const targetSpec=nodeTypes?.[targetNode?.type];
     if (sourceNode?.status!=='unsupported' && sourceNode?.executable!==false && sourceSpec?.outputs && !sourceSpec.outputs.includes(String(edge.from.port))) errors.push('Porta de saída inexistente: '+sourceNode.id+'.'+edge.from.port);
     if (targetNode?.status!=='unsupported' && targetNode?.executable!==false && targetSpec?.inputs && !Object.prototype.hasOwnProperty.call(targetSpec.inputs,String(edge.to.port))) errors.push('Porta de entrada inexistente: '+targetNode.id+'.'+edge.to.port);
+    if (sourceSpec?.outputTypes?.[edge.from.port] && targetSpec?.inputs?.[edge.to.port]?.type) {
+      const sourceType=sourceSpec.outputTypes[edge.from.port];
+      const targetType=targetSpec.inputs[edge.to.port].type;
+      const accepts=Array.isArray(targetType)?targetType:[targetType];
+      if (sourceType!=='any' && !accepts.includes('any') && !accepts.includes(sourceType)) errors.push('Tipos incompatíveis na conexão '+sourceNode.id+'.'+edge.from.port+' ('+sourceType+') → '+targetNode.id+'.'+edge.to.port+' ('+accepts.join('|')+').');
+    }
   }
   for (const output of Array.isArray(workflow.outputs)?workflow.outputs:[]) {
     if (!output || !ids.has(output.node)) errors.push('Saída referencia nó inexistente.');
