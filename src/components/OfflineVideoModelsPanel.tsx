@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Cpu, Download, ExternalLink, LoaderCircle, RefreshCw, Settings2, X } from 'lucide-react';
 type Runtime='diffusers'|'native';
 type Model={id:string;family:string;variant:string;description:string;downloads:{label:string;url:string;repo?:string}[];params:string;vram:string;ram:string;capabilities:string[];limitations:string[];runtimes:Runtime[];nativeNotes:string};
 const common=(id:string,family:string,variant:string,description:string,downloads:Model['downloads'],params:string,vram:string,ram:string,capabilities:string[],limitations:string[],runtimes:Runtime[]=['native'],nativeNotes='Use a implementação oficial da versão/checkpoint selecionado.'):Model=>({id,family,variant,description,downloads,params,vram,ram,capabilities,limitations,runtimes,nativeNotes});
