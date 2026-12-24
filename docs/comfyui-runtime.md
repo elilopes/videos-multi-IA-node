@@ -88,3 +88,51 @@ Cada entrada registra classe, nome de exibição, categoria ComfyUI original, m�
 O endpoint `POST /api/comfyui/nodes/diagnose` recebe `{ workflow, format }` e compara as classes do workflow visual ou API com o inventário ativo. Retorna as classes ausentes e os IDs dos nós afetados, com orientação para localizar o pacote responsável. Se não houver resposta atual do runtime e nenhum cache válido, o endpoint retorna indisponibilidade em vez de afirmar que os nós estão ausentes.
 
 A interface ComfyUI apresenta busca, filtro por categoria, contagens e detalhes de entradas/saídas. Na biblioteca de workflows há uma ação para verificar classes ausentes antes da execução. A consulta do inventário não instala custom nodes nem altera workflows.
+
+## Gerenciador de custom nodes (Etapa 5.2)
+
+O MultiAI disponibiliza uma aba própria para administrar extensões da instalação ComfyUI interna gerenciada. O gerenciador não modifica instalações externas nem aceita comandos shell, URLs arbitrárias ou caminhos de instalação enviados pelo navegador.
+
+### Operações
+
+- **Listar:** enumera as pastas de primeiro nível em `custom_nodes`, identifica as instaladas pelo MultiAI e mostra Python/ComfyUI detectados.
+- **Instalar:** baixa um ZIP de um repositório GitHub público HTTPS e instala a branch ou tag indicada.
+- **Atualizar:** substitui somente pacotes previamente instalados e marcados pelo gerenciador MultiAI. Diretórios existentes sem marcador são preservados e não podem ser sobrescritos.
+- **Remover:** remove somente pastas com o marcador de propriedade MultiAI. Dependências Python compartilhadas não são desinstaladas automaticamente, pois outros nós podem utilizá-las.
+- **Verificar dependências:** executa `pip check` no ambiente virtual do runtime e identifica inconsistências do ambiente.
+
+### Pré-validação e compatibilidade
+
+Antes de trocar os arquivos do nó, o gerenciador valida o repositório e a referência, limita o ZIP a 150 MB, confere caminhos internos e rejeita links simbólicos e entradas que tentem escapar da pasta temporária. O hash SHA-256 do arquivo baixado é registrado no marcador local.
+
+Os requisitos Python são lidos de `pyproject.toml` (`project.requires-python`) e as dependências são reunidas de `requirements.txt` e `project.dependencies`. Dependências por URL direta, VCS, caminho local e diretivas pip são recusadas. O gerenciador executa uma resolução preliminar com `pip install --dry-run --report` antes da instalação e bloqueia alterações planejadas de Torch, TorchVision, TorchAudio, NumPy e pacotes centrais do frontend/workflows ComfyUI. Depois da instalação, executa novamente `pip check`.
+
+Para declarar limites de versão do ComfyUI, um pacote pode incluir `multiai-node.json` na raiz:
+
+```json
+{
+  "name": "Meu Custom Node",
+  "version": "1.0.0",
+  "requiresPython": ">=3.11,<3.14",
+  "minComfyUIVersion": "0.3.20",
+  "maxComfyUIVersion": "0.99.0"
+}
+```
+
+Também é reconhecido `project.requires-python` no `pyproject.toml`. O ComfyUI é identificado por `comfyui_version.py`; se um pacote declarar limite mínimo/máximo e a versão instalada não puder ser identificada, a instalação é bloqueada. Especificadores Python fora do subconjunto suportado são recusados em vez de ignorados.
+
+### Segurança e limites operacionais
+
+Custom nodes são código Python executável e podem acessar recursos do computador quando o ComfyUI os importa. A interface exibe um aviso e pede confirmação antes de instalar, atualizar ou remover. O backend restringe a operação ao runtime interno, usa processos sem shell, valida o diretório real de `custom_nodes`, protege diretórios não gerenciados e mantém backups temporários durante a troca de versão.
+
+A instalação de dependências pode alterar pacotes no ambiente virtual compartilhado; a pré-validação reduz riscos, mas não constitui sandbox nem garante reversão completa de alterações feitas pelo pip. Por isso, o gerenciador não desinstala dependências na remoção e recomenda reiniciar o ComfyUI após cada alteração. A instalação de custom nodes de terceiros deve ser feita somente a partir de autores/repositórios confiáveis.
+
+### API interna autenticada
+
+- `GET /api/comfyui/custom-nodes`
+- `POST /api/comfyui/custom-nodes/install` — `{ "repository": "https://github.com/autor/repo", "ref": "main", "name": "opcional" }`
+- `POST /api/comfyui/custom-nodes/update` — mesmos campos; destino deve ser gerenciado pelo MultiAI.
+- `POST /api/comfyui/custom-nodes/remove` — `{ "name": "pasta-do-no" }`
+- `POST /api/comfyui/custom-nodes/verify`
+
+Todas as alterações exigem reiniciar o ComfyUI para carregar ou descarregar classes Python. O inventário de nós da etapa 5.1 continua sendo a fonte de confirmação de quais classes foram realmente registradas após a reinicialização.
