@@ -113,6 +113,46 @@ async function runCapture(command, args, options = {}) {
   });
 }
 
+
+async function inspectPythonEnvironment(executable) {
+  const script = "import sys, json, platform; d={\"executable\":sys.executable,\"pythonVersion\":platform.python_version(),\"platform\":platform.platform(),\"torchAvailable\":False,\"torchVersion\":None,\"torchvisionAvailable\":False,\"torchvisionVersion\":None,\"torchaudioAvailable\":False,\"torchaudioVersion\":None,\"cudaAvailable\":False,\"cudaVersion\":None};\nfor n,k in [(\"torch\",\"torchVersion\"),(\"torchvision\",\"torchvisionVersion\"),(\"torchaudio\",\"torchaudioVersion\")]:\n try:\n  m=__import__(n); d[k]=str(getattr(m,\"__version__\",\"unknown\")); d[n+\"Available\"]=True\n except Exception as e: d[n+\"Error\"]=str(e)[:300]\ntry: d[\"cudaAvailable\"]=bool(__import__(\"torch\").cuda.is_available()); d[\"cudaVersion\"]=__import__(\"torch\").version.cuda\nexcept Exception: pass\nprint(json.dumps(d))";
+  const output = await runCapture(executable, ['-c', script]);
+  const result = JSON.parse(output.split(/\r?\n/).at(-1));
+  return { ...result, pytorchStackAvailable: Boolean(result.torchAvailable && result.torchvisionAvailable && result.torchaudioAvailable) };
+}
+
+async function detectPythonEnvironments(preferredExecutable = '') {
+  const candidates = [];
+  const add = value => { const candidate = String(value || '').trim().replace(/^"|"$/g, ''); if (candidate && !candidates.includes(candidate) && candidate.length <= 1024) candidates.push(candidate); };
+  add(preferredExecutable);
+  add(process.env.MULTIAI_COMFYUI_PYTHON);
+  if (process.platform === 'win32') {
+    try { add(await runCapture('py', ['-3', '-c', 'import sys; print(sys.executable)'])); } catch {}
+    try { for (const item of (await runCapture('where.exe', ['python'])).split(/\r?\n/)) add(item); } catch {}
+    try { for (const item of (await runCapture('where.exe', ['python3'])).split(/\r?\n/)) add(item); } catch {}
+  } else {
+    add('python3');
+    add('python');
+  }
+  const environments = [];
+  const seen = new Set();
+  for (const candidate of candidates) {
+    try {
+      const result = await inspectPythonEnvironment(candidate);
+      const key = path.resolve(result.executable).toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const [major, minor] = String(result.pythonVersion).split('.').map(Number);
+      environments.push({ ...result, available: true, compatible: major === 3 && minor >= 10 });
+    } catch (error) {
+      environments.push({ executable: candidate, available: false, compatible: false, error: String(error.message || error).slice(0, 400) });
+    }
+  }
+  const available = environments.filter(item => item.available && item.compatible);
+  const recommended = available.find(item => item.pytorchStackAvailable) || available[0] || null;
+  return { checkedAt: new Date().toISOString(), environments, recommended, selectedExecutable: preferredExecutable || recommended?.executable || '' };
+}
+
 async function downloadArtifact(url, destination, maxBytes) {
   if (cancelRequested || !installAbortController) throw new Error('Instalação cancelada ou download não inicializado.');
   const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.any([installAbortController.signal, AbortSignal.timeout(180000)]) });
@@ -137,7 +177,14 @@ async function downloadArtifact(url, destination, maxBytes) {
   return { bytes: bytes.length, finalUrl: response.url };
 }
 
-async function installPython(root) {
+async function installPython(root, preferredExecutable = '') {
+  const detected = await detectPythonEnvironments(preferredExecutable);
+  const selected = detected.environments.find(item => item.available && item.compatible && item.executable === (preferredExecutable || detected.recommended?.executable));
+  if (selected) {
+    log('Reutilizando o interpretador Python existente como base do ambiente virtual isolado: ' + selected.executable + ' (' + selected.pythonVersion + '). O Python global não receberá instalações de pacotes.');
+    return selected.executable;
+  }
+  if (preferredExecutable) throw Object.assign(new Error('O Python selecionado não pôde ser executado ou não atende à versão mínima 3.10. Execute novamente a detecção ou escolha outro interpretador.'), { status: 400 });
   const runtimeDir = path.join(root, '.multiai-runtime');
   const pythonDir = path.join(runtimeDir, 'python');
   const pythonExe = path.join(pythonDir, 'python.exe');
@@ -400,7 +447,7 @@ async function installMultiAICharacterNodes(root, python) {
   return { installed: true, path: target, dependency: 'TorchVision (já fornecido pelo ComfyUI)', restartRequired: true };
 }
 
-async function install() {
+async function install(preferredPythonExecutable = '') {
   if (process.platform !== 'win32' || process.arch !== 'x64') throw Object.assign(new Error('O provisionamento autônomo do runtime está disponível nesta etapa para Windows x64. Em Linux/macOS ou outras arquiteturas, configure MULTIAI_COMFYUI_PATH para uma instalação existente.'), { status: 501 });
   if (installPromise) return installPromise;
   cancelRequested = false;
@@ -431,7 +478,7 @@ async function install() {
       if (!(await validRoot(root))) await downloadSource(root);
       if (!(await validRoot(root))) throw new Error('O código oficial extraído não contém main.py; instalação interrompida.');
       state.root = root;
-      const basePython = await installPython(root);
+      const basePython = await installPython(root, preferredPythonExecutable);
       const python = await createPythonEnvironment(root, basePython);
       const plan = await installPythonDependencies(root, python);
       state.progress = 82;
@@ -478,7 +525,8 @@ async function autoConfigureAndStart() {
   const found = await detect();
   if (!found.installed) {
     log('Configuração automática habilitada: iniciando provisionamento do runtime interno.');
-    await install();
+    const pythonDetection = await detectPythonEnvironments(process.env.MULTIAI_COMFYUI_PYTHON || '');
+    await install(pythonDetection.recommended?.executable || '');
     let current = await status();
     if (!current.apiResponding) {
       await start();
@@ -556,7 +604,7 @@ async function status() {
   if (!apiResponding && !child && state.phase === 'running') { state.phase = 'stopped'; state.message = 'A API ComfyUI não está respondendo.'; }
   return { ...found, phase: state.phase, progress: state.progress, message: state.message, error: state.error, logs: state.logs.slice(-80), pid: state.pid, apiResponding, accelerator: torchHardware.accelerator || state.accelerator || found.accelerator || 'cpu', torchHardware, platform: process.platform, architecture: process.arch, provisioningSupported: process.platform === 'win32' && process.arch === 'x64' };
 }
-export function createComfyUIRuntime() { return { detect, install, start, stop, cancel, status, autoConfigureAndStart }; }
+export function createComfyUIRuntime() { return { detect, detectPython: detectPythonEnvironments, install, start, stop, cancel, status, autoConfigureAndStart }; }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const action = process.argv[2] || 'status';

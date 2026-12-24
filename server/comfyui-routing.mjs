@@ -13,6 +13,7 @@ const DEFAULT_CONFIG = Object.freeze({
   externalPrimary: false,
   internalAutoStartEnabled: false,
   externalUrl: process.env.MULTIAI_COMFYUI_EXTERNAL_URL || 'http://127.0.0.1:8188',
+  pythonExecutable: process.env.MULTIAI_COMFYUI_PYTHON || '',
 });
 
 function validateBaseUrl(value, { allowRemote = false } = {}) {
@@ -137,7 +138,9 @@ export function createComfyUIRouting({ getInternalStatus } = {}) {
       externalFallbackEnabled: input.externalFallbackEnabled === undefined ? current.externalFallbackEnabled : Boolean(input.externalFallbackEnabled),
       externalPrimary: input.externalPrimary === undefined ? Boolean(current.externalPrimary) : Boolean(input.externalPrimary),
       internalAutoStartEnabled: input.internalAutoStartEnabled === undefined ? Boolean(current.internalAutoStartEnabled) : Boolean(input.internalAutoStartEnabled),
+      pythonExecutable: input.pythonExecutable === undefined ? String(current.pythonExecutable || '') : String(input.pythonExecutable || '').trim(),
     };
+    if (next.pythonExecutable.length > 1024 || /[\r\n\0]/.test(next.pythonExecutable)) throw Object.assign(new Error('Caminho do interpretador Python inválido.'), { status: 400 });
     if (input.externalUrl !== undefined) next.externalUrl = input.externalUrl ? validateBaseUrl(input.externalUrl, { allowRemote: process.env.MULTIAI_COMFYUI_ALLOW_REMOTE === 'true' }) : '';
     if (!next.internalEnabled) throw Object.assign(new Error('O runtime interno é o mecanismo principal e não pode ser desativado nesta versão.'), { status: 400 });
     if ((next.externalFallbackEnabled || next.externalPrimary) && !next.externalUrl) throw Object.assign(new Error('Informe o endereço do ComfyUI externo antes de ativar seu uso.'), { status: 400 });
