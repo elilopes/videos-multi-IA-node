@@ -1072,6 +1072,27 @@ server.headersTimeout = 60 * 1000;
       catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao cancelar execução.' }); }
     }
 
+    if (url.pathname === '/api/workflows/native/storage' && req.method === 'GET') {
+      try { return send(res, 200, await nativeWorkflowStorage.getSettings()); }
+      catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar biblioteca nativa.' }); }
+    }
+    if (url.pathname === '/api/workflows/native/storage' && req.method === 'PUT') {
+      try { const input = await bodyJson(req, 8192); return send(res, 200, await nativeWorkflowStorage.setDirectory(input.directory)); }
+      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao configurar pasta da biblioteca.' }); }
+    }
+    if (url.pathname === '/api/workflows/native/storage/workflows' && req.method === 'GET') {
+      try { return send(res, 200, { workflows: await nativeWorkflowStorage.list(String(url.searchParams.get('projectId') || '')) }); }
+      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao listar workflows da pasta.' }); }
+    }
+    if (url.pathname === '/api/workflows/native/storage/workflows' && req.method === 'POST') {
+      try { const input = await bodyJson(req, 12 * 1024 * 1024); return send(res, 201, await nativeWorkflowStorage.save(input.workflow)); }
+      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao salvar workflow na pasta.' }); }
+    }
+    const nativeWorkflowStorageMatch = url.pathname.match(/^\\/api\\/workflows\\/native\\/storage\\/workflows\\/([a-zA-Z0-9_-]{1,128})$/);
+    if (nativeWorkflowStorageMatch && req.method === 'DELETE') {
+      try { return send(res, 200, await nativeWorkflowStorage.remove(String(url.searchParams.get('projectId') || ''), nativeWorkflowStorageMatch[1])); }
+      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao remover workflow da pasta.' }); }
+    }
     if (url.pathname === '/api/context/count' && req.method === 'POST') {
       const input=await bodyJson(req,12*1024*1024);
       const providerId=String(input.providerId||'openai');
