@@ -99,7 +99,7 @@ O MultiAI disponibiliza uma aba própria para administrar extensões da instala�
 - **Instalar:** baixa um ZIP de um repositório GitHub público HTTPS e instala a branch ou tag indicada.
 - **Atualizar:** substitui somente pacotes previamente instalados e marcados pelo gerenciador MultiAI. Diretórios existentes sem marcador são preservados e não podem ser sobrescritos.
 - **Remover:** remove somente pastas com o marcador de propriedade MultiAI. Dependências Python compartilhadas não são desinstaladas automaticamente, pois outros nós podem utilizá-las.
-- **Verificar dependências:** executa `pip check` no ambiente virtual do runtime e identifica inconsistências do ambiente.
+- **Verificar dependências:** executa `pip check` no ambiente virtual do runtime e confere, por custom node gerenciado, cada dependência declarada e seu especificador de versão. Dependências ausentes ou versões incompatíveis são discriminadas no relatório.
 
 ### Pré-validação e compatibilidade
 
