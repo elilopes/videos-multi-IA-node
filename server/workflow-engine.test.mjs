@@ -37,3 +37,16 @@ test('engine refuses unknown or unsupported nodes instead of silently skipping',
  const engine=createWorkflowEngine();
  await assert.rejects(()=>engine.execute(workflow),/não possui implementação nativa/);
 });
+
+test('workflow validator checks declared ports and required typed inputs',()=>{
+ const nodeTypes={
+  'test.source':{outputs:['value'],execute:()=>({value:'x'})},
+  'test.target':{inputs:{prompt:{type:'string',required:true}},execute:()=>({value:'ok'})}
+ };
+ const missing=createWorkflow({nodes:[{id:'a',type:'test.source'},{id:'b',type:'test.target'}]});
+ assert.equal(validateWorkflow(missing,{nodeTypes}).valid,false);
+ const valid=createWorkflow({nodes:[{id:'a',type:'test.source'},{id:'b',type:'test.target'}],edges:[{from:{node:'a',port:'value'},to:{node:'b',port:'prompt'}}]});
+ assert.equal(validateWorkflow(valid,{nodeTypes}).valid,true);
+ const invalid=createWorkflow({nodes:[{id:'a',type:'test.source'},{id:'b',type:'test.target'}],edges:[{from:{node:'a',port:'missing'},to:{node:'b',port:'prompt'}}]});
+ assert.equal(validateWorkflow(invalid,{nodeTypes}).valid,false);
+});
