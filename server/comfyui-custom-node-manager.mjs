@@ -25,7 +25,7 @@ valid=[]
 for line in sys.stdin.read().splitlines():
  item=line.strip()
  if not item or item.startswith("#"): continue
- if item.startswith(("-",".","/","\\\\","git+","http:","https:")): raise SystemExit("Diretiva, caminho ou URL de dependência não permitido: "+item[:120])
+ if item.startswith(("-",".","/",chr(92),"git+","http:","https:")): raise SystemExit("Diretiva, caminho ou URL de dependência não permitido: "+item[:120])
  req=Requirement(item)
  if req.url: raise SystemExit("Dependência por URL direta não permitida: "+item[:120])
  valid.append(str(req))
@@ -38,7 +38,7 @@ root=pathlib.Path(sys.argv[1])
 for name in ("comfyui_version.py","__version__.py"):
  p=root/name
  if p.is_file():
-  m=re.search(r"__version__\\s*=\\s*['\\"]([^'\\"]+)",p.read_text(encoding="utf-8",errors="ignore"))
+  m=re.search(r"__version__\s*=\s*['\"]([^'\"]+)",p.read_text(encoding="utf-8",errors="ignore"))
   if m: print(m.group(1)); raise SystemExit(0)
 print("")
 `;
@@ -51,7 +51,7 @@ with zipfile.ZipFile(archive) as z:
  if len(roots)!=1: raise SystemExit("ZIP deve conter uma única pasta raiz.")
  total=0
  for info in z.infolist():
-  name=info.filename.replace('\\\\','/')
+  name=info.filename.replace(chr(92),'/')
   parts=pathlib.PurePosixPath(name).parts
   if not parts or name.startswith('/') or '..' in parts or ':' in name: raise SystemExit("Caminho inseguro no ZIP: "+name[:160])
   if ((info.external_attr >> 16) & 0o170000)==0o120000: raise SystemExit("Links simbólicos não são permitidos.")
