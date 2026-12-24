@@ -528,6 +528,14 @@ const { createLocalVideoRuntime } = await import('./local-video-runtime.mjs');
 const { createLocalModelManager } = await import('./local-model-manager.mjs');
 const { createOllamaRuntime } = await import('./ollama-runtime.mjs');
 const localModelManager = createLocalModelManager();
+const { createNativeWorkflowService } = await import('./native-workflow-service.mjs');
+const { convertComfyWorkflow } = await import('./workflow-import-comfyui.mjs');
+const nativeWorkflowService = createNativeWorkflowService({
+  statePath: path.resolve(process.env.MULTIAI_NATIVE_WORKFLOWS_PATH || path.join(ROOT, 'data', 'native-workflows.json')),
+  onJobState: state => process.stdout.write('[MultiAI native workflow] ' + state.status + ' ' + (state.id || state.node?.nodeId || '') + '\\n')
+});
+await nativeWorkflowService.recover();
+
 const { createComfyUIRuntime } = await import('./comfyui-runtime.mjs');
 const comfyRuntime = createComfyUIRuntime();
 const { createComfyUIRouting } = await import('./comfyui-routing.mjs');
@@ -993,6 +1001,40 @@ server.headersTimeout = 60 * 1000;
       return send(res, 200, result);
     }
     if (url.pathname === '/api/local-ai/ollama' && req.method === 'GET') return send(res, 200, { result: await ollamaRuntime.detect() });
+    if (url.pathname === '/api/workflows/native/capabilities' && req.method === 'GET') return send(res, 200, nativeWorkflowService.capabilities());
+    if (url.pathname === '/api/workflows/native/import' && req.method === 'POST') {
+      try {
+        const input = await bodyJson(req, 12 * 1024 * 1024);
+        const converted = convertComfyWorkflow(input.workflow, { name: String(input.name || 'Imported workflow').slice(0, 200) });
+        return send(res, 200, converted);
+      } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao converter workflow.' }); }
+    }
+    if (url.pathname === '/api/workflows/native' && req.method === 'GET') return send(res, 200, { workflows: nativeWorkflowService.list({ projectId: String(url.searchParams.get('projectId') || '') }) });
+    if (url.pathname === '/api/workflows/native' && req.method === 'POST') {
+      try { const input = await bodyJson(req, 12 * 1024 * 1024); return send(res, 201, { workflow: await nativeWorkflowService.save(input.workflow) }); }
+      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao salvar workflow nativo.', code: error.code || 'NATIVE_WORKFLOW_SAVE_FAILED' }); }
+    }
+    const nativeWorkflowMatch = url.pathname.match(/^\\/api\\/workflows\\/native\\/([A-Za-z0-9_-]{1,128})(?:\\/(execute|jobs))?$/);
+    if (nativeWorkflowMatch && req.method === 'GET' && !nativeWorkflowMatch[2]) {
+      const workflow = nativeWorkflowService.get(nativeWorkflowMatch[1]);
+      return workflow ? send(res, 200, { workflow }) : send(res, 404, { error: 'Workflow nativo não encontrado.' });
+    }
+    if (nativeWorkflowMatch && req.method === 'DELETE' && !nativeWorkflowMatch[2]) return send(res, 200, await nativeWorkflowService.remove(nativeWorkflowMatch[1]));
+    if (nativeWorkflowMatch && req.method === 'POST' && nativeWorkflowMatch[2] === 'execute') {
+      try { const input = await bodyJson(req, 65536); return send(res, 202, { job: await nativeWorkflowService.execute(nativeWorkflowMatch[1], input.context || {}) }); }
+      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha na execução nativa.', code: error.code || 'NATIVE_WORKFLOW_EXECUTION_FAILED' }); }
+    }
+    if (url.pathname === '/api/workflows/native/jobs' && req.method === 'GET') return send(res, 200, { jobs: nativeWorkflowService.listJobs({ projectId: String(url.searchParams.get('projectId') || '') }) });
+    const nativeJobMatch = url.pathname.match(/^\\/api\\/workflows\\/native\\/jobs\\/([a-f0-9-]{36})(?:\\/cancel)?$/);
+    if (nativeJobMatch && req.method === 'GET' && !url.pathname.endsWith('/cancel')) {
+      const job = nativeWorkflowService.getJob(nativeJobMatch[1]);
+      return job ? send(res, 200, { job }) : send(res, 404, { error: 'Execução nativa não encontrada.' });
+    }
+    if (nativeJobMatch && req.method === 'POST' && url.pathname.endsWith('/cancel')) {
+      try { return send(res, 200, { job: await nativeWorkflowService.cancel(nativeJobMatch[1]) }); }
+      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao cancelar execução.' }); }
+    }
+
     if (url.pathname === '/api/local-ai/comfyui-detect' && req.method === 'GET') { try { return send(res, 200, { result: await localModelManager.detectComfyUI() }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao detectar ComfyUI.' }); } }
     if (url.pathname === '/api/comfyui/runtime' && req.method === 'GET') { try { return send(res, 200, await comfyRuntime.status()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar runtime ComfyUI.' }); } }
     if (url.pathname === '/api/comfyui/runtime/detect-python' && req.method === 'POST') { try { const input = await bodyJson(req, 4096); return send(res, 200, await comfyRuntime.detectPython(String(input.pythonExecutable || ''))); } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao detectar Python e dependências.' }); } }
