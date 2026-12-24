@@ -550,3 +550,68 @@ test('expands multiple instances of the same subgraph with isolated node and lin
   assert.notEqual(encoders[0][0], encoders[1][0]);
   assert.deepEqual(encoders.map(([, value]) => value.inputs.clip).sort((a, b) => Number(a[0]) - Number(b[0])), [['1', 0], ['2', 0]]);
 });
+
+
+test('preserves direct input-to-output passthrough in a root subgraph instance', () => {
+  const passthroughId = '30000000-0000-0000-0000-000000000001';
+  const info = {
+    ClipSource: { input: { required: {} }, output: ['CLIP'] },
+    ClipSink: { input: { required: { clip: ['CLIP', { forceInput: true }] } } },
+  };
+  const result = convertComfyVisualWorkflow({
+    nodes: [
+      { id: 1, type: 'ClipSource', mode: 0, inputs: [], outputs: [{ links: [1] }] },
+      { id: 2, type: passthroughId, mode: 0, inputs: [{ name: 'clip', link: 1 }], outputs: [{ links: [2] }] },
+      { id: 3, type: 'ClipSink', mode: 0, inputs: [{ name: 'clip', link: 2 }], outputs: [] },
+    ],
+    links: [[1, 1, 0, 2, 0, 'CLIP'], [2, 2, 0, 3, 0, 'CLIP']],
+    definitions: { subgraphs: {
+      [passthroughId]: {
+        id: passthroughId,
+        inputs: [{ id: 0, name: 'clip', type: 'CLIP' }],
+        outputs: [{ id: 0, name: 'clip', type: 'CLIP' }],
+        nodes: [],
+        links: [[1, 'inputs', 0, 'outputs', 0, 'CLIP']],
+      },
+    } },
+  }, info);
+  assert.equal(result.ok, true);
+  const sink = Object.values(result.prompt).find(node => node.class_type === 'ClipSink');
+  assert.deepEqual(sink.inputs.clip, ['1', 0]);
+});
+
+test('resolves a passthrough nested inside another subgraph', () => {
+  const outerId = '30000000-0000-0000-0000-000000000002';
+  const innerId = '30000000-0000-0000-0000-000000000003';
+  const info = {
+    ClipSource: { input: { required: {} }, output: ['CLIP'] },
+    ClipSink: { input: { required: { clip: ['CLIP', { forceInput: true }] } } },
+  };
+  const result = convertComfyVisualWorkflow({
+    nodes: [
+      { id: 1, type: 'ClipSource', mode: 0, inputs: [], outputs: [{ links: [1] }] },
+      { id: 2, type: outerId, mode: 0, inputs: [{ name: 'clip', link: 1 }], outputs: [{ links: [2] }] },
+      { id: 3, type: 'ClipSink', mode: 0, inputs: [{ name: 'clip', link: 2 }], outputs: [] },
+    ],
+    links: [[1, 1, 0, 2, 0, 'CLIP'], [2, 2, 0, 3, 0, 'CLIP']],
+    definitions: { subgraphs: {
+      [outerId]: {
+        id: outerId,
+        inputs: [{ id: 0, name: 'clip', type: 'CLIP' }],
+        outputs: [{ id: 0, name: 'clip', type: 'CLIP' }],
+        nodes: [{ id: 10, type: innerId, inputs: [{ name: 'clip', link: 1 }], outputs: [{ links: [2] }] }],
+        links: [[1, 'inputs', 0, 10, 0, 'CLIP'], [2, 10, 0, 'outputs', 0, 'CLIP']],
+      },
+      [innerId]: {
+        id: innerId,
+        inputs: [{ id: 0, name: 'clip', type: 'CLIP' }],
+        outputs: [{ id: 0, name: 'clip', type: 'CLIP' }],
+        nodes: [],
+        links: [[1, 'inputs', 0, 'outputs', 0, 'CLIP']],
+      },
+    } },
+  }, info);
+  assert.equal(result.ok, true);
+  const sink = Object.values(result.prompt).find(node => node.class_type === 'ClipSink');
+  assert.deepEqual(sink.inputs.clip, ['1', 0]);
+});
