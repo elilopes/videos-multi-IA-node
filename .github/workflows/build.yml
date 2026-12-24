@@ -55,8 +55,10 @@ jobs:
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path .\\scripts\\setup-libras-environment.ps1), [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
+      - name: Check native Diffusers worker syntax
+        run: python -m py_compile server/python/diffusers_worker.py
       - name: Check native runtime JavaScript syntax
-        run: node --check server/native-workflow-engine.mjs 2>/dev/null || node --check server/workflow-engine.mjs; node --check server/native-workflow-service.mjs; node --check server/native-node-library.mjs; node --check server/python-runtime-manager.mjs; node --check server/native-workflow-storage.mjs; node --check server/index.mjs
+        run: node --check server/workflow-engine.mjs; node --check server/native-workflow-service.mjs; node --check server/native-node-library.mjs; node --check server/python-runtime-manager.mjs; node --check server/native-workflow-storage.mjs; node --check server/index.mjs
       - name: Check Tauri desktop backend
         run: cargo check --manifest-path src-tauri/Cargo.toml
 
