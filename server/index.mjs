@@ -999,6 +999,10 @@ server.headersTimeout = 60 * 1000;
       try { return send(res, 200, await pythonRuntimeManager.detect({ refresh: url.searchParams.get('refresh') === '1' })); }
       catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao detectar ambiente Python.' }); }
     }
+    if (url.pathname === '/api/local/python-runtime/provision' && req.method === 'POST') {
+      try { return send(res, 200, await pythonRuntimeManager.provision()); }
+      catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao provisionar ambiente Diffusers.', code: error.code || 'DIFFUSERS_PROVISIONING_FAILED', details: error.details || null }); }
+    }
     if (url.pathname === '/api/workflows/native/import' && req.method === 'POST') {
       try {
         const input = await bodyJson(req, 12 * 1024 * 1024);
