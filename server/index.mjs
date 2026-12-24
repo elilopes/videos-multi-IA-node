@@ -526,6 +526,7 @@ const { createLocalModelManager } = await import('./local-model-manager.mjs');
 const { createOllamaRuntime } = await import('./ollama-runtime.mjs');
 const localModelManager = createLocalModelManager();
 const { createNativeWorkflowService } = await import('./native-workflow-service.mjs');
+const { createWorkflow } = await import('./workflow-engine.mjs');
 const { convertComfyWorkflow } = await import('./workflow-import-comfyui.mjs');
 const { createPythonRuntimeManager } = await import('./python-runtime-manager.mjs');
 const { createNativeNodeLibrary } = await import('./native-node-library.mjs');
@@ -607,7 +608,43 @@ const faceFusionRuntime = createFaceFusionRuntime({
 await faceFusionRuntime.recover().catch(error => process.stderr.write('FaceFusion job recovery failed: ' + error.message + '\\n'));
 const videoRestorationDependencies=createVideoRestorationDependencyManager();
 const submitWithContinuity=async input=>{const context=buildContext({projectId:input.projectId,sceneId:input.sceneId,characterIds:input.characterIds||[],environmentId:input.environmentId||''});return videoJobs.submit(prepareProviderContinuity(input,context));};
-const videoOrchestrator = createVideoOrchestrator({ statePath: path.resolve(process.env.MULTIAI_VIDEO_ORCHESTRATOR_PATH || path.join(ROOT, 'data', 'video-orchestrator.json')), submitVideo: submitWithContinuity, runLocalVideo: input => localVideoRuntime.generate(input), getVideoJobs: () => videoJobs.list(), isConfigured: id => configuredVideoProviders.has(id) });
+const runNativeDiffusersVideo=async input=>{
+  const projectId=String(input.projectId||'');const modelId=String(input.modelId||input.offlineModelId||'');const prompt=String(input.prompt||input.promptText||'').trim();
+  if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId)||!modelId||!prompt)throw Object.assign(new Error('Geração Diffusers exige projeto, modelo local e prompt.'),{status:400});
+  const fps=Math.max(1,Math.min(60,Number(input.fps)||24));const duration=Math.max(1,Math.min(10,Number(input.durationSeconds)||5));
+  const nodes=[
+    {id:'model',type:'model.checkpoint.load',label:'Load model',inputs:{model:modelId}},
+    {id:'prompt',type:'text.encode',label:'Prompt',inputs:{text:prompt}},
+    {id:'video',type:'video.generate',label:'Generate video',inputs:{frames:Math.max(8,Math.min(241,Math.round(duration*fps))),fps,width:Math.max(64,Math.min(2048,Math.floor((Number(input.width)||832)/8)*8)),height:Math.max(64,Math.min(2048,Math.floor((Number(input.height)||480)/8)*8)),steps:Math.max(1,Math.min(100,Number(input.steps)||25)),cfg:Number(input.guidanceScale||input.cfg||7),seed:Number(input.seed??-1),scheduler:String(input.scheduler||'euler')}}
+  ];
+  const edges=[
+    {id:'model-to-video',from:{node:'model',port:'model'},to:{node:'video',port:'model'}},
+    {id:'prompt-to-video',from:{node:'prompt',port:'prompt'},to:{node:'video',port:'prompt'}}
+  ];
+  let temporaryImage=null;
+  const sourceImage=String(input.sourceImage||'');
+  if(sourceImage){
+    const match=sourceImage.match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/);
+    if(!match)throw Object.assign(new Error('Imagem de referência precisa ser enviada como data URL PNG, JPEG ou WebP para o adaptador Diffusers local.'),{status:400});
+    const directory=path.join(pythonRuntimeManager.modelsRoot,'.runtime-inputs');await fs.mkdir(directory,{recursive:true,mode:0o700});
+    const extension=match[1]==='jpeg'?'jpg':match[1];const filename='reference-'+randomBytes(12).toString('hex')+'.'+extension;
+    temporaryImage=path.join(directory,filename);await fs.writeFile(temporaryImage,Buffer.from(match[2],'base64'),{mode:0o600});
+    nodes.push({id:'image',type:'image.load',label:'Reference image',inputs:{path:path.relative(pythonRuntimeManager.modelsRoot,temporaryImage)}});
+    edges.push({id:'image-to-video',from:{node:'image',port:'image'},to:{node:'video',port:'image'}});
+  }
+  const workflow=createWorkflow({id:'orchestrator-'+randomBytes(12).toString('hex'),name:'Local Diffusers · '+modelId,projectId,nodes,edges,outputs:[{node:'video',port:'video',name:'video'}]});
+  try{
+    await nativeWorkflowService.save(workflow);
+    const submitted=await nativeWorkflowService.execute(workflow.id,{projectId,sceneId:String(input.sceneId||''),prompt,source:'video-orchestrator'});
+    const deadline=Date.now()+Number(process.env.MULTIAI_LOCAL_DIFFUSERS_TIMEOUT_MS||7200000);let job=nativeWorkflowService.getJob(submitted.id);
+    while(job&&['queued','running'].includes(job.status)&&Date.now()<deadline){await new Promise(resolve=>setTimeout(resolve,500));job=nativeWorkflowService.getJob(submitted.id);}
+    if(!job||['queued','running'].includes(job.status)){await nativeWorkflowService.cancel(submitted.id).catch(()=>{});throw Object.assign(new Error('Tempo limite aguardando a geração local Diffusers.'),{status:504});}
+    if(job.status!=='succeeded')throw Object.assign(new Error(job.error?.message||'Geração local Diffusers falhou.'),{status:422,details:job.error});
+    const asset=job.result?.assets?.[0];if(!asset)throw Object.assign(new Error('A geração terminou, mas o vídeo não foi sincronizado com a biblioteca do projeto.'),{status:500});
+    return {id:job.id,resultUrl:asset.sourceUrl,resultStorageUri:asset.sourceUrl,assetId:asset.id,asset,workflowId:workflow.id};
+  }finally{if(temporaryImage)await fs.unlink(temporaryImage).catch(()=>{});}
+};
+const videoOrchestrator = createVideoOrchestrator({ statePath: path.resolve(process.env.MULTIAI_VIDEO_ORCHESTRATOR_PATH || path.join(ROOT, 'data', 'video-orchestrator.json')), submitVideo: submitWithContinuity, runLocalVideo: input => input.runtime==='diffusers'?runNativeDiffusersVideo(input):localVideoRuntime.generate(input), getVideoJobs: () => videoJobs.list(), isConfigured: id => configuredVideoProviders.has(id) });
 await videoOrchestrator.recover().catch(error => process.stderr.write('Video orchestrator recovery failed: ' + error.message + '\\n'));
 const externalApiSecurity = createExternalApiSecurity({
   storePath: path.resolve(process.env.MULTIAI_EXTERNAL_CLIENTS_PATH || path.join(ROOT, 'data', 'external-api-clients.json')),
