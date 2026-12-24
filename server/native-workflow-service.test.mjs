@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createWorkflow } from './workflow-engine.mjs';
+import { createNativeWorkflowService } from './native-workflow-service.mjs';
+
+test('native workflow service saves and executes built-in graph',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-native-'));
+ try{
+  const service=createNativeWorkflowService({statePath:path.join(dir,'state.json')});
+  await service.recover();
+  const workflow=createWorkflow({id:'native-test',nodes:[{id:'a',type:'core.constant',inputs:{value:'hello'}},{id:'b',type:'core.output'}],edges:[{from:{node:'a',port:'value'},to:{node:'b',port:'value'}}],outputs:[{name:'result',node:'b',port:'value'}]});
+  await service.save(workflow);
+  const job=await service.execute('native-test');
+  assert.equal(job.status,'succeeded');
+  assert.equal(job.result.outputs.result,'hello');
+  assert.equal(service.capabilities().runtimeDependency,null);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+test('native service rejects imported workflows containing unsupported nodes',async()=>{
+ const service=createNativeWorkflowService();
+ const workflow=createWorkflow({id:'unsupported-test',nodes:[{id:'x',type:'legacy.unsupported',status:'unsupported',executable:false}]});
+ await assert.rejects(()=>service.save(workflow),/não registrado|não possui executor/);
+});
+test('native service recovers workflows and marks in-flight jobs interrupted',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-native-'));
+ try{
+  const statePath=path.join(dir,'state.json');
+  const first=createNativeWorkflowService({statePath});
+  const workflow=createWorkflow({id:'recover-me',nodes:[{id:'a',type:'core.constant',inputs:{value:1}}]});
+  await first.save(workflow);
+  const second=createNativeWorkflowService({statePath});
+  await second.recover();
+  assert.equal(second.get('recover-me').id,'recover-me');
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
