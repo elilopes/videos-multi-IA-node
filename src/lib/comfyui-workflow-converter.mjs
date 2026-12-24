@@ -16,6 +16,144 @@ export function isComfyApiPrompt(value) {
   return Object.values(value).every(node => isRecord(node) && typeof node.class_type === 'string' && isRecord(node.inputs));
 }
 
+
+function normalizeGraphLink(raw) {
+  if (Array.isArray(raw)) return { id: raw[0], from: raw[1], slot: raw[2], to: raw[3], targetSlot: raw[4], type: raw[5] };
+  if (isRecord(raw)) return {
+    id: raw.id, from: raw.origin_id ?? raw.from, slot: raw.origin_slot ?? raw.slot,
+    to: raw.target_id ?? raw.to, targetSlot: raw.target_slot ?? raw.targetSlot, type: raw.type,
+  };
+  return null;
+}
+
+function expandComfySubgraphs(workflow) {
+  const definitionsValue = workflow?.definitions?.subgraphs;
+  const definitions = Array.isArray(definitionsValue)
+    ? definitionsValue
+    : isRecord(definitionsValue)
+      ? Object.entries(definitionsValue).map(([id, value]) => ({ ...value, id: value?.id || id }))
+      : [];
+  const definitionsById = new Map(definitions.filter(isRecord).filter(item => typeof item.id === 'string').map(item => [item.id, item]));
+  const instances = new Map((Array.isArray(workflow?.subgraphs) ? workflow.subgraphs : [])
+    .filter(isRecord).map(item => [String(item.id), String(item.subgraphId || '')]));
+  const rootNodes = workflow.nodes;
+  const rootLinks = workflow.links.map(normalizeGraphLink).filter(Boolean);
+  const subgraphNodes = rootNodes.filter(node => {
+    if (!isRecord(node)) return false;
+    const type = String(node.type || node.class_type || '');
+    return instances.has(String(node.id)) || definitionsById.has(type);
+  });
+  if (!subgraphNodes.length) {
+    if (definitions.length) return { workflow, errors: [issue('unsupported_subgraphs', 'O workflow contém definições de subgrafo sem instâncias identificáveis. Reexporte o arquivo pelo editor ComfyUI para preservar os vínculos entre instâncias e definições.')] };
+    return { workflow, errors: [] };
+  }
+
+  const flattenedNodes = rootNodes.filter(node => !subgraphNodes.includes(node)).map(node => ({ ...node }));
+  const flattenedLinks = [];
+  const outputMapByNode = new Map();
+  const subgraphIds = new Set(subgraphNodes.map(node => String(node.id)));
+  let nextLinkId = Math.max(0, ...rootLinks.map(link => Number(link.id)).filter(Number.isFinite)) + 1;
+  const addLink = (from, slot, to, targetSlot, type) => {
+    const id = nextLinkId++;
+    flattenedLinks.push([id, String(from), Number(slot), String(to), Number(targetSlot), type || '*']);
+    const target = flattenedNodes.find(node => String(node.id) === String(to));
+    if (target && Array.isArray(target.inputs) && isRecord(target.inputs[targetSlot])) target.inputs[targetSlot].link = id;
+    const source = flattenedNodes.find(node => String(node.id) === String(from));
+    if (source && Array.isArray(source.outputs) && isRecord(source.outputs[slot])) {
+      const current = Array.isArray(source.outputs[slot].links) ? source.outputs[slot].links.filter(value => value !== null) : [];
+      source.outputs[slot].links = [...current, id];
+    }
+  };
+
+  for (const node of subgraphNodes) {
+    const instanceId = String(node.id);
+    const definitionId = instances.get(instanceId) || String(node.type || node.class_type || '');
+    const definition = definitionsById.get(definitionId);
+    if (!definition || !Array.isArray(definition.nodes) || !Array.isArray(definition.links) ||
+        !Array.isArray(definition.inputs) || !Array.isArray(definition.outputs)) {
+      return { workflow, errors: [issue('invalid_subgraph_definition', 'A definição do subgrafo ' + definitionId + ' está incompleta (nodes, links, inputs ou outputs ausentes).', node)] };
+    }
+    if (definition.nodes.some(inner => {
+      if (!isRecord(inner)) return false;
+      const innerType = String(inner.type || inner.class_type || '');
+      return definitionsById.has(innerType) || (Array.isArray(definition.subgraphs) && definition.subgraphs.some(item => String(item.id) === String(inner.id)));
+    })) {
+      return { workflow, errors: [issue('nested_subgraph_not_supported', 'Este subgrafo contém outro subgrafo aninhado. A expansão recursiva será habilitada após validar o encadeamento de entradas e saídas entre níveis.', node)] };
+    }
+    if (Array.isArray(node.proxyWidgets) && node.proxyWidgets.length || Array.isArray(definition.widgets) && definition.widgets.length) {
+      return { workflow, errors: [issue('subgraph_proxy_widgets_not_supported', 'Este subgrafo expõe widgets internos (proxyWidgets). A conversão atual aceita entradas e saídas conectadas, mas não altera widgets internos por proxy.', node)] };
+    }
+
+    const incoming = new Map();
+    for (const link of rootLinks.filter(item => String(item.to) === instanceId)) incoming.set(Number(link.targetSlot), link);
+    const prefix = 'sg' + instanceId.replace(/[^a-zA-Z0-9_-]/g, '_') + '__';
+    const internalId = value => prefix + String(value);
+    const internalNodes = definition.nodes.filter(isRecord).map(inner => {
+      const clone = structuredClone(inner);
+      clone.id = internalId(inner.id);
+      if (Array.isArray(clone.outputs)) clone.outputs = clone.outputs.map(output => isRecord(output) ? { ...output, links: [] } : output);
+      if (Array.isArray(clone.inputs)) clone.inputs = clone.inputs.map(input => isRecord(input) ? { ...input, link: null } : input);
+      return clone;
+    });
+    flattenedNodes.push(...internalNodes);
+    const internalById = new Map(definition.nodes.filter(isRecord).map(inner => [String(inner.id), internalId(inner.id)]));
+    const outputSources = new Map();
+    for (const raw of definition.links) {
+      const link = normalizeGraphLink(raw);
+      if (!link || link.id === undefined || link.from === undefined || link.to === undefined) {
+        return { workflow, errors: [issue('malformed_subgraph_link', 'O subgrafo ' + definitionId + ' contém uma conexão inválida.', node)] };
+      }
+      if (String(link.from) === 'inputs') {
+        const outer = incoming.get(Number(link.slot));
+        const innerTarget = internalById.get(String(link.to));
+        if (!innerTarget) return { workflow, errors: [issue('invalid_subgraph_input_target', 'Uma entrada do subgrafo aponta para um nó interno inexistente.', node)] };
+        const targetNode = flattenedNodes.find(item => String(item.id) === innerTarget);
+        const targetInput = targetNode?.inputs?.[Number(link.targetSlot)];
+        if (!isRecord(targetInput)) return { workflow, errors: [issue('invalid_subgraph_input_slot', 'Uma entrada do subgrafo aponta para um slot interno inexistente.', node)] };
+        if (outer) {
+          const sourceNode = flattenedNodes.find(item => String(item.id) === String(outer.from));
+          if (!sourceNode) return { workflow, errors: [issue('subgraph_input_source_unresolved', 'A origem de uma entrada conectada ao subgrafo não foi encontrada.', node)] };
+          addLink(outer.from, outer.slot, innerTarget, link.targetSlot, link.type || outer.type);
+        } else {
+          const outerInput = Array.isArray(node.inputs) ? node.inputs[Number(link.slot)] : undefined;
+          if (isRecord(outerInput) && 'value' in outerInput) targetInput.value = outerInput.value;
+          else targetInput.value = null;
+        }
+      } else if (String(link.to) === 'outputs') {
+        outputSources.set(Number(link.targetSlot), { nodeId: internalById.get(String(link.from)), slot: Number(link.slot), type: link.type });
+      } else {
+        const source = internalById.get(String(link.from));
+        const target = internalById.get(String(link.to));
+        if (!source || !target) return { workflow, errors: [issue('dangling_subgraph_link', 'Uma conexão interna do subgrafo aponta para um nó inexistente.', node)] };
+        addLink(source, link.slot, target, link.targetSlot, link.type);
+      }
+    }
+    outputMapByNode.set(instanceId, outputSources);
+  }
+
+  for (const link of rootLinks) {
+    const sourceIsSubgraph = subgraphIds.has(String(link.from));
+    const targetIsSubgraph = subgraphIds.has(String(link.to));
+    if (targetIsSubgraph) continue;
+    if (sourceIsSubgraph) {
+      const output = outputMapByNode.get(String(link.from))?.get(Number(link.slot));
+      if (!output?.nodeId) return { workflow, errors: [issue('unresolved_subgraph_output', 'Uma saída do subgrafo não está conectada a um nó interno.', rootNodes.find(item => String(item?.id) === String(link.from)))] };
+      addLink(output.nodeId, output.slot, link.to, link.targetSlot, output.type || link.type);
+    } else {
+      addLink(link.from, link.slot, link.to, link.targetSlot, link.type);
+    }
+  }
+
+  const expanded = { ...workflow, nodes: flattenedNodes, links: flattenedLinks };
+  delete expanded.subgraphs;
+  if (isRecord(expanded.definitions)) {
+    expanded.definitions = { ...expanded.definitions };
+    delete expanded.definitions.subgraphs;
+    if (!Object.keys(expanded.definitions).length) delete expanded.definitions;
+  }
+  return { workflow: expanded, errors: [] };
+}
+
 /**
  * Converts a standard ComfyUI frontend graph into the /prompt execution format.
  * This converter is intentionally conservative: unsupported constructs are
