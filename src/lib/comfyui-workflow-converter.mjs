@@ -31,20 +31,29 @@ function expandComfySubgraphs(workflow) {
   const definitions = Array.isArray(definitionsValue)
     ? definitionsValue
     : isRecord(definitionsValue)
-      ? Object.entries(definitionsValue).map(([id, value]) => ({ ...value, id: value?.id || id }))
+      ? Object.entries(definitionsValue).map(([id, value]) => ({ ...value, id: value?.id ?? id }))
       : [];
-  const definitionsById = new Map(definitions.filter(isRecord).filter(item => typeof item.id === 'string').map(item => [item.id, item]));
-  const rootInstances = new Map((Array.isArray(workflow?.subgraphs) ? workflow.subgraphs : [])
-    .filter(isRecord).map(item => [String(item.id), String(item.subgraphId || '')]));
+  const definitionsById = new Map(definitions.filter(isRecord)
+    .filter(item => item.id !== undefined && item.id !== null)
+    .map(item => [String(item.id), item]));
+  const rawInstances = Array.isArray(workflow?.subgraphs)
+    ? workflow.subgraphs
+    : isRecord(workflow?.subgraphs)
+      ? Object.entries(workflow.subgraphs).map(([id, value]) => ({ ...value, id: value?.id ?? id }))
+      : [];
+  const rootInstances = new Map(rawInstances.filter(isRecord).filter(item => item.id !== undefined && item.id !== null)
+    .map(item => [String(item.id), String(item.subgraphId ?? item.subgraph_id ?? item.type ?? '')]));
   const errors = [];
   const maxDepth = 64;
   const maxExpandedNodes = 50000;
   let expandedNodeCount = 0;
 
   const getDefinitionId = (node, instances) =>
-    instances.get(String(node.id)) || String(node.type || node.class_type || '');
+    instances.get(String(node.id)) ||
+    String(node.subgraphId ?? node.subgraph_id ?? node.properties?.subgraphId ?? node.type || node.class_type || '');
   const isSubgraphNode = (node, instances) =>
-    isRecord(node) && (instances.has(String(node.id)) || definitionsById.has(String(node.type || node.class_type || '')));
+    isRecord(node) && (instances.has(String(node.id)) ||
+      definitionsById.has(String(node.subgraphId ?? node.subgraph_id ?? node.properties?.subgraphId ?? node.type || node.class_type || '')));
   const normalizeLinks = (links, owner) => {
     if (!Array.isArray(links)) {
       errors.push(issue('invalid_subgraph_links', 'A definição de subgrafo não possui uma lista válida de conexões.', owner));
@@ -136,17 +145,24 @@ const normalizeProxyWidgetMapping = mapping => {
       return null;
     }
     const definition = definitionsById.get(definitionId);
-    if (!definition || !Array.isArray(definition.nodes) || !Array.isArray(definition.links) ||
-        !Array.isArray(definition.inputs) || !Array.isArray(definition.outputs)) {
-      errors.push(issue('invalid_subgraph_definition', 'A definição do subgrafo ' + definitionId + ' está incompleta (nodes, links, inputs ou outputs ausentes).', instance));
+    if (!definition || !Array.isArray(definition.nodes) ||
+        (definition.links !== undefined && !Array.isArray(definition.links)) ||
+        (definition.inputs !== undefined && !Array.isArray(definition.inputs)) ||
+        (definition.outputs !== undefined && !Array.isArray(definition.outputs))) {
+      errors.push(issue('invalid_subgraph_definition', 'A definição do subgrafo ' + definitionId + ' está incompleta ou contém arrays inválidos (nodes, links, inputs ou outputs).', instance));
       return null;
     }
-    const localNodes = definition.nodes.filter(isRecord);
+    // Current SerialisableGraph documents omit empty optional collections. Clone
+    // definition nodes before applying instance values so the saved source JSON
+    // remains untouched by the execution-only expansion.
+    const localNodes = definition.nodes.filter(isRecord).map(node => structuredClone(node));
     if (localNodes.length !== definition.nodes.length) {
       errors.push(issue('malformed_subgraph_node', 'A definição contém nós internos inválidos.', instance));
       return null;
     }
-    const localLinks = normalizeLinks(definition.links, instance);
+    const localLinks = normalizeLinks(definition.links ?? [], instance);
+    const inputBoundaryIds = new Set(['inputs', String(definition.inputNode?.id ?? -10)]);
+    const outputBoundaryIds = new Set(['outputs', String(definition.outputNode?.id ?? -20)]);
     const exposedWidgets = Array.isArray(definition.widgets) ? definition.widgets : [];
     const rawProxyWidgets = instance?.properties?.proxyWidgets ?? instance?.proxyWidgets;
     const parsedProxyWidgets = parseProxyWidgetMappings(rawProxyWidgets);
@@ -285,8 +301,8 @@ const normalizeProxyWidgetMapping = mapping => {
     }
 
     for (const link of localLinks) {
-      const fromVirtualInput = String(link.from) === 'inputs';
-      const toVirtualOutput = String(link.to) === 'outputs';
+      const fromVirtualInput = inputBoundaryIds.has(String(link.from));
+      const toVirtualOutput = outputBoundaryIds.has(String(link.to));
       const sourceIsChild = childIds.has(String(link.from));
       const targetIsChild = childIds.has(String(link.to));
 
@@ -337,7 +353,7 @@ const normalizeProxyWidgetMapping = mapping => {
     return { nodes, links: rebuiltLinks, inputTargets, outputSources };
   }
 
-  const rootLinks = normalizeLinks(workflow.links, null);
+  const rootLinks = normalizeLinks(workflow.links ?? [], null);
   if (errors.length) return { workflow, errors };
   const rootNodes = workflow.nodes.filter(isRecord);
   const subgraphNodes = rootNodes.filter(node => isSubgraphNode(node, rootInstances));
@@ -482,8 +498,9 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}, options = 
   const errors = [];
   const warnings = [];
   const prompt = {};
-  if (!Array.isArray(workflow?.nodes) || !Array.isArray(workflow?.links)) {
-    return { ok: false, prompt, errors: [issue('invalid_visual_graph', 'O JSON visual precisa conter arrays válidos de nodes e links.')], warnings, sourceFormat: 'visual' };
+  if (!Array.isArray(workflow?.nodes) ||
+      (workflow.links !== undefined && !Array.isArray(workflow.links))) {
+    return { ok: false, prompt, errors: [issue('invalid_visual_graph', 'O JSON visual precisa conter um array válido de nodes e links quando links estiver presente.')], warnings, sourceFormat: 'visual' };
   }
   const expanded = expandComfySubgraphs(workflow);
   // Keep validating the original graph after a subgraph diagnostic so users receive
@@ -491,7 +508,7 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}, options = 
   errors.push(...expanded.errors);
   workflow = expanded.workflow;
   const nodes = workflow.nodes;
-  const rawLinks = workflow.links;
+  const rawLinks = workflow.links ?? [];
   if (!nodes.length) return { ok: false, prompt, errors: [issue('empty_workflow', 'O workflow visual não contém nós.')], warnings, sourceFormat: 'visual' };
 
   const links = new Map();
@@ -563,6 +580,10 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}, options = 
     const visualByName = new Map(visualInputs.map(input => [input.name, input]));
     const visualInputIndexes = new Map(rawVisualInputs.map((input, index) => [input?.name, index]).filter(([name]) => typeof name === 'string'));
     const widgetValues = node.widgets_values;
+    const namedWidgetValues = isRecord(node.widgets_values_named) ? node.widgets_values_named : null;
+    // Current graph-document exports may carry named widget values; legacy
+    // workflows continue to use positional widgets_values arrays. Named values
+    // take precedence because they do not depend on frontend widget ordering.
     // ComfyUI serializes widgets_values in frontend widget order, which may differ
     // from object_info's required/optional schema order (especially custom nodes).
     const widgetMetadata = Array.isArray(node.widgets) ? node.widgets : [];
@@ -586,6 +607,9 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}, options = 
         if (isWidget) {
           if (isRecord(node.__comfyProxyWidgetValues) && Object.prototype.hasOwnProperty.call(node.__comfyProxyWidgetValues, name)) {
             widgetValue = node.__comfyProxyWidgetValues[name];
+            hasWidgetValue = true;
+          } else if (namedWidgetValues && Object.prototype.hasOwnProperty.call(namedWidgetValues, name)) {
+            widgetValue = namedWidgetValues[name];
             hasWidgetValue = true;
           } else if (Array.isArray(widgetValues) && widgetIndexes.has(name)) {
             const index = widgetIndexes.get(name);
@@ -683,7 +707,8 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}, options = 
 
 export function inspectComfyWorkflow(value) {
   if (isComfyApiPrompt(value)) return 'api';
-  if (isRecord(value) && Array.isArray(value.nodes) && Array.isArray(value.links)) return 'visual';
+  if (isRecord(value) && Array.isArray(value.nodes) &&
+      (Array.isArray(value.links) || value.links === undefined)) return 'visual';
   if (isRecord(value) && isRecord(value.prompt)) return isComfyApiPrompt(value.prompt) ? 'api' : 'invalid';
   return 'invalid';
 }
