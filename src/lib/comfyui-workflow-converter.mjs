@@ -172,7 +172,9 @@ export function convertComfyVisualWorkflow(workflow, objectInfo = {}, options = 
     return { ok: false, prompt, errors: [issue('invalid_visual_graph', 'O JSON visual precisa conter arrays válidos de nodes e links.')], warnings, sourceFormat: 'visual' };
   }
   const expanded = expandComfySubgraphs(workflow);
-  if (expanded.errors.length) return { ok: false, prompt, errors: expanded.errors, warnings, sourceFormat: 'visual' };
+  // Keep validating the original graph after a subgraph diagnostic so users receive
+  // the complete set of conversion errors instead of an early, partial report.
+  errors.push(...expanded.errors);
   workflow = expanded.workflow;
   const nodes = workflow.nodes;
   const rawLinks = workflow.links;
