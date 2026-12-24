@@ -457,7 +457,7 @@ test('routes proxyWidgets values into their concrete nested node widget', () => 
       },
     } },
   }, info);
-  assert.equal(result.ok, true);
+  assert.equal(result.ok, true, JSON.stringify(result.errors));
   const encoder = Object.values(result.prompt).find(node => node.class_type === 'CLIPTextEncode');
   assert.equal(encoder.inputs.text, 'value from outer node');
 });
@@ -496,7 +496,7 @@ test('propagates proxyWidgets through nested subgraph instances to the deepest w
       },
     } },
   }, info);
-  assert.equal(result.ok, true);
+  assert.equal(result.ok, true, JSON.stringify(result.errors));
   const textNode = Object.values(result.prompt).find(node => node.class_type === 'TextNode');
   assert.equal(textNode.inputs.text, 'value promoted through two subgraphs');
 });
@@ -646,7 +646,7 @@ test('maps exposed widgets by proxyWidgets order, not definition metadata order'
       },
     } },
   }, info);
-  assert.equal(result.ok, true);
+  assert.equal(result.ok, true, JSON.stringify(result.errors));
   const node = Object.values(result.prompt).find(item => item.class_type === 'TextSeedNode');
   assert.equal(node.inputs.text, 'promoted prompt');
   assert.equal(node.inputs.seed, 987654);
@@ -673,7 +673,7 @@ test('accepts legacy stringified proxyWidgets serialization', () => {
       },
     } },
   }, objectInfo);
-  assert.equal(result.ok, true);
+  assert.equal(result.ok, true, JSON.stringify(result.errors));
   const encoder = Object.values(result.prompt).find(item => item.class_type === 'CLIPTextEncode');
   assert.equal(encoder.inputs.text, 'legacy exposed value');
 });
@@ -802,7 +802,7 @@ test('converts current ComfyUI graph-document subgraphs with object links and ma
       }],
     }] },
   }, info);
-  assert.equal(result.ok, true);
+  assert.equal(result.ok, true, JSON.stringify(result.errors));
   const sink = Object.values(result.prompt).find(node => node.class_type === 'ClipSink');
   assert.deepEqual(sink.inputs.clip, ['1', 0]);
 });
