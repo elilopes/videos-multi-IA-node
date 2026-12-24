@@ -196,3 +196,29 @@ test('automatic routing selects Kling 4.5 Preview for 31–45 second requests wh
   assert.equal(result.status,202);assert.equal(result.data.plan.selected.model,'kling-4.5-preview');
  }finally{await orchestrator.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test('local Diffusers execution shares orchestrator queue and persists native library references',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-native-diffusers-'));
+ let orchestrator;
+ try{
+  let received;
+  orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>false,runLocalVideo:async input=>{received=input;return {resultUrl:'/assets/video.mp4',resultStorageUri:'/assets/video.mp4',assetId:'asset_local_1',workflowId:'workflow_native_1'};}});
+  await orchestrator.recover();
+  const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_local',videoId:'video_local',providerId:'local',localRuntime:'diffusers',offlineModelId:'cog2',prompt:'A cinematic shot',durationSeconds:5}),send:(res,status,data)=>({status,data})});
+  assert.equal(result.status,202);
+  for(let attempt=0;attempt<100&&orchestrator.list()[0]?.status!=='succeeded';attempt++)await new Promise(resolve=>setTimeout(resolve,10));
+  const job=orchestrator.list()[0];
+  assert.equal(received.runtime,'diffusers');assert.equal(received.modelId,'cog2');
+  assert.equal(job.status,'succeeded');assert.equal(job.resultAssetId,'asset_local_1');assert.equal(job.nativeWorkflowId,'workflow_native_1');
+ }finally{await orchestrator?.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('retired ComfyUI local runtime cannot be selected by orchestrator',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-no-comfy-'));
+ try{
+  const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>false,runLocalVideo:async()=>({})});
+  await orchestrator.recover();
+  await assert.rejects(()=>orchestrator.estimate({providerId:'local',offlineModelId:'cog2',localRuntime:'comfyui'}),/runtime válido/);
+  await orchestrator.close();
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
