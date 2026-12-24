@@ -357,3 +357,38 @@ test('reports nested subgraphs and exposed proxy widgets instead of dropping the
   }, objectInfo);
   assert.ok(result.errors.some(item => item.code === 'subgraph_proxy_widgets_not_supported'));
 });
+
+test('expands multiple instances of the same subgraph with isolated node and link IDs', () => {
+  const subgraphId = '10000000-0000-0000-0000-000000000004';
+  const info = {
+    ClipSource: { input: { required: {} }, output: ['CLIP'] },
+    CLIPTextEncode: { input: { required: { text: ['STRING', { widget: true }], clip: ['CLIP', { forceInput: true }] } }, output: ['CONDITIONING'] },
+    ConditioningSink: { input: { required: { conditioning: ['CONDITIONING', { forceInput: true }] } } },
+  };
+  const result = convertComfyVisualWorkflow({
+    nodes: [
+      { id: 1, type: 'ClipSource', mode: 0, inputs: [], outputs: [{ links: [1] }] },
+      { id: 2, type: 'ClipSource', mode: 0, inputs: [], outputs: [{ links: [2] }] },
+      { id: 10, type: subgraphId, mode: 0, inputs: [{ name: 'clip', link: 1 }], outputs: [{ links: [3] }] },
+      { id: 11, type: subgraphId, mode: 0, inputs: [{ name: 'clip', link: 2 }], outputs: [{ links: [4] }] },
+      { id: 20, type: 'ConditioningSink', mode: 0, inputs: [{ name: 'conditioning', link: 3 }], outputs: [] },
+      { id: 21, type: 'ConditioningSink', mode: 0, inputs: [{ name: 'conditioning', link: 4 }], outputs: [] },
+    ],
+    links: [[1, 1, 0, 10, 0, 'CLIP'], [2, 2, 0, 11, 0, 'CLIP'], [3, 10, 0, 20, 0, 'CONDITIONING'], [4, 11, 0, 21, 0, 'CONDITIONING']],
+    subgraphs: [{ id: '10', subgraphId }, { id: '11', subgraphId }],
+    definitions: { subgraphs: {
+      [subgraphId]: {
+        id: subgraphId,
+        inputs: [{ id: 0, name: 'clip', type: 'CLIP' }],
+        outputs: [{ id: 0, name: 'conditioning', type: 'CONDITIONING' }],
+        nodes: [{ id: 1, type: 'CLIPTextEncode', mode: 0, inputs: [{ name: 'text', link: null }, { name: 'clip', link: 5 }], widgets_values: ['shared blueprint'], outputs: [{ links: [6] }] }],
+        links: [[5, 'inputs', 0, 1, 1, 'CLIP'], [6, 1, 0, 'outputs', 0, 'CONDITIONING']],
+      },
+    } },
+  }, info);
+  assert.equal(result.ok, true);
+  const encoders = Object.entries(result.prompt).filter(([, value]) => value.class_type === 'CLIPTextEncode');
+  assert.equal(encoders.length, 2);
+  assert.notEqual(encoders[0][0], encoders[1][0]);
+  assert.deepEqual(encoders.map(([, value]) => value.inputs.clip).sort((a, b) => Number(a[0]) - Number(b[0])), [['1', 0], ['2', 0]]);
+});
