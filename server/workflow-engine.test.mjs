@@ -1,0 +1,39 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createWorkflow, createWorkflowEngine, validateWorkflow, topologicalOrder } from './workflow-engine.mjs';
+import { convertComfyWorkflow } from './workflow-import-comfyui.mjs';
+
+test('workflow engine executes native nodes in dependency order',async()=>{
+ const seen=[];
+ const workflow=createWorkflow({nodes:[{id:'a',type:'test.source',inputs:{value:4}},{id:'b',type:'test.double'}],edges:[{from:{node:'a',port:'value'},to:{node:'b',port:'value'}}],outputs:[{name:'result',node:'b',port:'value'}]});
+ const engine=createWorkflowEngine({nodeTypes:{'test.source':{execute:({node})=>({value:node.inputs.value})},'test.double':{execute:({inputs})=>({value:inputs.value*2})},}});
+ const result=await engine.execute(workflow);
+ assert.equal(result.outputs.result,8);
+ assert.deepEqual(seen,[]);
+});
+test('workflow validator rejects cycles and duplicate ids',()=>{
+ const cyclic=createWorkflow({nodes:[{id:'a',type:'x'},{id:'b',type:'x'}],edges:[{from:{node:'a',port:'v'},to:{node:'b',port:'v'}},{from:{node:'b',port:'v'},to:{node:'a',port:'v'}}]});
+ assert.throws(()=>topologicalOrder(cyclic),/ciclo/);
+ const duplicate=createWorkflow({nodes:[{id:'a',type:'x'},{id:'a',type:'x'}]});
+ assert.equal(validateWorkflow(duplicate).valid,false);
+});
+test('ComfyUI graph JSON is converted without runtime calls and reports unsupported nodes',()=>{
+ const {workflow,report}=convertComfyWorkflow({nodes:[{id:1,type:'LoadImage',inputs:{image:'input.png'}},{id:2,type:'CustomNodeFoo',inputs:{image:['1',0]}}],links:[[7,1,0,2,0]]});
+ assert.equal(workflow.format,'multiai.workflow');
+ assert.equal(workflow.edges.length,1);
+ assert.equal(workflow.nodes[0].type,'image.load');
+ assert.equal(workflow.nodes[1].executable,false);
+ assert.equal(report.canExecute,false);
+ assert.equal(report.unsupported[0].sourceType,'CustomNodeFoo');
+});
+test('ComfyUI API prompt JSON is converted and connections are reconstructed',()=>{
+ const {workflow}=convertComfyWorkflow({prompt:{'1':{class_type:'LoadImage',inputs:{image:'x.png'}},'2':{class_type:'SaveImage',inputs:{images:['1',0]}}}});
+ assert.equal(workflow.edges.length,1);
+ assert.equal(workflow.edges[0].from.node,'1');
+ assert.equal(workflow.edges[0].to.node,'2');
+});
+test('engine refuses unknown or unsupported nodes instead of silently skipping',async()=>{
+ const workflow=createWorkflow({nodes:[{id:'legacy',type:'legacy.unsupported',status:'unsupported',executable:false}]});
+ const engine=createWorkflowEngine();
+ await assert.rejects(()=>engine.execute(workflow),/não possui implementação nativa/);
+});
