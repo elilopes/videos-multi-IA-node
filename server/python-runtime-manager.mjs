@@ -41,7 +41,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
   const preference=String(process.env.MULTIAI_PYTHON_PREFERENCE||'auto');
   const compatible=results.filter(item=>item.compatible);
   const preferred=preference==='isolated'?compatible.find(item=>item.managedEnvironment)||null:compatible.find(item=>!item.managedEnvironment)||compatible[0]||results.find(item=>item.modules?.torch)||results.find(item=>item.available)||null;
-  cached={platform:process.platform,arch:process.arch,host:'backend-node',modelsRoot,pythonEnvironment:envPath,pythonCandidates:results,selected:preferred,compatible:Boolean(preferred?.compatible),provisioning:'not-required',automaticInstall:process.env.MULTIAI_AUTO_PROVISION_PYTHON!=='false',notes:'Detecta e reutiliza Python/PyTorch/Diffusers existentes antes de criar o ambiente isolado gerenciado pelo MultiAI.'};
+  cached={platform:process.platform,arch:process.arch,host:'backend-node',modelsRoot,pythonEnvironment:envPath,pythonCandidates:results,selected:preferred,compatible:Boolean(preferred?.compatible),localExecutionSupported:!['android','ios'].includes(process.platform)&&!['ia32','arm'].includes(process.arch),remoteProvidersAvailable:true,provisioning:'not-required',automaticInstall:process.env.MULTIAI_AUTO_PROVISION_PYTHON!=='false',notes:'Detecta e reutiliza Python/PyTorch/Diffusers existentes antes de criar o ambiente isolado gerenciado pelo MultiAI.'};
   return structuredClone(cached);
  }
  async function provision(){
