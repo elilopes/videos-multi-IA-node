@@ -155,3 +155,29 @@ test('local video runtime permanently rejects retired ComfyUI install, validatio
  await assert.rejects(()=>runtime.generate({modelId:'wan21',runtime:'comfyui',prompt:'no-op'}),error=>error.status===410&&error.code==='COMFYUI_RUNTIME_DEPRECATED');
  await assert.rejects(()=>runtime.install('comfyui','wan21'),error=>error.status===410&&error.code==='COMFYUI_RUNTIME_DEPRECATED');
 });
+
+test('Diffusers adapter reuses shared Python environment and delegates inference to orchestrator',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-shared-diffusers-'));
+ const previousData=process.env.MULTIAI_LOCAL_AI_PATH;const previousModels=process.env.MULTIAI_MODELS_PATH;
+ process.env.MULTIAI_LOCAL_AI_PATH=path.join(dir,'runtime');process.env.MULTIAI_MODELS_PATH=path.join(dir,'models');
+ try{
+  const modelDir=path.join(dir,'models','cog5');await mkdir(modelDir,{recursive:true});
+  await writeFile(path.join(modelDir,'config.json'),JSON.stringify({model_type:'cogvideox'}));
+  await writeFile(path.join(modelDir,'weights.safetensors'),Buffer.from('test-checkpoint-content'));
+  const {createLocalVideoRuntime}=await import('./local-video-runtime.mjs?shared-diffusers='+randomUUID());
+  let provisionCalls=0;
+  const pythonRuntimeManager={detect:async()=>({compatible:true,selected:{torch:'2.7',modules:{diffusers:true}}}),provision:async()=>{provisionCalls++;return {compatible:true,provisioning:'reused-existing'};}};
+  const runtime=createLocalVideoRuntime({pythonRuntimeManager});
+  await runtime.pinModel({modelId:'cog5',revision:'test-commit-shared'});
+  const report=await runtime.validate({modelId:'cog5',runtime:'diffusers'});
+  assert.equal(report.available,true);
+  assert.equal(report.pythonRuntime.compatible,true);
+  const prepared=await runtime.install('diffusers','cog5');
+  assert.equal(prepared.provisioning,'reused-existing');assert.equal(provisionCalls,1);
+  await assert.rejects(()=>runtime.generate({modelId:'cog5',runtime:'diffusers',prompt:'test'}),error=>error.code==='USE_NATIVE_WORKFLOW_ORCHESTRATOR');
+ }finally{
+  if(previousData===undefined)delete process.env.MULTIAI_LOCAL_AI_PATH;else process.env.MULTIAI_LOCAL_AI_PATH=previousData;
+  if(previousModels===undefined)delete process.env.MULTIAI_MODELS_PATH;else process.env.MULTIAI_MODELS_PATH=previousModels;
+  await rm(dir,{recursive:true,force:true});
+ }
+});
