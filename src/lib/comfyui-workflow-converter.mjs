@@ -96,6 +96,35 @@ function expandComfySubgraphs(workflow) {
   };
   const makeLink = (id, from, slot, to, targetSlot, type) =>
     [id, String(from), Number(slot), String(to), Number(targetSlot), type || '*'];
+const parseProxyWidgetMappings = raw => {
+  if (Array.isArray(raw)) return { mappings: raw, malformed: false };
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? { mappings: parsed, malformed: false }
+        : { mappings: [], malformed: true };
+    } catch {
+      return { mappings: [], malformed: true };
+    }
+  }
+  return { mappings: [], malformed: raw !== undefined && raw !== null };
+};
+const normalizeProxyWidgetMapping = mapping => {
+  if (Array.isArray(mapping) && mapping.length >= 2 &&
+      mapping[0] !== undefined && mapping[1] !== undefined) {
+    return { nodeId: String(mapping[0]), widgetName: String(mapping[1]) };
+  }
+  if (isRecord(mapping)) {
+    const nodeId = mapping.nodeId ?? mapping.node_id ?? mapping.id;
+    const widgetName = mapping.widgetName ?? mapping.widget_name ?? mapping.name;
+    if (nodeId !== undefined && widgetName !== undefined) {
+      return { nodeId: String(nodeId), widgetName: String(widgetName) };
+    }
+  }
+  return null;
+};
+
 
   function expandDefinition(instance, definitionId, path, stack, depth) {
     if (depth > maxDepth) {
@@ -119,43 +148,59 @@ function expandComfySubgraphs(workflow) {
     }
     const localLinks = normalizeLinks(definition.links, instance);
     const exposedWidgets = Array.isArray(definition.widgets) ? definition.widgets : [];
-    const proxyWidgets = instance?.properties?.proxyWidgets ?? instance?.proxyWidgets;
-    if (exposedWidgets.length && (!Array.isArray(proxyWidgets) || proxyWidgets.length === 0)) {
+    const rawProxyWidgets = instance?.properties?.proxyWidgets ?? instance?.proxyWidgets;
+    const parsedProxyWidgets = parseProxyWidgetMappings(rawProxyWidgets);
+    const proxyWidgets = parsedProxyWidgets.mappings;
+    if (parsedProxyWidgets.malformed) {
+      errors.push(issue('invalid_subgraph_proxy_widget', 'O campo proxyWidgets não contém uma lista válida de mapeamentos.', instance));
+    }
+    if (exposedWidgets.length && !proxyWidgets.length) {
       errors.push(issue('subgraph_proxy_widget_mapping_missing', 'A definição expõe widgets, mas a instância não contém proxyWidgets para mapear seus valores.', instance));
-    } else if (Array.isArray(proxyWidgets)) {
-      for (let index = 0; index < proxyWidgets.length; index++) {
-        const mapping = proxyWidgets[index];
-        if (!Array.isArray(mapping) || mapping.length < 2) {
-          errors.push(issue('invalid_subgraph_proxy_widget', 'O mapeamento proxyWidgets possui uma entrada inválida.', instance));
+    }
+    const seenProxyTargets = new Set();
+    for (let index = 0; index < proxyWidgets.length; index++) {
+      const mapping = normalizeProxyWidgetMapping(proxyWidgets[index]);
+      if (!mapping) {
+        errors.push(issue('invalid_subgraph_proxy_widget', 'O mapeamento proxyWidgets possui uma entrada inválida.', instance));
+        continue;
+      }
+      const { nodeId: sourceNodeId, widgetName } = mapping;
+      const targetKey = sourceNodeId + ':' + widgetName;
+      if (seenProxyTargets.has(targetKey)) {
+        errors.push(issue('duplicate_subgraph_proxy_widget', 'O mesmo widget interno aparece mais de uma vez em proxyWidgets.', instance));
+        continue;
+      }
+      seenProxyTargets.add(targetKey);
+      const targetNode = localNodes.find(node => String(node.id) === sourceNodeId);
+      // ComfyUI serializes instance widget values in proxyWidgets order. Do not
+      // derive this index from definition.widgets: older exports may reorder or
+      // omit that descriptive metadata while retaining the authoritative pairs.
+      const value = Array.isArray(instance.widgets_values) ? instance.widgets_values[index] : undefined;
+      if (!targetNode || value === undefined) {
+        errors.push(issue('unresolved_subgraph_proxy_widget', 'Não foi possível localizar o widget interno "' + widgetName + '" ou seu valor exposto na posição ' + index + '.', instance));
+        continue;
+      }
+      const targetDefinition = definitionsById.get(String(targetNode.type || targetNode.class_type || ''));
+      if (targetDefinition) {
+        const nestedWidgets = Array.isArray(targetDefinition.widgets) ? targetDefinition.widgets : [];
+        let nestedWidgetIndex = nestedWidgets.findIndex(item => String(item?.name) === widgetName);
+        const nestedMappings = parseProxyWidgetMappings(targetNode?.properties?.proxyWidgets ?? targetNode?.proxyWidgets).mappings;
+        if (nestedWidgetIndex < 0) {
+          nestedWidgetIndex = nestedMappings.findIndex(item => normalizeProxyWidgetMapping(item)?.widgetName === widgetName);
+        }
+        if (nestedWidgetIndex < 0) {
+          errors.push(issue('unresolved_subgraph_proxy_widget', 'O subgrafo interno não expõe o widget "' + widgetName + '".', instance));
           continue;
         }
-        const [sourceNodeId, widgetName] = mapping.map(String);
-        const targetNode = localNodes.find(node => String(node.id) === sourceNodeId);
-        const exposedIndex = exposedWidgets.findIndex(item => String(item?.id) === sourceNodeId && String(item?.name) === widgetName);
-        const valueIndex = exposedIndex >= 0 ? exposedIndex : index;
-        const value = Array.isArray(instance.widgets_values) ? instance.widgets_values[valueIndex] : undefined;
-        if (!targetNode || value === undefined) {
-          errors.push(issue('unresolved_subgraph_proxy_widget', 'Não foi possível localizar o widget interno "' + widgetName + '" ou seu valor exposto.', instance));
-          continue;
-        }
-        const targetDefinition = definitionsById.get(String(targetNode.type || targetNode.class_type || ''));
-        if (targetDefinition) {
-          const nestedWidgetIndex = (Array.isArray(targetDefinition.widgets) ? targetDefinition.widgets : []).findIndex(item => String(item?.name) === widgetName);
-          if (nestedWidgetIndex < 0) {
-            errors.push(issue('unresolved_subgraph_proxy_widget', 'O subgrafo interno não expõe o widget "' + widgetName + '".', instance));
-            continue;
-          }
-          if (!Array.isArray(targetNode.widgets_values)) targetNode.widgets_values = [];
-          targetNode.widgets_values[nestedWidgetIndex] = value;
-        } else {
-          const metadata = Array.isArray(targetNode.widgets) ? targetNode.widgets : [];
-          const widgetIndex = metadata.findIndex(item => item?.name === widgetName);
-          if (widgetIndex >= 0 && Array.isArray(targetNode.widgets_values)) {
-            targetNode.widgets_values[widgetIndex] = value;
-          } else {
-            targetNode.__comfyProxyWidgetValues = { ...(targetNode.__comfyProxyWidgetValues || {}), [widgetName]: value };
-          }
-        }
+        if (!Array.isArray(targetNode.widgets_values)) targetNode.widgets_values = [];
+        targetNode.widgets_values[nestedWidgetIndex] = value;
+      } else {
+        // Store by semantic input name. The API converter resolves this against
+        // object_info, avoiding dependence on frontend widget-array ordering.
+        targetNode.__comfyProxyWidgetValues = {
+          ...(targetNode.__comfyProxyWidgetValues || {}),
+          [widgetName]: value,
+        };
       }
     }
     const childNodes = localNodes.filter(node => isSubgraphNode(node, new Map()));
