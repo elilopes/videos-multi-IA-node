@@ -533,6 +533,21 @@ const pythonRuntimeManager = createPythonRuntimeManager({ projectRoot: ROOT, mod
 const nativeNodeLibrary = createNativeNodeLibrary({ pythonRuntime: pythonRuntimeManager, modelsRoot: pythonRuntimeManager.modelsRoot });
 const nativeWorkflowService = createNativeWorkflowService({
   nodeTypes: nativeNodeLibrary.nodeTypes,
+  onResult: async ({ job, result, context }) => {
+    const projectId = String(context?.projectId || job.projectId || '');
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(projectId)) return result;
+    const assets = [];
+    for (const [nodeId, output] of Object.entries(result.results || {})) {
+      const media = output?.video?.path ? output.video : output?.result?.path ? output.result : null;
+      if (!media?.path) continue;
+      const filename = path.basename(String(media.filename || media.path));
+      const stored = await objectStorage.put(createReadStream(media.path), { projectId, filename, mimeType: 'video/mp4' });
+      const asset = { id: stored.id, projectId, runId: job.id, filename: stored.filename, mimeType: stored.mimeType, size: stored.size, providerId: 'local', model: String(media.modelPath || ''), sourceUrl: '/api/storage/objects/' + stored.id + '?projectId=' + encodeURIComponent(projectId), status: 'available', createdAt: stored.createdAt, updatedAt: stored.createdAt, workflowNodeId: nodeId };
+      assets.push(asset);
+    }
+    if (assets.length) await projectData.sync({ projectId, collections: { assets } });
+    return { ...result, assets };
+  },
   statePath: path.resolve(process.env.MULTIAI_NATIVE_WORKFLOWS_PATH || path.join(ROOT, 'data', 'native-workflows.json')),
   onJobState: state => process.stdout.write('[MultiAI native workflow] ' + state.status + ' ' + (state.id || state.node?.nodeId || '') + '\\n')
 });
