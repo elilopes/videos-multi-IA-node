@@ -767,3 +767,125 @@ test('rejects cyclic passthrough chains between sibling subgraphs', () => {
   assert.equal(result.ok, false);
   assert.ok(result.errors.some(item => item.code === 'recursive_passthrough_chain'));
 });
+
+
+test('converts current ComfyUI graph-document subgraphs with object links and magic boundary node IDs', () => {
+  const subgraphId = '60000000-0000-0000-0000-000000000001';
+  const info = {
+    ClipSource: { input: { required: {} }, output: ['CLIP'] },
+    ClipSink: { input: { required: { clip: ['CLIP', { forceInput: true }] } } },
+  };
+  const result = convertComfyVisualWorkflow({
+    id: '60000000-0000-0000-0000-000000000099',
+    version: 1,
+    state: { lastNodeId: 20, lastLinkId: 3, lastGroupId: 0, lastRerouteId: 0 },
+    nodes: [
+      { id: 1, type: 'ClipSource', mode: 0, inputs: [], outputs: [{ links: [1] }] },
+      { id: 2, type: subgraphId, mode: 0, inputs: [{ name: 'clip', link: 1 }], outputs: [{ links: [2] }] },
+      { id: 3, type: 'ClipSink', mode: 0, inputs: [{ name: 'clip', link: 2 }], outputs: [] },
+    ],
+    links: [
+      { id: 1, origin_id: 1, origin_slot: 0, target_id: 2, target_slot: 0, type: 'CLIP' },
+      { id: 2, origin_id: 2, origin_slot: 0, target_id: 3, target_slot: 0, type: 'CLIP' },
+    ],
+    definitions: { subgraphs: [{
+      id: subgraphId,
+      version: 1,
+      inputNode: { id: -10, bounding: [0, 0, 75, 100] },
+      outputNode: { id: -20, bounding: [0, 0, 75, 100] },
+      inputs: [{ id: '60000000-0000-0000-0000-000000000002', name: 'clip', type: 'CLIP' }],
+      outputs: [{ id: '60000000-0000-0000-0000-000000000003', name: 'clip', type: 'CLIP' }],
+      nodes: [{ id: 7, type: 'ClipSink', mode: 0, inputs: [{ name: 'clip', link: 1 }], outputs: [] }],
+      links: [{
+        id: 1, origin_id: -10, origin_slot: 0,
+        target_id: 7, target_slot: 0, type: 'CLIP',
+      }],
+    }] },
+  }, info);
+  assert.equal(result.ok, true);
+  const sink = Object.values(result.prompt).find(node => node.class_type === 'ClipSink');
+  assert.deepEqual(sink.inputs.clip, ['1', 0]);
+});
+
+test('converts current ComfyUI subgraph output boundary using outputNode.id -20', () => {
+  const subgraphId = '60000000-0000-0000-0000-000000000004';
+  const info = {
+    ClipSource: { input: { required: {} }, output: ['CLIP'] },
+    ClipSink: { input: { required: { clip: ['CLIP', { forceInput: true }] } } },
+  };
+  const result = convertComfyVisualWorkflow({
+    nodes: [
+      { id: 1, type: subgraphId, mode: 0, inputs: [], outputs: [{ links: [1] }] },
+      { id: 2, type: 'ClipSink', mode: 0, inputs: [{ name: 'clip', link: 1 }], outputs: [] },
+    ],
+    links: [{ id: 1, origin_id: 1, origin_slot: 0, target_id: 2, target_slot: 0, type: 'CLIP' }],
+    definitions: { subgraphs: [{
+      id: subgraphId,
+      inputNode: { id: -10 },
+      outputNode: { id: -20 },
+      inputs: [],
+      outputs: [{ id: '60000000-0000-0000-0000-000000000005', name: 'clip', type: 'CLIP' }],
+      nodes: [{ id: 8, type: 'ClipSource', inputs: [], outputs: [{ links: [2] }] }],
+      links: [{ id: 2, origin_id: 8, origin_slot: 0, target_id: -20, target_slot: 0, type: 'CLIP' }],
+    }] },
+  }, info);
+  assert.equal(result.ok, true);
+  const sink = Object.values(result.prompt).find(node => node.class_type === 'ClipSink');
+  assert.deepEqual(sink.inputs.clip, ['1__8', 0]);
+});
+
+test('supports named widget values from current graph-document serialization', () => {
+  const info = {
+    NamedTextNode: { input: { required: { text: ['STRING', { widget: true }] } } },
+  };
+  const result = convertComfyVisualWorkflow({
+    version: 1,
+    nodes: [{
+      id: 42, type: 'NamedTextNode', mode: 0,
+      inputs: [{ name: 'text', link: null }],
+      widgets_values_named: { text: 'current named value' },
+      outputs: [],
+    }],
+  }, info);
+  assert.equal(inspectComfyWorkflow({ version: 1, nodes: [], state: {} }), 'visual');
+  assert.equal(result.ok, true);
+  assert.equal(result.prompt['42'].inputs.text, 'current named value');
+});
+
+test('accepts subgraph instance references stored in the subgraphs object map', () => {
+  const subgraphId = '60000000-0000-0000-0000-000000000006';
+  const info = { ClipSource: { input: { required: {} }, output: ['CLIP'] } };
+  const result = convertComfyVisualWorkflow({
+    nodes: [{ id: 91, type: 'subgraph-instance', inputs: [], outputs: [] }],
+    links: [],
+    subgraphs: { '91': { id: 91, subgraph_id: subgraphId } },
+    definitions: { subgraphs: {
+      [subgraphId]: {
+        id: subgraphId, nodes: [{ id: 1, type: 'ClipSource', inputs: [], outputs: [] }],
+      },
+    } },
+  }, info);
+  assert.equal(result.ok, true);
+  assert.equal(Object.values(result.prompt).filter(node => node.class_type === 'ClipSource').length, 1);
+});
+
+test('does not mutate original subgraph definition nodes during compatibility normalization', () => {
+  const subgraphId = '60000000-0000-0000-0000-000000000007';
+  const workflow = {
+    nodes: [{ id: 1, type: subgraphId, inputs: [], outputs: [], widgets_values: [] }],
+    links: [],
+    definitions: { subgraphs: [{
+      id: subgraphId, inputs: [], outputs: [],
+      widgets: [{ id: 2, name: 'text' }],
+      nodes: [{
+        id: 2, type: 'CLIPTextEncode',
+        inputs: [{ name: 'text', link: null }, { name: 'clip', link: null }],
+        widgets_values: ['original'], outputs: [],
+      }],
+      links: [],
+    }] },
+  };
+  const before = structuredClone(workflow);
+  convertComfyVisualWorkflow(workflow, objectInfo);
+  assert.deepEqual(workflow, before);
+});
