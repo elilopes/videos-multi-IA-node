@@ -17,11 +17,11 @@ const builtins=Object.freeze({
   'core.output':{execute:({inputs})=>({value:inputs.value??inputs})},
 });
 
-export function createNativeWorkflowService({statePath,onJobState=()=>{}}={}) {
+export function createNativeWorkflowService({statePath,onJobState=()=>{},nodeTypes={}}={}) {
   const workflows=new Map();
   const jobs=new Map();
   const controllers=new Map();
-  const engine=createWorkflowEngine({nodeTypes:builtins});
+  const registeredNodes={...builtins,...nodeTypes};
   let writeChain=Promise.resolve();
   async function persist(){
     if(!statePath)return;
@@ -47,7 +47,7 @@ export function createNativeWorkflowService({statePath,onJobState=()=>{}}={}) {
     }catch(error){if(error.code!=='ENOENT')throw new Error('Não foi possível recuperar os workflows nativos: '+error.message);}
   }
   function save(workflow){
-    const validation=validateWorkflow(workflow,{nodeTypes:builtins});
+    const validation=validateWorkflow(workflow,{nodeTypes:registeredNodes});
     if(!validation.valid)throw Object.assign(new Error(validation.errors.join(' ')),{status:400,code:'NATIVE_WORKFLOW_INVALID'});
     const stored={...clone(workflow),updatedAt:new Date().toISOString()};
     workflows.set(stored.id,stored);
@@ -60,7 +60,7 @@ export function createNativeWorkflowService({statePath,onJobState=()=>{}}={}) {
     const controller=new AbortController();controllers.set(job.id,controller);jobs.set(job.id,job);
     await persist();onJobState(clone(job));
     try{
-      const result=await createWorkflowEngine({nodeTypes:builtins,signal:controller.signal,onNodeState:state=>onJobState({...clone(job),node:state})}).execute(workflow,context);
+      const result=await createWorkflowEngine({nodeTypes:registeredNodes,signal:controller.signal,onNodeState:state=>onJobState({...clone(job),node:state})}).execute(workflow,context);
       Object.assign(job,{status:'succeeded',result,updatedAt:new Date().toISOString()});
     }catch(error){Object.assign(job,{status:error.code==='WORKFLOW_CANCELLED'?'cancelled':'failed',error:{code:error.code||'WORKFLOW_EXECUTION_FAILED',message:error.message},updatedAt:new Date().toISOString()});}
     finally{controllers.delete(job.id);await persist();onJobState(clone(job));}
@@ -75,7 +75,7 @@ export function createNativeWorkflowService({statePath,onJobState=()=>{}}={}) {
   }
   return {
     recover,
-    capabilities:()=>({format:'multiai.workflow',version:1,execution:'native',runtimeDependency:null,registeredNodeTypes:Object.keys(builtins),modelOperators:'not-yet-implemented'}),
+    capabilities:()=>({format:'multiai.workflow',version:1,execution:'native',runtimeDependency:null,registeredNodeTypes:Object.keys(registeredNodes),modelOperators:Object.keys(nodeTypes).filter(type=>type.startsWith('model.')||type.startsWith('sampling.')||type==='video.generate'),modelExecution:'adapter-dependent'}),
     save,
     get:id=>clone(workflows.get(id)||null),
     list:({projectId}={})=>[...workflows.values()].filter(item=>!projectId||item.projectId===projectId).map(clone),
