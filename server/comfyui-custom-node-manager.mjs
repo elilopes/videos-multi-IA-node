@@ -7,7 +7,12 @@ import { createHash, randomUUID } from 'node:crypto';
 const MAX_ARCHIVE_BYTES = 150 * 1024 * 1024;
 const MARKER = '.multiai-custom-node.json';
 const PY_INSPECT = String.raw`
-import json, pathlib, sys, tomllib
+import json, pathlib, sys
+try:
+ import tomllib
+except ImportError:
+ try: import tomli as tomllib
+ except ImportError: tomllib=None
 root=pathlib.Path(sys.argv[1])
 result={"requiresPython":None,"projectDependencies":[],"manifest":{},"hasInit":(root/"__init__.py").is_file(),"requirementsFile":(root/"requirements.txt").is_file()}
 for name in ("multiai-node.json",".multiai-node.json"):
@@ -15,6 +20,7 @@ for name in ("multiai-node.json",".multiai-node.json"):
  if p.is_file(): result["manifest"]=json.loads(p.read_text(encoding="utf-8")); break
 p=root/"pyproject.toml"
 if p.is_file():
+ if tomllib is None: raise SystemExit("Python sem suporte tomllib/tomli para validar pyproject.toml.")
  data=tomllib.loads(p.read_text(encoding="utf-8")); project=data.get("project",{}); result["requiresPython"]=project.get("requires-python"); result["projectDependencies"]=project.get("dependencies",[])
 print(json.dumps(result))
 `;
@@ -143,10 +149,12 @@ async function compatibilityFor(python,root,info,spawnImpl){
 }
 async function download(fetchImpl,url,destination){
   const response=await fetchImpl(url,{redirect:'follow',signal:AbortSignal.timeout(120000)});
+  const declaredSize=Number(response.headers?.get?.('content-length')||0);if(declaredSize>MAX_ARCHIVE_BYTES)throw Object.assign(new Error('ZIP excede o limite de 150 MB.'),{status:413,code:'CUSTOM_NODE_ARCHIVE_TOO_LARGE'});
   if(!response.ok)throw Object.assign(new Error('Download do repositório falhou (HTTP '+response.status+').'),{status:502,code:'CUSTOM_NODE_DOWNLOAD_FAILED'});
   const finalUrl=new URL(response.url||url);
   if(finalUrl.protocol!=='https:'||!['github.com','codeload.github.com'].includes(finalUrl.hostname.toLowerCase()))throw Object.assign(new Error('Redirecionamento para host não autorizado.'),{status:403,code:'CUSTOM_NODE_DOWNLOAD_HOST_REJECTED'});
-  const bytes=Buffer.from(await response.arrayBuffer());
+  const chunks=[];let total=0;for await(const chunk of response.body){const part=Buffer.from(chunk);total+=part.length;if(total>MAX_ARCHIVE_BYTES)throw Object.assign(new Error('ZIP excede o limite de 150 MB.'),{status:413,code:'CUSTOM_NODE_ARCHIVE_TOO_LARGE'});chunks.push(part);}
+  const bytes=Buffer.concat(chunks);
   if(!bytes.length||bytes.length>MAX_ARCHIVE_BYTES)throw Object.assign(new Error('ZIP vazio ou acima do limite de 150 MB.'),{status:413,code:'CUSTOM_NODE_ARCHIVE_TOO_LARGE'});
   await fs.writeFile(destination,bytes,{mode:0o600});return createHash('sha256').update(bytes).digest('hex');
 }
@@ -192,7 +200,7 @@ export function createComfyCustomNodeManager({getRuntime,fetchImpl=fetch,spawnIm
         const reportPath=path.join(tempRoot,'pip-report.json');
         await run(python,['-m','pip','install','--dry-run','--report',reportPath,'-r',dependencyFile],{cwd:root,timeoutMs:600000,spawnImpl});
         const report=JSON.parse(await fs.readFile(reportPath,'utf8'));
-        const protectedPackages=(report.install||[]).map(item=>String(item.metadata?.name||'').toLowerCase().replace(/[-_.]+/g,'-')).filter(name=>['torch','torchvision','torchaudio','numpy','comfyui-frontend-package','comfyui-workflow-templates','comfyui-embedded-docs'].includes(name));
+        const protectedPackages=(report.install||[]).map(item=>String(item.metadata?.name||'').toLowerCase().replace(/[-_.]+/g,'-')).filter(name=>['torch','torchvision','torchaudio','numpy','comfyui','comfyui-frontend-package','comfyui-workflow-templates','comfyui-embedded-docs'].includes(name));
         if(protectedPackages.length)throw Object.assign(new Error('Dependências recusadas porque tentariam substituir componentes centrais do runtime: '+[...new Set(protectedPackages)].join(', ')),{status:422,code:'CUSTOM_NODE_CORE_DEPENDENCY_CONFLICT'});
       }
       stagingPath=path.join(customRoot,'.multiai-staging-'+randomUUID());
