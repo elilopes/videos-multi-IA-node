@@ -8,4 +8,8 @@ export type ComfyConversionResult = {
 };
 export function isComfyApiPrompt(value: unknown): boolean;
 export function inspectComfyWorkflow(value: unknown): 'api' | 'visual' | 'invalid';
-export function convertComfyVisualWorkflow(workflow: unknown, objectInfo: Record<string, unknown>): ComfyConversionResult;
+export function convertComfyVisualWorkflow(
+  workflow: unknown,
+  objectInfo?: Record<string, unknown>,
+  options?: { allowComboInputs?: Set<string> | string[] },
+): ComfyConversionResult;
