@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 
 const MAX_ARCHIVE_BYTES = 150 * 1024 * 1024;
 const MARKER = '.multiai-custom-node.json';
-const PY_INSPECT = String.raw\`
+const PY_INSPECT = String.raw`
 import json, pathlib, sys, tomllib
 root=pathlib.Path(sys.argv[1])
 result={"requiresPython":None,"manifest":{},"hasInit":(root/"__init__.py").is_file(),"requirementsFile":(root/"requirements.txt").is_file()}
@@ -17,8 +17,8 @@ p=root/"pyproject.toml"
 if p.is_file():
  data=tomllib.loads(p.read_text(encoding="utf-8")); result["requiresPython"]=data.get("project",{}).get("requires-python")
 print(json.dumps(result))
-\`;
-const PY_VALIDATE = String.raw\`
+`;
+const PY_VALIDATE = String.raw`
 import json,sys
 from packaging.requirements import Requirement
 valid=[]
@@ -30,9 +30,9 @@ for line in sys.stdin.read().splitlines():
  if req.url: raise SystemExit("Dependência por URL direta não permitida: "+item[:120])
  valid.append(str(req))
 print(json.dumps(valid))
-\`;
+`;
 const PY_VERSION = "import sys; print('.'.join(map(str,sys.version_info[:3])))";
-const PY_COMFY = String.raw\`
+const PY_COMFY = String.raw`
 import pathlib,re,sys
 root=pathlib.Path(sys.argv[1])
 for name in ("comfyui_version.py","__version__.py"):
@@ -41,8 +41,8 @@ for name in ("comfyui_version.py","__version__.py"):
   m=re.search(r"__version__\\s*=\\s*['\\"]([^'\\"]+)",p.read_text(encoding="utf-8",errors="ignore"))
   if m: print(m.group(1)); raise SystemExit(0)
 print("")
-\`;
-const PY_EXTRACT = String.raw\`
+`;
+const PY_EXTRACT = String.raw`
 import pathlib,sys,zipfile
 archive=pathlib.Path(sys.argv[1]); destination=pathlib.Path(sys.argv[2]).resolve()
 with zipfile.ZipFile(archive) as z:
@@ -61,7 +61,7 @@ with zipfile.ZipFile(archive) as z:
   if destination not in target.parents and target!=destination: raise SystemExit("Entrada fora da pasta temporária.")
  z.extractall(destination)
  print(next(iter(roots)))
-\`;
+`;
 
 export function parseGitHubRepository(value) {
   const match=String(value||'').trim().match(/^https:\\/\\/github\\.com\\/([A-Za-z0-9_.-]+)\\/([A-Za-z0-9_.-]+?)(?:\\.git)?\\/?$/i);
@@ -88,7 +88,7 @@ export function evaluateCustomNodeCompatibility({pythonVersion,comfyVersion,requ
       if(!m){issues.push({code:'PYTHON_SPEC_UNSUPPORTED',message:'Especificador Python não reconhecido: '+spec});continue;}
       const cmp=compareComfyVersions(pythonVersion,m[2]);
       const op=m[1];
-      const ok=op==='>='?cmp>=0:op==='>'?cmp>0:op==='< '?cmp<0:op==='<'?cmp<0:op==='<='?cmp<=0:op==='=='?cmp===0:op==='!='?cmp!==0:cmp>=0;
+      const ok=op==='>='?cmp>=0:op==='>'?cmp>0:op==='<'?cmp<0:op==='<='?cmp<=0:op==='=='?cmp===0:op==='!='?cmp!==0:op==='~='?cmp>=0:false;
       if(!ok)issues.push({code:'PYTHON_VERSION_INCOMPATIBLE',message:'Python '+pythonVersion+' não atende ao requisito '+spec+'.'});
     }
   }
