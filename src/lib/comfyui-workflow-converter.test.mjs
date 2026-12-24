@@ -307,3 +307,53 @@ test('blocks subgraph instances even when definitions are serialized separately'
   }, objectInfo);
   assert.ok(result.errors.some(item => item.code === 'unsupported_subgraphs'));
 });
+
+test('flattens a connected ComfyUI subgraph into API-compatible nodes and links', () => {
+  const subgraphId = '10000000-0000-0000-0000-000000000001';
+  const info = {
+    ClipSource: { input: { required: {} }, output: ['CLIP'] },
+    CLIPTextEncode: { input: { required: { text: ['STRING', { widget: true }], clip: ['CLIP', { forceInput: true }] } }, output: ['CONDITIONING'] },
+    ConditioningSink: { input: { required: { conditioning: ['CONDITIONING', { forceInput: true }] } } },
+  };
+  const result = convertComfyVisualWorkflow({
+    nodes: [
+      { id: 10, type: 'ClipSource', mode: 0, inputs: [], outputs: [{ links: [90] }] },
+      { id: 20, type: subgraphId, mode: 0, inputs: [{ name: 'clip', link: 90 }], outputs: [{ links: [91] }] },
+      { id: 30, type: 'ConditioningSink', mode: 0, inputs: [{ name: 'conditioning', link: 91 }], outputs: [] },
+    ],
+    links: [[90, 10, 0, 20, 0, 'CLIP'], [91, 20, 0, 30, 0, 'CONDITIONING']],
+    subgraphs: [{ id: '20', subgraphId }],
+    definitions: { subgraphs: {
+      [subgraphId]: {
+        id: subgraphId,
+        inputs: [{ id: 0, name: 'clip', type: 'CLIP' }],
+        outputs: [{ id: 0, name: 'conditioning', type: 'CONDITIONING' }],
+        nodes: [
+          { id: 1, type: 'CLIPTextEncode', mode: 0, inputs: [{ name: 'text', link: null }, { name: 'clip', link: 5 }], widgets_values: ['inside subgraph'], outputs: [{ links: [6] }] },
+        ],
+        links: [[5, 'inputs', 0, 1, 1, 'CLIP'], [6, 1, 0, 'outputs', 0, 'CONDITIONING']],
+      },
+    } },
+  }, info);
+  assert.equal(result.ok, true);
+  const expandedNode = Object.values(result.prompt).find(node => node.class_type === 'CLIPTextEncode');
+  const sink = Object.values(result.prompt).find(node => node.class_type === 'ConditioningSink');
+  assert.ok(expandedNode);
+  assert.deepEqual(expandedNode.inputs.clip, ['10', 0]);
+  assert.deepEqual(sink.inputs.conditioning, [Object.keys(result.prompt).find(id => result.prompt[id].class_type === 'CLIPTextEncode'), 0]);
+  assert.equal(expandedNode.inputs.text, 'inside subgraph');
+});
+
+test('reports nested subgraphs and exposed proxy widgets instead of dropping their behavior', () => {
+  const nestedId = '10000000-0000-0000-0000-000000000002';
+  const innerId = '10000000-0000-0000-0000-000000000003';
+  const result = convertComfyVisualWorkflow({
+    nodes: [{ id: 1, type: nestedId, mode: 0, inputs: [], outputs: [] }],
+    links: [],
+    definitions: { subgraphs: {
+      [nestedId]: { id: nestedId, inputs: [], outputs: [], widgets: [{ id: 2, name: 'seed' }], nodes: [], links: [] },
+      [innerId]: { id: innerId, inputs: [], outputs: [], nodes: [], links: [] },
+    } },
+  }, objectInfo);
+  assert.ok(result.errors.some(item => item.code === 'subgraph_proxy_widgets_not_supported'));
+});
