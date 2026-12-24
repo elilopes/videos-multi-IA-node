@@ -5,7 +5,7 @@ import { db, estimateTokenCount, makeId, now } from './lib/db';
 import { hydrateProjectSnapshot, recordProjectEvent, searchProjectHistory, syncProjectSnapshot } from './lib/project-sync';
 import { providers, type ProviderDefinition } from './lib/providers';
 const ProductionPlanner = lazy(() => import('./components/ProductionPlanner'));
-const ComfyUIPage = lazy(() => import('./components/ComfyUIPage'));
+const ComfyUIPage = lazy(() => import('./components/NativeWorkflowEditor'));
 const ComfyWorkflowStorageSettings = lazy(() => import('./components/ComfyWorkflowStorageSettings'));
 const ComfyWorkflowLaunchPanel = lazy(() => import('./components/ComfyWorkflowLaunchPanel'));
 const ContextManagerPanel = lazy(() => import('./components/ContextManagerPanel'));
