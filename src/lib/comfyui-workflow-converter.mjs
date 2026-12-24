@@ -50,10 +50,10 @@ function expandComfySubgraphs(workflow) {
 
   const getDefinitionId = (node, instances) =>
     instances.get(String(node.id)) ||
-    String(node.subgraphId ?? node.subgraph_id ?? node.properties?.subgraphId ?? node.type || node.class_type || '');
+    String(node.subgraphId ?? node.subgraph_id ?? node.properties?.subgraphId ?? (node.type || node.class_type || ''));
   const isSubgraphNode = (node, instances) =>
     isRecord(node) && (instances.has(String(node.id)) ||
-      definitionsById.has(String(node.subgraphId ?? node.subgraph_id ?? node.properties?.subgraphId ?? node.type || node.class_type || '')));
+      definitionsById.has(String(node.subgraphId ?? node.subgraph_id ?? node.properties?.subgraphId ?? (node.type || node.class_type || ''))));
   const normalizeLinks = (links, owner) => {
     if (!Array.isArray(links)) {
       errors.push(issue('invalid_subgraph_links', 'A definição de subgrafo não possui uma lista válida de conexões.', owner));
