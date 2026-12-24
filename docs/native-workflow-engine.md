@@ -1,48 +1,50 @@
-# Native workflow engine
+# Native MultiAI workflow engine
 
-The MultiAI workflow format is `multiai.workflow@1`. Execution is performed by the MultiAI Node.js engine and registered native adapters. The application does not download, install, start, call, or proxy the ComfyUI runtime.
+The workflow format is `multiai.workflow@1`. Execution is performed by the MultiAI Node.js graph engine and native adapters. The ComfyUI runtime, installer, process manager, API proxy and custom-node directory are retired. The legacy JSON converter remains only as an import/migration boundary; imported nodes without an implemented adapter stay non-executable.
 
 ## Graph contract
 
-- A workflow contains `nodes`, directed `edges`, named `outputs`, a project ID, and a stable workflow ID.
-- Node adapters expose an async `execute({ node, inputs, context, signal })` contract.
-- Validation checks identifiers, duplicate edges, graph cycles, registered executors, required typed inputs, and declared source/destination ports.
-- Execution jobs are queued and serialized on the local runtime to avoid simultaneous GPU model loads. Jobs and results are persisted and recoverable.
-- Cancellation is cooperative through `AbortSignal`.
-- Importing ComfyUI JSON is a data conversion only. Unsupported nodes remain visible as non-executable records. A mapped legacy type is not considered implemented until a native adapter is validated.
+- A workflow contains nodes, directed edges, named outputs, a project ID and a stable workflow ID.
+- Node adapters implement `execute({ node, inputs, context, signal })`.
+- Validation checks identifiers, duplicate edges, cycles, registered executors, required typed inputs, declared ports and source-to-destination type compatibility.
+- The engine executes dependency order and passes an AbortSignal through adapters.
+- Workflow definitions are persisted by the native workflow service. It does not own a second queue or job history.
+- The video orchestrator owns the only user-facing queue and history for online providers, native local pipelines, Diffusers and editor-authored graphs.
+- Cancellation aborts queued/running local work and propagates to the Python subprocess. Remote cancellation remains provider-dependent.
 
-## Native node library
+## Native operators
 
-The current library includes:
+The node library includes core data nodes, Diffusers checkpoint loading, chained LoRA application, VAE loading, ControlNet loading, text conditioning, image loading, samplers and video generation.
 
-- Core data nodes: constant, object, merge, concatenate, select, output.
-- Model descriptors: Diffusers checkpoint, LoRA, VAE, ControlNet.
-- Conditioning: text prompt and reference image.
-- Sampling/video: Diffusers sampler and video generation.
-
-Model descriptors validate that model paths remain inside the configured MultiAI model library. A Diffusers pipeline is loaded once for the sampling/video operation; LoRA, VAE, ControlNet, scheduler, seed, steps, guidance, frame count and optional reference image are applied within that operation. Generated MP4 output is copied into the project's object storage and synchronized into its media asset collection.
-
-The worker intentionally fails rather than pretending to execute an unsupported pipeline. The selected Diffusers checkpoint must be a local pipeline directory with `model_index.json`, and the selected pipeline must return video frames that Diffusers can export.
+- Checkpoints can be local Diffusers directories containing `model_index.json` or supported single-file weights (`.safetensors`, `.ckpt`, `.pt`, `.pth`).
+- LoRA nodes accumulate adapters and weights; registered model adapters load LoRAs from the model's `loras/` directory. Generic pipelines use Diffusers' LoRA loading API.
+- VAE and ControlNet loaders accept local Diffusers directories or supported single-file weights.
+- ControlNet requires a connected control image and a pipeline whose call signature accepts `control_image`. Unsupported pipelines fail with a diagnostic instead of silently ignoring conditioning.
+- Sampler choices map to Diffusers scheduler classes; unsupported schedulers fail explicitly.
+- Generated MP4 output is published to project object storage and synchronized to the project asset library.
 
 ## Python, PyTorch and Diffusers
 
-`createPythonRuntimeManager()` probes configured Python executables and existing system environments before creating anything. It reuses an existing compatible Python/PyTorch/Diffusers environment by default. If no compatible environment exists but a base Python interpreter is present, the first local inference provisions an isolated venv under `data/python-runtime/venv` and installs PyTorch, Diffusers, Transformers, Accelerate, Safetensors, Pillow and imageio-ffmpeg. This phase does not bootstrap the Python interpreter itself: if Python is absent, the runtime reports `PYTHON_NOT_FOUND` instead of silently downloading an interpreter. Set `MULTIAI_AUTO_PROVISION_PYTHON=false` to disable this behavior, or `MULTIAI_PYTHON` to select a specific interpreter. `MULTIAI_PYTHON_PREFERENCE=isolated` prefers the managed environment; `auto` reuses a compatible existing interpreter first.
+`createPythonRuntimeManager()` is the single Node-side environment manager. It probes existing interpreters and validates Python 3.10–3.12 plus compatible PyTorch, Diffusers, Transformers, Accelerate, Safetensors, TorchVision and PEFT versions before reuse. It reuses a compatible existing environment by default; with `MULTIAI_PYTHON_PREFERENCE=isolated`, it reuses a compatible managed venv or creates one if needed.
 
-The runtime detects CUDA and Apple MPS when exposed by PyTorch. Android/iOS and unsupported CPU architectures do not receive a desktop Python/PyTorch install; local execution is reported unavailable and online providers remain available. Mobile browser capability detection is not a claim that a browser can run a local Diffusers model.
+When provisioned, the manager uses the shared cache configured by `MULTIAI_MODEL_CACHE_PATH` (default `data/cache/diffusers`) for Hugging Face weights, Transformers, Torch and pip wheels. `MULTIAI_TORCH_INDEX_URL` can select a platform-specific PyTorch wheel index. `MULTIAI_AUTO_PROVISION_PYTHON=false` disables provisioning; Python itself is not downloaded or bootstrapped. If no interpreter exists, the manager reports `PYTHON_NOT_FOUND`.
 
-## API and editor
+The central `server/python/diffusers_worker.py` is the only Diffusers inference worker. It delegates registered CogVideoX/SVD model loading, placement, LoRA, quantization and offload to `DiffusersRuntimeManager`; other compatible local pipelines use the generic Diffusers loader. The old Diffusers generation command was removed from `local_runtime_worker.py`, which remains only for non-Diffusers native adapters and diagnostics.
 
-- `GET /api/workflows/native/nodes`: native node catalog and adapter capabilities.
-- `GET /api/workflows/native/capabilities`: engine capabilities.
-- `GET /api/local/python-runtime`: detected environments and accelerator details.
-- `POST /api/local/python-runtime/provision`: explicitly prepare the isolated environment.
-- `GET|POST /api/workflows/native`: project workflow library.
-- `POST /api/workflows/native/:id/execute`: queue execution.
-- `GET /api/workflows/native/jobs`: persisted execution history.
-- `GET|PUT /api/workflows/native/storage`: optional backend folder for workflow JSON copies.
+CUDA and Apple MPS are detected and supported by the shared worker. CPU remains available when supported by the selected pipeline. INT4/INT8 bitsandbytes quantization is CUDA-only and requires the optional bitsandbytes package; set `MULTIAI_INSTALL_BITSANDBYTES=true` during provisioning on supported Linux systems if desired. CPU offload is also CUDA-specific. Android/iOS do not receive desktop Python/PyTorch installs; local execution is capability-gated and online providers remain available.
 
-The existing workflow navigation now opens the native graph editor. It supports node insertion, source/destination port wiring, JSON input editing, import, export, IndexedDB persistence, optional folder copies, and job status. Project script, storyboard, production, editor and timeline panels submit to the same native workflow queue. Local Diffusers requests from the video orchestrator are translated into a native graph (model → prompt/image conditioning → video generation), then pass through the same queue, output publisher, object storage and project asset synchronization as editor-authored workflows. Online Kling, Veo, Runway, Replicate and fal.ai submissions remain on the same video-orchestrator queue and history; model-specific native pipelines use the independent local runtime adapter.
+## Shared scheduler and APIs
+
+- `GET /api/workflows/native/nodes`: node catalog including typed ports.
+- `GET /api/workflows/native/capabilities`: graph and adapter capabilities.
+- `GET|POST /api/workflows/native`: project workflow definitions.
+- `POST /api/workflows/native/:id/execute`: submit the graph to the video orchestrator.
+- `GET /api/workflows/native/jobs`: filtered view of the central orchestrator history for local graph/Diffusers jobs.
+- `POST /api/workflows/native/jobs/:id/cancel`: cancel through the central orchestrator.
+- `GET /api/video-orchestrator/jobs`: unified online/local generation history.
+
+The editor now uses a graph canvas with movable nodes, pan, zoom and click-to-connect typed ports. The inspector remains available for detailed node configuration; import, export and project persistence remain separate from execution.
 
 ## Validation boundaries
 
-The CI pipeline tests the graph engine, node catalog, model-path restrictions, async job lifecycle, storage migration, and Python worker syntax. Linux, Windows and macOS build jobs run in CI. Mobile platforms are capability-gated: when a compatible Python/PyTorch runtime is unavailable, local Diffusers execution is disabled and online providers remain available. Actual model inference still requires compatible hardware, model weights, disk space and a supported Diffusers video pipeline; CI does not download multi-gigabyte checkpoints or claim end-to-end GPU inference.
+The standard CI matrix builds/tests Linux, Windows and macOS code paths, validates the graph and native operators, and checks Python worker syntax. It does not download multi-gigabyte model weights or claim real GPU inference. The manual `Real Diffusers Inference` workflow provides optional CUDA (Linux/Windows) and MPS (macOS) inference jobs on configured self-hosted runners with local model weights and FFmpeg/ffprobe installed.

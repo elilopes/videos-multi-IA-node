@@ -27,5 +27,6 @@ const probe=spawnSync('ffprobe',['-v','error','-count_frames','-select_streams',
 if(probe.error)throw probe.error;
 if(probe.status!==0)throw new Error('ffprobe não conseguiu validar o vídeo: '+String(probe.stderr||'').slice(-1000));
 const stream=JSON.parse(probe.stdout).streams?.[0];
-if(!stream||Number(stream.width)<=0||Number(stream.height)<=0||Number(stream.nb_read_frames)<1)throw new Error('O resultado de inferência não contém um stream de vídeo válido.');
-process.stdout.write(JSON.stringify({ok:true,platform:process.platform,arch:process.arch,python:state.selected?.python,torch:state.selected?.torch,cuda:state.selected?.cuda,mps:state.selected?.mps,modelId,output,width:Number(stream.width),height:Number(stream.height),frames:Number(stream.nb_read_frames),pipelineClass:result.pipelineClass,device:result.device})+'\n');
+const frameCount=Number(stream?.nb_read_frames),width=Number(stream?.width),height=Number(stream?.height);
+if(!stream||!Number.isFinite(width)||!Number.isFinite(height)||!Number.isFinite(frameCount)||width<=0||height<=0||frameCount<1)throw new Error('O resultado de inferência não contém um stream de vídeo válido.');
+process.stdout.write(JSON.stringify({ok:true,platform:process.platform,arch:process.arch,python:state.selected?.python,torch:state.selected?.torch,cuda:state.selected?.cuda,mps:state.selected?.mps,modelId,output,width,height,frames:frameCount,pipelineClass:result.pipelineClass,device:result.device})+'\n');

@@ -1,7 +1,9 @@
 # Native workflow service
 
-The native workflow service persists MultiAI-format workflows and execution records, and runs only registered built-in node adapters. It does not call, launch, install, download, or inspect ComfyUI.
+The native workflow service persists MultiAI-format graph definitions, validates them against the registered node library and executes a graph inline when invoked by the video orchestrator. It intentionally does not own a job queue, execution history, retry system or independent scheduler.
 
-Initial built-in node types are deliberately limited to data-flow primitives: `core.constant`, `core.object`, `core.merge`, `core.concat`, `core.select`, and `core.output`. They validate the graph executor and persistence contract; they are not image/video generation operators.
+All user-facing generation jobs—online provider submissions, native local pipelines, Diffusers and editor-authored workflows—are scheduled and recorded by `video-orchestrator.mjs`. The native workflow service receives the orchestrator's job ID and AbortSignal, executes dependency order and publishes results through the shared asset callback. The orchestrator is responsible for queue position, concurrency, history, cancellation and retry.
 
-Model-loading, diffusion, conditioning, sampling, VAE, ControlNet, image/video I/O and provider nodes must be added only when their independent implementation and tests are ready. Do not mark an imported legacy node executable merely because its source type is recognized by the converter.
+The state file remains backward-readable for the previous workflow-definition format; old native-service job records are not re-created as a second history. New state snapshots contain workflow definitions only.
+
+The registered library currently contains core data-flow nodes plus checkpoint, LoRA, VAE, ControlNet, text/image conditioning, sampler and video-generation adapters. A graph can be saved with unsupported imported nodes for inspection, but validation/execution refuses to run a node without an implemented native adapter. The ComfyUI JSON converter is import-only and never launches a ComfyUI process.
