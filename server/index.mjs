@@ -1104,7 +1104,7 @@ server.headersTimeout = 60 * 1000;
       const projectId=String(url.searchParams.get('projectId')||'');
       return send(res,200,{jobs:nativeWorkflowJobs().filter(job=>!projectId||job.projectId===projectId)});
     }
-    const nativeJobMatch = url.pathname.match(new RegExp('^/api/workflows/native/jobs/([a-f0-9-]{36})(/cancel)?
+    const nativeJobMatch = url.pathname.match(new RegExp('^/api/workflows/native/jobs/([a-f0-9-]{36})(/cancel)?' + '$'));
     if (nativeJobMatch && req.method === 'GET' && !url.pathname.endsWith('/cancel')) {
       const job=nativeWorkflowJobs().find(item=>item.id===nativeJobMatch[1]);
       return job?send(res,200,{job}):send(res,404,{error:'Execução nativa não encontrada.'});
