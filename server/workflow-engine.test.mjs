@@ -50,3 +50,15 @@ test('workflow validator checks declared ports and required typed inputs',()=>{
  const invalid=createWorkflow({nodes:[{id:'a',type:'test.source'},{id:'b',type:'test.target'}],edges:[{from:{node:'a',port:'missing'},to:{node:'b',port:'prompt'}}]});
  assert.equal(validateWorkflow(invalid,{nodeTypes}).valid,false);
 });
+
+
+test('workflow validator rejects incompatible typed edges',()=>{
+ const nodeTypes={
+  'test.number':{outputs:['value'],outputTypes:{value:'number'},execute:()=>({value:1})},
+  'test.text':{inputs:{prompt:{type:'string',required:true}},execute:()=>({value:'ok'})}
+ };
+ const workflow=createWorkflow({nodes:[{id:'source',type:'test.number'},{id:'target',type:'test.text'}],edges:[{from:{node:'source',port:'value'},to:{node:'target',port:'prompt'}}]});
+ const result=validateWorkflow(workflow,{nodeTypes});
+ assert.equal(result.valid,false);
+ assert.ok(result.errors.some(message=>message.includes('Tipos incompatíveis')));
+});
