@@ -1001,11 +1001,10 @@ server.headersTimeout = 60 * 1000;
       return send(res, 200, result);
     }
 
-    if (url.pathname === '/api/comfyui/runtime/install' || url.pathname === '/api/comfyui/runtime/start' ||
-        url.pathname === '/api/comfyui/execution-jobs' || url.pathname.startsWith('/api/comfyui/execution-jobs/') ||
-        url.pathname.startsWith('/api/comfyui/proxy/') || url.pathname === COMFYUI_EDITOR_PREFIX ||
-        url.pathname.startsWith(COMFYUI_EDITOR_PREFIX + '/')) {
-      return send(res, 410, { error: 'O runtime e a execução legados do ComfyUI foram desativados. Importe o JSON e execute pelo mecanismo nativo MultiAI quando todos os nós tiverem adaptadores nativos.', code: 'COMFYUI_RUNTIME_DEPRECATED' });
+    if ((url.pathname.startsWith('/api/comfyui/') && !url.pathname.startsWith('/api/comfyui/workflow-storage')) ||
+        url.pathname === COMFYUI_EDITOR_PREFIX || url.pathname.startsWith(COMFYUI_EDITOR_PREFIX + '/') ||
+        url.pathname === '/api/local-ai/comfyui-detect') {
+      return send(res, 410, { error: 'A integração de runtime, APIs, processos, catálogo remoto e custom nodes do ComfyUI foi desativada. Use os endpoints de workflows nativos do MultiAI; a conversão de JSON legado permanece disponível.', code: 'COMFYUI_RUNTIME_DEPRECATED' });
     }
     if (url.pathname === '/api/local-ai/ollama' && req.method === 'GET') return send(res, 200, { result: await ollamaRuntime.detect() });
     if (url.pathname === '/api/workflows/native/capabilities' && req.method === 'GET') return send(res, 200, nativeWorkflowService.capabilities());
