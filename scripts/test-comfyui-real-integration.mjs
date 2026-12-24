@@ -162,7 +162,7 @@ const proxyWidgetWorkflow = {
 const customNodeRoot = process.env.COMFYUI_RUNTIME_ROOT || '/tmp/ComfyUI';
 const customNodePython = process.env.COMFYUI_PYTHON || 'python';
 const versionSource = readFileSync(path.join(customNodeRoot, 'comfyui_version.py'), 'utf8');
-const comfyVersion = versionSource.match(/__version__\\s*=\\s*['"]([^'"]+)['"]/)?.[1];
+const comfyVersion = versionSource.match(/__version__\s*=\s*['"]([^'"]+)['"]/)?.[1];
 assert.ok(comfyVersion, 'Versão do ComfyUI não encontrada para o teste do gerenciador.');
 const packageTemp = mkdtempSync(path.join(os.tmpdir(), 'multiai-custom-node-ci-'));
 const packageZip = path.join(packageTemp, 'custom-node.zip');
@@ -171,9 +171,9 @@ import json,sys,zipfile
 target,version=sys.argv[1],sys.argv[2]
 root="multiai-test-custom-node-main/"
 with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:
- z.writestr(root+"__init__.py","NODE_CLASS_MAPPINGS = {}\\n")
+ z.writestr(root+"__init__.py","NODE_CLASS_MAPPINGS = {}\n")
  z.writestr(root+"requirements.txt","")
- z.writestr(root+"pyproject.toml",'[project]\\nname = "multiai-test-custom-node"\\nversion = "1.0.0"\\nrequires-python = ">=3.10,<3.14"\\ndependencies = []\\n')
+ z.writestr(root+"pyproject.toml",'[project]\nname = "multiai-test-custom-node"\nversion = "1.0.0"\nrequires-python = ">=3.10,<3.14"\ndependencies = []\n')
  z.writestr(root+"multiai-node.json",json.dumps({"name":"MultiAI CI Test Node","version":"1.0.0","minComfyUIVersion":version,"maxComfyUIVersion":version}))
 `;
 let customNodeManagerResult;
