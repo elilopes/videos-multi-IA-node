@@ -521,11 +521,11 @@ async function install(preferredPythonExecutable = '') {
   return installPromise;
 }
 
-async function autoConfigureAndStart() {
+async function autoConfigureAndStart(preferredPythonExecutable = '') {
   const found = await detect();
   if (!found.installed) {
     log('Configuração automática habilitada: iniciando provisionamento do runtime interno.');
-    const pythonDetection = await detectPythonEnvironments(process.env.MULTIAI_COMFYUI_PYTHON || '');
+    const pythonDetection = await detectPythonEnvironments(preferredPythonExecutable || process.env.MULTIAI_COMFYUI_PYTHON || '');
     await install(pythonDetection.recommended?.executable || '');
     let current = await status();
     if (!current.apiResponding) {

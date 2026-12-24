@@ -1688,7 +1688,7 @@ server.listen(PORT, HOST, () => {
     if (!preferences.internalAutoStartEnabled || preferences.externalPrimary) return;
     process.stdout.write('[ComfyUI] Configuração automática habilitada pelo usuário.\\n');
     try {
-      await comfyRuntime.autoConfigureAndStart();
+      await comfyRuntime.autoConfigureAndStart(preferences.pythonExecutable || '');
       process.stdout.write('[ComfyUI] Configuração automática concluída.\\n');
     } catch (error) {
       process.stderr.write('[ComfyUI] Configuração/inicialização automática falhou: ' + error.message + '\\n');
