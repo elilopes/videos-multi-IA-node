@@ -26,6 +26,7 @@ function inputDescriptor(name, value, required) {
 function classifyNode(classType, schema) {
   const haystack = [classType, schema?.display_name, schema?.category, schema?.description, ...(schema?.output || [])].filter(Boolean).join(' ');
   const category = String(schema?.category || '').toLowerCase();
+  if (/upscale|upscal|restore|sharpen|denoise|color.?correct|film.?grain|resize|crop|composite|blend|detailer|face.?restore/i.test(haystack)) return 'postprocessing';
   if (/model|loaders|checkpoints|loras|vae|text.?encoders/.test(category) || /checkpoint|loraloader|vaeloader|unetloader|cliploader/i.test(classType)) return 'model';
   for (const [name, pattern] of CATEGORY_RULES) if (pattern.test(haystack)) return name;
   if (/utils?|math|logic|debug|primitive|workflow/i.test(category)) return 'utility';
