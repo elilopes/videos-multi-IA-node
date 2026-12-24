@@ -71,24 +71,28 @@ export function diagnoseComfyWorkflowNodes(workflow, catalog, { format = 'auto' 
   return { status:'complete',format:format==='auto'?(visualNodes?'visual':'api'):format,checkedNodes:entries.length,missingCount:unique.size,missing:[...unique.values()].sort((a,b)=>a.nodeType.localeCompare(b.nodeType)).map(item=>({...item,suggestion:'Verifique o pacote custom node que registra esta classe e reinicie o ComfyUI.'})) };
 }
 export function createComfyNodeCatalogService({ fetchObjectInfo, ttlMs = 60_000, now = () => Date.now() }) {
-  let cached = null; let cachedAt = 0; let inFlight = null;
+  const cache = new Map();
+  const inFlight = new Map();
   return {
     async get({ refresh = false, runtime = 'selected', baseUrl = '' } = {}) {
-      if (!refresh && cached && now()-cachedAt < ttlMs) return {...cached,cache:{hit:true,stale:false}};
-      if (inFlight) return inFlight;
-      inFlight = (async()=>{
+      const key = String(baseUrl || runtime || 'selected');
+      const previous = cache.get(key);
+      if (!refresh && previous && now()-previous.cachedAt < ttlMs) return {...previous.catalog,cache:{hit:true,stale:false}};
+      if (inFlight.has(key)) return inFlight.get(key);
+      const operation = (async()=>{
         try {
           const objectInfo = await fetchObjectInfo({ baseUrl });
           const next = normalizeComfyNodeCatalog(objectInfo,{runtime});
-          cached=next;cachedAt=now();
+          cache.set(key,{catalog:next,cachedAt:now()});
           return {...next,cache:{hit:false,stale:false}};
         } catch(error) {
-          if(cached) return {...cached,cache:{hit:true,stale:true},warning:'Runtime indisponível; exibindo o último inventário válido.'};
+          if(previous) return {...previous.catalog,cache:{hit:true,stale:true},warning:'Runtime indisponível; exibindo o último inventário válido.'};
           throw error;
-        } finally { inFlight=null; }
+        } finally { inFlight.delete(key); }
       })();
-      return inFlight;
+      inFlight.set(key,operation);
+      return operation;
     },
-    clear(){cached=null;cachedAt=0;},
+    clear(){cache.clear();},
   };
 }
