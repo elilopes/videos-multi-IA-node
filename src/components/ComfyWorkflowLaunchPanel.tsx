@@ -104,10 +104,16 @@ export default function ComfyWorkflowLaunchPanel({projectId,scenes,onNotice,onRe
    const uploadedByName=new Map<string,string>();
    for(const file of referenceFiles){
     const fileMappings=mappings.filter(item=>item.fileName===file.name);
-    const firstMapping=fileMappings[0];
-    const targetNode=firstMapping?graph[firstMapping.nodeId]:null;
-    const adapter=getComfyMediaUploadAdapter(targetNode?.class_type,firstMapping?.inputName,file);
-    if(!adapter)throw new Error('Não há adaptador de upload seguro para '+file.name+'. Imagens são aceitas em entradas mapeadas; vídeos exigem VHS_LoadVideo/VHS_LoadVideoFFmpeg e a entrada video; áudio exige VHS_LoadAudioUpload e a entrada audio.');
+    if(!fileMappings.length)throw new Error('O arquivo '+file.name+' não está associado a nenhuma entrada. Informe nodeId.inputName='+file.name+'.');
+    let adapter:any=null;
+    for(const mapping of fileMappings){
+     const targetNode=graph[mapping.nodeId];
+     if(!targetNode?.inputs||!(mapping.inputName in targetNode.inputs))throw new Error('O nó '+mapping.nodeId+' não possui a entrada API '+mapping.inputName+'.');
+     const candidate=getComfyMediaUploadAdapter(targetNode.class_type,mapping.inputName,file);
+     if(!candidate)throw new Error('Não há adaptador de upload para '+file.name+' em '+targetNode.class_type+'. Vídeos exigem VHS_LoadVideo/VHS_LoadVideoFFmpeg.video; áudio exige VHS_LoadAudioUpload.audio.');
+     if(adapter&&adapter.kind!==candidate.kind)throw new Error('O mesmo arquivo não pode ser associado a entradas de tipos de mídia diferentes.');
+     adapter=candidate;
+    }
     const form=new FormData();form.append(adapter.formField,file,file.name);form.append('type',adapter.uploadType);form.append('overwrite','true');
     const uploaded=await request(adapter.endpoint,{method:'POST',body:form});
     uploadedByName.set(file.name,getComfyUploadedInputValue(uploaded));
