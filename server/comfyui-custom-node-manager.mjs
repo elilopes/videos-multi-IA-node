@@ -88,11 +88,11 @@ export function evaluateCustomNodeCompatibility(input={}) {
   if(requiresPython){
     if(!pythonVersion) issues.push({code:'PYTHON_VERSION_UNKNOWN',message:'Versão do Python desconhecida; requisito não validado.'});
     else for(const spec of String(requiresPython).split(',').map(v=>v.trim()).filter(Boolean)){
-      const m=spec.match(/^(>=|<=|==|!=|>|<|~=)\s*(\d+(?:\.\d+){0,2})$/);
+      const m=spec.match(/^(>=|<=|==|!=|>|<)\s*(\d+(?:\.\d+){0,2})$/);
       if(!m){issues.push({code:'PYTHON_SPEC_UNSUPPORTED',message:'Especificador Python não reconhecido: '+spec});continue;}
       const cmp=compareComfyVersions(pythonVersion,m[2]);
       const op=m[1];
-      const ok=op==='>='?cmp>=0:op==='>'?cmp>0:op==='<'?cmp<0:op==='<='?cmp<=0:op==='=='?cmp===0:op==='!='?cmp!==0:op==='~='?cmp>=0:false;
+      const ok=op==='>='?cmp>=0:op==='>'?cmp>0:op==='<'?cmp<0:op==='<='?cmp<=0:op==='=='?cmp===0:op==='!='?cmp!==0:false;
       if(!ok)issues.push({code:'PYTHON_VERSION_INCOMPATIBLE',message:'Python '+pythonVersion+' não atende ao requisito '+spec+'.'});
     }
   }
@@ -200,7 +200,7 @@ export function createComfyCustomNodeManager({getRuntime,fetchImpl=fetch,spawnIm
       const marker={owner:'MultiAI Film Studio',name,repository:'https://github.com/'+repo.owner+'/'+repo.repository,ref,archiveSha256:hash,installedAt:new Date().toISOString(),pythonVersion:compat.pythonVersion,comfyVersion:compat.comfyVersion,dependencies:requirements,version:info.manifest?.version||null};
       await fs.writeFile(path.join(stagingPath,MARKER),JSON.stringify(marker,null,2),{mode:0o600});
       if(requirements.length){
-        const args=['-m','pip','install','--disable-pip-version-check','--no-input'];if(kind==='update')args.push('--upgrade');args.push('-r',dependencyFile);
+        const args=['-m','pip','install','--disable-pip-version-check','--no-input'];args.push('-r',dependencyFile);
         await run(python,args,{cwd:root,timeoutMs:900000,spawnImpl});await run(python,['-m','pip','check'],{cwd:root,timeoutMs:300000,spawnImpl});
       }
       let backup=null;if(existing){backup=path.join(customRoot,'.multiai-backup-'+randomUUID());await fs.rename(target,backup);}
