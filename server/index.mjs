@@ -999,7 +999,900 @@ server.headersTimeout = 60 * 1000;
     }
     if (url.pathname === '/api/session' && req.method === 'DELETE') return send(res, 200, { authenticated: false }, { 'set-cookie': cookie('', 0) });
     if (!authenticated(req)) return send(res, 401, { error: 'Sessão expirada ou não autenticada.' });
-    const providerCredentialMatch=url.pathname.match(/^\\/api\\/provider-credentials\\/([a-z0-9-]{1,64})$/);
+    const providerCredentialMatch=url.pathname.match(new RegExp('^/api/provider-credentials/([a-z0-9-]{1,64});
+    if(providerCredentialMatch&&['GET','PUT','DELETE'].includes(req.method)){
+      const providerId=providerCredentialMatch[1];
+      if(!providerOrigins[providerId])return send(res,404,{error:'Provedor não permitido.'});
+      if(req.method==='GET'){
+        const vault=await readVault();if(!vault[providerId])return send(res,200,{configured:false});
+        let saved;try{const raw=decrypt(vault[providerId]);saved=raw.startsWith('{')?JSON.parse(raw):{kind:'api-key'};}catch{return send(res,500,{error:'Metadados de credencial indisponíveis.'});}
+        return send(res,200,{configured:true,...(saved.baseUrl?{baseUrl:saved.baseUrl}:{}),...(saved.model?{model:saved.model}:{})});
+      }
+      if(req.method==='PUT'){
+        try{
+          const input=await bodyJson(req,65536);
+          const normalized=normalizeProviderCredential(providerId,input,{providerOrigins,validateServiceAccount});
+          await mutateVault(vault=>{vault[providerId]=encrypt(JSON.stringify(normalized));});
+          if(['kling','veo','runway','replicate','fal'].includes(providerId))configuredVideoProviders.add(providerId);
+          if(providerId==='veo')googleTokenCache.clear();
+          return send(res,200,{configured:true});
+        }catch(error){return send(res,error.status||400,{error:error.message||'Credencial inválida.',code:error.code||'invalid_credential'});}
+      }
+      await mutateVault(vault=>{delete vault[providerId];});
+      configuredVideoProviders.delete(providerId);if(providerId==='veo')googleTokenCache.clear();
+      return send(res,200,{configured:false});
+    }
+    if (url.pathname === '/api/local/hardware' && req.method === 'GET') {
+      const gib = value => Math.round((value / (1024 ** 3)) * 10) / 10;
+      const userAgent = String(req.headers['user-agent'] || '');
+      const result = { platform: os.platform(), arch: os.arch(), cpuCount: os.cpus().length, ramTotalGB: gib(os.totalmem()), ramFreeGB: gib(os.freemem()), gpu: [], cuda: { available: false, detail: 'CUDA não detectado.' }, torchHardware: null, client: { mobile: /Android|iPhone|iPad|iPod|Mobile/i.test(userAgent), userAgent: userAgent.slice(0, 300) }, executionHost: 'backend-node', detection: 'GPU/PyTorch verificados na máquina que executa o backend; navegador/celular é identificado separadamente.' };
+      try {
+        const raw = execFileSync('nvidia-smi', ['--query-gpu=name,memory.total,memory.free,driver_version', '--format=csv,noheader,nounits'], { encoding: 'utf8', timeout: 4000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+        result.gpu = raw.trim().split(/\r?\n/).filter(Boolean).map(line => {
+          const [name,total,free,driver] = line.split(',').map(value => value.trim());
+          return { name, memoryTotalMB: Number(total) || undefined, memoryFreeMB: Number(free) || undefined, driver };
+        });
+        if (result.gpu.length) {
+          try {
+            const smi = execFileSync('nvidia-smi', [], { encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+            const cudaVersion = smi.match(/CUDA Version:\s*([0-9.]+)/i)?.[1];
+            result.cuda = { available: true, version: cudaVersion, detail: 'Versão informada pelo driver NVIDIA; o runtime CUDA/PyTorch ainda precisa ser validado no ambiente Python.' };
+          } catch { result.cuda = { available: true, detail: 'GPU NVIDIA detectada; versão CUDA não identificada pelo nvidia-smi.' }; }
+        }
+      } catch {
+        result.cuda = { available: false, detail: 'nvidia-smi indisponível. Verifique driver NVIDIA/CUDA; GPUs AMD/Apple/Intel não são identificadas por esta verificação.' };
+      }
+      try {
+        const runtime = await pythonRuntimeManager.detect();
+        result.torchHardware = runtime.selected ? { available: Boolean(runtime.selected.modules?.torch), accelerator: runtime.selected.cuda?.available ? 'cuda' : runtime.selected.mps?.available ? 'mps' : 'cpu', device: runtime.selected.cuda?.available ? 'CUDA' : runtime.selected.mps?.available ? 'Apple MPS' : 'CPU', devices: runtime.selected.devices || [], python: runtime.selected.executable, torchVersion: runtime.selected.torch, diffusersAvailable: Boolean(runtime.selected.modules?.diffusers), missing: runtime.selected.missing || [] } : { available: false, accelerator: 'cpu', device: 'CPU', reason: 'Nenhum ambiente Python compatível foi detectado.' };
+        if (result.torchHardware.devices?.length && !result.gpu.length) result.gpu = result.torchHardware.devices;
+        result.pythonRuntime = { compatible: runtime.compatible, selected: runtime.selected?.executable || null, candidates: runtime.pythonCandidates.length, provisioning: runtime.provisioning };
+      } catch (error) { result.torchHardware = { available: false, accelerator: 'cpu', device: 'CPU', reason: error.message }; }
+      return send(res, 200, result);
+    }
+
+    if (url.pathname.startsWith('/api/comfyui/') || url.pathname === '/api/local-ai/comfyui-detect') {
+      return send(res, 410, { error: 'A integração ComfyUI foi aposentada. Use a engine nativa MultiAI; a conversão de JSON legado permanece disponível.', code: 'COMFYUI_RUNTIME_DEPRECATED' });
+    }
+    if (url.pathname === '/api/local/models/download' && req.method === 'POST') {
+      try { const input = await bodyJson(req, 8192); return send(res, 200, await localModelManager.download({ modelId: input.modelId, revision: input.revision, variant: input.variant })); }
+      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao baixar modelo para a biblioteca nativa.', code: error.code || 'MODEL_DOWNLOAD_FAILED' }); }
+    }
+    if (url.pathname === '/api/local/models' && req.method === 'GET') { try { return send(res, 200, { models: await localModelManager.list() }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao listar modelos locais.' }); } }
+    if (url.pathname === '/api/local-ai/ollama' && req.method === 'GET') return send(res, 200, { result: await ollamaRuntime.detect() });
+    if (url.pathname === '/api/workflows/native/capabilities' && req.method === 'GET') return send(res, 200, nativeWorkflowService.capabilities());
+    if (url.pathname === '/api/workflows/native/nodes' && req.method === 'GET') return send(res, 200, { nodes: nativeNodeLibrary.catalog(), capabilities: nativeNodeLibrary.capabilities() });
+    if (url.pathname === '/api/local/python-runtime' && req.method === 'GET') {
+      try { return send(res, 200, await pythonRuntimeManager.detect({ refresh: url.searchParams.get('refresh') === '1' })); }
+      catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao detectar ambiente Python.' }); }
+    }
+    if (url.pathname === '/api/local/python-runtime/provision' && req.method === 'POST') {
+      try { return send(res, 200, await pythonRuntimeManager.provision()); }
+      catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao provisionar ambiente Diffusers.', code: error.code || 'DIFFUSERS_PROVISIONING_FAILED', details: error.details || null }); }
+    }
+    if (url.pathname === '/api/workflows/native/import' && req.method === 'POST') {
+      try {
+        const input = await bodyJson(req, 12 * 1024 * 1024);
+        const converted = convertComfyWorkflow(input.workflow, { name: String(input.name || 'Imported workflow').slice(0, 200) });
+        return send(res, 200, converted);
+      } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao converter workflow.' }); }
+    }
+    if (url.pathname === '/api/workflows/native' && req.method === 'GET') return send(res, 200, { workflows: nativeWorkflowService.list({ projectId: String(url.searchParams.get('projectId') || '') }) });
+    if (url.pathname === '/api/workflows/native' && req.method === 'POST') {
+      try { const input = await bodyJson(req, 12 * 1024 * 1024); return send(res, 201, { workflow: await nativeWorkflowService.save(input.workflow) }); }
+      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao salvar workflow nativo.', code: error.code || 'NATIVE_WORKFLOW_SAVE_FAILED' }); }
+    }
+    const nativeWorkflowMatch = url.pathname.match(/^\/api\/workflows\/native\/([A-Za-z0-9_-]{1,128})(?:\/(execute|jobs))?$/);
+    if (nativeWorkflowMatch && req.method === 'GET' && !nativeWorkflowMatch[2]) {
+      const workflow = nativeWorkflowService.get(nativeWorkflowMatch[1]);
+      return workflow ? send(res, 200, { workflow }) : send(res, 404, { error: 'Workflow nativo não encontrado.' });
+    }
+    if (nativeWorkflowMatch && req.method === 'DELETE' && !nativeWorkflowMatch[2]) return send(res, 200, await nativeWorkflowService.remove(nativeWorkflowMatch[1]));
+    if (nativeWorkflowMatch && req.method === 'POST' && nativeWorkflowMatch[2] === 'execute') {
+      try {
+        const input=await bodyJson(req,65536);const context=input.context||{};const workflow=nativeWorkflowService.get(nativeWorkflowMatch[1]);
+        if(!workflow)return send(res,404,{error:'Workflow nativo não encontrado.'});
+        const projectId=String(context.projectId||workflow.projectId||'');if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId))return send(res,400,{error:'projectId é obrigatório para enfileirar o workflow no orquestrador.'});
+        const videoId=String(context.videoId||'workflow-'+randomBytes(10).toString('hex'));
+        const queued=await videoOrchestrator.enqueue({providerId:'local',localRuntime:'workflow',workflowId:nativeWorkflowMatch[1],projectId,videoId,prompt:String(context.prompt||workflow.name||''),sceneId:String(context.sceneId||''),strategy:'manual'});
+        return send(res,202,{job:queued.jobs[0],queuePosition:queued.queuePosition,plan:queued.plan});
+      } catch (error) { return send(res,error.status||400,{error:error.message||'Falha ao enfileirar workflow nativo.',code:error.code||'NATIVE_WORKFLOW_EXECUTION_FAILED'}); }
+    }
+    const toNativeWorkflowJob=job=>({...job,workflowId:job.workflowId||job.nativeWorkflowId||null,status:job.status==='submitting'?'running':job.status});
+    const nativeWorkflowJobs=()=>videoOrchestrator.list().filter(job=>['workflow','diffusers'].includes(job.plan?.selected?.runtime)).map(toNativeWorkflowJob);
+    if (url.pathname === '/api/workflows/native/jobs' && req.method === 'GET') {
+      const projectId=String(url.searchParams.get('projectId')||'');
+      return send(res,200,{jobs:nativeWorkflowJobs().filter(job=>!projectId||job.projectId===projectId)});
+    }
+    const nativeJobMatch = url.pathname.match(new RegExp('^/api/workflows/native/jobs/([a-f0-9-]{36})(/cancel)?
+    if (nativeJobMatch && req.method === 'GET' && !url.pathname.endsWith('/cancel')) {
+      const job=nativeWorkflowJobs().find(item=>item.id===nativeJobMatch[1]);
+      return job?send(res,200,{job}):send(res,404,{error:'Execução nativa não encontrada.'});
+    }
+    if (nativeJobMatch && req.method === 'POST' && url.pathname.endsWith('/cancel')) {
+      try { return send(res,200,{job:await videoOrchestrator.cancel(nativeJobMatch[1])}); }
+      catch (error) { return send(res,error.status||400,{error:error.message||'Falha ao cancelar execução.'}); }
+    }
+
+    if (url.pathname === '/api/workflows/native/storage' && req.method === 'GET') {
+      try { return send(res, 200, await nativeWorkflowStorage.getSettings()); }
+      catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar biblioteca nativa.' }); }
+    }
+    if (url.pathname === '/api/workflows/native/storage' && req.method === 'PUT') {
+      try { const input = await bodyJson(req, 8192); return send(res, 200, await nativeWorkflowStorage.setDirectory(input.directory)); }
+      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao configurar pasta da biblioteca.' }); }
+    }
+    if (url.pathname === '/api/workflows/native/storage/workflows' && req.method === 'GET') {
+      try { return send(res, 200, { workflows: await nativeWorkflowStorage.list(String(url.searchParams.get('projectId') || '')) }); }
+      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao listar workflows da pasta.' }); }
+    }
+    if (url.pathname === '/api/workflows/native/storage/workflows' && req.method === 'POST') {
+      try { const input = await bodyJson(req, 12 * 1024 * 1024); return send(res, 201, await nativeWorkflowStorage.save(input.workflow)); }
+      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao salvar workflow na pasta.' }); }
+    }
+    const nativeWorkflowStorageMatch = url.pathname.match(/^\/api\/workflows\/native\/storage\/workflows\/([a-zA-Z0-9_-]{1,128})$/);
+    if (nativeWorkflowStorageMatch && req.method === 'DELETE') {
+      try { return send(res, 200, await nativeWorkflowStorage.remove(String(url.searchParams.get('projectId') || ''), nativeWorkflowStorageMatch[1])); }
+      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao remover workflow da pasta.' }); }
+    }
+    if (url.pathname === '/api/context/count' && req.method === 'POST') {
+      const input=await bodyJson(req,12*1024*1024);
+      const providerId=String(input.providerId||'openai');
+      if(!['openai','gemini','claude'].includes(providerId))return send(res,400,{error:'Provedor de chat não suportado para contagem.'});
+      const images=(Array.isArray(input.images)?input.images:[]).slice(0,3).map(image=>{
+        if(typeof image?.dataUrl!=='string')throw Object.assign(new Error('Referência multimodal inválida.'),{status:400});
+        const match=image.dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/);
+        if(!match||match[2].length>9_500_000)throw Object.assign(new Error('Imagem inválida ou excede o limite de contagem.'),{status:413});
+        return {mimeType:match[1],data:match[2],detail:image.detail||'high'};
+      });
+      const result=await countContextTokens({providerId,model:String(input.model||''),system:String(input.system||''),messages:Array.isArray(input.messages)?input.messages.slice(-30):[],images,callProvider:providerCall});
+      return send(res,200,result);
+    }
+    if(url.pathname==='/api/project-data/context/build'&&req.method==='POST'){
+      try{const input=await bodyJson(req,64*1024),projectId=String(input.projectId||'');if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('projectId inválido.'),{status:400});return send(res,200,{context:buildContext({projectId,sceneId:String(input.sceneId||''),characterIds:Array.isArray(input.characterIds)?input.characterIds.slice(0,20):[],environmentId:String(input.environmentId||'')})});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha ao montar contexto narrativo.'});}
+    }
+    if(url.pathname==='/api/project-data/environments'&&req.method==='GET'){
+      const projectId=String(url.searchParams.get('projectId')||'');if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))return send(res,400,{error:'projectId inválido.'});const snapshot=projectData.snapshot(projectId);return send(res,200,{environments:snapshot.collections.environments||[]});
+    }
+    if(url.pathname==='/api/project-data/environments'&&req.method==='POST'){
+      try{const input=await bodyJson(req,12*1024*1024),projectId=String(input.projectId||'');if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('projectId inválido.'),{status:400});const environment=validateEnvironment(input.environment,projectId);await projectData.sync({projectId,collections:{environments:[environment]}});return send(res,200,{environment});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha ao salvar ambiente.'});}
+    }
+    if(url.pathname==='/api/project-data/environments/delete'&&req.method==='POST'){
+      try{const input=await bodyJson(req,16*1024),projectId=String(input.projectId||''),id=String(input.id||'');if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(id))throw Object.assign(new Error('Projeto ou ambiente inválido.'),{status:400});await projectData.sync({projectId,deletions:[{collection:'environments',id}]});return send(res,200,{deleted:true,id});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha ao excluir ambiente.'});}
+    }
+    if (url.pathname === '/api/project-data/snapshot' && req.method === 'GET') {
+      const projectId = url.searchParams.get('projectId') || '';
+      return send(res, 200, projectData.snapshot(projectId));
+    }
+    if (url.pathname === '/api/project-data/sync' && req.method === 'POST') {
+      const input = await bodyJson(req, 14 * 1024 * 1024);
+      const result=await projectData.sync(input);
+      const vaultState=await readVault();
+      const indexing=vaultState.openai?await vectorIndex.indexProject(input.projectId,projectData.snapshot(input.projectId)).catch(error=>({indexed:0,unchanged:0,failed:1,error:error.message})):{indexed:0,unchanged:0,failed:0,skipped:true,reason:'Configure a credencial OpenAI para gerar embeddings.'};
+      return send(res,200,{...result,indexing});
+    }
+    if (url.pathname === '/api/project-data/events' && req.method === 'POST') {
+      const input = await bodyJson(req, 256 * 1024);
+      return send(res, 200, await projectData.appendEvent(input));
+    }
+    if (url.pathname === '/api/project-data/timeline' && req.method === 'GET') {
+      const projectId = url.searchParams.get('projectId') || '';
+      return send(res, 200, projectData.timeline(projectId, { limit:url.searchParams.get('limit'), before:url.searchParams.get('before') }));
+    }
+    if (url.pathname === '/api/project-data/search' && req.method === 'GET') {
+      const projectId = url.searchParams.get('projectId') || '';
+      const query = url.searchParams.get('q') || '';
+      if (query.length > 1000) return send(res, 400, { error:'Consulta muito longa.' });
+      const lexical=projectData.retrieve(projectId,query,{limit:30});
+      return send(res,200,await vectorIndex.search(projectId,query,lexical.results,Number(url.searchParams.get('limit'))||14));
+    }
+    if (url.pathname === '/api/project-data/vector-index/reindex' && req.method === 'POST') {
+      const input=await bodyJson(req,16384),projectId=String(input.projectId||'');
+      if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))return send(res,400,{error:'projectId inválido.'});
+      const vaultState=await readVault();
+      if(!vaultState.openai)return send(res,409,{error:'Configure a credencial OpenAI para reindexar embeddings.'});
+      const result=await vectorIndex.indexProject(projectId,projectData.snapshot(projectId));
+      return send(res,200,{...result,stats:vectorIndex.stats(projectId)});
+    }
+    if (url.pathname === '/api/project-data/vector-index' && req.method === 'GET') return send(res,200,vectorIndex.stats(url.searchParams.get('projectId')||''));
+    if(url.pathname==='/api/edit-director/plan'&&req.method==='POST'){
+      const input=await bodyJson(req,512*1024);
+      if(!/^[a-zA-Z0-9_-]{1,128}$/.test(String(input.projectId||'')))return send(res,400,{error:'projectId inválido.'});
+      try{return send(res,200,{plan:await editDirector.plan({providerId:String(input.providerId||''),model:String(input.model||''),prompt:input.prompt,sequence:input.sequence,projectTitle:String(input.projectTitle||'')})});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha ao planejar edição.'});}
+    }
+    if(url.pathname==='/api/edit-director/shorts'&&req.method==='POST'){
+      const input=await bodyJson(req,128*1024);
+      try{return send(res,200,await editDirector.analyzeShorts({providerId:String(input.providerId||''),model:String(input.model||''),transcript:input.transcript}));}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha na análise de Shorts.'});}
+    }
+    if(url.pathname==='/api/script-studio'&&req.method==='POST'){const input=await bodyJson(req,512*1024);const result=await runScriptStudio(input);return send(res,200,result);}
+    if(url.pathname==='/api/project-data/narrative/detect'&&req.method==='POST'){const input=await bodyJson(req,1024*1024);const result=await detectNarrativeChanges({projectId:String(input.projectId||''),conversationId:String(input.conversationId||''),providerId:input.providerId,model:input.model,fallbacks:Array.isArray(input.fallbacks)?input.fallbacks.slice(0,3):[],messages:Array.isArray(input.messages)?input.messages.slice(-16):[]});return send(res,200,result);}
+    const memoryMatch=url.pathname.match(/^\/api\/project-data\/characters\/([a-zA-Z0-9_-]{1,128})\/memory-suggestions$/);
+    if(memoryMatch&&req.method==='POST'){const input=await bodyJson(req,256*1024);return send(res,200,{suggestion:await suggestCharacterMemory({projectId:String(input.projectId||''),characterId:memoryMatch[1],providerId:input.providerId,model:input.model})});}
+    const objectMatch=url.pathname.match(/^\/api\/storage\/objects\/([a-zA-Z0-9_-]{1,128})$/);
+    if(objectMatch&&req.method==='PUT'){const metadata=await objectStorage.put(req,{projectId:url.searchParams.get('projectId')||'',objectId:objectMatch[1],filename:url.searchParams.get('filename')||'arquivo',mimeType:req.headers['content-type']||'application/octet-stream'});return send(res,201,{object:metadata});}
+    if(objectMatch&&req.method==='GET'){const item=await objectStorage.get(url.searchParams.get('projectId')||'',objectMatch[1]);res.writeHead(200,{'content-type':item.metadata.mimeType,'content-length':item.metadata.size,'content-disposition':'inline; filename="'+item.metadata.filename.replace(/"/g,'')+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
+    if(objectMatch&&req.method==='DELETE')return send(res,200,await objectStorage.remove(url.searchParams.get('projectId')||'',objectMatch[1]));
+    if(url.pathname==='/api/libras/central'&&req.method==='GET'){
+      try{
+        const file=path.join(ROOT,'data','libras','central-library.json');
+        let library;
+        try{library=JSON.parse(await fs.readFile(file,'utf8'));}catch(error){if(error.code==='ENOENT')library={schemaVersion:1,updatedAt:null,videos:[],signs:[],rigs:[]};else throw error;}
+        return send(res,200,library);
+      }catch(error){return send(res,500,{error:error.message||'Falha ao consultar a Central de Libras.'});}
+    }
+    if(url.pathname==='/api/libras/central'&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,2*1024*1024),collection=String(input.collection||''),action=String(input.action||'upsert');
+        if(!['videos','signs','rigs'].includes(collection)||!['upsert','delete'].includes(action))throw Object.assign(new Error('Operação inválida para a Central de Libras.'),{status:400});
+        const item=input.item&&typeof input.item==='object'&&!Array.isArray(input.item)?input.item:null;
+        const itemId=String(input.itemId||item?.id||'');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(itemId))throw Object.assign(new Error('Identificador inválido.'),{status:400});
+        if(action==='upsert'&&(!item||String(item.id||'')!==itemId))throw Object.assign(new Error('Registro inválido.'),{status:400});
+        if(action==='upsert'&&collection==='videos'&&(!/^[a-zA-Z0-9_-]{1,128}$/.test(String(item.objectId||''))||!String(item.name||'').trim()))throw Object.assign(new Error('Vídeo sem arquivo ou nome válido.'),{status:422});
+        if(action==='upsert'&&collection==='signs'&&(!String(item.word||'').trim()||!String(item.gloss||'').trim()||!Number.isFinite(Number(item.startSeconds))||!Number.isFinite(Number(item.endSeconds))||Number(item.startSeconds)<0||Number(item.endSeconds)<=Number(item.startSeconds)))throw Object.assign(new Error('Registro de sinal inválido.'),{status:422});
+        if(action==='upsert'&&collection==='rigs'&&(!String(item.name||'').trim()))throw Object.assign(new Error('Perfil de avatar sem nome.'),{status:422});
+        const directory=path.join(ROOT,'data','libras');await fs.mkdir(directory,{recursive:true,mode:0o700});
+        const file=path.join(directory,'central-library.json');let library;
+        try{library=JSON.parse(await fs.readFile(file,'utf8'));}catch(error){if(error.code==='ENOENT')library={schemaVersion:1,videos:[],signs:[],rigs:[]};else throw error;}
+        if(!Array.isArray(library[collection]))library[collection]=[];
+        if(action==='delete')library[collection]=library[collection].filter(entry=>String(entry.id)!==itemId);
+        else{const index=library[collection].findIndex(entry=>String(entry.id)===itemId);if(index>=0)library[collection][index]={...library[collection][index],...item};else library[collection].push(item);}
+        library.schemaVersion=1;library.updatedAt=new Date().toISOString();
+        const temp=file+'.'+process.pid+'.'+randomBytes(6).toString('hex')+'.tmp';
+        await fs.writeFile(temp,JSON.stringify(library,null,2),{encoding:'utf8',flag:'wx',mode:0o600});await fs.rename(temp,file);
+        return send(res,200,{ok:true,collection,action,count:library[collection].length,updatedAt:library.updatedAt});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao salvar dados na Central de Libras.'});}
+    }
+    if(url.pathname==='/api/libras/library'&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,5*1024*1024),projectId=String(input.projectId||'');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('Projeto inválido.'),{status:400});
+        if(!Array.isArray(input.signs)||input.signs.length>10000)throw Object.assign(new Error('Lista de sinais inválida.'),{status:400});
+        const signs=input.signs.map((item,index)=>{
+          const word=String(item?.word||'').trim(),gloss=String(item?.gloss||'').trim().toLocaleUpperCase('pt-BR');
+          const start=Number(item?.startSeconds),end=Number(item?.endSeconds);
+          if(!word||!gloss||!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start||!String(item?.sourceObjectId||'').match(/^[a-zA-Z0-9_-]{1,128}$/))throw Object.assign(new Error('Sinal inválido na posição '+index+'.'),{status:422});
+          const sourceProjectId=String(item.sourceProjectId||projectId);
+          if(!/^[a-zA-Z0-9_-]{1,128}$/.test(sourceProjectId))throw Object.assign(new Error('Projeto de origem inválido no sinal '+index+'.'),{status:422});
+          return {id:String(item.id||''),word,gloss,category:String(item.category||'outros'),description:String(item.description||''),startSeconds:start,endSeconds:end,region:String(item.region||''),variant:String(item.variant||''),clipObjectId:/^[a-zA-Z0-9_-]{1,128}$/.test(String(item.clipObjectId||''))?String(item.clipObjectId):null,sourceObjectId:String(item.sourceObjectId),sourceProjectId,reviewerStatus:'approved'};
+        });
+        const seen=new Set();
+        for(const item of signs){const key=[item.gloss,item.region,item.variant].join('|').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();if(seen.has(key))throw Object.assign(new Error('Variante duplicada na biblioteca publicada: '+item.gloss),{status:422});seen.add(key);}
+        for(const item of signs){await objectStorage.get(item.sourceProjectId,item.sourceObjectId);if(item.clipObjectId)await objectStorage.get(item.sourceProjectId,item.clipObjectId);}
+        const library={schemaVersion:1,projectId:'libras-central',language:'pt-BR-LIBRAS',updatedAt:new Date().toISOString(),signs};
+        const directory=path.join(ROOT,'data','libras');await fs.mkdir(directory,{recursive:true});
+        const destination=path.join(directory,'central-avatar-library.json'),temp=destination+'.'+process.pid+'.'+randomBytes(6).toString('hex')+'.tmp';
+        await fs.writeFile(temp,JSON.stringify(library,null,2),{encoding:'utf8',flag:'wx'});await fs.rename(temp,destination);
+        return send(res,200,{ok:true,count:signs.length,updatedAt:library.updatedAt});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao publicar biblioteca de Libras.'});}
+    }
+    if(url.pathname==='/api/libras/library'&&req.method==='GET'){
+      try{
+        const projectId=String(url.searchParams.get('projectId')||'libras-central'),query=String(url.searchParams.get('q')||'').trim().toLocaleLowerCase('pt-BR');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('Projeto inválido.'),{status:400});
+        const directory=path.join(ROOT,'data','libras'),file=path.join(directory,'central-avatar-library.json');
+        let library;try{library=JSON.parse(await fs.readFile(file,'utf8'));}catch(error){if(error.code!=='ENOENT')throw error;const legacyDirectory=path.join(directory,'project-libraries');let legacyFiles=[];try{legacyFiles=(await fs.readdir(legacyDirectory)).filter(name=>/^[a-zA-Z0-9_-]{1,128}\.json$/.test(name));}catch(readError){if(readError.code!=='ENOENT')throw readError;}const migrated=[];for(const name of legacyFiles){const legacy=JSON.parse(await fs.readFile(path.join(legacyDirectory,name),'utf8'));const owner=String(legacy.projectId||name.slice(0,-5));for(const item of legacy.signs||[])migrated.push({...item,sourceProjectId:String(item.sourceProjectId||owner)});}library={schemaVersion:1,projectId:'libras-central',language:'pt-BR-LIBRAS',updatedAt:new Date().toISOString(),signs:migrated};await fs.mkdir(directory,{recursive:true});const temp=file+'.'+process.pid+'.'+randomBytes(6).toString('hex')+'.tmp';await fs.writeFile(temp,JSON.stringify(library,null,2),{encoding:'utf8',flag:'wx'});await fs.rename(temp,file);}
+        const signs=(library.signs||[]).filter(item=>!query||[item.word,item.gloss,item.category,item.description].join(' ').toLocaleLowerCase('pt-BR').includes(query)).map(item=>{const sourceProjectId=String(item.sourceProjectId||'libras-central');return {...item,sourceProjectId,clipUrl:item.clipObjectId?'/api/storage/objects/'+item.clipObjectId+'?projectId='+encodeURIComponent(sourceProjectId):null,sourceUrl:'/api/storage/objects/'+item.sourceObjectId+'?projectId='+encodeURIComponent(sourceProjectId)};});
+        return send(res,200,{schemaVersion:library.schemaVersion,projectId:'libras-central',updatedAt:library.updatedAt,signs});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao consultar biblioteca de Libras.'});}
+    }
+    if(url.pathname==='/api/libras/rig/inspect'&&req.method==='POST'){
+      let workDir='';
+      try{
+        const input=await bodyJson(req,64*1024),projectId=String(input.projectId||''),avatarObjectId=String(input.avatarObjectId||'');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(avatarObjectId))throw Object.assign(new Error('Projeto ou avatar inválido.'),{status:400});
+        const avatar=await objectStorage.get(projectId,avatarObjectId);
+        if(!/\.(glb|gltf)$/i.test(String(avatar.metadata?.filename||'')))throw Object.assign(new Error('O avatar precisa estar em GLB ou GLTF.'),{status:415});
+        workDir=await fs.mkdtemp(path.join(os.tmpdir(),'multiai-libras-rig-'));
+        const inputPath=path.join(workDir,path.basename(avatar.metadata.filename));
+        const reportPath=path.join(workDir,'rig-report.json');
+        await fs.copyFile(avatar.path,inputPath);
+        const blender=process.env.BLENDER_BIN||'blender';
+        execFileSync(blender,['--background','--python',path.join(ROOT,'tools','libras','inspect_avatar_rig.py'),'--','--input',inputPath,'--output',reportPath],{timeout:180000,stdio:'pipe'});
+        const report=JSON.parse(await fs.readFile(reportPath,'utf8'));
+        return send(res,200,{report});
+      }catch(error){return send(res,error.status||503,{error:error.message||'Falha ao inspecionar o rig. Verifique a instalação do Blender e o suporte a GLB/GLTF.'});}
+      finally{if(workDir)await fs.rm(workDir,{recursive:true,force:true}).catch(()=>{});}
+    }
+    if(url.pathname==='/api/libras/visual/status'&&req.method==='GET'){
+      const root=path.resolve(process.env.MULTIAI_LIBRAS_VISUAL_MODEL_PATH||path.join(ROOT,'models','libras-visual'));
+      let manifest=null,checkpointInstalled=false;
+      try{manifest=JSON.parse(await fs.readFile(path.join(root,'model-manifest.json'),'utf8'));}catch{}
+      try{checkpointInstalled=(await fs.stat(path.join(root,'model.pt'))).isFile();}catch{}
+      return send(res,200,{available:checkpointInstalled&&manifest?.task==='LIBRAS-reviewed-clip-classification',installed:checkpointInstalled,modelId:manifest?.modelId||null,classes:manifest?.classes?.length||0,evaluation:manifest?.evaluation||null,reason:!checkpointInstalled?'Modelo visual ainda não treinado ou instalado.':manifest?.task!=='LIBRAS-reviewed-clip-classification'?'Manifesto do classificador visual inválido.':null});
+    }
+    if(url.pathname==='/api/libras/visual/recognize'&&req.method==='POST'){
+      let workDir='';
+      try{
+        const input=await bodyJson(req,64*1024),projectId=String(input.projectId||''),videoObjectId=String(input.videoObjectId||'');
+        const start=Number(input.startSeconds),end=Number(input.endSeconds);
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(videoObjectId))throw Object.assign(new Error('Projeto ou vídeo inválido.'),{status:400});
+        if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start||end-start>120)throw Object.assign(new Error('Informe um intervalo válido de até 120 segundos.'),{status:400});
+        const source=await objectStorage.get(projectId,videoObjectId);
+        const modelRoot=path.resolve(process.env.MULTIAI_LIBRAS_VISUAL_MODEL_PATH||path.join(ROOT,'models','libras-visual'));
+        const modelPath=path.join(modelRoot,'model.pt');
+        try{await fs.access(modelPath);}catch{throw Object.assign(new Error('Modelo visual ainda não treinado. Execute tools/libras/train_visual_model.py e instale o checkpoint em models/libras-visual/model.pt.'),{status:409});}
+        workDir=await fs.mkdtemp(path.join(os.tmpdir(),'multiai-libras-recognition-'));
+        const clipPath=path.join(workDir,'clip.mp4');
+        execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-y','-ss',String(start),'-i',source.path,'-t',String(end-start),'-map','0:v:0','-an','-c:v','libx264','-preset','ultrafast','-crf','24',clipPath],{timeout:120000,stdio:'pipe'});
+        const script=path.join(ROOT,'tools','libras','predict_visual_model.py');
+        const output=execFileSync(process.env.PYTHON||'python',[script,'--input',clipPath,'--model',modelPath],{timeout:180000,encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true});
+        return send(res,200,{...JSON.parse(output),startSeconds:start,endSeconds:end,reviewRequired:true});
+      }catch(error){const detail=String(error.stderr||'').slice(-1200);return send(res,error.status||503,{error:(error.message||'Falha na classificação visual.')+(detail?' · '+detail:''),reviewRequired:true});}
+      finally{if(workDir)await fs.rm(workDir,{recursive:true,force:true}).catch(()=>{});}
+    }
+    if(url.pathname==='/api/libras/segments/propose'&&req.method==='POST'){
+      let workDir='';
+      try{
+        const input=await bodyJson(req,64*1024),projectId=String(input.projectId||''),videoObjectId=String(input.videoObjectId||'');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(videoObjectId))throw Object.assign(new Error('Projeto ou vídeo inválido.'),{status:400});
+        const source=await objectStorage.get(projectId,videoObjectId);
+        if(!String(source.metadata?.mimeType||'').startsWith('video/'))throw Object.assign(new Error('O arquivo de origem não é um vídeo.'),{status:415});
+        workDir=await fs.mkdtemp(path.join(os.tmpdir(),'multiai-libras-proposals-'));
+        const inputPath=path.join(workDir,'source-video'),outputPath=path.join(workDir,'proposals.json');
+        await fs.copyFile(source.path,inputPath);
+        const script=path.join(ROOT,'tools','libras','propose_motion_segments.py');
+        execFileSync(process.env.PYTHON||'python',['-W','ignore',script,'--input',inputPath,'--output',outputPath],{timeout:20*60*1000,stdio:'pipe',windowsHide:true});
+        const result=JSON.parse(await fs.readFile(outputPath,'utf8'));
+        return send(res,200,{...result,videoObjectId,projectId,semanticRecognition:false,reviewRequired:true});
+      }catch(error){const detail=String(error.stderr||'').slice(-1200);return send(res,error.status||503,{error:(error.message||'Falha ao propor intervalos de movimento.')+(detail?' · '+detail:''),hint:'O detector requer Python, opencv-python-headless e numpy. As propostas indicam pausas/movimento, não o significado do sinal.'});}
+      finally{if(workDir)await fs.rm(workDir,{recursive:true,force:true}).catch(()=>{});}
+    }
+    if(url.pathname==='/api/libras/segments/extract'&&req.method==='POST'){
+      let workDir='';
+      try{
+        const input=await bodyJson(req,64*1024),projectId=String(input.projectId||''),videoObjectId=String(input.videoObjectId||'');
+        const start=Number(input.startSeconds),end=Number(input.endSeconds);
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(videoObjectId))throw Object.assign(new Error('Projeto ou vídeo inválido.'),{status:400});
+        if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start||end-start>120)throw Object.assign(new Error('Intervalo inválido. Cada clipe deve ter até 120 segundos.'),{status:400});
+        const source=await objectStorage.get(projectId,videoObjectId);
+        if(!String(source.metadata?.mimeType||'').startsWith('video/'))throw Object.assign(new Error('O arquivo de origem não é um vídeo.'),{status:415});
+        workDir=await fs.mkdtemp(path.join(os.tmpdir(),'multiai-libras-'));
+        const outputPath=path.join(workDir,'segment.mp4');
+        execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-y','-ss',String(start),'-i',source.path,'-t',String(end-start),'-map','0:v:0','-an','-c:v','libx264','-preset','veryfast','-crf','18',outputPath],{timeout:120000,stdio:'pipe'});
+        const object=await objectStorage.put(createReadStream(outputPath),{projectId,filename:'libras-segment-'+randomBytes(8).toString('hex')+'.mp4',mimeType:'video/mp4'});
+        return send(res,201,{clip:object,sourceVideoId:videoObjectId,startSeconds:start,endSeconds:end});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao extrair o segmento LIBRAS. Verifique se FFmpeg está instalado.'});}
+      finally{if(workDir)await fs.rm(workDir,{recursive:true,force:true}).catch(()=>{});}
+    }
+
+    if(url.pathname==='/api/libras/status'&&req.method==='GET'){const neural=await librasNeuralRuntime.inspect(),blender=await librasBlenderRuntime.inspect();return send(res,200,{...librasRuntime.status(),neural,blender,animation:{available:Boolean(librasAnimationManifest&&blender.available),state:!librasAnimationManifest?'awaiting-authorized-animation-dictionary':blender.available?'mms-render-ready':'manifest-imported-engine-or-dictionary-pending',mappedSigns:librasAnimationManifest?.clips.length||0,license:librasAnimationManifest?.license||null}});}
+    if(url.pathname==='/api/libras/animation-manifest'&&req.method==='POST'){try{const input=await bodyJson(req,5*1024*1024);const manifest=validateLibrasAnimationManifest(input);await fs.mkdir(path.dirname(librasAnimationManifestPath),{recursive:true});const temp=librasAnimationManifestPath+'.'+process.pid+'.'+randomBytes(6).toString('hex')+'.tmp';await fs.writeFile(temp,JSON.stringify(manifest,null,2),{encoding:'utf8',flag:'wx'});await fs.rename(temp,librasAnimationManifestPath);librasAnimationManifest=manifest;return send(res,200,{ok:true,animation:{available:true,mappedSigns:manifest.clips.length,license:manifest.license}});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao importar manifesto de animação LIBRAS.'});}}
+    if(url.pathname==='/api/libras/mms'&&req.method==='POST'){try{if(!librasAnimationManifest)throw Object.assign(new Error('Importe primeiro um manifesto de clipes LIBRAS com direitos de uso confirmados.'),{status:409});const input=await bodyJson(req,2*1024*1024);const csv=createLibrasMmsCsv(input.segments,librasAnimationManifest);res.writeHead(200,{'content-type':'text/csv; charset=utf-8','content-disposition':'attachment; filename="multiai-libras-sequence.mms.csv"','cache-control':'no-store','x-content-type-options':'nosniff'});return res.end(csv);}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao gerar sequência MMS.'});}}
+    if(url.pathname==='/api/libras/corpus'&&req.method==='POST'){try{const contentType=String(req.headers['content-type']||'').toLowerCase();if(!contentType.includes('text/csv')&&!contentType.includes('application/vnd.ms-excel')&&!contentType.includes('application/octet-stream'))throw Object.assign(new Error('Envie o corpus no formato CSV.'),{status:415});return send(res,200,{corpus:await librasRuntime.importCorpus(req)});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao importar o corpus LIBRAS.'});}}
+    if(url.pathname==='/api/libras/translate'&&req.method==='POST'){try{const input=await bodyJson(req,128*1024);return send(res,200,await librasRuntime.translate({projectId:String(input.projectId||''),text:String(input.text||''),language:String(input.language||'pt-BR')}));}catch(error){return send(res,error.status||500,{error:error.message||'Falha na tradução para LIBRAS.'});}}
+    if(url.pathname==='/api/libras/neural/status'&&req.method==='GET')return send(res,200,await librasNeuralRuntime.inspect());
+    if(url.pathname==='/api/libras/neural/translate'&&req.method==='POST'){try{const input=await bodyJson(req,128*1024);return send(res,200,await librasNeuralRuntime.translate({projectId:String(input.projectId||''),text:String(input.text||''),language:String(input.language||'pt-BR')}));}catch(error){return send(res,error.status||500,{error:error.message||'Falha na tradução neural LIBRAS.'});}}
+    if(url.pathname==='/api/libras/neural/review'&&req.method==='POST'){try{const input=await bodyJson(req,64*1024);return send(res,200,{neural:await librasNeuralRuntime.approveReview({reviewers:input.reviewers,metrics:input.metrics,testSamples:Number(input.testSamples),protocolVersion:String(input.protocolVersion||'libras-review-v1')})});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao registrar revisão linguística.'});}}
+    if(url.pathname==='/api/libras/blender/diagnostic-preview'&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,64*1024),projectId=String(input.projectId||'');
+        if(input.diagnosticOnly!==true)throw Object.assign(new Error('Ative explicitamente o modo de diagnóstico.'),{status:400});
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('Projeto inválido.'),{status:400});
+        const sequence=await objectStorage.get(projectId,String(input.sequenceAssetId||''));
+        if(!String(sequence.metadata?.mimeType||'').toLowerCase().includes('csv'))throw Object.assign(new Error('Envie um arquivo CSV MMS.'),{status:415});
+        const outputDir=path.resolve(process.env.MULTIAI_LIBRAS_BLENDER_OUTPUT_PATH||path.join(ROOT,'data','libras','blender-output'));
+        await fs.mkdir(outputDir,{recursive:true});
+        const renderId=randomBytes(16).toString('hex');
+        const outputPath=path.join(outputDir,renderId+'.diagnostic.mp4');
+        const previewPath=path.join(outputDir,renderId+'.diagnostic.preview.json');
+        const rendered=await librasBlenderRuntime.render({projectId,csvPath:sequence.path,outputPath,previewPath,approvedReview:false,diagnosticOnly:true});
+        const asset=await objectStorage.put(createReadStream(outputPath),{projectId,filename:'mms-diagnostic-not-libras-validated-'+rendered.jobId+'.mp4',mimeType:'video/mp4'});
+        const animationAsset=await objectStorage.put(createReadStream(previewPath),{projectId,filename:'mms-diagnostic-not-libras-validated-'+rendered.jobId+'.preview.json',mimeType:'application/json'});
+        return send(res,201,{render:rendered,asset,animationAsset,mode:'diagnostic-only',linguisticStatus:'not-validated',notice:'Pré-visualização técnica do motor MMS. O movimento pode pertencer a outra língua de sinais ou a um glossário genérico; não constitui tradução LIBRAS nem deve entrar na composição final.'});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha na pré-visualização diagnóstica MMS.'});}
+    }
+    if(url.pathname==='/api/libras/blender/render'&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,64*1024),projectId=String(input.projectId||'');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('Projeto inválido.'),{status:400});
+        const reviewers=Array.isArray(input.reviewers)?input.reviewers:[];
+        if(input.humanReviewApproved!==true||reviewers.length<2||new Set(reviewers.map(item=>String(item?.id||''))).size!==reviewers.length||reviewers.some(item=>!String(item?.id||'').trim()||!['deaf-native','fluent-professional'].includes(item?.profile)))throw Object.assign(new Error('A renderização exige aprovação humana explícita e dois revisores independentes identificados.'),{status:403});
+        const sequence=await objectStorage.get(projectId,String(input.sequenceAssetId||''));
+        if(!String(sequence.metadata?.mimeType||'').toLowerCase().includes('csv'))throw Object.assign(new Error('O asset da sequência deve ser CSV MMS.'),{status:415});
+        const outputDir=path.resolve(process.env.MULTIAI_LIBRAS_BLENDER_OUTPUT_PATH||path.join(ROOT,'data','libras','blender-output'));
+        await fs.mkdir(outputDir,{recursive:true});
+        const renderId=randomBytes(16).toString('hex');
+        const outputPath=path.join(outputDir,renderId+'.mp4');
+        const previewPath=path.join(outputDir,renderId+'.animation.preview.json');
+        const rendered=await librasBlenderRuntime.render({projectId,csvPath:sequence.path,outputPath,previewPath,approvedReview:true});
+        const asset=await objectStorage.put(createReadStream(outputPath),{projectId,filename:'libras-avatar-'+rendered.jobId+'.mp4',mimeType:'video/mp4'});
+        const animationAsset=await objectStorage.put(createReadStream(previewPath),{projectId,filename:'libras-avatar-'+rendered.jobId+'.animation.preview.json',mimeType:'application/json'});
+        return send(res,201,{render:rendered,asset,animationAsset,retargeting:{status:'preview-exported-not-retargeted',note:'O JSON exportado contém transformações e blendshapes do personagem MMS. É necessário validar e retargetar para o rig GLB do MultiAI antes de usar esse avatar na composição.'},review:{approved:true,reviewers:reviewers.map(item=>({id:String(item.id),profile:item.profile})),approvedAt:new Date().toISOString()}});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha no render MMS/Blender.'});}
+    }
+    if(url.pathname==='/api/subtitles/catalog'&&req.method==='GET')return send(res,200,{models:subtitleRuntime.catalog(),formats:['srt','vtt','ass','json']});
+    if(url.pathname==='/api/subtitles/status'&&req.method==='GET')return send(res,200,await subtitleRuntime.inspect());
+    if(url.pathname==='/api/subtitles/install'&&req.method==='POST')return send(res,202,{job:subtitleRuntime.installJob()});
+    if(url.pathname==='/api/subtitles/jobs'&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,32768),projectId=String(input.projectId||''),mediaId=String(input.mediaId||'');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(mediaId))throw Object.assign(new Error('Projeto ou arquivo de mídia inválido.'),{status:400});
+        const media=await objectStorage.get(projectId,mediaId),mime=String(media.metadata?.mimeType||'').toLowerCase();
+        if(!mime.startsWith('audio/')&&!mime.startsWith('video/'))throw Object.assign(new Error('Selecione um arquivo de áudio ou vídeo.'),{status:415});
+        const runtime=await subtitleRuntime.inspect();if(!runtime.installed)throw Object.assign(new Error('Instale o runtime de legendas antes de iniciar a transcrição.'),{status:409});
+        return send(res,202,{job:subtitleRuntime.submit({projectId,mediaId,model:String(input.model||'small'),language:String(input.language||'auto'),formats:Array.isArray(input.formats)?input.formats:['srt','vtt'],wordTimestamps:input.wordTimestamps!==false})});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao iniciar a transcrição.'});}
+    }
+    const subtitleJobMatch=url.pathname.match(new RegExp('^/api/subtitles/jobs/([a-f0-9-]{36})$'));
+    if(subtitleJobMatch&&req.method==='GET'){try{return send(res,200,{job:subtitleRuntime.get(subtitleJobMatch[1])});}catch(error){return send(res,error.status||404,{error:error.message});}}
+    if(subtitleJobMatch&&req.method==='DELETE'){try{return send(res,200,{job:await subtitleRuntime.cancel(subtitleJobMatch[1])});}catch(error){return send(res,error.status||404,{error:error.message});}}
+    if(url.pathname==='/api/facefusion/analyze-frame'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,200,{analysis:await faceFusionRuntime.analyzeFrame({projectId:String(input.projectId||''),sourceObjectId:String(input.sourceObjectId||''),frameNumber:input.frameNumber,faceSelectorOrder:String(input.faceSelectorOrder||'left-right')})});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao detectar rostos no quadro.'});}}
+     if(url.pathname==='/api/facefusion/status'&&req.method==='GET'){try{return send(res,200,await faceFusionRuntime.inspect());}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao inspecionar FaceFusion.'});}}
+    if(url.pathname==='/api/facefusion/jobs'&&req.method==='POST'){try{const input=await bodyJson(req,64*1024);return send(res,202,{job:await faceFusionRuntime.submit(input)});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao iniciar FaceFusion.'});}}
+    const faceFusionJobId=url.pathname.startsWith('/api/facefusion/jobs/')?url.pathname.slice('/api/facefusion/jobs/'.length):'';
+    const validFaceFusionJobId=/^[a-f0-9-]{36}$/.test(faceFusionJobId);
+    if(validFaceFusionJobId&&req.method==='GET'){try{return send(res,200,{job:faceFusionRuntime.get(faceFusionJobId)});}catch(error){return send(res,error.status||404,{error:error.message||'Job FaceFusion não encontrado.'});}}
+    if(validFaceFusionJobId&&req.method==='DELETE'){try{return send(res,200,{job:await faceFusionRuntime.cancel(faceFusionJobId)});}catch(error){return send(res,error.status||404,{error:error.message||'Falha ao cancelar job FaceFusion.'});}}
+    if(url.pathname==='/api/avatar-lipsync/catalog'&&req.method==='GET')return send(res,200,{engines:avatarLipSync.catalog()});
+    if(url.pathname==='/api/avatar-lipsync/hardware'&&req.method==='GET')return send(res,200,await avatarLipSync.hardware());
+    if(url.pathname==='/api/avatar-lipsync/faces'&&req.method==='POST'){try{const input=await bodyJson(req,16384);const runtime=await avatarLipSync.inspect(String(input.engine||''));if(!runtime.installed||!runtime.faceDetectorInstalled)throw Object.assign(new Error('Instale primeiro o runtime, o OpenCV e o detector YuNet.'),{status:409});return send(res,200,{analysis:await avatarLipSync.scanFaces({projectId:String(input.projectId||''),videoId:String(input.videoId||''),engine:String(input.engine||'')})});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao analisar rostos.'});}}
+    if(url.pathname==='/api/avatar-lipsync/status'&&req.method==='GET'){try{return send(res,200,await avatarLipSync.inspect(String(url.searchParams.get('engine')||'')));}catch(error){return send(res,error.status||500,{error:error.message});}}
+    if(url.pathname==='/api/avatar-lipsync/install'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,202,{job:avatarLipSync.installJob({engine:String(input.engine||'')})});}catch(error){return send(res,error.status||500,{error:error.message});}}
+    if(url.pathname==='/api/avatar-lipsync/jobs'&&req.method==='POST'){
+      try{const input=await bodyJson(req,32768),projectId=String(input.projectId||''),task=String(input.task||''),assets=input.assets||{},required=task==='image-audio'?[['imageId','image/'],['audioId','audio/']]:task==='video-audio'?[['videoId','video/'],['audioId','audio/']]:[];if(!required.length)throw Object.assign(new Error('Operação inválida.'),{status:400});for(const [key,prefix] of required){if(!/^[a-zA-Z0-9_-]{1,128}$/.test(String(assets[key]||'')))throw Object.assign(new Error('Arquivo obrigatório ausente: '+key),{status:400});const item=await objectStorage.get(projectId,String(assets[key]));if(!String(item.metadata?.mimeType||'').toLowerCase().startsWith(prefix))throw Object.assign(new Error('Tipo de mídia inválido: '+key),{status:400});}const engine=String(input.engine||''),runtime=await avatarLipSync.inspect(engine);if(!runtime.installed)throw Object.assign(new Error('O ambiente e os checkpoints deste motor ainda não estão instalados.'),{status:409});if(!runtime.hardwareCompatible)throw Object.assign(new Error('GPU NVIDIA/CUDA não compatível ou VRAM abaixo de '+runtime.requirements.minimumVramGB+' GB.'),{status:409});return send(res,202,{job:avatarLipSync.submit({projectId,engine,task,assets,options:input.options||{}})});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao enfileirar inferência.'});}
+    }
+    const avatarJobMatch=url.pathname.match(/^\/api\/avatar-lipsync\/jobs\/([a-f0-9-]{36})(?:\/(output))?$/);
+    if(avatarJobMatch&&req.method==='GET'){try{if(avatarJobMatch[2]){const item=avatarLipSync.output(avatarJobMatch[1]);res.writeHead(200,{'content-type':'video/mp4','content-length':item.size,'content-disposition':'attachment; filename="'+item.fileName.replace(/"/g,'')+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}return send(res,200,{job:avatarLipSync.get(avatarJobMatch[1])});}catch(error){return send(res,error.status||404,{error:error.message});}}
+    if(avatarJobMatch&&req.method==='DELETE'){try{return send(res,200,{job:await avatarLipSync.cancel(avatarJobMatch[1])});}catch(error){return send(res,error.status||404,{error:error.message});}}
+    if(url.pathname==='/api/avatar-lipsync/preflight'&&req.method==='POST'){
+      const input=await bodyJson(req,16*1024);
+      try{
+        const projectId=String(input.projectId||''),task=String(input.task||''),assets=input.assets||{};
+        const required=task==='image-audio'?[['imageId','image/'],['audioId','audio/']]:task==='video-audio'?[['videoId','video/'],['audioId','audio/']]:[];
+        if(!required.length)throw Object.assign(new Error('Operação de avatar/lipsync inválida.'),{status:400});
+        for(const [key,prefix] of required){
+          if(!/^[a-zA-Z0-9_-]{1,128}$/.test(String(assets[key]||'')))throw Object.assign(new Error('Arquivo obrigatório ausente: '+key),{status:400});
+          const item=await objectStorage.get(projectId,String(assets[key]));
+          if(!String(item.metadata?.mimeType||'').toLowerCase().startsWith(prefix))throw Object.assign(new Error('Tipo de mídia inválido para '+key+'.'),{status:400});
+        }
+        return send(res,200,{result:await avatarLipSync.preflight({projectId,engine:input.engine,task})});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha no preflight de avatar/lipsync.'});}
+    }
+    if(url.pathname==='/api/video-ai-upscaling/status'&&req.method==='GET')return send(res,200,await videoAIUpscaling.status());
+    if(url.pathname==='/api/video-ai-upscaling/run'&&req.method==='POST'){
+      const input=await bodyJson(req,64*1024);
+      try{return send(res,200,{result:await videoAIUpscaling.upscale(input)});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha na super-resolução por IA.'});}
+    }
+    if(url.pathname==='/api/video-ai-enhancement/status'&&req.method==='GET')return send(res,200,await videoAIEnhancement.status());
+    if(url.pathname==='/api/video-ai-enhancement/run'&&req.method==='POST'){
+      const input=await bodyJson(req,64*1024);
+      try{return send(res,200,{result:await videoAIEnhancement.enhance(input)});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha na edição automática por IA.'});}
+    }
+    if(url.pathname==='/api/video-post-production/render'&&req.method==='POST'){
+      const input=await bodyJson(req,1024*1024);
+      try{return send(res,200,{result:await videoPostProduction.render(input)});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha na renderização audiovisual.'});}
+    }
+    const exportMatch=url.pathname.match(/^\/api\/video-post-production\/exports\/([a-f0-9-]{36})$/);
+    if(exportMatch&&req.method==='GET'){
+      try{const item=await videoPostProduction.get(exportMatch[1]);res.writeHead(200,{'content-type':'video/mp4','content-length':item.size,'content-disposition':'attachment; filename="multiai-export.mp4"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
+      catch(error){return send(res,error.status||404,{error:error.message||'Exportação não encontrada.'});}
+    }
+    if(url.pathname==='/api/video-orchestrator/capabilities'&&req.method==='GET')return send(res,200,{models:listVideoModelCapabilities()});
+    if(url.pathname==='/api/provider-accounts/status'&&req.method==='GET'){try{return send(res,200,await getProviderAccountStatuses({providerCall,configuredProviders:[...configuredVideoProviders]}));}catch(error){return send(res,error.status||502,{error:error.message||'Falha ao consultar saldos dos provedores.'});}}
+    if(url.pathname==='/api/video-orchestrator/estimate'&&req.method==='POST'){try{const input=await bodyJson(req,65536);const common={durationSeconds:input.durationSeconds,resolution:input.resolution,mode:input.mode,transitionMode:input.transitionMode,audioMode:input.audioMode,variantsCount:input.variantsCount};if(input.providerId==='automatic'){const ids=['kling','veo','runway','replicate','fal'].filter(id=>configuredVideoProviders.has(id)&&(!Array.isArray(input.allowedProviders)||input.allowedProviders.includes(id)));const defaults={kling:Number(common.durationSeconds)>30?'kling-4.5-preview':'kling-4.0',veo:'veo-3.1-fast-generate-001',runway:'Gen-4.5'};const estimates=ids.map(providerId=>estimateVideoGeneration({...common,providerId,model:input.models?.[providerId]||defaults[providerId]||input.model||''}));return send(res,200,{estimates});}return send(res,200,{estimate:estimateVideoGeneration({...common,providerId:String(input.providerId||''),model:String(input.model||'')})});}catch(error){return send(res,error.status||400,{error:error.message||'Falha ao estimar geração de vídeo.'});}}
+    if(url.pathname==='/api/video-restoration-dependencies/catalog'&&req.method==='GET')return send(res,200,{components:videoRestorationDependencies.catalog()});
+    if(url.pathname==='/api/video-restoration-dependencies/status'&&req.method==='GET')return send(res,200,await videoRestorationDependencies.inspect());
+    if(url.pathname==='/api/video-restoration-dependencies/install'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,200,{installation:await videoRestorationDependencies.install(String(input.component||''))});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao preparar dependência de restauração.'});}}
+    if(url.pathname==='/api/video-restoration-dependencies/verify-weights'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,200,{manifest:await videoRestorationDependencies.verifyWeights(String(input.component||''))});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao calcular SHA-256 dos pesos.'});}}
+    if(url.pathname==='/api/video-restoration-dependencies/validate-workflow'&&req.method==='POST'){try{const input=await bodyJson(req,1024*1024);return send(res,200,{validation:videoRestorationDependencies.validateWorkflow(input.workflow)});}catch(error){return send(res,error.status||400,{error:error.message||'Falha ao validar workflow de restauração.'});}}
+    if(url.pathname==='/api/video-restoration-dependencies/validate-pipeline'&&req.method==='POST'){try{const input=await bodyJson(req,1024*1024);return send(res,200,{pipeline:videoRestorationDependencies.validatePipelineWorkflow(input.workflow)});}catch(error){return send(res,error.status||400,{error:error.message||'Falha na validação da cadeia de restauração.'});}}
+    if (url.pathname === '/api/prompt-quality/review' && req.method === 'POST') return await reviewPrompt(req, res);
+    if (url.pathname === '/api/providers/request' && req.method === 'POST') return await providerRequest(req, res);
+    if (url.pathname === '/api/video-orchestrator' || url.pathname.startsWith('/api/video-orchestrator/')) { const handled = await videoOrchestrator.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
+    if (url.pathname === '/api/video-jobs' || url.pathname.startsWith('/api/video-jobs/')) { const handled = await videoJobs.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
+    return send(res, 404, { error: 'Endpoint não encontrado.' });
+  } catch (error) { return send(res, error.status || 500, { error: error.message || 'Erro interno.' }); }
+});
+server.on('upgrade', (_req, socket) => socket.destroy());
+
+server.listen(PORT, HOST, () => {
+  process.stdout.write('MultiAI Node secure backend listening on ' + HOST + ':' + PORT + '\\n');
+  process.stdout.write('[MultiAI] Workflows nativos habilitados; inicialização automática do runtime legado desativada.\\n');
+});
+));
+    if (nativeJobMatch && req.method === 'GET' && !url.pathname.endsWith('/cancel')) {
+      const job=nativeWorkflowJobs().find(item=>item.id===nativeJobMatch[1]);
+      return job?send(res,200,{job}):send(res,404,{error:'Execução nativa não encontrada.'});
+    }
+    if (nativeJobMatch && req.method === 'POST' && url.pathname.endsWith('/cancel')) {
+      try { return send(res,200,{job:await videoOrchestrator.cancel(nativeJobMatch[1])}); }
+      catch (error) { return send(res,error.status||400,{error:error.message||'Falha ao cancelar execução.'}); }
+    }
+
+    if (url.pathname === '/api/workflows/native/storage' && req.method === 'GET') {
+      try { return send(res, 200, await nativeWorkflowStorage.getSettings()); }
+      catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar biblioteca nativa.' }); }
+    }
+    if (url.pathname === '/api/workflows/native/storage' && req.method === 'PUT') {
+      try { const input = await bodyJson(req, 8192); return send(res, 200, await nativeWorkflowStorage.setDirectory(input.directory)); }
+      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao configurar pasta da biblioteca.' }); }
+    }
+    if (url.pathname === '/api/workflows/native/storage/workflows' && req.method === 'GET') {
+      try { return send(res, 200, { workflows: await nativeWorkflowStorage.list(String(url.searchParams.get('projectId') || '')) }); }
+      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao listar workflows da pasta.' }); }
+    }
+    if (url.pathname === '/api/workflows/native/storage/workflows' && req.method === 'POST') {
+      try { const input = await bodyJson(req, 12 * 1024 * 1024); return send(res, 201, await nativeWorkflowStorage.save(input.workflow)); }
+      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao salvar workflow na pasta.' }); }
+    }
+    const nativeWorkflowStorageMatch = url.pathname.match(/^\/api\/workflows\/native\/storage\/workflows\/([a-zA-Z0-9_-]{1,128})$/);
+    if (nativeWorkflowStorageMatch && req.method === 'DELETE') {
+      try { return send(res, 200, await nativeWorkflowStorage.remove(String(url.searchParams.get('projectId') || ''), nativeWorkflowStorageMatch[1])); }
+      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao remover workflow da pasta.' }); }
+    }
+    if (url.pathname === '/api/context/count' && req.method === 'POST') {
+      const input=await bodyJson(req,12*1024*1024);
+      const providerId=String(input.providerId||'openai');
+      if(!['openai','gemini','claude'].includes(providerId))return send(res,400,{error:'Provedor de chat não suportado para contagem.'});
+      const images=(Array.isArray(input.images)?input.images:[]).slice(0,3).map(image=>{
+        if(typeof image?.dataUrl!=='string')throw Object.assign(new Error('Referência multimodal inválida.'),{status:400});
+        const match=image.dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/);
+        if(!match||match[2].length>9_500_000)throw Object.assign(new Error('Imagem inválida ou excede o limite de contagem.'),{status:413});
+        return {mimeType:match[1],data:match[2],detail:image.detail||'high'};
+      });
+      const result=await countContextTokens({providerId,model:String(input.model||''),system:String(input.system||''),messages:Array.isArray(input.messages)?input.messages.slice(-30):[],images,callProvider:providerCall});
+      return send(res,200,result);
+    }
+    if(url.pathname==='/api/project-data/context/build'&&req.method==='POST'){
+      try{const input=await bodyJson(req,64*1024),projectId=String(input.projectId||'');if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('projectId inválido.'),{status:400});return send(res,200,{context:buildContext({projectId,sceneId:String(input.sceneId||''),characterIds:Array.isArray(input.characterIds)?input.characterIds.slice(0,20):[],environmentId:String(input.environmentId||'')})});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha ao montar contexto narrativo.'});}
+    }
+    if(url.pathname==='/api/project-data/environments'&&req.method==='GET'){
+      const projectId=String(url.searchParams.get('projectId')||'');if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))return send(res,400,{error:'projectId inválido.'});const snapshot=projectData.snapshot(projectId);return send(res,200,{environments:snapshot.collections.environments||[]});
+    }
+    if(url.pathname==='/api/project-data/environments'&&req.method==='POST'){
+      try{const input=await bodyJson(req,12*1024*1024),projectId=String(input.projectId||'');if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('projectId inválido.'),{status:400});const environment=validateEnvironment(input.environment,projectId);await projectData.sync({projectId,collections:{environments:[environment]}});return send(res,200,{environment});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha ao salvar ambiente.'});}
+    }
+    if(url.pathname==='/api/project-data/environments/delete'&&req.method==='POST'){
+      try{const input=await bodyJson(req,16*1024),projectId=String(input.projectId||''),id=String(input.id||'');if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(id))throw Object.assign(new Error('Projeto ou ambiente inválido.'),{status:400});await projectData.sync({projectId,deletions:[{collection:'environments',id}]});return send(res,200,{deleted:true,id});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha ao excluir ambiente.'});}
+    }
+    if (url.pathname === '/api/project-data/snapshot' && req.method === 'GET') {
+      const projectId = url.searchParams.get('projectId') || '';
+      return send(res, 200, projectData.snapshot(projectId));
+    }
+    if (url.pathname === '/api/project-data/sync' && req.method === 'POST') {
+      const input = await bodyJson(req, 14 * 1024 * 1024);
+      const result=await projectData.sync(input);
+      const vaultState=await readVault();
+      const indexing=vaultState.openai?await vectorIndex.indexProject(input.projectId,projectData.snapshot(input.projectId)).catch(error=>({indexed:0,unchanged:0,failed:1,error:error.message})):{indexed:0,unchanged:0,failed:0,skipped:true,reason:'Configure a credencial OpenAI para gerar embeddings.'};
+      return send(res,200,{...result,indexing});
+    }
+    if (url.pathname === '/api/project-data/events' && req.method === 'POST') {
+      const input = await bodyJson(req, 256 * 1024);
+      return send(res, 200, await projectData.appendEvent(input));
+    }
+    if (url.pathname === '/api/project-data/timeline' && req.method === 'GET') {
+      const projectId = url.searchParams.get('projectId') || '';
+      return send(res, 200, projectData.timeline(projectId, { limit:url.searchParams.get('limit'), before:url.searchParams.get('before') }));
+    }
+    if (url.pathname === '/api/project-data/search' && req.method === 'GET') {
+      const projectId = url.searchParams.get('projectId') || '';
+      const query = url.searchParams.get('q') || '';
+      if (query.length > 1000) return send(res, 400, { error:'Consulta muito longa.' });
+      const lexical=projectData.retrieve(projectId,query,{limit:30});
+      return send(res,200,await vectorIndex.search(projectId,query,lexical.results,Number(url.searchParams.get('limit'))||14));
+    }
+    if (url.pathname === '/api/project-data/vector-index/reindex' && req.method === 'POST') {
+      const input=await bodyJson(req,16384),projectId=String(input.projectId||'');
+      if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))return send(res,400,{error:'projectId inválido.'});
+      const vaultState=await readVault();
+      if(!vaultState.openai)return send(res,409,{error:'Configure a credencial OpenAI para reindexar embeddings.'});
+      const result=await vectorIndex.indexProject(projectId,projectData.snapshot(projectId));
+      return send(res,200,{...result,stats:vectorIndex.stats(projectId)});
+    }
+    if (url.pathname === '/api/project-data/vector-index' && req.method === 'GET') return send(res,200,vectorIndex.stats(url.searchParams.get('projectId')||''));
+    if(url.pathname==='/api/edit-director/plan'&&req.method==='POST'){
+      const input=await bodyJson(req,512*1024);
+      if(!/^[a-zA-Z0-9_-]{1,128}$/.test(String(input.projectId||'')))return send(res,400,{error:'projectId inválido.'});
+      try{return send(res,200,{plan:await editDirector.plan({providerId:String(input.providerId||''),model:String(input.model||''),prompt:input.prompt,sequence:input.sequence,projectTitle:String(input.projectTitle||'')})});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha ao planejar edição.'});}
+    }
+    if(url.pathname==='/api/edit-director/shorts'&&req.method==='POST'){
+      const input=await bodyJson(req,128*1024);
+      try{return send(res,200,await editDirector.analyzeShorts({providerId:String(input.providerId||''),model:String(input.model||''),transcript:input.transcript}));}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha na análise de Shorts.'});}
+    }
+    if(url.pathname==='/api/script-studio'&&req.method==='POST'){const input=await bodyJson(req,512*1024);const result=await runScriptStudio(input);return send(res,200,result);}
+    if(url.pathname==='/api/project-data/narrative/detect'&&req.method==='POST'){const input=await bodyJson(req,1024*1024);const result=await detectNarrativeChanges({projectId:String(input.projectId||''),conversationId:String(input.conversationId||''),providerId:input.providerId,model:input.model,fallbacks:Array.isArray(input.fallbacks)?input.fallbacks.slice(0,3):[],messages:Array.isArray(input.messages)?input.messages.slice(-16):[]});return send(res,200,result);}
+    const memoryMatch=url.pathname.match(/^\/api\/project-data\/characters\/([a-zA-Z0-9_-]{1,128})\/memory-suggestions$/);
+    if(memoryMatch&&req.method==='POST'){const input=await bodyJson(req,256*1024);return send(res,200,{suggestion:await suggestCharacterMemory({projectId:String(input.projectId||''),characterId:memoryMatch[1],providerId:input.providerId,model:input.model})});}
+    const objectMatch=url.pathname.match(/^\/api\/storage\/objects\/([a-zA-Z0-9_-]{1,128})$/);
+    if(objectMatch&&req.method==='PUT'){const metadata=await objectStorage.put(req,{projectId:url.searchParams.get('projectId')||'',objectId:objectMatch[1],filename:url.searchParams.get('filename')||'arquivo',mimeType:req.headers['content-type']||'application/octet-stream'});return send(res,201,{object:metadata});}
+    if(objectMatch&&req.method==='GET'){const item=await objectStorage.get(url.searchParams.get('projectId')||'',objectMatch[1]);res.writeHead(200,{'content-type':item.metadata.mimeType,'content-length':item.metadata.size,'content-disposition':'inline; filename="'+item.metadata.filename.replace(/"/g,'')+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
+    if(objectMatch&&req.method==='DELETE')return send(res,200,await objectStorage.remove(url.searchParams.get('projectId')||'',objectMatch[1]));
+    if(url.pathname==='/api/libras/central'&&req.method==='GET'){
+      try{
+        const file=path.join(ROOT,'data','libras','central-library.json');
+        let library;
+        try{library=JSON.parse(await fs.readFile(file,'utf8'));}catch(error){if(error.code==='ENOENT')library={schemaVersion:1,updatedAt:null,videos:[],signs:[],rigs:[]};else throw error;}
+        return send(res,200,library);
+      }catch(error){return send(res,500,{error:error.message||'Falha ao consultar a Central de Libras.'});}
+    }
+    if(url.pathname==='/api/libras/central'&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,2*1024*1024),collection=String(input.collection||''),action=String(input.action||'upsert');
+        if(!['videos','signs','rigs'].includes(collection)||!['upsert','delete'].includes(action))throw Object.assign(new Error('Operação inválida para a Central de Libras.'),{status:400});
+        const item=input.item&&typeof input.item==='object'&&!Array.isArray(input.item)?input.item:null;
+        const itemId=String(input.itemId||item?.id||'');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(itemId))throw Object.assign(new Error('Identificador inválido.'),{status:400});
+        if(action==='upsert'&&(!item||String(item.id||'')!==itemId))throw Object.assign(new Error('Registro inválido.'),{status:400});
+        if(action==='upsert'&&collection==='videos'&&(!/^[a-zA-Z0-9_-]{1,128}$/.test(String(item.objectId||''))||!String(item.name||'').trim()))throw Object.assign(new Error('Vídeo sem arquivo ou nome válido.'),{status:422});
+        if(action==='upsert'&&collection==='signs'&&(!String(item.word||'').trim()||!String(item.gloss||'').trim()||!Number.isFinite(Number(item.startSeconds))||!Number.isFinite(Number(item.endSeconds))||Number(item.startSeconds)<0||Number(item.endSeconds)<=Number(item.startSeconds)))throw Object.assign(new Error('Registro de sinal inválido.'),{status:422});
+        if(action==='upsert'&&collection==='rigs'&&(!String(item.name||'').trim()))throw Object.assign(new Error('Perfil de avatar sem nome.'),{status:422});
+        const directory=path.join(ROOT,'data','libras');await fs.mkdir(directory,{recursive:true,mode:0o700});
+        const file=path.join(directory,'central-library.json');let library;
+        try{library=JSON.parse(await fs.readFile(file,'utf8'));}catch(error){if(error.code==='ENOENT')library={schemaVersion:1,videos:[],signs:[],rigs:[]};else throw error;}
+        if(!Array.isArray(library[collection]))library[collection]=[];
+        if(action==='delete')library[collection]=library[collection].filter(entry=>String(entry.id)!==itemId);
+        else{const index=library[collection].findIndex(entry=>String(entry.id)===itemId);if(index>=0)library[collection][index]={...library[collection][index],...item};else library[collection].push(item);}
+        library.schemaVersion=1;library.updatedAt=new Date().toISOString();
+        const temp=file+'.'+process.pid+'.'+randomBytes(6).toString('hex')+'.tmp';
+        await fs.writeFile(temp,JSON.stringify(library,null,2),{encoding:'utf8',flag:'wx',mode:0o600});await fs.rename(temp,file);
+        return send(res,200,{ok:true,collection,action,count:library[collection].length,updatedAt:library.updatedAt});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao salvar dados na Central de Libras.'});}
+    }
+    if(url.pathname==='/api/libras/library'&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,5*1024*1024),projectId=String(input.projectId||'');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('Projeto inválido.'),{status:400});
+        if(!Array.isArray(input.signs)||input.signs.length>10000)throw Object.assign(new Error('Lista de sinais inválida.'),{status:400});
+        const signs=input.signs.map((item,index)=>{
+          const word=String(item?.word||'').trim(),gloss=String(item?.gloss||'').trim().toLocaleUpperCase('pt-BR');
+          const start=Number(item?.startSeconds),end=Number(item?.endSeconds);
+          if(!word||!gloss||!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start||!String(item?.sourceObjectId||'').match(/^[a-zA-Z0-9_-]{1,128}$/))throw Object.assign(new Error('Sinal inválido na posição '+index+'.'),{status:422});
+          const sourceProjectId=String(item.sourceProjectId||projectId);
+          if(!/^[a-zA-Z0-9_-]{1,128}$/.test(sourceProjectId))throw Object.assign(new Error('Projeto de origem inválido no sinal '+index+'.'),{status:422});
+          return {id:String(item.id||''),word,gloss,category:String(item.category||'outros'),description:String(item.description||''),startSeconds:start,endSeconds:end,region:String(item.region||''),variant:String(item.variant||''),clipObjectId:/^[a-zA-Z0-9_-]{1,128}$/.test(String(item.clipObjectId||''))?String(item.clipObjectId):null,sourceObjectId:String(item.sourceObjectId),sourceProjectId,reviewerStatus:'approved'};
+        });
+        const seen=new Set();
+        for(const item of signs){const key=[item.gloss,item.region,item.variant].join('|').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();if(seen.has(key))throw Object.assign(new Error('Variante duplicada na biblioteca publicada: '+item.gloss),{status:422});seen.add(key);}
+        for(const item of signs){await objectStorage.get(item.sourceProjectId,item.sourceObjectId);if(item.clipObjectId)await objectStorage.get(item.sourceProjectId,item.clipObjectId);}
+        const library={schemaVersion:1,projectId:'libras-central',language:'pt-BR-LIBRAS',updatedAt:new Date().toISOString(),signs};
+        const directory=path.join(ROOT,'data','libras');await fs.mkdir(directory,{recursive:true});
+        const destination=path.join(directory,'central-avatar-library.json'),temp=destination+'.'+process.pid+'.'+randomBytes(6).toString('hex')+'.tmp';
+        await fs.writeFile(temp,JSON.stringify(library,null,2),{encoding:'utf8',flag:'wx'});await fs.rename(temp,destination);
+        return send(res,200,{ok:true,count:signs.length,updatedAt:library.updatedAt});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao publicar biblioteca de Libras.'});}
+    }
+    if(url.pathname==='/api/libras/library'&&req.method==='GET'){
+      try{
+        const projectId=String(url.searchParams.get('projectId')||'libras-central'),query=String(url.searchParams.get('q')||'').trim().toLocaleLowerCase('pt-BR');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('Projeto inválido.'),{status:400});
+        const directory=path.join(ROOT,'data','libras'),file=path.join(directory,'central-avatar-library.json');
+        let library;try{library=JSON.parse(await fs.readFile(file,'utf8'));}catch(error){if(error.code!=='ENOENT')throw error;const legacyDirectory=path.join(directory,'project-libraries');let legacyFiles=[];try{legacyFiles=(await fs.readdir(legacyDirectory)).filter(name=>/^[a-zA-Z0-9_-]{1,128}\.json$/.test(name));}catch(readError){if(readError.code!=='ENOENT')throw readError;}const migrated=[];for(const name of legacyFiles){const legacy=JSON.parse(await fs.readFile(path.join(legacyDirectory,name),'utf8'));const owner=String(legacy.projectId||name.slice(0,-5));for(const item of legacy.signs||[])migrated.push({...item,sourceProjectId:String(item.sourceProjectId||owner)});}library={schemaVersion:1,projectId:'libras-central',language:'pt-BR-LIBRAS',updatedAt:new Date().toISOString(),signs:migrated};await fs.mkdir(directory,{recursive:true});const temp=file+'.'+process.pid+'.'+randomBytes(6).toString('hex')+'.tmp';await fs.writeFile(temp,JSON.stringify(library,null,2),{encoding:'utf8',flag:'wx'});await fs.rename(temp,file);}
+        const signs=(library.signs||[]).filter(item=>!query||[item.word,item.gloss,item.category,item.description].join(' ').toLocaleLowerCase('pt-BR').includes(query)).map(item=>{const sourceProjectId=String(item.sourceProjectId||'libras-central');return {...item,sourceProjectId,clipUrl:item.clipObjectId?'/api/storage/objects/'+item.clipObjectId+'?projectId='+encodeURIComponent(sourceProjectId):null,sourceUrl:'/api/storage/objects/'+item.sourceObjectId+'?projectId='+encodeURIComponent(sourceProjectId)};});
+        return send(res,200,{schemaVersion:library.schemaVersion,projectId:'libras-central',updatedAt:library.updatedAt,signs});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao consultar biblioteca de Libras.'});}
+    }
+    if(url.pathname==='/api/libras/rig/inspect'&&req.method==='POST'){
+      let workDir='';
+      try{
+        const input=await bodyJson(req,64*1024),projectId=String(input.projectId||''),avatarObjectId=String(input.avatarObjectId||'');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(avatarObjectId))throw Object.assign(new Error('Projeto ou avatar inválido.'),{status:400});
+        const avatar=await objectStorage.get(projectId,avatarObjectId);
+        if(!/\.(glb|gltf)$/i.test(String(avatar.metadata?.filename||'')))throw Object.assign(new Error('O avatar precisa estar em GLB ou GLTF.'),{status:415});
+        workDir=await fs.mkdtemp(path.join(os.tmpdir(),'multiai-libras-rig-'));
+        const inputPath=path.join(workDir,path.basename(avatar.metadata.filename));
+        const reportPath=path.join(workDir,'rig-report.json');
+        await fs.copyFile(avatar.path,inputPath);
+        const blender=process.env.BLENDER_BIN||'blender';
+        execFileSync(blender,['--background','--python',path.join(ROOT,'tools','libras','inspect_avatar_rig.py'),'--','--input',inputPath,'--output',reportPath],{timeout:180000,stdio:'pipe'});
+        const report=JSON.parse(await fs.readFile(reportPath,'utf8'));
+        return send(res,200,{report});
+      }catch(error){return send(res,error.status||503,{error:error.message||'Falha ao inspecionar o rig. Verifique a instalação do Blender e o suporte a GLB/GLTF.'});}
+      finally{if(workDir)await fs.rm(workDir,{recursive:true,force:true}).catch(()=>{});}
+    }
+    if(url.pathname==='/api/libras/visual/status'&&req.method==='GET'){
+      const root=path.resolve(process.env.MULTIAI_LIBRAS_VISUAL_MODEL_PATH||path.join(ROOT,'models','libras-visual'));
+      let manifest=null,checkpointInstalled=false;
+      try{manifest=JSON.parse(await fs.readFile(path.join(root,'model-manifest.json'),'utf8'));}catch{}
+      try{checkpointInstalled=(await fs.stat(path.join(root,'model.pt'))).isFile();}catch{}
+      return send(res,200,{available:checkpointInstalled&&manifest?.task==='LIBRAS-reviewed-clip-classification',installed:checkpointInstalled,modelId:manifest?.modelId||null,classes:manifest?.classes?.length||0,evaluation:manifest?.evaluation||null,reason:!checkpointInstalled?'Modelo visual ainda não treinado ou instalado.':manifest?.task!=='LIBRAS-reviewed-clip-classification'?'Manifesto do classificador visual inválido.':null});
+    }
+    if(url.pathname==='/api/libras/visual/recognize'&&req.method==='POST'){
+      let workDir='';
+      try{
+        const input=await bodyJson(req,64*1024),projectId=String(input.projectId||''),videoObjectId=String(input.videoObjectId||'');
+        const start=Number(input.startSeconds),end=Number(input.endSeconds);
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(videoObjectId))throw Object.assign(new Error('Projeto ou vídeo inválido.'),{status:400});
+        if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start||end-start>120)throw Object.assign(new Error('Informe um intervalo válido de até 120 segundos.'),{status:400});
+        const source=await objectStorage.get(projectId,videoObjectId);
+        const modelRoot=path.resolve(process.env.MULTIAI_LIBRAS_VISUAL_MODEL_PATH||path.join(ROOT,'models','libras-visual'));
+        const modelPath=path.join(modelRoot,'model.pt');
+        try{await fs.access(modelPath);}catch{throw Object.assign(new Error('Modelo visual ainda não treinado. Execute tools/libras/train_visual_model.py e instale o checkpoint em models/libras-visual/model.pt.'),{status:409});}
+        workDir=await fs.mkdtemp(path.join(os.tmpdir(),'multiai-libras-recognition-'));
+        const clipPath=path.join(workDir,'clip.mp4');
+        execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-y','-ss',String(start),'-i',source.path,'-t',String(end-start),'-map','0:v:0','-an','-c:v','libx264','-preset','ultrafast','-crf','24',clipPath],{timeout:120000,stdio:'pipe'});
+        const script=path.join(ROOT,'tools','libras','predict_visual_model.py');
+        const output=execFileSync(process.env.PYTHON||'python',[script,'--input',clipPath,'--model',modelPath],{timeout:180000,encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true});
+        return send(res,200,{...JSON.parse(output),startSeconds:start,endSeconds:end,reviewRequired:true});
+      }catch(error){const detail=String(error.stderr||'').slice(-1200);return send(res,error.status||503,{error:(error.message||'Falha na classificação visual.')+(detail?' · '+detail:''),reviewRequired:true});}
+      finally{if(workDir)await fs.rm(workDir,{recursive:true,force:true}).catch(()=>{});}
+    }
+    if(url.pathname==='/api/libras/segments/propose'&&req.method==='POST'){
+      let workDir='';
+      try{
+        const input=await bodyJson(req,64*1024),projectId=String(input.projectId||''),videoObjectId=String(input.videoObjectId||'');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(videoObjectId))throw Object.assign(new Error('Projeto ou vídeo inválido.'),{status:400});
+        const source=await objectStorage.get(projectId,videoObjectId);
+        if(!String(source.metadata?.mimeType||'').startsWith('video/'))throw Object.assign(new Error('O arquivo de origem não é um vídeo.'),{status:415});
+        workDir=await fs.mkdtemp(path.join(os.tmpdir(),'multiai-libras-proposals-'));
+        const inputPath=path.join(workDir,'source-video'),outputPath=path.join(workDir,'proposals.json');
+        await fs.copyFile(source.path,inputPath);
+        const script=path.join(ROOT,'tools','libras','propose_motion_segments.py');
+        execFileSync(process.env.PYTHON||'python',['-W','ignore',script,'--input',inputPath,'--output',outputPath],{timeout:20*60*1000,stdio:'pipe',windowsHide:true});
+        const result=JSON.parse(await fs.readFile(outputPath,'utf8'));
+        return send(res,200,{...result,videoObjectId,projectId,semanticRecognition:false,reviewRequired:true});
+      }catch(error){const detail=String(error.stderr||'').slice(-1200);return send(res,error.status||503,{error:(error.message||'Falha ao propor intervalos de movimento.')+(detail?' · '+detail:''),hint:'O detector requer Python, opencv-python-headless e numpy. As propostas indicam pausas/movimento, não o significado do sinal.'});}
+      finally{if(workDir)await fs.rm(workDir,{recursive:true,force:true}).catch(()=>{});}
+    }
+    if(url.pathname==='/api/libras/segments/extract'&&req.method==='POST'){
+      let workDir='';
+      try{
+        const input=await bodyJson(req,64*1024),projectId=String(input.projectId||''),videoObjectId=String(input.videoObjectId||'');
+        const start=Number(input.startSeconds),end=Number(input.endSeconds);
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(videoObjectId))throw Object.assign(new Error('Projeto ou vídeo inválido.'),{status:400});
+        if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start||end-start>120)throw Object.assign(new Error('Intervalo inválido. Cada clipe deve ter até 120 segundos.'),{status:400});
+        const source=await objectStorage.get(projectId,videoObjectId);
+        if(!String(source.metadata?.mimeType||'').startsWith('video/'))throw Object.assign(new Error('O arquivo de origem não é um vídeo.'),{status:415});
+        workDir=await fs.mkdtemp(path.join(os.tmpdir(),'multiai-libras-'));
+        const outputPath=path.join(workDir,'segment.mp4');
+        execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-y','-ss',String(start),'-i',source.path,'-t',String(end-start),'-map','0:v:0','-an','-c:v','libx264','-preset','veryfast','-crf','18',outputPath],{timeout:120000,stdio:'pipe'});
+        const object=await objectStorage.put(createReadStream(outputPath),{projectId,filename:'libras-segment-'+randomBytes(8).toString('hex')+'.mp4',mimeType:'video/mp4'});
+        return send(res,201,{clip:object,sourceVideoId:videoObjectId,startSeconds:start,endSeconds:end});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao extrair o segmento LIBRAS. Verifique se FFmpeg está instalado.'});}
+      finally{if(workDir)await fs.rm(workDir,{recursive:true,force:true}).catch(()=>{});}
+    }
+
+    if(url.pathname==='/api/libras/status'&&req.method==='GET'){const neural=await librasNeuralRuntime.inspect(),blender=await librasBlenderRuntime.inspect();return send(res,200,{...librasRuntime.status(),neural,blender,animation:{available:Boolean(librasAnimationManifest&&blender.available),state:!librasAnimationManifest?'awaiting-authorized-animation-dictionary':blender.available?'mms-render-ready':'manifest-imported-engine-or-dictionary-pending',mappedSigns:librasAnimationManifest?.clips.length||0,license:librasAnimationManifest?.license||null}});}
+    if(url.pathname==='/api/libras/animation-manifest'&&req.method==='POST'){try{const input=await bodyJson(req,5*1024*1024);const manifest=validateLibrasAnimationManifest(input);await fs.mkdir(path.dirname(librasAnimationManifestPath),{recursive:true});const temp=librasAnimationManifestPath+'.'+process.pid+'.'+randomBytes(6).toString('hex')+'.tmp';await fs.writeFile(temp,JSON.stringify(manifest,null,2),{encoding:'utf8',flag:'wx'});await fs.rename(temp,librasAnimationManifestPath);librasAnimationManifest=manifest;return send(res,200,{ok:true,animation:{available:true,mappedSigns:manifest.clips.length,license:manifest.license}});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao importar manifesto de animação LIBRAS.'});}}
+    if(url.pathname==='/api/libras/mms'&&req.method==='POST'){try{if(!librasAnimationManifest)throw Object.assign(new Error('Importe primeiro um manifesto de clipes LIBRAS com direitos de uso confirmados.'),{status:409});const input=await bodyJson(req,2*1024*1024);const csv=createLibrasMmsCsv(input.segments,librasAnimationManifest);res.writeHead(200,{'content-type':'text/csv; charset=utf-8','content-disposition':'attachment; filename="multiai-libras-sequence.mms.csv"','cache-control':'no-store','x-content-type-options':'nosniff'});return res.end(csv);}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao gerar sequência MMS.'});}}
+    if(url.pathname==='/api/libras/corpus'&&req.method==='POST'){try{const contentType=String(req.headers['content-type']||'').toLowerCase();if(!contentType.includes('text/csv')&&!contentType.includes('application/vnd.ms-excel')&&!contentType.includes('application/octet-stream'))throw Object.assign(new Error('Envie o corpus no formato CSV.'),{status:415});return send(res,200,{corpus:await librasRuntime.importCorpus(req)});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao importar o corpus LIBRAS.'});}}
+    if(url.pathname==='/api/libras/translate'&&req.method==='POST'){try{const input=await bodyJson(req,128*1024);return send(res,200,await librasRuntime.translate({projectId:String(input.projectId||''),text:String(input.text||''),language:String(input.language||'pt-BR')}));}catch(error){return send(res,error.status||500,{error:error.message||'Falha na tradução para LIBRAS.'});}}
+    if(url.pathname==='/api/libras/neural/status'&&req.method==='GET')return send(res,200,await librasNeuralRuntime.inspect());
+    if(url.pathname==='/api/libras/neural/translate'&&req.method==='POST'){try{const input=await bodyJson(req,128*1024);return send(res,200,await librasNeuralRuntime.translate({projectId:String(input.projectId||''),text:String(input.text||''),language:String(input.language||'pt-BR')}));}catch(error){return send(res,error.status||500,{error:error.message||'Falha na tradução neural LIBRAS.'});}}
+    if(url.pathname==='/api/libras/neural/review'&&req.method==='POST'){try{const input=await bodyJson(req,64*1024);return send(res,200,{neural:await librasNeuralRuntime.approveReview({reviewers:input.reviewers,metrics:input.metrics,testSamples:Number(input.testSamples),protocolVersion:String(input.protocolVersion||'libras-review-v1')})});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao registrar revisão linguística.'});}}
+    if(url.pathname==='/api/libras/blender/diagnostic-preview'&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,64*1024),projectId=String(input.projectId||'');
+        if(input.diagnosticOnly!==true)throw Object.assign(new Error('Ative explicitamente o modo de diagnóstico.'),{status:400});
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('Projeto inválido.'),{status:400});
+        const sequence=await objectStorage.get(projectId,String(input.sequenceAssetId||''));
+        if(!String(sequence.metadata?.mimeType||'').toLowerCase().includes('csv'))throw Object.assign(new Error('Envie um arquivo CSV MMS.'),{status:415});
+        const outputDir=path.resolve(process.env.MULTIAI_LIBRAS_BLENDER_OUTPUT_PATH||path.join(ROOT,'data','libras','blender-output'));
+        await fs.mkdir(outputDir,{recursive:true});
+        const renderId=randomBytes(16).toString('hex');
+        const outputPath=path.join(outputDir,renderId+'.diagnostic.mp4');
+        const previewPath=path.join(outputDir,renderId+'.diagnostic.preview.json');
+        const rendered=await librasBlenderRuntime.render({projectId,csvPath:sequence.path,outputPath,previewPath,approvedReview:false,diagnosticOnly:true});
+        const asset=await objectStorage.put(createReadStream(outputPath),{projectId,filename:'mms-diagnostic-not-libras-validated-'+rendered.jobId+'.mp4',mimeType:'video/mp4'});
+        const animationAsset=await objectStorage.put(createReadStream(previewPath),{projectId,filename:'mms-diagnostic-not-libras-validated-'+rendered.jobId+'.preview.json',mimeType:'application/json'});
+        return send(res,201,{render:rendered,asset,animationAsset,mode:'diagnostic-only',linguisticStatus:'not-validated',notice:'Pré-visualização técnica do motor MMS. O movimento pode pertencer a outra língua de sinais ou a um glossário genérico; não constitui tradução LIBRAS nem deve entrar na composição final.'});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha na pré-visualização diagnóstica MMS.'});}
+    }
+    if(url.pathname==='/api/libras/blender/render'&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,64*1024),projectId=String(input.projectId||'');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('Projeto inválido.'),{status:400});
+        const reviewers=Array.isArray(input.reviewers)?input.reviewers:[];
+        if(input.humanReviewApproved!==true||reviewers.length<2||new Set(reviewers.map(item=>String(item?.id||''))).size!==reviewers.length||reviewers.some(item=>!String(item?.id||'').trim()||!['deaf-native','fluent-professional'].includes(item?.profile)))throw Object.assign(new Error('A renderização exige aprovação humana explícita e dois revisores independentes identificados.'),{status:403});
+        const sequence=await objectStorage.get(projectId,String(input.sequenceAssetId||''));
+        if(!String(sequence.metadata?.mimeType||'').toLowerCase().includes('csv'))throw Object.assign(new Error('O asset da sequência deve ser CSV MMS.'),{status:415});
+        const outputDir=path.resolve(process.env.MULTIAI_LIBRAS_BLENDER_OUTPUT_PATH||path.join(ROOT,'data','libras','blender-output'));
+        await fs.mkdir(outputDir,{recursive:true});
+        const renderId=randomBytes(16).toString('hex');
+        const outputPath=path.join(outputDir,renderId+'.mp4');
+        const previewPath=path.join(outputDir,renderId+'.animation.preview.json');
+        const rendered=await librasBlenderRuntime.render({projectId,csvPath:sequence.path,outputPath,previewPath,approvedReview:true});
+        const asset=await objectStorage.put(createReadStream(outputPath),{projectId,filename:'libras-avatar-'+rendered.jobId+'.mp4',mimeType:'video/mp4'});
+        const animationAsset=await objectStorage.put(createReadStream(previewPath),{projectId,filename:'libras-avatar-'+rendered.jobId+'.animation.preview.json',mimeType:'application/json'});
+        return send(res,201,{render:rendered,asset,animationAsset,retargeting:{status:'preview-exported-not-retargeted',note:'O JSON exportado contém transformações e blendshapes do personagem MMS. É necessário validar e retargetar para o rig GLB do MultiAI antes de usar esse avatar na composição.'},review:{approved:true,reviewers:reviewers.map(item=>({id:String(item.id),profile:item.profile})),approvedAt:new Date().toISOString()}});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha no render MMS/Blender.'});}
+    }
+    if(url.pathname==='/api/subtitles/catalog'&&req.method==='GET')return send(res,200,{models:subtitleRuntime.catalog(),formats:['srt','vtt','ass','json']});
+    if(url.pathname==='/api/subtitles/status'&&req.method==='GET')return send(res,200,await subtitleRuntime.inspect());
+    if(url.pathname==='/api/subtitles/install'&&req.method==='POST')return send(res,202,{job:subtitleRuntime.installJob()});
+    if(url.pathname==='/api/subtitles/jobs'&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,32768),projectId=String(input.projectId||''),mediaId=String(input.mediaId||'');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(mediaId))throw Object.assign(new Error('Projeto ou arquivo de mídia inválido.'),{status:400});
+        const media=await objectStorage.get(projectId,mediaId),mime=String(media.metadata?.mimeType||'').toLowerCase();
+        if(!mime.startsWith('audio/')&&!mime.startsWith('video/'))throw Object.assign(new Error('Selecione um arquivo de áudio ou vídeo.'),{status:415});
+        const runtime=await subtitleRuntime.inspect();if(!runtime.installed)throw Object.assign(new Error('Instale o runtime de legendas antes de iniciar a transcrição.'),{status:409});
+        return send(res,202,{job:subtitleRuntime.submit({projectId,mediaId,model:String(input.model||'small'),language:String(input.language||'auto'),formats:Array.isArray(input.formats)?input.formats:['srt','vtt'],wordTimestamps:input.wordTimestamps!==false})});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao iniciar a transcrição.'});}
+    }
+    const subtitleJobMatch=url.pathname.match(new RegExp('^/api/subtitles/jobs/([a-f0-9-]{36})$'));
+    if(subtitleJobMatch&&req.method==='GET'){try{return send(res,200,{job:subtitleRuntime.get(subtitleJobMatch[1])});}catch(error){return send(res,error.status||404,{error:error.message});}}
+    if(subtitleJobMatch&&req.method==='DELETE'){try{return send(res,200,{job:await subtitleRuntime.cancel(subtitleJobMatch[1])});}catch(error){return send(res,error.status||404,{error:error.message});}}
+    if(url.pathname==='/api/facefusion/analyze-frame'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,200,{analysis:await faceFusionRuntime.analyzeFrame({projectId:String(input.projectId||''),sourceObjectId:String(input.sourceObjectId||''),frameNumber:input.frameNumber,faceSelectorOrder:String(input.faceSelectorOrder||'left-right')})});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao detectar rostos no quadro.'});}}
+     if(url.pathname==='/api/facefusion/status'&&req.method==='GET'){try{return send(res,200,await faceFusionRuntime.inspect());}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao inspecionar FaceFusion.'});}}
+    if(url.pathname==='/api/facefusion/jobs'&&req.method==='POST'){try{const input=await bodyJson(req,64*1024);return send(res,202,{job:await faceFusionRuntime.submit(input)});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao iniciar FaceFusion.'});}}
+    const faceFusionJobId=url.pathname.startsWith('/api/facefusion/jobs/')?url.pathname.slice('/api/facefusion/jobs/'.length):'';
+    const validFaceFusionJobId=/^[a-f0-9-]{36}$/.test(faceFusionJobId);
+    if(validFaceFusionJobId&&req.method==='GET'){try{return send(res,200,{job:faceFusionRuntime.get(faceFusionJobId)});}catch(error){return send(res,error.status||404,{error:error.message||'Job FaceFusion não encontrado.'});}}
+    if(validFaceFusionJobId&&req.method==='DELETE'){try{return send(res,200,{job:await faceFusionRuntime.cancel(faceFusionJobId)});}catch(error){return send(res,error.status||404,{error:error.message||'Falha ao cancelar job FaceFusion.'});}}
+    if(url.pathname==='/api/avatar-lipsync/catalog'&&req.method==='GET')return send(res,200,{engines:avatarLipSync.catalog()});
+    if(url.pathname==='/api/avatar-lipsync/hardware'&&req.method==='GET')return send(res,200,await avatarLipSync.hardware());
+    if(url.pathname==='/api/avatar-lipsync/faces'&&req.method==='POST'){try{const input=await bodyJson(req,16384);const runtime=await avatarLipSync.inspect(String(input.engine||''));if(!runtime.installed||!runtime.faceDetectorInstalled)throw Object.assign(new Error('Instale primeiro o runtime, o OpenCV e o detector YuNet.'),{status:409});return send(res,200,{analysis:await avatarLipSync.scanFaces({projectId:String(input.projectId||''),videoId:String(input.videoId||''),engine:String(input.engine||'')})});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao analisar rostos.'});}}
+    if(url.pathname==='/api/avatar-lipsync/status'&&req.method==='GET'){try{return send(res,200,await avatarLipSync.inspect(String(url.searchParams.get('engine')||'')));}catch(error){return send(res,error.status||500,{error:error.message});}}
+    if(url.pathname==='/api/avatar-lipsync/install'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,202,{job:avatarLipSync.installJob({engine:String(input.engine||'')})});}catch(error){return send(res,error.status||500,{error:error.message});}}
+    if(url.pathname==='/api/avatar-lipsync/jobs'&&req.method==='POST'){
+      try{const input=await bodyJson(req,32768),projectId=String(input.projectId||''),task=String(input.task||''),assets=input.assets||{},required=task==='image-audio'?[['imageId','image/'],['audioId','audio/']]:task==='video-audio'?[['videoId','video/'],['audioId','audio/']]:[];if(!required.length)throw Object.assign(new Error('Operação inválida.'),{status:400});for(const [key,prefix] of required){if(!/^[a-zA-Z0-9_-]{1,128}$/.test(String(assets[key]||'')))throw Object.assign(new Error('Arquivo obrigatório ausente: '+key),{status:400});const item=await objectStorage.get(projectId,String(assets[key]));if(!String(item.metadata?.mimeType||'').toLowerCase().startsWith(prefix))throw Object.assign(new Error('Tipo de mídia inválido: '+key),{status:400});}const engine=String(input.engine||''),runtime=await avatarLipSync.inspect(engine);if(!runtime.installed)throw Object.assign(new Error('O ambiente e os checkpoints deste motor ainda não estão instalados.'),{status:409});if(!runtime.hardwareCompatible)throw Object.assign(new Error('GPU NVIDIA/CUDA não compatível ou VRAM abaixo de '+runtime.requirements.minimumVramGB+' GB.'),{status:409});return send(res,202,{job:avatarLipSync.submit({projectId,engine,task,assets,options:input.options||{}})});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao enfileirar inferência.'});}
+    }
+    const avatarJobMatch=url.pathname.match(/^\/api\/avatar-lipsync\/jobs\/([a-f0-9-]{36})(?:\/(output))?$/);
+    if(avatarJobMatch&&req.method==='GET'){try{if(avatarJobMatch[2]){const item=avatarLipSync.output(avatarJobMatch[1]);res.writeHead(200,{'content-type':'video/mp4','content-length':item.size,'content-disposition':'attachment; filename="'+item.fileName.replace(/"/g,'')+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}return send(res,200,{job:avatarLipSync.get(avatarJobMatch[1])});}catch(error){return send(res,error.status||404,{error:error.message});}}
+    if(avatarJobMatch&&req.method==='DELETE'){try{return send(res,200,{job:await avatarLipSync.cancel(avatarJobMatch[1])});}catch(error){return send(res,error.status||404,{error:error.message});}}
+    if(url.pathname==='/api/avatar-lipsync/preflight'&&req.method==='POST'){
+      const input=await bodyJson(req,16*1024);
+      try{
+        const projectId=String(input.projectId||''),task=String(input.task||''),assets=input.assets||{};
+        const required=task==='image-audio'?[['imageId','image/'],['audioId','audio/']]:task==='video-audio'?[['videoId','video/'],['audioId','audio/']]:[];
+        if(!required.length)throw Object.assign(new Error('Operação de avatar/lipsync inválida.'),{status:400});
+        for(const [key,prefix] of required){
+          if(!/^[a-zA-Z0-9_-]{1,128}$/.test(String(assets[key]||'')))throw Object.assign(new Error('Arquivo obrigatório ausente: '+key),{status:400});
+          const item=await objectStorage.get(projectId,String(assets[key]));
+          if(!String(item.metadata?.mimeType||'').toLowerCase().startsWith(prefix))throw Object.assign(new Error('Tipo de mídia inválido para '+key+'.'),{status:400});
+        }
+        return send(res,200,{result:await avatarLipSync.preflight({projectId,engine:input.engine,task})});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha no preflight de avatar/lipsync.'});}
+    }
+    if(url.pathname==='/api/video-ai-upscaling/status'&&req.method==='GET')return send(res,200,await videoAIUpscaling.status());
+    if(url.pathname==='/api/video-ai-upscaling/run'&&req.method==='POST'){
+      const input=await bodyJson(req,64*1024);
+      try{return send(res,200,{result:await videoAIUpscaling.upscale(input)});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha na super-resolução por IA.'});}
+    }
+    if(url.pathname==='/api/video-ai-enhancement/status'&&req.method==='GET')return send(res,200,await videoAIEnhancement.status());
+    if(url.pathname==='/api/video-ai-enhancement/run'&&req.method==='POST'){
+      const input=await bodyJson(req,64*1024);
+      try{return send(res,200,{result:await videoAIEnhancement.enhance(input)});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha na edição automática por IA.'});}
+    }
+    if(url.pathname==='/api/video-post-production/render'&&req.method==='POST'){
+      const input=await bodyJson(req,1024*1024);
+      try{return send(res,200,{result:await videoPostProduction.render(input)});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha na renderização audiovisual.'});}
+    }
+    const exportMatch=url.pathname.match(/^\/api\/video-post-production\/exports\/([a-f0-9-]{36})$/);
+    if(exportMatch&&req.method==='GET'){
+      try{const item=await videoPostProduction.get(exportMatch[1]);res.writeHead(200,{'content-type':'video/mp4','content-length':item.size,'content-disposition':'attachment; filename="multiai-export.mp4"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
+      catch(error){return send(res,error.status||404,{error:error.message||'Exportação não encontrada.'});}
+    }
+    if(url.pathname==='/api/video-orchestrator/capabilities'&&req.method==='GET')return send(res,200,{models:listVideoModelCapabilities()});
+    if(url.pathname==='/api/provider-accounts/status'&&req.method==='GET'){try{return send(res,200,await getProviderAccountStatuses({providerCall,configuredProviders:[...configuredVideoProviders]}));}catch(error){return send(res,error.status||502,{error:error.message||'Falha ao consultar saldos dos provedores.'});}}
+    if(url.pathname==='/api/video-orchestrator/estimate'&&req.method==='POST'){try{const input=await bodyJson(req,65536);const common={durationSeconds:input.durationSeconds,resolution:input.resolution,mode:input.mode,transitionMode:input.transitionMode,audioMode:input.audioMode,variantsCount:input.variantsCount};if(input.providerId==='automatic'){const ids=['kling','veo','runway','replicate','fal'].filter(id=>configuredVideoProviders.has(id)&&(!Array.isArray(input.allowedProviders)||input.allowedProviders.includes(id)));const defaults={kling:Number(common.durationSeconds)>30?'kling-4.5-preview':'kling-4.0',veo:'veo-3.1-fast-generate-001',runway:'Gen-4.5'};const estimates=ids.map(providerId=>estimateVideoGeneration({...common,providerId,model:input.models?.[providerId]||defaults[providerId]||input.model||''}));return send(res,200,{estimates});}return send(res,200,{estimate:estimateVideoGeneration({...common,providerId:String(input.providerId||''),model:String(input.model||'')})});}catch(error){return send(res,error.status||400,{error:error.message||'Falha ao estimar geração de vídeo.'});}}
+    if(url.pathname==='/api/video-restoration-dependencies/catalog'&&req.method==='GET')return send(res,200,{components:videoRestorationDependencies.catalog()});
+    if(url.pathname==='/api/video-restoration-dependencies/status'&&req.method==='GET')return send(res,200,await videoRestorationDependencies.inspect());
+    if(url.pathname==='/api/video-restoration-dependencies/install'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,200,{installation:await videoRestorationDependencies.install(String(input.component||''))});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao preparar dependência de restauração.'});}}
+    if(url.pathname==='/api/video-restoration-dependencies/verify-weights'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,200,{manifest:await videoRestorationDependencies.verifyWeights(String(input.component||''))});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao calcular SHA-256 dos pesos.'});}}
+    if(url.pathname==='/api/video-restoration-dependencies/validate-workflow'&&req.method==='POST'){try{const input=await bodyJson(req,1024*1024);return send(res,200,{validation:videoRestorationDependencies.validateWorkflow(input.workflow)});}catch(error){return send(res,error.status||400,{error:error.message||'Falha ao validar workflow de restauração.'});}}
+    if(url.pathname==='/api/video-restoration-dependencies/validate-pipeline'&&req.method==='POST'){try{const input=await bodyJson(req,1024*1024);return send(res,200,{pipeline:videoRestorationDependencies.validatePipelineWorkflow(input.workflow)});}catch(error){return send(res,error.status||400,{error:error.message||'Falha na validação da cadeia de restauração.'});}}
+    if (url.pathname === '/api/prompt-quality/review' && req.method === 'POST') return await reviewPrompt(req, res);
+    if (url.pathname === '/api/providers/request' && req.method === 'POST') return await providerRequest(req, res);
+    if (url.pathname === '/api/video-orchestrator' || url.pathname.startsWith('/api/video-orchestrator/')) { const handled = await videoOrchestrator.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
+    if (url.pathname === '/api/video-jobs' || url.pathname.startsWith('/api/video-jobs/')) { const handled = await videoJobs.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
+    return send(res, 404, { error: 'Endpoint não encontrado.' });
+  } catch (error) { return send(res, error.status || 500, { error: error.message || 'Erro interno.' }); }
+});
+server.on('upgrade', (_req, socket) => socket.destroy());
+
+server.listen(PORT, HOST, () => {
+  process.stdout.write('MultiAI Node secure backend listening on ' + HOST + ':' + PORT + '\\n');
+  process.stdout.write('[MultiAI] Workflows nativos habilitados; inicialização automática do runtime legado desativada.\\n');
+});
+));
     if(providerCredentialMatch&&['GET','PUT','DELETE'].includes(req.method)){
       const providerId=providerCredentialMatch[1];
       if(!providerOrigins[providerId])return send(res,404,{error:'Provedor não permitido.'});
