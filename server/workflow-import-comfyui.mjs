@@ -40,8 +40,11 @@ export function convertComfyWorkflow(input,{name='Imported workflow'}={}) {
     const inputs={...(node.inputs||{})};
     if(Array.isArray(node.widgets_values)) inputs.widgetsValues=node.widgets_values;
     const item={id,type:mapped||'legacy.unsupported',label:sourceType,inputs,metadata:{source:'comfyui-json',sourceNodeId:String(node.id??index),sourceType}};
-    if(mapped) converted.push({id,sourceType,targetType:mapped});
-    else {Object.assign(item,unsupported(sourceType));unsupportedNodes.push({id,sourceType});}
+    // Mapping identifies a planned native equivalent, not an implementation.
+    // Until a tested adapter is registered, every imported node stays non-executable.
+    Object.assign(item,unsupported(sourceType));
+    if(mapped) converted.push({id,sourceType,targetType:mapped,status:'mapped-not-implemented'});
+    unsupportedNodes.push({id,sourceType,targetType:mapped||null});
     return item;
   });
   const edges=[];
@@ -64,5 +67,5 @@ export function convertComfyWorkflow(input,{name='Imported workflow'}={}) {
   if(validEdges.length!==edges.length) warnings.push((edges.length-validEdges.length)+' conexão(ões) inválida(s) foram descartadas.');
   const workflow=createWorkflow({name, nodes:normalized, edges:validEdges, outputs:[]});
   workflow.metadata={importedFrom:'comfyui',importedAt:new Date().toISOString(),sourceVersion:source.version||null};
-  return {workflow,report:{source:'comfyui-json',converted:converted.length,unsupported:unsupportedNodes,warnings,canExecute:unsupportedNodes.length===0}};
+  return {workflow,report:{source:'comfyui-json',converted:converted.length,unsupported:unsupportedNodes,warnings,canExecute:false}};
 }
