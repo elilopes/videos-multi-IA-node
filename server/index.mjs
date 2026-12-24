@@ -999,7 +999,7 @@ server.headersTimeout = 60 * 1000;
     }
     if (url.pathname === '/api/session' && req.method === 'DELETE') return send(res, 200, { authenticated: false }, { 'set-cookie': cookie('', 0) });
     if (!authenticated(req)) return send(res, 401, { error: 'Sessão expirada ou não autenticada.' });
-    const providerCredentialMatch=url.pathname.match(new RegExp('^/api/provider-credentials/([a-z0-9-]{1,64});
+    const providerCredentialMatch=url.pathname.match(new RegExp('^/api/provider-credentials/([a-z0-9-]{1,64})' + '$'));
     if(providerCredentialMatch&&['GET','PUT','DELETE'].includes(req.method)){
       const providerId=providerCredentialMatch[1];
       if(!providerOrigins[providerId])return send(res,404,{error:'Provedor não permitido.'});
