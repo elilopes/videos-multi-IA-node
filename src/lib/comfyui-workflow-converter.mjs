@@ -120,7 +120,7 @@ function expandComfySubgraphs(workflow) {
     const localLinks = normalizeLinks(definition.links, instance);
     const exposedWidgets = Array.isArray(definition.widgets) ? definition.widgets : [];
     const proxyWidgets = instance?.properties?.proxyWidgets ?? instance?.proxyWidgets;
-    if (exposedWidgets.length && !Array.isArray(proxyWidgets)) {
+    if (exposedWidgets.length && (!Array.isArray(proxyWidgets) || proxyWidgets.length === 0)) {
       errors.push(issue('subgraph_proxy_widget_mapping_missing', 'A definição expõe widgets, mas a instância não contém proxyWidgets para mapear seus valores.', instance));
     } else if (Array.isArray(proxyWidgets)) {
       for (let index = 0; index < proxyWidgets.length; index++) {
