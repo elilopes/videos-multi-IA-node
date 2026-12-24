@@ -974,6 +974,11 @@ server.headersTimeout = 60 * 1000;
     }
     if (url.pathname === '/api/local-ai/ollama' && req.method === 'GET') return send(res, 200, { result: await ollamaRuntime.detect() });
     if (url.pathname === '/api/workflows/native/capabilities' && req.method === 'GET') return send(res, 200, nativeWorkflowService.capabilities());
+    if (url.pathname === '/api/workflows/native/nodes' && req.method === 'GET') return send(res, 200, { nodes: nativeNodeLibrary.catalog(), capabilities: nativeNodeLibrary.capabilities() });
+    if (url.pathname === '/api/local/python-runtime' && req.method === 'GET') {
+      try { return send(res, 200, await pythonRuntimeManager.detect({ refresh: url.searchParams.get('refresh') === '1' })); }
+      catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao detectar ambiente Python.' }); }
+    }
     if (url.pathname === '/api/workflows/native/import' && req.method === 'POST') {
       try {
         const input = await bodyJson(req, 12 * 1024 * 1024);
