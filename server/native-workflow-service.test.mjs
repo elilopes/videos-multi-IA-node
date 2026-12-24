@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createWorkflow } from './workflow-engine.mjs';
 import { createNativeWorkflowService } from './native-workflow-service.mjs';
+import { createNativeNodeLibrary } from './native-node-library.mjs';
 
 test('native workflow service persists definitions and executes inline without owning a job queue',async()=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-native-'));
@@ -28,4 +29,46 @@ test('native service recovers workflow definitions from the old and new state fo
 test('native service preserves imported unsupported graphs with legacy port names',async()=>{
  const service=createNativeWorkflowService();const workflow=createWorkflow({id:'legacy-graph',nodes:[{id:'load',type:'image.load',status:'unsupported',executable:false,inputs:{image:'ref.png'}},{id:'custom',type:'legacy.unsupported',status:'unsupported',executable:false,inputs:{}}],edges:[{id:'legacy-link',from:{node:'load',port:'0'},to:{node:'custom',port:'0'}}]});
  const saved=await service.save(workflow);assert.equal(saved.edges.length,1);await assert.rejects(()=>service.executeInline('legacy-graph'),/não possui implementação nativa/);
+});
+
+
+test('native model operators load checkpoint, chained LoRAs, VAE and ControlNet inputs into one Diffusers job',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-native-operators-'));
+ try{
+  const modelsRoot=path.join(dir,'models');await mkdir(path.join(modelsRoot,'cog5','loras'),{recursive:true});await mkdir(path.join(modelsRoot,'controlnet'),{recursive:true});await mkdir(path.join(modelsRoot,'vae'),{recursive:true});
+  await writeFile(path.join(modelsRoot,'cog5','model_index.json'),'{}');await writeFile(path.join(modelsRoot,'cog5','loras','style.safetensors'),'lora');
+  await writeFile(path.join(modelsRoot,'controlnet','config.json'),'{}');await writeFile(path.join(modelsRoot,'vae','config.json'),'{}');await writeFile(path.join(modelsRoot,'control.png'),'image');
+  let invoked;
+  const library=createNativeNodeLibrary({modelsRoot,pythonRuntime:{invoke:async(operation,payload,options)=>{invoked={operation,payload,options};return {path:'generated.mp4',frames:8,seed:7};}}});
+  const service=createNativeWorkflowService({nodeTypes:library.nodeTypes});
+  const workflow=createWorkflow({id:'operators-workflow',nodes:[
+   {id:'model',type:'model.checkpoint.load',inputs:{model:'cog5'}},
+   {id:'lora',type:'model.lora.apply',inputs:{lora:'cog5/loras/style.safetensors',scale:0.75}},
+   {id:'vae',type:'model.vae.load',inputs:{vae:'vae'}},
+   {id:'controlnet',type:'model.controlnet.load',inputs:{controlnet:'controlnet'}},
+   {id:'image',type:'image.load',inputs:{path:'control.png'}},
+   {id:'prompt',type:'text.encode',inputs:{text:'A cinematic tracking shot'}},
+   {id:'generate',type:'video.generate',inputs:{frames:8,fps:8,width:832,height:480,steps:12,cfg:5,seed:7,controlnetScale:0.8,offload:'model',quantization:'none'}}
+  ],edges:[
+   {from:{node:'model',port:'model'},to:{node:'lora',port:'model'}},
+   {from:{node:'model',port:'model'},to:{node:'generate',port:'model'}},
+   {from:{node:'lora',port:'pipeline'},to:{node:'generate',port:'pipeline'}},
+   {from:{node:'vae',port:'vae'},to:{node:'generate',port:'vae'}},
+   {from:{node:'controlnet',port:'controlnet'},to:{node:'generate',port:'controlnet'}},
+   {from:{node:'image',port:'image'},to:{node:'generate',port:'controlImage'}},
+   {from:{node:'prompt',port:'prompt'},to:{node:'generate',port:'prompt'}}
+  ],outputs:[{name:'video',node:'generate',port:'video'}]});
+  await service.save(workflow);
+  const result=await service.executeInline('operators-workflow',{projectId:'project-ops'},{jobId:'job-ops'});
+  assert.equal(result.outputs.video.path,'generated.mp4');
+  assert.equal(invoked.operation,'generate_video');
+  assert.equal(invoked.payload.modelId,'cog5');
+  assert.equal(invoked.payload.loras[0].name,'style.safetensors');
+  assert.equal(invoked.payload.loras[0].weight,0.75);
+  assert.equal(invoked.payload.vaePath,path.join(modelsRoot,'vae'));
+  assert.equal(invoked.payload.controlnetPath,path.join(modelsRoot,'controlnet'));
+  assert.equal(invoked.payload.controlImagePath,path.join(modelsRoot,'control.png'));
+  assert.equal(invoked.payload.controlnetScale,0.8);
+  assert.equal(invoked.payload.offload,'model');
+ }finally{await rm(dir,{recursive:true,force:true});}
 });
