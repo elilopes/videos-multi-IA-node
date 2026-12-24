@@ -159,6 +159,48 @@ const proxyWidgetWorkflow = {
   }] },
 };
 
+const customNodeRoot = process.env.COMFYUI_RUNTIME_ROOT || '/tmp/ComfyUI';
+const customNodePython = process.env.COMFYUI_PYTHON || 'python';
+const versionSource = readFileSync(path.join(customNodeRoot, 'comfyui_version.py'), 'utf8');
+const comfyVersion = versionSource.match(/__version__\\s*=\\s*['"]([^'"]+)['"]/)?.[1];
+assert.ok(comfyVersion, 'Versão do ComfyUI não encontrada para o teste do gerenciador.');
+const packageTemp = mkdtempSync(path.join(os.tmpdir(), 'multiai-custom-node-ci-'));
+const packageZip = path.join(packageTemp, 'custom-node.zip');
+const createFixtureZip = String.raw`
+import json,sys,zipfile
+target,version=sys.argv[1],sys.argv[2]
+root="multiai-test-custom-node-main/"
+with zipfile.ZipFile(target,"w",zipfile.ZIP_DEFLATED) as z:
+ z.writestr(root+"__init__.py","NODE_CLASS_MAPPINGS = {}\\n")
+ z.writestr(root+"requirements.txt","")
+ z.writestr(root+"pyproject.toml",'[project]\\nname = "multiai-test-custom-node"\\nversion = "1.0.0"\\nrequires-python = ">=3.10,<3.14"\\ndependencies = []\\n')
+ z.writestr(root+"multiai-node.json",json.dumps({"name":"MultiAI CI Test Node","version":"1.0.0","minComfyUIVersion":version,"maxComfyUIVersion":version}))
+`;
+let customNodeManagerResult;
+try {
+  execFileSync(customNodePython, ['-c', createFixtureZip, packageZip, comfyVersion], { stdio: 'pipe' });
+  const zipBytes = readFileSync(packageZip);
+  const manager = createComfyCustomNodeManager({
+    getRuntime: async () => ({ installed: true, root: customNodeRoot, python: customNodePython }),
+    fetchImpl: async () => new Response(zipBytes, { status: 200, headers: { 'content-length': String(zipBytes.length) } }),
+  });
+  const installed = await manager.install({ repository: 'https://github.com/multiai-test/ComfyUI-TestCustomNode', ref: 'main', name: 'multiai-test-custom-node' });
+  assert.equal(installed.installed, 'multiai-test-custom-node');
+  assert.equal(installed.compatibility.compatible, true);
+  const inventory = await manager.list();
+  assert.ok(inventory.nodes.some(node => node.id === 'multiai-test-custom-node' && node.managed));
+  const updated = await manager.update({ repository: 'https://github.com/multiai-test/ComfyUI-TestCustomNode', ref: 'main', name: 'multiai-test-custom-node' });
+  assert.equal(updated.updated, true);
+  const verification = await manager.verify();
+  assert.equal(verification.pipCheck.ok, true, 'pip check falhou após instalar o custom node de teste.');
+  const removed = await manager.remove({ name: 'multiai-test-custom-node' });
+  assert.equal(removed.removed, 'multiai-test-custom-node');
+  assert.ok(!(await manager.list()).nodes.some(node => node.id === 'multiai-test-custom-node'));
+  customNodeManagerResult = { installed: installed.installed, updated: updated.updated, compatiblePython: installed.compatibility.pythonVersion, comfyVersion, pipCheck: verification.pipCheck.ok, removed: removed.removed };
+} finally {
+  rmSync(packageTemp, { recursive: true, force: true });
+}
+
 const results = [];
 results.push(await executeOnComfyUI(objectInfo, simpleWorkflow, 'workflow visual simples', 42));
 results.push(await executeOnComfyUI(objectInfo, siblingSubgraphsWorkflow, 'cadeia de dois subgrafos irmãos no formato atual', 42));
@@ -168,5 +210,6 @@ console.log(JSON.stringify({
   ok: true,
   comfyui: baseUrl,
   scenarios: results,
+  customNodeManager: customNodeManagerResult,
   elapsedMs: Date.now() - startedAt,
 }, null, 2));
