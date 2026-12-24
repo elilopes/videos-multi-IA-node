@@ -7,7 +7,7 @@ import { convertComfyVisualWorkflow } from '../lib/comfyui-workflow-converter.mj
 import { classifyComfyOutputAsset, getComfyMediaUploadAdapter, getComfyUploadedInputValue, parseComfyMediaMappings } from '../lib/comfyui-media-mapping.mjs';
 
 type Workflow={id:string;projectId:string;name:string;format:'api'|'visual';workflowJson:string;workflowSourceJson:string;createdAt:string;updatedAt:string;revision:number};
-type Run={id:string;projectId?:string;sceneId?:string;promptId:string;workflowName:string;sourceModule?:string;timelineSequenceId?:string;status:'queued'|'running'|'completed'|'failed'|'cancelled';createdAt:string;updatedAt:string;outputs:string[];error?:string;workflowSnapshot?:string;promptText?:string};
+type Run={id:string;projectId?:string;sceneId?:string;promptId:string;workflowName:string;sourceModule?:'project'|'conversation'|'agent'|'script'|'storyboard'|'production'|'timeline'|'characters'|'editor'|'media';timelineSequenceId?:string;status:'queued'|'running'|'completed'|'failed'|'cancelled';createdAt:string;updatedAt:string;outputs:string[];error?:string;workflowSnapshot?:string;promptText?:string};
 const readOutputs=(entry:any,base:string)=>{
  const result:string[]=[];
  for(const node of Object.values(entry?.outputs||{}) as any[])for(const group of ['videos','gifs','images','audio'])for(const item of node?.[group]||[]){
