@@ -184,10 +184,11 @@ export function createComfyCustomNodeManager({getRuntime,fetchImpl=fetch,spawnIm
         await fs.rm(real,{recursive:true,force:false});
         return {removed:name,dependenciesRetained:true,restartRequired:true};
       }
-      const repo=parseGitHubRepository(payload.repository),ref=normalizeGitRef(payload.ref),name=safeName(payload.name||repo.slug),target=path.join(customRoot,name);
+      const repo=parseGitHubRepository(payload.repository),ref=normalizeGitRef(payload.ref),name=safeName(payload.name||repo.slug),target=path.join(customRoot,name),canonicalRepository='https://github.com/'+repo.owner+'/'+repo.repository;
       const existing=await fs.lstat(target).catch(()=>null);
+      if(kind==='update'&&!existing)throw Object.assign(new Error('Este custom node ainda não está instalado pelo gerenciador MultiAI.'),{status:404,code:'CUSTOM_NODE_NOT_FOUND'});
       if(existing?.isSymbolicLink()||(existing&&!existing.isDirectory()))throw Object.assign(new Error('Destino existente não é uma pasta segura.'),{status:403,code:'CUSTOM_NODE_TARGET_UNSAFE'});
-      if(existing){const marker=JSON.parse(await fs.readFile(path.join(target,MARKER),'utf8').catch(()=> 'null'));if(marker?.owner!=='MultiAI Film Studio')throw Object.assign(new Error('Atualização bloqueada: diretório existente não é gerenciado pelo MultiAI.'),{status:403,code:'CUSTOM_NODE_NOT_MANAGED'});}
+      if(existing){const marker=JSON.parse(await fs.readFile(path.join(target,MARKER),'utf8').catch(()=> 'null'));if(marker?.owner!=='MultiAI Film Studio')throw Object.assign(new Error('Atualização bloqueada: diretório existente não é gerenciado pelo MultiAI.'),{status:403,code:'CUSTOM_NODE_NOT_MANAGED'});if(marker.repository&&marker.repository!==canonicalRepository)throw Object.assign(new Error('O diretório está associado a outro repositório GitHub. Use um nome de instalação diferente.'),{status:409,code:'CUSTOM_NODE_REPOSITORY_MISMATCH'});}
       tempRoot=await fs.mkdtemp(path.join(os.tmpdir(),'multiai-custom-node-'));
       const archive=path.join(tempRoot,'source.zip'),archiveUrl='https://codeload.github.com/'+repo.owner+'/'+repo.repository+'/zip/refs/heads/'+encodeURIComponent(ref);
       let hash;try{hash=await download(fetchImpl,archiveUrl,archive);}catch(error){const tagUrl='https://codeload.github.com/'+repo.owner+'/'+repo.repository+'/zip/refs/tags/'+encodeURIComponent(ref);hash=await download(fetchImpl,tagUrl,archive).catch(()=>{throw error;});}const extractRoot=path.join(tempRoot,'extract');await fs.mkdir(extractRoot);
@@ -205,7 +206,7 @@ export function createComfyCustomNodeManager({getRuntime,fetchImpl=fetch,spawnIm
       }
       stagingPath=path.join(customRoot,'.multiai-staging-'+randomUUID());
       await fs.cp(packageRoot,stagingPath,{recursive:true,errorOnExist:true,dereference:false});
-      const marker={owner:'MultiAI Film Studio',name,repository:'https://github.com/'+repo.owner+'/'+repo.repository,ref,archiveSha256:hash,installedAt:new Date().toISOString(),pythonVersion:compat.pythonVersion,comfyVersion:compat.comfyVersion,dependencies:requirements,version:info.manifest?.version||null};
+      const marker={owner:'MultiAI Film Studio',name,repository:canonicalRepository,ref,archiveSha256:hash,installedAt:new Date().toISOString(),pythonVersion:compat.pythonVersion,comfyVersion:compat.comfyVersion,dependencies:requirements,version:info.manifest?.version||null};
       await fs.writeFile(path.join(stagingPath,MARKER),JSON.stringify(marker,null,2),{mode:0o600});
       if(requirements.length){
         const args=['-m','pip','install','--disable-pip-version-check','--no-input'];args.push('-r',dependencyFile);
