@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createComfyCustomNodeManager } from '../server/comfyui-custom-node-manager.mjs';
 import { convertComfyVisualWorkflow } from '../src/lib/comfyui-workflow-converter.mjs';
+import { probeTorchHardware } from '../server/comfyui-hardware.mjs';
+import { diagnoseComfyMissingModels, estimateComfyModelCompatibility } from '../server/comfyui-model-manager.mjs';
 
 const baseUrl = (process.env.COMFYUI_URL || 'http://127.0.0.1:8189').replace(/\/$/, '');
 const timeoutMs = Number(process.env.COMFYUI_INTEGRATION_TIMEOUT_MS || 240000);
@@ -27,7 +29,7 @@ async function waitForServer() {
   while (Date.now() - startedAt < timeoutMs) {
     try {
       const info = await request('/object_info');
-      if (info.MultiAITestSource && info.MultiAITestSink && info.MultiAITestPassThrough) return info;
+      if (info.MultiAITestSource && info.MultiAITestSink && info.MultiAITestPassThrough && info.MultiAITestFailure) return info;
       throw new Error('ComfyUI iniciou, mas os nós de integração não foram carregados.');
     } catch (error) {
       lastError = error;
@@ -69,6 +71,32 @@ async function executeOnComfyUI(objectInfo, workflow, label, expectedValue) {
 }
 
 const objectInfo = await waitForServer();
+
+async function executeExpectedFailure(objectInfo, workflow, label) {
+  const converted = convertComfyVisualWorkflow(workflow, objectInfo);
+  assert.equal(converted.ok, true, label + ': conversão falhou: ' + JSON.stringify(converted.errors));
+  const queued = await request('/prompt', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ prompt: converted.prompt, client_id: 'multiai-comfyui-failure-test' }),
+  });
+  assert.ok(queued.prompt_id, label + ': ComfyUI não retornou prompt_id: ' + JSON.stringify(queued));
+  let entry;
+  while (Date.now() - startedAt < timeoutMs) {
+    const history = await request('/history/' + encodeURIComponent(queued.prompt_id));
+    entry = history[queued.prompt_id];
+    if (entry) break;
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  assert.ok(entry, label + ': falha não foi registrada no histórico.');
+  assert.notEqual(entry.status?.completed, true, label + ': o nó que deveria falhar concluiu.');
+  assert.ok(
+    /error|exception|failed/i.test(JSON.stringify(entry.status || {}) + JSON.stringify(entry.messages || [])),
+    label + ': histórico não contém diagnóstico de falha: ' + JSON.stringify(entry.status),
+  );
+  return { promptId: queued.prompt_id, status: entry.status?.status_str || 'error', recoveredByNextWorkflow: false };
+}
+
 
 const simpleWorkflow = {
   last_node_id: 2,
@@ -206,15 +234,45 @@ try {
   rmSync(packageTemp, { recursive: true, force: true });
 }
 
+
+const failingWorkflow = {
+  last_node_id: 2,
+  last_link_id: 1,
+  nodes: [
+    { id: 1, type: 'MultiAITestSource', mode: 0, inputs: [{ name: 'value', type: 'INT', link: null, widget: { name: 'value' } }], outputs: [{ name: 'value', type: 'INT', links: [1] }], widgets: [{ name: 'value' }], widgets_values: [13] },
+    { id: 2, type: 'MultiAITestFailure', mode: 0, inputs: [{ name: 'value', type: 'INT', link: 1 }], outputs: [], widgets_values: [] },
+  ],
+  links: [[1, 1, 0, 2, 0, 'INT']],
+  groups: [],
+  version: 0.4,
+};
+
 const results = [];
 results.push(await executeOnComfyUI(objectInfo, simpleWorkflow, 'workflow visual simples', 42));
 results.push(await executeOnComfyUI(objectInfo, siblingSubgraphsWorkflow, 'cadeia de dois subgrafos irmãos no formato atual', 42));
 results.push(await executeOnComfyUI(objectInfo, proxyWidgetWorkflow, 'proxyWidgets exposto no formato atual', 42));
+const failureResult = await executeExpectedFailure(objectInfo, failingWorkflow, 'custom node com falha controlada');
+const recoveryResult = await executeOnComfyUI(objectInfo, simpleWorkflow, 'recuperação após falha do custom node', 42);
+failureResult.recoveredByNextWorkflow = recoveryResult.executedValue === 42;
+assert.equal(failureResult.recoveredByNextWorkflow, true, 'ComfyUI não recuperou a execução após falha anterior.');
+const hardware = await probeTorchHardware(customNodePython, customNodeRoot);
+assert.equal(hardware.accelerator, 'cpu', 'Este job de homologação deve executar explicitamente em CPU.');
+const modelDiagnostics = diagnoseComfyMissingModels({ '1': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: 'fixture-missing.safetensors' } } }, { checkpoints: [] });
+assert.equal(modelDiagnostics.missingCount, 1, 'Diagnóstico de modelo ausente não identificou o checkpoint.');
+const cpuCompatibility = estimateComfyModelCompatibility({ folder: 'checkpoints', hardware, memory: { totalGB: 32 } });
+assert.equal(cpuCompatibility.status, 'cpu-only');
+const simulatedGpuCompatibility = estimateComfyModelCompatibility({ folder: 'checkpoints', hardware: { available: true, accelerator: 'cuda', devices: [{ memoryTotalMB: 16384 }] }, memory: { totalGB: 64 } });
+assert.equal(simulatedGpuCompatibility.status, 'compatible');
+for (const builtin of ['KSampler', 'CheckpointLoaderSimple', 'LoadImage', 'SaveImage']) assert.ok(objectInfo[builtin], 'Node oficial ausente do inventário: ' + builtin);
 
 console.log(JSON.stringify({
   ok: true,
   comfyui: baseUrl,
   scenarios: results,
   customNodeManager: customNodeManagerResult,
+  failureRecovery: { failure: failureResult, recovery: recoveryResult },
+  hardware: { accelerator: hardware.accelerator, available: hardware.available, torchVersion: hardware.torchVersion, devices: hardware.devices },
+  models: { missingModelDiagnostic: modelDiagnostics.missing, cpuCompatibility: cpuCompatibility.status, simulatedGpuCompatibility: simulatedGpuCompatibility.status },
+  officialNodes: ['KSampler', 'CheckpointLoaderSimple', 'LoadImage', 'SaveImage'],
   elapsedMs: Date.now() - startedAt,
 }, null, 2));

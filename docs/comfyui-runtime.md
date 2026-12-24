@@ -177,3 +177,15 @@ Os workflows iniciados pelos módulos MultiAI passam por uma fila persistente no
 A fila persiste em \`data/comfyui-execution-queue.json\` (ou \`MULTIAI_COMFYUI_QUEUE_PATH\`), com gravação atômica e permissões restritas. Jobs pendentes são recuperados após reinício; submissões interrompidas são marcadas para retomada. Jobs com falha, interrupção ou cancelamento podem ser reenfileirados com o workflow original. Cancelamento remove jobs ainda pendentes no ComfyUI ou usa /interrupt somente depois de confirmar que o prompt é o item em execução. A interface exibe fila, slots, posição, histórico e ações de cancelar/retomar.
 
 A fila MultiAI coordena os workflows submetidos pelos módulos do Studio. Workflows iniciados diretamente no editor ComfyUI continuam sob a fila nativa do próprio ComfyUI. A concorrência padrão é 1 para que o cancelamento de uma execução ativa não interrompa outra execução gerenciada. O progresso detalhado por porcentagem depende de eventos do ComfyUI; esta etapa monitora estados e posição da fila, sem inventar percentuais.
+
+
+## Homologação integrada da etapa 5.7
+
+O job `comfyui-real-integration` inicia uma instalação oficial real do ComfyUI em CPU, carrega os custom nodes determinísticos versionados em `tests/comfyui/custom_nodes` e executa workflows visuais convertidos para o formato API. A homologação valida:
+- nós oficiais presentes no inventário real (`KSampler`, `CheckpointLoaderSimple`, `LoadImage` e `SaveImage`) e os custom nodes de fixture;
+- conversão e execução de workflow simples, subgrafos irmãos e `proxyWidgets`, verificando o histórico e o valor de saída;
+- falha controlada de um custom node, registro da falha no histórico e execução bem-sucedida de um workflow subsequente;
+- instalação, atualização, verificação de dependências e remoção de um pacote custom node de fixture pelo gerenciador;
+- detecção de checkpoint ausente e avaliação de compatibilidade CPU/GPU com cenários de hardware controlados.
+
+**Limites da homologação automatizada:** o job hospedado do GitHub Actions não dispõe de GPU NVIDIA/AMD/Apple física. A execução real no CI é CPU; o cenário GPU do diagnóstico é simulado e não certifica CUDA, drivers, VRAM real ou kernels de custom nodes. O CI também não baixa checkpoints/LoRAs de vários GB nem afirma que um modelo generativo foi carregado ou produziu mídia. A presença de nós oficiais no `/object_info` valida o catálogo, não a disponibilidade de pesos. Para homologar GPU e modelos reais, execute o mesmo runtime no host de destino com PyTorch/backend compatível, drivers e pesos instalados; registre o relatório de hardware, o inventário de modelos e a execução de um workflow representativo. Custom nodes de terceiros continuam dependentes de suas versões, requisitos e modelos próprios.

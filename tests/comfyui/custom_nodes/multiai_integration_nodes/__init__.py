@@ -3,11 +3,7 @@
 class MultiAITestSource:
     @classmethod
     def INPUT_TYPES(cls):
-        return {
-            "required": {
-                "value": ("INT", {"default": 42, "min": 0, "max": 1000}),
-            }
-        }
+        return {"required": {"value": ("INT", {"default": 42, "min": 0, "max": 1000})}}
 
     RETURN_TYPES = ("INT",)
     RETURN_NAMES = ("value",)
@@ -21,11 +17,7 @@ class MultiAITestSource:
 class MultiAITestPassThrough:
     @classmethod
     def INPUT_TYPES(cls):
-        return {
-            "required": {
-                "value": ("INT", {"forceInput": True}),
-            }
-        }
+        return {"required": {"value": ("INT", {"forceInput": True})}}
 
     RETURN_TYPES = ("INT",)
     RETURN_NAMES = ("value",)
@@ -39,11 +31,7 @@ class MultiAITestPassThrough:
 class MultiAITestSink:
     @classmethod
     def INPUT_TYPES(cls):
-        return {
-            "required": {
-                "value": ("INT", {"forceInput": True}),
-            }
-        }
+        return {"required": {"value": ("INT", {"forceInput": True})}}
 
     RETURN_TYPES = ()
     FUNCTION = "execute"
@@ -54,14 +42,30 @@ class MultiAITestSink:
         return {"ui": {"text": [str(int(value))]}}
 
 
+class MultiAITestFailure:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"value": ("INT", {"forceInput": True})}}
+
+    RETURN_TYPES = ()
+    FUNCTION = "execute"
+    OUTPUT_NODE = True
+    CATEGORY = "multi_ai/integration"
+
+    def execute(self, value):
+        raise RuntimeError("MultiAI deterministic failure fixture: " + str(value))
+
+
 NODE_CLASS_MAPPINGS = {
     "MultiAITestSource": MultiAITestSource,
     "MultiAITestSink": MultiAITestSink,
     "MultiAITestPassThrough": MultiAITestPassThrough,
+    "MultiAITestFailure": MultiAITestFailure,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "MultiAITestSource": "MultiAI Integration Test Source",
     "MultiAITestSink": "MultiAI Integration Test Sink",
     "MultiAITestPassThrough": "MultiAI Integration Test Pass Through",
+    "MultiAITestFailure": "MultiAI Integration Test Failure",
 }
