@@ -15,9 +15,9 @@ const positionOf=(node:WorkflowNode,index:number):Position=>{
 export default function NativeWorkflowCanvas({nodes,edges,catalog,selectedNodeId,onSelectNode,onMoveNode,onConnect,onDeleteNode,onRemoveEdge}:{nodes:WorkflowNode[];edges:WorkflowEdge[];catalog:CatalogNode[];selectedNodeId:string;onSelectNode:(id:string)=>void;onMoveNode:(id:string,position:Position)=>void;onConnect:(from:WorkflowEdge['from'],to:WorkflowEdge['to'])=>void;onDeleteNode:(id:string)=>void;onRemoveEdge:(id:string)=>void}){
  const [zoom,setZoom]=useState(1),[pan,setPan]=useState<Position>({x:0,y:0}),[pending,setPending]=useState<{node:string;port:string}|null>(null);
  const drag=useRef<DragState>(null),root=useRef<HTMLDivElement>(null);
- const specs=new Map(catalog.map(item=>[item.type,item]));
- const nodeIndex=new Map(nodes.map((node,index)=>[node.id,index]));
- const nodeById=new Map(nodes.map(node=>[node.id,node]));
+ const specs=new Map<string,CatalogNode>(catalog.map(item=>[item.type,item] as const));
+ const nodeIndex=new Map<string,number>(nodes.map((node,index)=>[node.id,index] as const));
+ const nodeById=new Map<string,WorkflowNode>(nodes.map(node=>[node.id,node] as const));
  const ports=(node:WorkflowNode,direction:'input'|'output')=>{
   const spec=specs.get(node.type);
   if(direction==='input'){
