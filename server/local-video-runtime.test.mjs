@@ -147,3 +147,11 @@ test('Diffusers manager persists project-specific options and validates LoRA com
   await rm(dir,{recursive:true,force:true});
  }
 });
+
+test('local video runtime permanently rejects retired ComfyUI install, validation and generation',async()=>{
+ const {createLocalVideoRuntime}=await import('./local-video-runtime.mjs?retired-comfy='+randomUUID());
+ const runtime=createLocalVideoRuntime();
+ await assert.rejects(()=>runtime.validate({modelId:'wan21',runtime:'comfyui'}),error=>error.status===410&&error.code==='COMFYUI_RUNTIME_DEPRECATED');
+ await assert.rejects(()=>runtime.generate({modelId:'wan21',runtime:'comfyui',prompt:'no-op'}),error=>error.status===410&&error.code==='COMFYUI_RUNTIME_DEPRECATED');
+ await assert.rejects(()=>runtime.install('comfyui','wan21'),error=>error.status===410&&error.code==='COMFYUI_RUNTIME_DEPRECATED');
+});
