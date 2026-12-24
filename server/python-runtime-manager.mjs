@@ -2,12 +2,14 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 
-const run=(command,args,timeout=20000,input='')=>new Promise((resolve,reject)=>{
+const run=(command,args,timeout=20000,input='',signal)=>new Promise((resolve,reject)=>{
  const child=spawn(command,args,{windowsHide:true,stdio:['pipe','pipe','pipe']});let stdout='',stderr='';
  const timer=setTimeout(()=>{child.kill('SIGKILL');reject(Object.assign(new Error('Tempo limite do processo Python/pip.'),{status:504}));},timeout);
+ const abort=()=>{child.kill('SIGTERM');setTimeout(()=>{if(child.exitCode===null)child.kill('SIGKILL');},1500);reject(Object.assign(new Error('Execução Python cancelada.'),{status:499,code:'WORKFLOW_CANCELLED'}));};
+ if(signal?.aborted){abort();return;}signal?.addEventListener('abort',abort,{once:true});
  child.stdout.on('data',chunk=>stdout+=chunk);child.stderr.on('data',chunk=>stderr+=chunk);
- child.on('error',error=>{clearTimeout(timer);reject(error);});
- child.on('close',code=>{clearTimeout(timer);code===0?resolve({stdout,stderr}):reject(Object.assign(new Error((stderr||stdout||'exit '+code).trim().slice(-4000)),{status:422}));});
+ child.on('error',error=>{clearTimeout(timer);signal?.removeEventListener('abort',abort);reject(error);});
+ child.on('close',code=>{clearTimeout(timer);signal?.removeEventListener('abort',abort);code===0?resolve({stdout,stderr}):reject(Object.assign(new Error((stderr||stdout||'exit '+code).trim().slice(-4000)),{status:signal?.aborted?499:422,code:signal?.aborted?'WORKFLOW_CANCELLED':undefined}));});
  if(input)child.stdin.end(input);else child.stdin.end();
 });
 const probeCode=`import json,sys,importlib.util,platform
