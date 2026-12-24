@@ -61,3 +61,43 @@ jobs:
         run: node --check server/comfyui-runtime.mjs && node --check server/local-video-runtime.mjs && node --check server/ollama-runtime.mjs && node --check server/subtitle-runtime.mjs && node --check server/libras-runtime.mjs && node --check server/avatar-lipsync.mjs && node --check server/index.mjs
       - name: Check Tauri desktop backend
         run: cargo check --manifest-path src-tauri/Cargo.toml
+
+  comfyui-real-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            /tmp/ComfyUI/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Download official ComfyUI runtime
+        run: git clone --depth 1 https://github.com/Comfy-Org/ComfyUI.git /tmp/ComfyUI
+      - name: Install CPU PyTorch and ComfyUI dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r /tmp/ComfyUI/requirements.txt
+      - name: Install deterministic MultiAI integration nodes
+        run: |
+          mkdir -p /tmp/ComfyUI/custom_nodes/multiai_integration_nodes
+          cp tests/comfyui/custom_nodes/multiai_integration_nodes/__init__.py /tmp/ComfyUI/custom_nodes/multiai_integration_nodes/__init__.py
+      - name: Start real ComfyUI server in CPU mode
+        run: |
+          cd /tmp/ComfyUI
+          python main.py --cpu --listen 127.0.0.1 --port 8189 > /tmp/comfyui-integration.log 2>&1 &
+          echo $! > /tmp/comfyui-integration.pid
+      - name: Convert, submit and execute a workflow on real ComfyUI
+        env:
+          COMFYUI_URL: http://127.0.0.1:8189
+          COMFYUI_INTEGRATION_TIMEOUT_MS: 240000
+        run: node scripts/test-comfyui-real-integration.mjs
+      - name: Show ComfyUI startup log on failure
+        if: failure()
+        run: |
+          if [ -f /tmp/comfyui-integration.log ]; then tail -n 250 /tmp/comfyui-integration.log; fi
