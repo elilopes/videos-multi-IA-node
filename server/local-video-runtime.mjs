@@ -75,7 +75,7 @@ async function inspect(runtime,modelId){
  const {stdout}=await run(py,[script,'inspect']);
  return {installed:true,runtime,pythonPath:py,...JSON.parse(stdout)};
 }
-export function createLocalVideoRuntime({onGenerate}={}){
+export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null}={}){
  const publishGenerated=async(result,input,outputPath)=>typeof onGenerate==='function'&&input.projectId&&!input.validationTest?await onGenerate(result,input,outputPath):result;
  const install=async(runtime,modelId)=>{
   if(runtime==='diffusers'&&pythonRuntimeManager)return pythonRuntimeManager.provision();
