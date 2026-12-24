@@ -62,3 +62,22 @@ jobs:
       - name: Check Tauri desktop backend
         run: cargo check --manifest-path src-tauri/Cargo.toml
 
+
+  macos-check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build native workflow editor on macOS
+        run: |
+          npm install
+          npm run check:platform
+          npm run build
+          node --check server/workflow-engine.mjs
+          node --check server/native-workflow-service.mjs
+          node --check server/native-node-library.mjs
+          node --check server/python-runtime-manager.mjs
+          node --check server/native-workflow-storage.mjs
+          node --check server/index.mjs
