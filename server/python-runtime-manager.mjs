@@ -38,9 +38,9 @@ const probeCode=[
 "  result['devices']=[{'name':torch.cuda.get_device_name(i),'memoryTotalMB':round(torch.cuda.get_device_properties(i).total_memory/1048576)} for i in range(torch.cuda.device_count())]",
 " if hasattr(torch.backends,'mps'): result['mps']={'available':bool(torch.backends.mps.is_available())}",
 "print(json.dumps(result))"
-].join('\\n');
+].join('\n');
 
-const versionTuple=value=>(String(value||'').match(/\\d+/g)||[]).slice(0,3).map(Number);
+const versionTuple=value=>(String(value||'').match(/\d+/g)||[]).slice(0,3).map(Number);
 const versionAtLeast=(value,minimum)=>{
  const a=versionTuple(value),b=versionTuple(minimum);
  if(!a.length)return false;
@@ -71,7 +71,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
    seen.add(executable);
    try{
     const {stdout}=await run(executable,launcherArgs(executable,['-c',probeCode]),20000,'',undefined,runtimeEnv);
-    const data=JSON.parse(stdout.trim().split(/\\r?\\n/).at(-1));
+    const data=JSON.parse(stdout.trim().split(/\r?\n/).at(-1));
     const required=['torch','diffusers','transformers','accelerate','safetensors','PIL','imageio','imageio_ffmpeg'];
     const missing=required.filter(name=>!data.modules?.[name]);
     const incompatible=[];
@@ -134,7 +134,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
   const worker=path.join(projectRoot,'server','python','diffusers_worker.py');
   const code="import runpy,sys; p=sys.argv[1]; sys.argv=[p]; runpy.run_path(p,run_name='__main__')";
   const request=JSON.stringify({operation,payload:{modelsRoot,...payload}});
-  const {stdout}=await run(state.selected.executable,['-c',code,worker],options.timeout||3600000,request+'\\n',options.signal,runtimeEnv);
+  const {stdout}=await run(state.selected.executable,['-c',code,worker],options.timeout||3600000,request+'\n',options.signal,runtimeEnv);
   const lines=stdout.trim().split(/\\r?\\n/);
   let result;
   try{result=JSON.parse(lines.at(-1));}
