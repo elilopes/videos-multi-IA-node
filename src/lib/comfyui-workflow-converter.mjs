@@ -373,6 +373,7 @@ const normalizeProxyWidgetMapping = mapping => {
   const resolveRootOutput = (nodeId, slot, visited = new Set()) => {
     const key = String(nodeId) + ':' + Number(slot);
     if (visited.has(key)) return { error: 'recursive_passthrough_chain' };
+    if (visited.size >= 256) return { error: 'passthrough_chain_depth_limit' };
     const nextVisited = new Set(visited);
     nextVisited.add(key);
     if (!childIds.has(String(nodeId))) {
