@@ -38,6 +38,7 @@ function expandComfySubgraphs(workflow) {
     .filter(isRecord).map(item => [String(item.id), String(item.subgraphId || '')]));
   const rootNodes = workflow.nodes;
   const rootLinks = workflow.links.map(normalizeGraphLink).filter(Boolean);
+  if (rootLinks.length !== workflow.links.length) return { workflow, errors: [issue('malformed_subgraph_parent_link', 'O workflow contém conexões inválidas ao expandir subgrafos.')] };
   const subgraphNodes = rootNodes.filter(node => {
     if (!isRecord(node)) return false;
     const type = String(node.type || node.class_type || '');
@@ -48,7 +49,11 @@ function expandComfySubgraphs(workflow) {
     return { workflow, errors: [] };
   }
 
-  const flattenedNodes = rootNodes.filter(node => !subgraphNodes.includes(node)).map(node => ({ ...node }));
+  const flattenedNodes = rootNodes.filter(node => !subgraphNodes.includes(node)).map(node => ({
+    ...structuredClone(node),
+    inputs: Array.isArray(node?.inputs) ? node.inputs.map(input => isRecord(input) ? { ...input, link: null } : input) : node?.inputs,
+    outputs: Array.isArray(node?.outputs) ? node.outputs.map(output => isRecord(output) ? { ...output, links: [] } : output) : node?.outputs,
+  }));
   const flattenedLinks = [];
   const outputMapByNode = new Map();
   const subgraphIds = new Set(subgraphNodes.map(node => String(node.id)));
