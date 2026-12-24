@@ -50,7 +50,7 @@ def main():
    if p.get('controlnetPath'):
     if not hasattr(pipe,'controlnet'): raise RuntimeError('O pipeline selecionado não expõe uma entrada ControlNet compatível.')
     pipe.controlnet=ControlNetModel.from_pretrained(checked(p['controlnetPath']),torch_dtype=dtype,local_files_only=True)
-   scheduler_name=str(p.get('scheduler') or 'default').lower()
+   scheduler_name=str(p.get('scheduler') or p.get('sampler') or 'default').lower()
    scheduler_classes={'euler':getattr(diffusers,'EulerDiscreteScheduler',None),'dpm++':getattr(diffusers,'DPMSolverMultistepScheduler',None),'ddim':getattr(diffusers,'DDIMScheduler',None),'heun':getattr(diffusers,'HeunDiscreteScheduler',None)}
    if scheduler_name in scheduler_classes and scheduler_classes[scheduler_name] is not None:
     pipe.scheduler=scheduler_classes[scheduler_name].from_config(pipe.scheduler.config)
@@ -60,8 +60,10 @@ def main():
    kwargs={'prompt':prompt,'num_inference_steps':steps,'generator':generator}
    guidance=float(p.get('guidanceScale',7));kwargs['guidance_scale']=max(0,min(30,guidance))
    frames=max(8,min(241,int(p.get('frames',49))))
-   try: kwargs['num_frames']=frames
-   except Exception: pass
+   kwargs['num_frames']=frames
+   if p.get('imagePath'):
+    from PIL import Image
+    kwargs['image']=Image.open(checked(p['imagePath'])).convert('RGB')
    height=int(p.get('height',480));width=int(p.get('width',832))
    if 64<=height<=2048 and height%8==0: kwargs['height']=height
    if 64<=width<=2048 and width%8==0: kwargs['width']=width
