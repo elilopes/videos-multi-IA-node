@@ -831,7 +831,7 @@ test('converts current ComfyUI subgraph output boundary using outputNode.id -20'
   }, info);
   assert.equal(result.ok, true);
   const sink = Object.values(result.prompt).find(node => node.class_type === 'ClipSink');
-  assert.deepEqual(sink.inputs.clip, ['1__8', 0]);
+  assert.deepEqual(sink.inputs.clip, ['sg1__8', 0]);
 });
 
 test('supports named widget values from current graph-document serialization', () => {
