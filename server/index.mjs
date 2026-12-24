@@ -553,8 +553,12 @@ const nativeWorkflowService = createNativeWorkflowService({
 });
 await nativeWorkflowService.recover();
 
-const { createComfyWorkflowStorage } = await import('./comfyui-workflow-storage.mjs');
-const comfyWorkflowStorage = createComfyWorkflowStorage({ configPath: path.resolve(process.env.MULTIAI_COMFYUI_WORKFLOW_SETTINGS_PATH || path.join(ROOT, 'data', 'comfyui-workflow-storage.json')), defaultDirectory: process.env.MULTIAI_COMFYUI_WORKFLOWS_PATH || '' });
+const { createNativeWorkflowStorage } = await import('./native-workflow-storage.mjs');
+const nativeWorkflowStorage = createNativeWorkflowStorage({
+  configPath: path.resolve(process.env.MULTIAI_NATIVE_WORKFLOW_SETTINGS_PATH || path.join(ROOT, 'data', 'native-workflow-storage.json')),
+  legacyConfigPath: path.join(ROOT, 'data', 'comfyui-workflow-storage.json'),
+  defaultDirectory: process.env.MULTIAI_NATIVE_WORKFLOWS_DIRECTORY || ''
+});
 const ollamaRuntime = createOllamaRuntime();
 const { createVideoOrchestrator } = await import('./video-orchestrator.mjs');
 const { createProjectDataService } = await import('./project-data.mjs');
@@ -983,7 +987,7 @@ server.headersTimeout = 60 * 1000;
       return send(res, 200, result);
     }
 
-    if ((url.pathname.startsWith('/api/comfyui/') && !url.pathname.startsWith('/api/comfyui/workflow-storage')) ||
+    if ((url.pathname.startsWith('/api/comfyui/') && !url.pathname.startsWith('/api/workflows/native/storage')) ||
         url.pathname === '/api/local-ai/comfyui-detect') {
       return send(res, 410, { error: 'A integração ComfyUI foi aposentada. Use a engine nativa MultiAI; a conversão de JSON legado permanece disponível.', code: 'COMFYUI_RUNTIME_DEPRECATED' });
     }
@@ -1079,11 +1083,11 @@ server.headersTimeout = 60 * 1000;
     if (url.pathname === '/api/comfyui/models/diagnose' && req.method === 'POST') { try { const input=await bodyJson(req,12*1024*1024); return send(res,200,await comfyModelManager.diagnose(input.workflow)); } catch(error) { return send(res,error.status||400,{error:error.message,code:error.code}); } }
     if (url.pathname === '/api/comfyui/routing' && req.method === 'GET') { try { return send(res, 200, await comfyRouting.getSettings()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar configuração de runtime.' }); } }
     if (url.pathname === '/api/comfyui/routing' && req.method === 'PUT') { try { const input = await bodyJson(req, 8192); return send(res, 200, await comfyRouting.updateSettings(input)); } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao salvar configuração de runtime.' }); } }
-    if (url.pathname === '/api/comfyui/workflow-storage' && req.method === 'GET') { try { return send(res, 200, await comfyWorkflowStorage.getSettings()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar a pasta de workflows.' }); } }
-    if (url.pathname === '/api/comfyui/workflow-storage' && req.method === 'PUT') { try { const input = await bodyJson(req, 8192); return send(res, 200, await comfyWorkflowStorage.setDirectory(input.directory)); } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao configurar a pasta de workflows.' }); } }
-    if (url.pathname === '/api/comfyui/workflow-storage/workflows' && req.method === 'GET') { try { return send(res, 200, { workflows: await comfyWorkflowStorage.list(String(url.searchParams.get('projectId') || '')) }); } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao listar workflows da pasta.' }); } }
-    if (url.pathname === '/api/comfyui/workflow-storage/workflows' && req.method === 'POST') { try { const input = await bodyJson(req, 12 * 1024 * 1024); return send(res, 200, await comfyWorkflowStorage.save(input.workflow)); } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao salvar workflow na pasta configurada.' }); } }
-    if (url.pathname === '/api/comfyui/workflow-storage/workflows' && req.method === 'DELETE') { try { return send(res, 200, await comfyWorkflowStorage.remove(String(url.searchParams.get('projectId') || ''), String(url.searchParams.get('id') || ''))); } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao excluir workflow da pasta.' }); } }
+    if (url.pathname === '/api/workflows/native/storage' && req.method === 'GET') { try { return send(res, 200, await nativeWorkflowStorage.getSettings()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar a pasta de workflows.' }); } }
+    if (url.pathname === '/api/workflows/native/storage' && req.method === 'PUT') { try { const input = await bodyJson(req, 8192); return send(res, 200, await nativeWorkflowStorage.setDirectory(input.directory)); } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao configurar a pasta de workflows.' }); } }
+    if (url.pathname === '/api/workflows/native/storage/workflows' && req.method === 'GET') { try { return send(res, 200, { workflows: await nativeWorkflowStorage.list(String(url.searchParams.get('projectId') || '')) }); } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao listar workflows da pasta.' }); } }
+    if (url.pathname === '/api/workflows/native/storage/workflows' && req.method === 'POST') { try { const input = await bodyJson(req, 12 * 1024 * 1024); return send(res, 200, await nativeWorkflowStorage.save(input.workflow)); } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao salvar workflow na pasta configurada.' }); } }
+    if (url.pathname === '/api/workflows/native/storage/workflows' && req.method === 'DELETE') { try { return send(res, 200, await nativeWorkflowStorage.remove(String(url.searchParams.get('projectId') || ''), String(url.searchParams.get('id') || ''))); } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao excluir workflow da pasta.' }); } }
     if (url.pathname === '/api/comfyui/runtime/install' && req.method === 'POST') { try { const input = await bodyJson(req, 4096); const result = await comfyRuntime.install(String(input.pythonExecutable || '')); return send(res, 200, { ok: true, result }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Instalação do ComfyUI falhou.', status: await comfyRuntime.status() }); } }
     if (url.pathname === '/api/comfyui/runtime/cancel' && req.method === 'POST') return send(res, 200, comfyRuntime.cancel());
     if (url.pathname === '/api/comfyui/runtime/start' && req.method === 'POST') { try { return send(res, 200, await comfyRuntime.start()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao iniciar ComfyUI.' }); } }
