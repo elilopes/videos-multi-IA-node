@@ -20,7 +20,10 @@ print(json.dumps(result))
 `;
 const PY_VALIDATE = String.raw`
 import json,sys
-try:\n from packaging.requirements import Requirement\nexcept ImportError:\n from pip._vendor.packaging.requirements import Requirement
+try:
+ from packaging.requirements import Requirement
+except ImportError:
+ from pip._vendor.packaging.requirements import Requirement
 valid=[]
 for line in sys.stdin.read().splitlines():
  item=line.strip()
@@ -126,7 +129,7 @@ async function inspectPackage(python,packageRoot,spawnImpl){
   if(!info.hasInit)throw Object.assign(new Error('O repositório não contém __init__.py na raiz do custom node.'),{status:422,code:'CUSTOM_NODE_ENTRYPOINT_MISSING'});
   const reqs=await fs.readFile(path.join(packageRoot,'requirements.txt'),'utf8').catch(()=> '');
   info.requirements=reqs;
-  const combined=[reqs,...(info.projectDependencies||[])].join('\\n');
+  const combined=[reqs,...(info.projectDependencies||[])].join(String.fromCharCode(10));
   info.validatedRequirements=JSON.parse(await run(python,['-c',PY_VALIDATE],{cwd:packageRoot,input:combined,spawnImpl}));
   return info;
 }
