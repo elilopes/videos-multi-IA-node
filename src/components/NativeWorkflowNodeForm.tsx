@@ -54,6 +54,7 @@ const fields:Record<string,Field[]>={
  'conditioning.bundle':[{key:'negativePrompt',label:'Prompt negativo',kind:'textarea'},{key:'controlnetScale',label:'Intensidade do controle',kind:'number',min:0,max:2,step:.05}],
  'frame.extract':[{key:'path',label:'Vídeo de origem',kind:'video',required:true},{key:'startFrame',label:'Frame inicial',kind:'number',min:0,step:1},{key:'endFrame',label:'Frame final (exclusivo)',kind:'number',min:1,step:1},{key:'stride',label:'Intervalo entre frames',kind:'number',min:1,max:120,step:1}],
  'frame.select':[{key:'indices',label:'Índices dos frames',kind:'lines',help:'Informe um índice por linha.'}],
+ 'frame.sequence.render':[{key:'fps',label:'FPS do vídeo',kind:'number',min:1,max:120,step:1}],
  'frame.transform':[{key:'transform',label:'Transformação dos frames',kind:'frame-transform'}],
  'mask.load':[{key:'path',label:'Arquivo de máscara',kind:'model',required:true},{key:'invert',label:'Inverter máscara',kind:'boolean'},{key:'threshold',label:'Limiar (0–255)',kind:'number',min:0,max:255,step:1},{key:'feather',label:'Suavização (px)',kind:'number',min:0,max:64,step:1}],
  'mask.combine':[{key:'operation',label:'Operação',kind:'select',options:[{value:'union',label:'União'},{value:'intersect',label:'Interseção'},{value:'subtract',label:'Subtrair'},{value:'xor',label:'Diferença (XOR)'},{value:'invert',label:'Inverter'}]},{key:'threshold',label:'Limiar (0–255)',kind:'number',min:0,max:255,step:1},{key:'feather',label:'Suavização (px)',kind:'number',min:0,max:64,step:1}],
