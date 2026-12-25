@@ -36,8 +36,8 @@ function schemaErrors(value,schema,pathName,errors){
  if(value&&typeof value==='object'&&!Array.isArray(value)){
   for(const key of schema.required||[])if(!own(value,key))errors.push(pathName+'.'+key+' é obrigatório.');
   for(const [key,child] of Object.entries(schema.properties||{}))if(own(value,key))schemaErrors(value[key],child,pathName+'.'+key,errors);
-  if(schema.additionalProperties===false)for(const key of Object.keys(value))if(!own(schema.properties||{},key))errors.push(pathName+'.'+key+' não é permitido.');
-  else if(schema.additionalProperties&&typeof schema.additionalProperties==='object')for(const [key,child] of Object.entries(value))if(!own(schema.properties||{},key))schemaErrors(child,schema.additionalProperties,pathName+'.'+key,errors);
+  if(schema.additionalProperties===false){for(const key of Object.keys(value))if(!own(schema.properties||{},key))errors.push(pathName+'.'+key+' não é permitido.');}
+  else if(schema.additionalProperties&&typeof schema.additionalProperties==='object'){for(const [key,child] of Object.entries(value))if(!own(schema.properties||{},key))schemaErrors(child,schema.additionalProperties,pathName+'.'+key,errors);}
  }
 }
 export function createWorkflow({id=randomUUID(),name='Untitled workflow',nodes=[],edges=[],outputs=[]}={}){
@@ -125,7 +125,7 @@ export function createWorkflowEngine({nodeTypes={},onNodeState=()=>{},signal,max
      const base=Number(node.retry?.delayMs??spec.retry?.delayMs??retryDelayMs);await delay(Math.min(5000,Math.max(0,base)*Math.pow(2,attempt-1)));
     }
    }
-   if(node.onError==='continue'&&node.fallback&&typeof node.fallback==='object'){emit({nodeId:node.id,status:'recovered',error:String(lastError?.message||lastError)});return node.fallback;}
+   if(node.onError==='continue'&&node.fallback&&typeof node.fallback==='object'){for(const port of spec.outputs||[])if(!own(node.fallback,port))throw Object.assign(lastError||fail('Falha desconhecida no nó.'),{nodeId:node.id});for(const port of spec.outputs||[]){const type=spec.outputTypes?.[port];if(type&&!matchesType(node.fallback[port],type))throw Object.assign(lastError||fail('Fallback possui tipo incompatível.'),{nodeId:node.id});}emit({nodeId:node.id,status:'recovered',error:String(lastError?.message||lastError)});return node.fallback;}
    emit({nodeId:node.id,status:'failed',error:String(lastError?.message||lastError)});throw Object.assign(lastError||fail('Falha desconhecida no nó.'),{nodeId:node.id});
   };
   if(!group)return invoke();
