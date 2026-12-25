@@ -139,3 +139,17 @@ O catálogo inclui adaptadores complementares para composição e validação de
 As operações de imagem e máscara validam os caminhos no worker e limitam a entrada à biblioteca de modelos e ao diretório de resultados MultiAI. A validação do scheduler é uma pré-validação; o runtime Diffusers ainda verifica a classe concreta e a configuração do scheduler ao carregar o pipeline.
 
 Esses adaptadores ampliam a biblioteca, mas não prometem compatibilidade de pesos arbitrários: VAE, LoRA, ControlNet e motion adapters continuam sujeitos à validação de arquitetura e às capacidades efetivamente expostas pelo pipeline instalado.
+
+
+## Registro atual de operadores e validação de componentes
+
+O catálogo nativo contém 52 operadores distribuídos em 9 adaptadores de arquitetura Diffusers:
+
+- Modelos registrados: `cog2`, `cog5`, `cog15`, `svd`, `wan`, `wan-vace`, `hunyuan`, `ltx` e `animatediff-controlnet`.
+- Componentes: carregamento de pipeline, LoRA, VAE, ControlNet, Motion Adapter, anexação/remoção de componentes e validação de scheduler.
+- Compatibilidade: configurações Diffusers, PEFT adapter config, sidecars JSON e metadados internos de SafeTensors são lidos quando disponíveis. Declarações explícitas de modelos compatíveis são respeitadas; famílias coincidentes sem declaração específica permanecem classificadas como `family-only` até que o carregamento real dos pesos termine.
+- O relatório do worker diferencia validação por metadados, compatibilidade apenas por família e validação em runtime. Um carregamento bem-sucedido promove os dois últimos estados a `runtime-validated`; uma incompatibilidade declarada ou uma classe de componente incorreta interrompe o job.
+- LoRAs são limitadas a oito por pipeline, têm pesos entre 0 e 2 e exigem as APIs de adaptadores da classe Diffusers carregada. VAE, ControlNet e Motion Adapter são validados contra as classes declaradas pelo adaptador.
+- Checkpoints de arquivo único só são aceitos por adaptadores cuja classe de pipeline exponha `from_single_file`; os demais exigem diretório Diffusers com `model_index.json`.
+
+A validação de metadados não substitui a leitura dos pesos. O teste definitivo é o carregamento pelo Diffusers e a execução no hardware/versão selecionados; não existe garantia de compatibilidade universal para arquivos sem metadados ou pesos de variantes diferentes.

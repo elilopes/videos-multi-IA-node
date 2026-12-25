@@ -154,7 +154,9 @@ def validate_component_compatibility(model_id: str, component_path: str, kind: s
                        or (infer_model_family(str(declared_model)) if declared_model else None))
     exact_match = bool(declared_model and canonical_model_id(str(declared_model)) == model_key)
     compatible_match = isinstance(compatible, list) and any(
-        canonical_model_id(str(item)) == model_key for item in compatible
+        canonical_model_id(str(item)) == model_key
+        or (expected_family and infer_model_family(str(item)) == expected_family)
+        for item in compatible
     )
     family_only = False
     if declared_model and not exact_match and not compatible_match:
