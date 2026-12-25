@@ -23,12 +23,12 @@ function pricingFromEnv(raw=process.env.MULTIAI_VIDEO_PRICING_JSON||'{}'){
   return result;
 }
 
-export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,getVideoJobs=()=>[],isConfigured,pricing=pricingFromEnv(),maxConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_CONCURRENT||3),maxProjectConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_PROJECT_CONCURRENT||2),maxLocalConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_LOCAL_CONCURRENT||1)}){
+export function createVideoOrchestrator({statePath,jobStore,submitVideo,runLocalVideo,getVideoJobs=()=>[],isConfigured,pricing=pricingFromEnv(),maxConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_CONCURRENT||3),maxProjectConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_PROJECT_CONCURRENT||2),maxLocalConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_LOCAL_CONCURRENT||1)}){
   const globalLimit=Number.isFinite(maxConcurrent)?Math.max(1,Math.min(32,Math.floor(maxConcurrent))):3;
   const projectLimit=Number.isFinite(maxProjectConcurrent)?Math.max(1,Math.min(globalLimit,Math.floor(maxProjectConcurrent))):Math.min(2,globalLimit);
   const localLimit=Number.isFinite(maxLocalConcurrent)?Math.max(1,Math.min(globalLimit,Math.floor(maxLocalConcurrent))):1;
   let jobs=[];let budgets={};let idempotency={};let queue=[];let active=0;let localActive=0;let timer;let refreshing=false;const activeByProject=new Map();const pendingTasks=new Set();const controllers=new Map();let chain=Promise.resolve();
-  const persist=()=>{chain=chain.then(async()=>{await fs.mkdir(path.dirname(statePath),{recursive:true,mode:0o700});const tmp=statePath+'.'+process.pid+'.tmp';await fs.writeFile(tmp,JSON.stringify({version:2,jobs,budgets,idempotency}),{mode:0o600});await fs.rename(tmp,statePath);await fs.chmod(statePath,0o600).catch(()=>{});});return chain;};
+  const persist=()=>{chain=chain.then(async()=>{const snapshot={version:2,jobs,budgets,idempotency};if(jobStore)await jobStore.write('orchestrator',snapshot);else{await fs.mkdir(path.dirname(statePath),{recursive:true,mode:0o700});const tmp=statePath+'.'+process.pid+'.tmp';await fs.writeFile(tmp,JSON.stringify(snapshot),{mode:0o600});await fs.rename(tmp,statePath);await fs.chmod(statePath,0o600).catch(()=>{});}});return chain;};
   const cost=(provider,model,duration)=>{const rate=pricing?.[provider]?.[model];return Number.isFinite(rate)?Math.round(rate*duration*10000)/10000:null;};
   const candidates=input=>{
     const ids=['kling','veo','runway','replicate','fal'];
@@ -128,7 +128,7 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
   };
   const recover=async()=>{
     try{
-      const data=JSON.parse(await fs.readFile(statePath,'utf8'));
+      const data=jobStore?await jobStore.read('orchestrator'):JSON.parse(await fs.readFile(statePath,'utf8'));
       jobs=Array.isArray(data.jobs)?data.jobs.filter(j=>j&&validId(j.id)):[];
       budgets=data.budgets&&typeof data.budgets==='object'?data.budgets:{};
       idempotency=data.idempotency&&typeof data.idempotency==='object'?data.idempotency:{};
