@@ -43,7 +43,7 @@ def main():
    manager=DiffusersRuntimeManager()
    model_id=str(p.get('modelId') or os.path.basename(model))
    load_options={'device':requested_device,'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32'))}
-   manager.load(model_id,model,'text-to-video',load_options) if model_id in ('cog2','cog5','cog15','svd') else manager.load_generic(model_id,model,'text-to-video',load_options)
+   manager.load(model_id,model,'text-to-video',load_options)
    pipe=manager.pipeline
    manager.unload()
    info={'modelPath':model,'pipelineClass':pipe.__class__.__name__,'device':device,'torch':torch.__version__,'diffusers':diffusers.__version__}
@@ -80,20 +80,15 @@ def main():
    if model_id in ('cog2','cog5','cog15','svd'):
     pipe=manager.load(model_id,model,mode,options)
    else:
-    pipe=manager.load_generic(model_id,model,mode,options)
+    pipe=manager.load(model_id,model,mode,options)
    execution_device=manager.device
    if p.get('vaePath'):
     if not hasattr(pipe,'vae'): raise RuntimeError('Este pipeline não expõe um componente VAE substituível.')
-    pipe.vae=load_vae(p['vaePath'])
+    pipe.vae=manager.load_vae_component(p['vaePath'])
    if p.get('controlnetPath'):
     if not p.get('controlImagePath'):
      raise RuntimeError('ControlNet exige uma imagem conectada à entrada controlImage.')
-    call_parameters=inspect.signature(pipe.__call__).parameters
-    if 'control_image' not in call_parameters or not hasattr(pipe,'controlnet'):
-     raise RuntimeError('O pipeline '+pipe.__class__.__name__+' não declara o contrato explícito de ControlNet (componente controlnet + parâmetro control_image). Escolha um adaptador de vídeo compatível.')
-    controlnet=load_controlnet(p['controlnetPath'])
-    if hasattr(pipe,'register_modules'): pipe.register_modules(controlnet=controlnet)
-    else: pipe.controlnet=controlnet
+    manager.attach_controlnet(p['controlnetPath'])
    scheduler_value=str(p.get('scheduler') or '').lower()
    if scheduler_value in ('','default'): scheduler_value=str(p.get('sampler') or 'default').lower()
    scheduler_name=scheduler_value

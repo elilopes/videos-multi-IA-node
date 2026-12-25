@@ -16,7 +16,7 @@ from typing import Any
 
 PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
     "cog2": {
-        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline",
+        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline", "vae_class": "diffusers.AutoencoderKLCogVideoX",
         "mode_classes": {"image-to-video": "diffusers.CogVideoXImageToVideoPipeline"},
         "quantizable_components": ["transformer"], "quantized_component_classes": {"transformer": "diffusers.CogVideoXTransformer3DModel"}, "lora": True,
         "tasks": ["text-to-video", "image-to-video"],
@@ -34,7 +34,7 @@ PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
         "tasks": ["text-to-video", "image-to-video"],
     },
     "svd": {
-        "version": ">=0.32.2,<1.0", "class": "diffusers.StableVideoDiffusionPipeline",
+        "version": ">=0.32.2,<1.0", "class": "diffusers.StableVideoDiffusionPipeline", "vae_class": "diffusers.AutoencoderKLTemporalDecoder",
         "mode_classes": {}, "quantizable_components": [], "lora": True,
         "tasks": ["image-to-video"],
     },
@@ -200,7 +200,7 @@ class DiffusersRuntimeManager:
         options = dict(options or {})
         spec = PIPELINE_REGISTRY.get(model_id)
         if not spec:
-            raise RuntimeError("Modelo sem registro Diffusers: " + str(model_id))
+            return self._load_generic(model_id, model_path, mode, options)
         if not _version_ok(diffusers.__version__, spec.get("version", "")):
             raise RuntimeError("Diffusers " + diffusers.__version__ + " incompatível; esperado " + spec["version"])
         if mode not in spec.get("tasks", []):
@@ -257,8 +257,8 @@ class DiffusersRuntimeManager:
             self.pipeline.to("mps")
         return self.pipeline
 
-    def load_generic(self, model_id: str, model_path: str, mode: str = "text-to-video",
-                     options: dict[str, Any] | None = None):
+    def _load_generic(self, model_id: str, model_path: str, mode: str = "text-to-video",
+                      options: dict[str, Any] | None = None):
         """Load a non-specialized local Diffusers checkpoint through the same lifecycle manager."""
         import torch
         from diffusers import DiffusionPipeline
@@ -306,6 +306,53 @@ class DiffusersRuntimeManager:
             pipeline.to("cpu")
         return pipeline
 
+    def load_vae_component(self, vae_path: str):
+        """Load a VAE using the class declared by the active model adapter."""
+        if self.pipeline is None or not self.spec:
+            raise RuntimeError("Carregue o pipeline antes de substituir o VAE.")
+        target = Path(vae_path).resolve()
+        if not target.exists():
+            raise FileNotFoundError(str(target))
+        vae_class_path = self.spec.get("vae_class", "diffusers.AutoencoderKL")
+        vae_class = _resolve_class(vae_class_path)
+        import torch
+        dtype = _dtype(torch, self.options.get("dtype", "float32"))
+        kwargs = {"torch_dtype": dtype, "local_files_only": True}
+        if target.is_file():
+            if not hasattr(vae_class, "from_single_file"):
+                raise RuntimeError("O adaptador VAE " + vae_class_path + " não aceita checkpoint single-file.")
+            return vae_class.from_single_file(str(target), **kwargs)
+        return vae_class.from_pretrained(str(target), **kwargs)
+
+    def attach_controlnet(self, controlnet_path: str):
+        """Attach ControlNet only to pipelines exposing its explicit call contract."""
+        if self.pipeline is None or not self.spec:
+            raise RuntimeError("Carregue o pipeline antes de conectar o ControlNet.")
+        import inspect
+        parameters = inspect.signature(self.pipeline.__call__).parameters
+        if "control_image" not in parameters or not hasattr(self.pipeline, "controlnet"):
+            raise RuntimeError("O pipeline " + self.pipeline.__class__.__name__ + " não declara componente ControlNet e parâmetro control_image; este adaptador não oferece condicionamento ControlNet.")
+        target = Path(controlnet_path).resolve()
+        if not target.exists():
+            raise FileNotFoundError(str(target))
+        controlnet_class_path = self.spec.get("controlnet_class", "diffusers.ControlNetModel")
+        controlnet_class = _resolve_class(controlnet_class_path)
+        import torch
+        dtype = _dtype(torch, self.options.get("dtype", "float32"))
+        kwargs = {"torch_dtype": dtype, "local_files_only": True}
+        if target.is_file():
+            if not hasattr(controlnet_class, "from_single_file"):
+                raise RuntimeError("O adaptador ControlNet " + controlnet_class_path + " não aceita checkpoint single-file.")
+            component = controlnet_class.from_single_file(str(target), **kwargs)
+        else:
+            component = controlnet_class.from_pretrained(str(target), **kwargs)
+        if hasattr(self.pipeline, "register_modules"):
+            self.pipeline.register_modules(controlnet=component)
+        else:
+            self.pipeline.controlnet = component
+        if getattr(self.pipeline, "controlnet", None) is None:
+            raise RuntimeError("O ControlNet não foi anexado ao pipeline.")
+        return self.pipeline.controlnet
     def _apply_loras(self, loras: list[dict[str, Any]]):
         if not isinstance(loras, list) or len(loras) > 8:
             raise RuntimeError("Informe de zero a oito LoRAs.")
