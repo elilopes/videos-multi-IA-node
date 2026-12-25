@@ -74,6 +74,8 @@ def main():
     raise RuntimeError('Um vídeo de controle exige um pipeline CogVideoX Fun Control conectado.')
    if control_video_mode and p.get('imagePath'):
     raise RuntimeError('CogVideoX Fun Control é um adaptador text-to-video; não combine control_video com image-to-video.')
+   if p.get('controlImagePath'):
+    raise RuntimeError('Este adaptador de vídeo usa um clipe de controle (video.control.load), não uma imagem control_image.');
    model=checked(p.get('controlnetPath') if control_video_mode else p.get('modelPath'))
    prompt=str(p.get('prompt') or '').strip()
    if not prompt: raise ValueError('O prompt do pipeline de vídeo está vazio.')
@@ -89,11 +91,11 @@ def main():
    if p.get('vaePath'):
     if not hasattr(pipe,'vae'): raise RuntimeError('Este pipeline não expõe um componente VAE substituível.')
     pipe.vae=manager.load_vae_component(p['vaePath'])
+   control_frames=None
    if control_video_mode:
     from diffusers.utils import load_video
     control_frames=load_video(checked(p['controlVideoPath']))
     if not control_frames: raise RuntimeError('O vídeo de controle não contém quadros decodificáveis.')
-    kwargs['control_video']=control_frames[:241]
    scheduler_value=str(p.get('scheduler') or '').lower()
    if scheduler_value in ('','default'): scheduler_value=str(p.get('sampler') or 'default').lower()
    scheduler_name=scheduler_value
@@ -114,6 +116,7 @@ def main():
    guidance=float(p.get('guidanceScale',7));kwargs['guidance_scale']=max(0,min(30,guidance))
    frames=max(8,min(241,int(p.get('frames',49))))
    if not control_video_mode: kwargs['num_frames']=frames
+   else: kwargs['control_video']=control_frames[:241]
    if p.get('imagePath'):
     from PIL import Image
     kwargs['image']=Image.open(checked(p['imagePath'])).convert('RGB')
