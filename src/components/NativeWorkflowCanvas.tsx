@@ -36,7 +36,7 @@ export default function NativeWorkflowCanvas({nodes,edges,catalog,selectedNodeId
   event.stopPropagation();event.preventDefault();
   const additive=event.shiftKey||event.ctrlKey||event.metaKey;
   onSelectNode(node.id,additive);
-  const movingIds=selectedNodeIds.includes(node.id)?selectedNodeIds:[node.id];
+  const movingIds=additive?(selectedNodeIds.includes(node.id)?[node.id]:[...selectedNodeIds,node.id]):(selectedNodeIds.includes(node.id)?selectedNodeIds:[node.id]);
   const origins=Object.fromEntries(movingIds.map(id=>{const item=nodeById.get(id)!;return [id,positionOf(item,nodeIndex.get(id)||0)];}));
   drag.current={kind:'node',nodeIds:movingIds,startX:event.clientX,startY:event.clientY,origins};
   root.current?.setPointerCapture(event.pointerId);
@@ -72,7 +72,7 @@ export default function NativeWorkflowCanvas({nodes,edges,catalog,selectedNodeId
    <button type="button" aria-label="Diminuir zoom" onClick={()=>setZoom(value=>Math.max(.45,Number((value-.1).toFixed(2))))}><Minus size={14}/></button>
    <span>{Math.round(zoom*100)}%</span>
    <button type="button" aria-label="Aumentar zoom" onClick={()=>setZoom(value=>Math.min(1.7,Number((value+.1).toFixed(2))))}><Plus size={14}/></button>
-   <button type="button" aria-label="Redefinir visualização" onClick={()=>{setZoom(1);setPan({x:0,y:0});}}><RotateCcw size={14}/></button><button type="button" aria-label="Organizar nós automaticamente" onClick={()=>{onAutoLayout();setPan({x:0,y:0});setZoom(1);}}>Organizar</button>
+   <button type="button" aria-label="Redefinir visualização" onClick={()=>{setZoom(1);setPan({x:0,y:0});}}><RotateCcw size={14}/></button><button type="button" aria-label="Organizar nós automaticamente" onClick={()=>{onAutoLayout();setPan({x:0,y:0});setZoom(1);}}>Organizar</button><button type="button" aria-label="Excluir nós selecionados" disabled={!selectedNodeIds.length} onClick={()=>onDeleteNodes(selectedNodeIds)}><Trash2 size={14}/></button>
   </div>
   <div className="native-graph-viewport" style={{transform:'translate('+pan.x+'px,'+pan.y+'px) scale('+zoom+')'}}>
    <svg className="native-graph-wires" width="1800" height="1200" viewBox="0 0 1800 1200" aria-label="Conexões do grafo">
@@ -86,7 +86,7 @@ export default function NativeWorkflowCanvas({nodes,edges,catalog,selectedNodeId
    </svg>
    {nodes.map((node,index)=>{
     const spec=specs.get(node.type),pos=positionOf(node,index),inputs=ports(node,'input'),outputs=ports(node,'output'),height=nodeHeight(spec);
-    return <article key={node.id} className={'native-graph-node '+(selectedNodeIds.includes(node.id)||selectedNodeId===node.id?'selected':'')+(node.executable===false?' unsupported':'')} style={{left:pos.x,top:pos.y,width,height}} onPointerDown={event=>beginNodeDrag(event,node)} onClick={event=>onSelectNode(node.id,event.shiftKey||event.ctrlKey||event.metaKey)}>
+    return <article key={node.id} className={'native-graph-node '+(selectedNodeIds.includes(node.id)||selectedNodeId===node.id?'selected':'')+(node.executable===false?' unsupported':'')} style={{left:pos.x,top:pos.y,width,height}} onPointerDown={event=>beginNodeDrag(event,node)} onClick={event=>event.stopPropagation()}>
      <header><span className="native-graph-node-index">{index+1}</span><strong>{node.label||spec?.title||node.type}</strong><button type="button" aria-label="Remover nó" onClick={event=>{event.stopPropagation();onDeleteNode(node.id);}}><Trash2 size={13}/></button></header>
      <small className="native-graph-node-type">{node.type}</small>
      <small className="native-graph-node-status">{node.executable===false?'Importado · adaptador pendente':node.status==='running'?'Executando':'Nó nativo'}</small>
