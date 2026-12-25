@@ -577,7 +577,15 @@ const { prepareProviderContinuity } = await import('./provider-continuity.mjs');
 const { createVideoRestorationDependencyManager } = await import('./video-restoration-dependencies.mjs');
 const { createScriptStudioService } = await import('./script-studio.mjs');
 const { countContextTokens } = await import('./context-tokens.mjs');
-const videoJobs = createVideoJobService({ jobsPath: path.resolve(process.env.MULTIAI_VIDEO_JOBS_PATH || path.join(ROOT, 'data', 'video-jobs.json')), callProvider: providerCall });
+const { createPersistentVideoJobStore } = await import('./video-job-store.mjs');
+const legacyVideoJobsPath = path.resolve(process.env.MULTIAI_VIDEO_JOBS_PATH || path.join(ROOT, 'data', 'video-jobs.json'));
+const legacyOrchestratorPath = path.resolve(process.env.MULTIAI_VIDEO_ORCHESTRATOR_PATH || path.join(ROOT, 'data', 'video-orchestrator.json'));
+const videoJobStore = createPersistentVideoJobStore({
+  filePath: path.resolve(process.env.MULTIAI_VIDEO_JOB_STORE_PATH || path.join(ROOT, 'data', 'video-jobs-store.json')),
+  legacyOrchestratorPath,
+  legacyProvidersPath: legacyVideoJobsPath
+});
+const videoJobs = createVideoJobService({ jobsPath: legacyVideoJobsPath, jobStore: videoJobStore, callProvider: providerCall });
 await videoJobs.recover().catch(error => process.stderr.write('Video job recovery failed: ' + error.message + '\\n'));
 const orchestratorVault = await readVault();
 const configuredVideoProviders = new Set(['kling','veo','runway','replicate','fal'].filter(id=>Boolean(orchestratorVault[id])));
@@ -667,7 +675,7 @@ const runNativeWorkflow=async input=>{
   const asset=result?.assets?.[0];if(!asset)throw Object.assign(new Error('O workflow não publicou um vídeo na biblioteca do projeto.'),{status:422});
   return {resultUrl:asset.sourceUrl,resultStorageUri:asset.sourceUrl,assetId:asset.id,asset,workflowId};
 };
-const videoOrchestrator = createVideoOrchestrator({ statePath: path.resolve(process.env.MULTIAI_VIDEO_ORCHESTRATOR_PATH || path.join(ROOT, 'data', 'video-orchestrator.json')), submitVideo: submitWithContinuity, runLocalVideo: input => input.runtime==='workflow'?runNativeWorkflow(input):input.runtime==='diffusers'?runNativeDiffusersVideo(input):localVideoRuntime.generate(input), getVideoJobs: () => videoJobs.list(), isConfigured: id => configuredVideoProviders.has(id) });
+const videoOrchestrator = createVideoOrchestrator({ statePath: legacyOrchestratorPath, jobStore: videoJobStore, submitVideo: submitWithContinuity, runLocalVideo: input => input.runtime==='workflow'?runNativeWorkflow(input):input.runtime==='diffusers'?runNativeDiffusersVideo(input):localVideoRuntime.generate(input), getVideoJobs: () => videoJobs.list(), isConfigured: id => configuredVideoProviders.has(id) });
 await videoOrchestrator.recover().catch(error => process.stderr.write('Video orchestrator recovery failed: ' + error.message + '\\n'));
 const externalApiSecurity = createExternalApiSecurity({
   storePath: path.resolve(process.env.MULTIAI_EXTERNAL_CLIENTS_PATH || path.join(ROOT, 'data', 'external-api-clients.json')),
