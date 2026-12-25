@@ -45,7 +45,7 @@ const fields:Record<string,Field[]>={
   {key:'guidanceScale',label:'Guidance scale',kind:'number',min:0,max:30,step:.1},
   {key:'seed',label:'Seed (-1 = aleatória)',kind:'number',min:-1,step:1},
   {key:'sampler',label:'Sampler',kind:'select',options:options(['euler','euler_a','heun','dpm++','ddim','unipc'])},
-  {key:'scheduler',label:'Scheduler',kind:'select',options:options(['default','normal','karras','exponential','sgm_uniform','simple','ddim_uniform'])},
+  {key:'scheduler',label:'Scheduler',kind:'select',options:options(['default','euler','euler_a','ddim','dpmpp_2m','dpmpp_sde','unipc','flowmatch_euler'])},
  ],
  'text.encode':[{key:'text',label:'Texto do prompt',kind:'textarea',required:true}],
  'conditioning.prompt':[{key:'text',label:'Texto do prompt',kind:'textarea',required:true}],
