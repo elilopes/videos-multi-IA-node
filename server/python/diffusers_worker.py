@@ -145,6 +145,7 @@ def main():
    if not isinstance(paths,list) or not paths or len(paths)>64: raise RuntimeError('A composição exige de 1 a 64 máscaras.')
    operation=str(p.get('operation') or 'union').lower()
    if operation not in ('union','intersect','subtract','xor','invert'): raise RuntimeError('Operação de máscara desconhecida.')
+   if operation=='invert' and len(paths)!=1: raise RuntimeError('A inversão exige exatamente uma máscara de entrada.')
    images=[Image.open(checked_media(source)).convert('L') for source in paths];size=images[0].size;images=[image.resize(size,Image.Resampling.LANCZOS) for image in images];result=images[0]
    for image in images[1:]:
     if operation=='union': result=ImageChops.lighter(result,image)
