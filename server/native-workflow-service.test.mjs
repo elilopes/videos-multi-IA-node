@@ -38,7 +38,7 @@ test('native model operators load checkpoint, chained LoRAs, VAE and ControlNet 
  try{
   const modelsRoot=path.join(dir,'models');await mkdir(path.join(modelsRoot,'cog5','loras'),{recursive:true});await mkdir(path.join(modelsRoot,'controlnet'),{recursive:true});await mkdir(path.join(modelsRoot,'vae'),{recursive:true});
   await writeFile(path.join(modelsRoot,'cog5','model_index.json'),'{}');await writeFile(path.join(modelsRoot,'cog5','loras','style.safetensors'),'lora');
-  await writeFile(path.join(modelsRoot,'controlnet','config.json'),'{}');await writeFile(path.join(modelsRoot,'vae','config.json'),'{}');await writeFile(path.join(modelsRoot,'control.png'),'image');
+  await writeFile(path.join(modelsRoot,'controlnet','config.json'),'{}');await writeFile(path.join(modelsRoot,'controlnet','model_index.json'),'{}');await writeFile(path.join(modelsRoot,'vae','config.json'),'{}');await writeFile(path.join(modelsRoot,'control.mp4'),'video');
   let invoked;
   const library=createNativeNodeLibrary({modelsRoot,pythonRuntime:{invoke:async(operation,payload,options)=>{invoked={operation,payload,options};return {path:'generated.mp4',frames:8,seed:7};}}});
   const service=createNativeWorkflowService({nodeTypes:library.nodeTypes});
@@ -47,7 +47,7 @@ test('native model operators load checkpoint, chained LoRAs, VAE and ControlNet 
    {id:'lora',type:'model.lora.apply',inputs:{lora:'cog5/loras/style.safetensors',scale:0.75}},
    {id:'vae',type:'model.vae.load',inputs:{vae:'vae'}},
    {id:'controlnet',type:'model.controlnet.load',inputs:{controlnet:'controlnet'}},
-   {id:'image',type:'image.load',inputs:{path:'control.png'}},
+   {id:'controlVideo',type:'video.control.load',inputs:{path:'control.mp4'}},
    {id:'prompt',type:'text.encode',inputs:{text:'A cinematic tracking shot'}},
    {id:'generate',type:'video.generate',inputs:{frames:8,fps:8,width:832,height:480,steps:12,cfg:5,seed:7,controlnetScale:0.8,offload:'model',quantization:'none'}}
   ],edges:[
@@ -56,7 +56,7 @@ test('native model operators load checkpoint, chained LoRAs, VAE and ControlNet 
    {from:{node:'lora',port:'pipeline'},to:{node:'generate',port:'pipeline'}},
    {from:{node:'vae',port:'vae'},to:{node:'generate',port:'vae'}},
    {from:{node:'controlnet',port:'controlnet'},to:{node:'generate',port:'controlnet'}},
-   {from:{node:'image',port:'image'},to:{node:'generate',port:'controlImage'}},
+   {from:{node:'controlVideo',port:'controlVideo'},to:{node:'generate',port:'controlVideo'}},
    {from:{node:'prompt',port:'prompt'},to:{node:'generate',port:'prompt'}}
   ],outputs:[{name:'video',node:'generate',port:'video'}]});
   await service.save(workflow);
@@ -68,7 +68,7 @@ test('native model operators load checkpoint, chained LoRAs, VAE and ControlNet 
   assert.equal(invoked.payload.loras[0].weight,0.75);
   assert.equal(invoked.payload.vaePath,path.join(modelsRoot,'vae'));
   assert.equal(invoked.payload.controlnetPath,path.join(modelsRoot,'controlnet'));
-  assert.equal(invoked.payload.controlImagePath,path.join(modelsRoot,'control.png'));
+  assert.equal(invoked.payload.controlVideoPath,path.join(modelsRoot,'control.mp4'));
   assert.equal(invoked.payload.controlnetScale,0.8);
   assert.equal(invoked.payload.offload,'model');
  }finally{await rm(dir,{recursive:true,force:true});}
