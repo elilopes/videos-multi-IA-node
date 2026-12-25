@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {createNativeNodeLibrary} from './native-node-library.mjs';
 
 test('native node library registers core, model, sampling and video node families',()=>{
