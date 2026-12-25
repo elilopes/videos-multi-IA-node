@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, AlertTriangle, CheckCircle2, Download, FileJson, Link2, Play, Plus, RefreshCw, Save, Upload, Undo2, Redo2 } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle2, Download, FileJson, Link2, Play, Plus, RefreshCw, Save, Upload } from 'lucide-react';
 import NativeWorkflowCanvas from './NativeWorkflowCanvas';
 import type { Character, Project, Scene } from '../lib/types';
 import { db, now } from '../lib/db';
