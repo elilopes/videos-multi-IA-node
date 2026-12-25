@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createWorkflow } from './workflow-engine.mjs';
 import { createNativeWorkflowService } from './native-workflow-service.mjs';
 import { createNativeNodeLibrary } from './native-node-library.mjs';
+import { createNativeVideoWorkflowNodes } from './native-video-workflow-nodes.mjs';
 
 test('native workflow service persists definitions and executes inline without owning a job queue',async()=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-native-'));
@@ -126,7 +127,7 @@ test('architecture scheduler matrix rejects Euler on Wan and accepts FlowMatch E
  assert.equal((await service.save(valid)).id,'wan-flowmatch-valid');
 });
 test('transform, composition and post-processing operators produce executable clip instructions',()=>{
- const library=createNativeNodeLibrary(),videoNodes=(await import('./native-video-workflow-nodes.mjs')).createNativeVideoWorkflowNodes();
+ const videoNodes=createNativeVideoWorkflowNodes();
  const clip={objectId:'video-asset',duration:8};
  const transformed=videoNodes['video.transform'].execute({inputs:{clip,rotation:90,flipHorizontal:true,cropX:10,cropY:5,cropWidth:80,cropHeight:90}});
  assert.equal(transformed.clip.rotation,90);assert.equal(transformed.clip.flipHorizontal,true);assert.equal(transformed.clip.cropX,10);
