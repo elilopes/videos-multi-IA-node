@@ -50,6 +50,27 @@ def get_cached_pipeline_manager(cache_key, manager_factory):
    evicted.unload()
  return manager,cache_hit
 
+def encode_weighted_prompt(pipe,segments,negative_prompt,device):
+ if not hasattr(pipe,'encode_prompt'): raise RuntimeError('Este pipeline não expõe encode_prompt para condicionamento textual ponderado.')
+ if not isinstance(segments,list) or not segments: raise RuntimeError('Condicionamento ponderado exige ao menos um segmento de texto.')
+ signature=inspect.signature(pipe.encode_prompt);accepted=set(signature.parameters);embeddings=[];negative_embeddings=[];weights=[]
+ for item in segments:
+  if not isinstance(item,dict) or not str(item.get('text') or '').strip(): raise RuntimeError('Segmento de condicionamento inválido.')
+  weight=float(item.get('weight',1.0))
+  if not 0.0<=weight<=2.0: raise RuntimeError('Peso de condicionamento deve ficar entre 0 e 2.')
+  values={'prompt':str(item['text']),'device':device,'num_videos_per_prompt':1,'do_classifier_free_guidance':bool(negative_prompt),'negative_prompt':negative_prompt or None}
+  encoded=pipe.encode_prompt(**{key:value for key,value in values.items() if key in accepted})
+  if isinstance(encoded,dict): positive=encoded.get('prompt_embeds');negative=encoded.get('negative_prompt_embeds')
+  elif isinstance(encoded,(tuple,list)): positive=encoded[0] if encoded else None;negative=encoded[1] if len(encoded)>1 else None
+  else: positive=encoded;negative=None
+  if positive is None: raise RuntimeError('encode_prompt não retornou prompt_embeds.')
+  embeddings.append(positive);weights.append(weight)
+  if negative is not None: negative_embeddings.append(negative)
+ total=sum(abs(value) for value in weights)
+ if total<=0: raise RuntimeError('A soma dos pesos de condicionamento não pode ser zero.')
+ positive=sum((tensor*weight for tensor,weight in zip(embeddings,weights)))/total
+ return positive,(negative_embeddings[0] if negative_embeddings else None)
+
 def respond(ok,data=None,error=None):
  print(json.dumps({'ok':ok,'data':data,'error':error},ensure_ascii=False,default=str),flush=True)
 def main():
@@ -81,6 +102,63 @@ def main():
    capabilities=manager.capabilities(model_id or None)
    estimate=estimate_vram(model_path,str(p.get('dtype') or 'float16'),str(p.get('quantization') or 'none'),int(p.get('width',1280)),int(p.get('height',720)),int(p.get('frames',49)))
    respond(True,{'capabilities':capabilities,'memory':capabilities.get('memory'),'estimate':estimate});return
+  output_root=os.path.realpath(p.get('outputRoot') or os.path.join(root,'..','native-workflow-results'))
+  os.makedirs(output_root,exist_ok=True)
+  def checked_media(value):
+   target=os.path.realpath(value)
+   if not (os.path.commonpath([root,target])==root or os.path.commonpath([output_root,target])==output_root): raise ValueError('Media path escapes MultiAI workspace')
+   if not os.path.exists(target): raise FileNotFoundError(target)
+   return target
+  if op=='extract_frames':
+   from diffusers.utils import load_video
+   frames=load_video(checked(p['videoPath']))
+   start=max(0,int(p.get('startFrame',0)));end=min(len(frames),int(p.get('endFrame',len(frames))));stride=max(1,min(120,int(p.get('stride',1))))
+   selected=frames[start:end:stride]
+   if not selected: raise RuntimeError('O intervalo solicitado não contém frames.')
+   folder=os.path.join(output_root,'frames-'+uuid.uuid4().hex);os.makedirs(folder,exist_ok=False);paths=[]
+   for index,frame in enumerate(selected):
+    target=os.path.join(folder,'frame-%06d.png'%index);frame.save(target,format='PNG');paths.append(target)
+   respond(True,{'framePaths':paths,'count':len(paths),'sourceStart':start,'stride':stride});return
+  if op=='transform_frames':
+   from PIL import Image,ImageOps
+   paths=p.get('framePaths')
+   if not isinstance(paths,list) or not paths or len(paths)>1000: raise RuntimeError('A sequência deve conter de 1 a 1000 frames.')
+   transform=p.get('transform') or {};folder=os.path.join(output_root,'transformed-'+uuid.uuid4().hex);os.makedirs(folder,exist_ok=False);result=[]
+   for index,source in enumerate(paths):
+    frame=Image.open(checked_media(source)).convert('RGBA');rotation=int(transform.get('rotation',0))%360
+    if rotation not in (0,90,180,270): raise RuntimeError('Rotação de frame deve ser 0, 90, 180 ou 270 graus.')
+    if rotation: frame=frame.rotate(-rotation,expand=True)
+    if transform.get('flipHorizontal'): frame=ImageOps.mirror(frame)
+    if transform.get('flipVertical'): frame=ImageOps.flip(frame)
+    crop=transform.get('crop') or {}
+    if crop:
+     x=max(0,min(99,float(crop.get('x',0))));y=max(0,min(99,float(crop.get('y',0))));w=max(1,min(100-x,float(crop.get('width',100))));h=max(1,min(100-y,float(crop.get('height',100))))
+     frame=frame.crop((int(frame.width*x/100),int(frame.height*y/100),max(1,int(frame.width*(x+w)/100)),max(1,int(frame.height*(y+h)/100))))
+    width=int(transform.get('width') or frame.width);height=int(transform.get('height') or frame.height)
+    if not 1<=width<=8192 or not 1<=height<=8192: raise RuntimeError('Resolução de frame fora dos limites.')
+    if width!=frame.width or height!=frame.height: frame=frame.resize((width,height),Image.Resampling.LANCZOS)
+    target=os.path.join(folder,'frame-%06d.png'%index);frame.save(target,format='PNG');result.append(target)
+   respond(True,{'framePaths':result,'count':len(result),'width':width,'height':height});return
+  if op=='combine_masks':
+   from PIL import Image,ImageChops,ImageOps,ImageFilter
+   paths=p.get('maskPaths')
+   if not isinstance(paths,list) or not paths or len(paths)>64: raise RuntimeError('A composição exige de 1 a 64 máscaras.')
+   operation=str(p.get('operation') or 'union').lower()
+   if operation not in ('union','intersect','subtract','xor','invert'): raise RuntimeError('Operação de máscara desconhecida.')
+   images=[Image.open(checked_media(source)).convert('L') for source in paths];size=images[0].size;images=[image.resize(size,Image.Resampling.LANCZOS) for image in images];result=images[0]
+   for image in images[1:]:
+    if operation=='union': result=ImageChops.lighter(result,image)
+    elif operation=='intersect': result=ImageChops.darker(result,image)
+    elif operation=='subtract': result=ImageChops.subtract(result,image)
+    elif operation=='xor': result=ImageChops.difference(result,image)
+   if operation=='invert': result=ImageOps.invert(result)
+   threshold=p.get('threshold')
+   if threshold is not None: result=result.point(lambda value:255 if value>=int(threshold) else 0)
+   feather=float(p.get('feather',0))
+   if not 0<=feather<=64: raise RuntimeError('Feather da máscara deve ficar entre 0 e 64 pixels.')
+   if feather: result=result.filter(ImageFilter.GaussianBlur(feather))
+   target=os.path.join(output_root,'mask-'+uuid.uuid4().hex+'.png');result.save(target,format='PNG')
+   respond(True,{'maskPath':target,'width':size[0],'height':size[1],'operation':operation});return
   if op=='load_model':
    from diffusers_runtime_manager import DiffusersRuntimeManager
    model=checked(p['modelPath'])
@@ -174,13 +252,36 @@ def main():
    steps=max(1,min(100,int(p.get('steps',25))))
    seed=int(p.get('seed',-1));actual_seed=seed if seed>=0 else int.from_bytes(os.urandom(4),'little');generator=torch.Generator(device='cpu' if execution_device=='mps' else execution_device).manual_seed(actual_seed)
    kwargs={'prompt':prompt,'num_inference_steps':steps,'generator':generator}
-   if negative_prompt: kwargs['negative_prompt']=negative_prompt
+   weighted_segments=p.get('weightedSegments') or (prompt_value.get('weightedSegments') if isinstance(prompt_value,dict) else None)
+   if weighted_segments:
+    prompt_embeds,negative_embeds=encode_weighted_prompt(pipe,weighted_segments,negative_prompt,execution_device)
+    kwargs.pop('prompt',None);kwargs['prompt_embeds']=prompt_embeds
+    if negative_embeds is not None: kwargs['negative_prompt_embeds']=negative_embeds
+   elif negative_prompt: kwargs['negative_prompt']=negative_prompt
    guidance=float(p.get('guidanceScale',7));kwargs['guidance_scale']=max(0,min(30,guidance))
    if not control_video_mode: kwargs['num_frames']=frames
    elif wan_vace_mode:
     from PIL import Image
     kwargs['video']=control_frames
-    kwargs['mask']=[Image.new('L',frame.size,255) for frame in control_frames]
+    if p.get('maskPath'):
+     from PIL import Image,ImageOps,ImageFilter
+     mask_source=checked_media(p['maskPath'])
+     if str(mask_source).lower().endswith(('.mp4','.mov','.mkv','.webm','.avi')): mask_frames=load_video(mask_source)
+     else:
+      still=Image.open(mask_source).convert('L');mask_frames=[still.copy() for _ in control_frames]
+     if not mask_frames: raise RuntimeError('A máscara não contém frames válidos.')
+     masks=[]
+     for index,frame in enumerate(control_frames):
+      mask=mask_frames[min(index,len(mask_frames)-1)].convert('L').resize(frame.size)
+      if p.get('maskInvert'): mask=ImageOps.invert(mask)
+      threshold=p.get('maskThreshold')
+      if threshold is not None: mask=mask.point(lambda value:255 if value>=int(threshold) else 0)
+      feather=float(p.get('maskFeather',0))
+      if not 0<=feather<=64: raise RuntimeError('Feather da máscara deve ficar entre 0 e 64 pixels.')
+      if feather: mask=mask.filter(ImageFilter.GaussianBlur(feather))
+      masks.append(mask)
+     kwargs['mask']=masks
+    else: kwargs['mask']=[Image.new('L',frame.size,255) for frame in control_frames]
     kwargs['num_frames']=len(control_frames)
     kwargs['conditioning_scale']=float(p.get('controlnetScale',1.0))
    else: kwargs['control_video']=control_frames
