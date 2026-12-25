@@ -90,3 +90,34 @@ todas as portas e tipos de saída declarados. Estados `running`, `retrying`,
 
 Os operadores são publicados no catálogo do editor visual e executados pelo mesmo
 orquestrador/histórico dos demais jobs. Nenhum runtime ComfyUI é inicializado.
+
+
+## Condicionamento avançado, frames, máscaras e compatibilidade
+
+### Condicionamento
+- `conditioning.combine` combina prompt positivo/negativo, prefixo, sufixo e segmentos ponderados.
+- `conditioning.weighted` produz segmentos com pesos individuais (0–2). O worker chama `encode_prompt` do pipeline e combina embeddings; se a classe não expõe essa API, o job falha explicitamente em vez de simular ponderação no texto.
+- `conditioning.bundle` agrupa texto, imagem de referência, vídeo de controle, máscara e intensidade de controle para conectar ao gerador.
+- Imagem + vídeo de controle não são combinados indiscriminadamente: cada adaptador rejeita combinações que seu contrato não declara.
+
+### Frames e máscaras
+- `frame.extract` extrai uma sequência de frames de um vídeo, com início, fim e stride.
+- `frame.select` seleciona índices da sequência.
+- `frame.transform` aplica rotação, espelhamento, recorte e redimensionamento usando Pillow.
+- `frame.sequence.render` codifica os frames processados em MP4.
+- `mask.load` carrega máscara raster; `mask.combine` realiza união, interseção, subtração, XOR, inversão, threshold e feather.
+- Wan VACE recebe máscaras por frame redimensionadas para o vídeo de controle. A inversão exige uma única máscara. Máscaras não são encaminhadas a arquiteturas sem contrato explícito.
+
+### Transformação, composição e pós-processamento
+- `video.transform` aplica rotação de 90°/180°/270°, espelhamento e crop percentual.
+- `video.frame.rate` seleciona descarte, blend ou interpolação por movimento.
+- `video.composite` compõe camadas de imagem com posição e intervalo temporal.
+- `video.postprocess` configura estabilização, denoise/sharpen, brilho, contraste, saturação e presets de cor.
+- O FFmpeg aplica essas operações por clipe durante o render, antes da concatenação/transição e validação do MP4.
+
+### LoRA, VAE e schedulers
+O registro de pipelines declara família de arquitetura, classe VAE e schedulers permitidos. A seleção de scheduler é validada antes da inferência e novamente no worker; por exemplo, Wan/Hunyuan/LTX usam FlowMatch Euler, CogVideoX usa CogVideoX DDIM e SVD usa Euler. AnimateDiff possui uma lista própria.
+
+LoRAs e VAEs são verificados contra metadados sidecar/config quando disponíveis: `modelId`, `base_model_name_or_path`, `compatible_models`, `architecture` e `_class_name`. Um metadado que declara outra família/classe é rejeitado. Quando o arquivo não contém metadados suficientes, o estado é registrado como `runtime-validation`: o Diffusers ainda precisa aceitar a API e carregar os pesos, mas não é possível provar compatibilidade universal de um checkpoint arbitrário apenas pelo nome do arquivo. O resultado do worker inclui o relatório de compatibilidade.
+
+A compatibilidade LoRA/VAE é específica ao adaptador registrado; a engine não converte pesos incompatíveis nem promete que um LoRA treinado para uma variante funcione em todas as variantes da mesma família.
