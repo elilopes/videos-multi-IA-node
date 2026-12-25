@@ -281,6 +281,7 @@ class DiffusersRuntimeManager:
              options: dict[str, Any] | None = None):
         import torch
         import diffusers
+        model_id = canonical_model_id(model_id)
         options = dict(options or {})
         if self.pipeline is not None and self.model_id == model_id and self.model_path == str(model_path) and self.options == options:
             return self.pipeline
