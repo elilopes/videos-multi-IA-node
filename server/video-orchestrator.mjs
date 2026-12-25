@@ -136,8 +136,9 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
         if(job.status==='queued'&&job.payload&&validId(job.projectId)){
           queue.push({id:job.id,projectId:job.projectId,payload:job.payload});
         }else if(job.status==='queued'||job.status==='submitting'){
+          const interruptedStatus=job.status;
           job.status='interrupted';
-          job.error=job.status==='submitting'
+          job.error=interruptedStatus==='submitting'
             ?'A submissão foi interrompida em estado incerto. Verifique o provedor antes de reenviar para evitar duplicidade.'
             :'O job aguardava execução, mas o payload não pôde ser recuperado.';
           job.updatedAt=now();
