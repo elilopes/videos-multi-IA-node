@@ -22,17 +22,21 @@ const imageData = value => {
 };
 const validId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 
-export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs = 15000 }) {
+export function createVideoJobService({ jobsPath, jobStore, callProvider, pollIntervalMs = 15000 }) {
   let jobs = [];
   let writeChain = Promise.resolve();
   let timer;
   const persist = () => {
     writeChain = writeChain.then(async () => {
-      await fs.mkdir(path.dirname(jobsPath), { recursive: true, mode: 0o700 });
-      const temp = jobsPath + '.' + process.pid + '.tmp';
-      await fs.writeFile(temp, JSON.stringify({ version: 1, jobs }), { mode: 0o600 });
-      await fs.rename(temp, jobsPath);
-      await fs.chmod(jobsPath, 0o600).catch(() => {});
+      const snapshot = { version: 1, jobs };
+      if (jobStore) await jobStore.write('providers', snapshot);
+      else {
+        await fs.mkdir(path.dirname(jobsPath), { recursive: true, mode: 0o700 });
+        const temp = jobsPath + '.' + process.pid + '.tmp';
+        await fs.writeFile(temp, JSON.stringify(snapshot), { mode: 0o600 });
+        await fs.rename(temp, jobsPath);
+        await fs.chmod(jobsPath, 0o600).catch(() => {});
+      }
     });
     return writeChain;
   };
@@ -86,7 +90,7 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
   };
   const recover = async () => {
     try {
-      const stored = JSON.parse(await fs.readFile(jobsPath, 'utf8'));
+      const stored = jobStore ? await jobStore.read('providers') : JSON.parse(await fs.readFile(jobsPath, 'utf8'));
       jobs = Array.isArray(stored.jobs) ? stored.jobs.filter(j => j && validId(j.id)) : [];
       jobs = jobs.map(j => ({ ...j, status: terminal.has(j.status) ? j.status : (j.status === 'submitting' ? 'submission_unknown' : j.status), recoveredAt: now() }));
       await persist();
