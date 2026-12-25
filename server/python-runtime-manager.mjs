@@ -82,7 +82,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
  };
  const envPath=path.resolve(process.env.MULTIAI_PYTHON_ENV_PATH||path.join(projectRoot,'data','python-runtime','venv'));
  const envPython=process.platform==='win32'?path.join(envPath,'Scripts','python.exe'):path.join(envPath,'bin','python');
- const candidates=[process.env.MULTIAI_PYTHON,process.env.PYTHON,envPython,process.platform==='win32'?'py':'python3','python'].filter(Boolean);
+ const candidates=[process.env.MULTIAI_PYTHON,process.env.PYTHON,envPython,process.platform==='win32'?'py':'python3','python'].filter(Boolean);\n const uvCommand=process.env.MULTIAI_UV||'uv';
  let cached=null,provisionPromise=null;
  const launcherArgs=(executable,args)=>executable==='py'?['-3',...args]:args;
 
@@ -126,7 +126,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
  }
 
  async function provision(options={}){
-  const signal=undefined;
+  const signal=options.signal;
   if(provisionPromise)return waitForProvision(provisionPromise,options.signal);
   provisionPromise=(async()=>{
    const current=await detect({refresh:true});
