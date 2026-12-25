@@ -25,6 +25,7 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
         self.assertEqual(Path(args[0]).resolve(), self.lora.resolve())
         self.assertEqual(kwargs['adapter_name'],'multiai_0')
         self.assertEqual(self.manager.pipeline.adapters,[('multiai_0',0.75)])
+        self.assertEqual(self.manager.compatibility_report[0]['status'],'runtime-validated')
     def test_relative_lora_name_uses_model_lora_directory(self):
         self.manager._apply_loras([{'name':'detail.safetensors','weight':1.0}])
         args,kwargs=self.manager.pipeline.calls[0]
@@ -149,6 +150,7 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
             vae = manager.load_vae_component(folder)
             self.assertEqual(Path(vae.path).resolve(), Path(folder).resolve())
             self.assertEqual(vae.moves, [])
+            self.assertEqual(manager.compatibility_report[-1]['status'], 'runtime-validated')
 
     def test_vae_component_moves_to_mps_without_cpu_offload(self):
         import sys
