@@ -113,7 +113,7 @@ export function createWorkflowEngine({nodeTypes={},onNodeState=()=>{},signal,max
     const startedAt=Date.now();emit({nodeId:node.id,status:'running',attempt,attempts,startedAt});
     try{
      if(typeof spec.validateInputs==='function'){const problems=spec.validateInputs({node,inputs,context,phase:'runtime'});if(Array.isArray(problems)&&problems.length)throw fail(problems.join(' '),'WORKFLOW_ARCHITECTURE_INVALID');}
-     for(const [name,definition] of Object.entries(spec.inputs||{})){if(definition.required&&inputs[name]===undefined)throw fail('Entrada obrigatória não resolvida em tempo de execução: '+node.id+'.'+name,'WORKFLOW_INPUT_MISSING');if(inputs[name]!==undefined&&definition.type&&!matchesType(inputs[name],definition.type))throw fail('Tipo inválido em tempo de execução: '+node.id+'.'+name,'WORKFLOW_INPUT_TYPE');if(inputs[name]!==undefined&&definition.schema){const problems=[];schemaErrors(inputs[name],definition.schema,node.id+'.'+name,problems);if(problems.length)throw fail(problems.join(' '),'WORKFLOW_CONTRACT_INVALID');}}
+     for(const [name,definition] of Object.entries(spec.inputs||{})){if(definition.required&&inputs[name]===undefined)throw fail('Entrada obrigatória não resolvida em tempo de execução: '+node.id+'.'+name,'WORKFLOW_INPUT_MISSING');if(inputs[name]!==undefined&&definition.type&&!matchesType(inputs[name],definition.type))throw fail('Tipo inválido em tempo de execução: '+node.id+'.'+name,'WORKFLOW_INPUT_TYPE');if(inputs[name]!==undefined&&definition.schema){const problems=[];schemaErrors(inputs[name],definition.schema,node.id+'.'+name,problems);if(problems.length)throw fail(problems.join(' '),'WORKFLOW_CONTRACT_INVALID');}}if(spec.inputSchemas)for(const [name,schema] of Object.entries(spec.inputSchemas))if(inputs[name]!==undefined){const problems=[];schemaErrors(inputs[name],schema,node.id+'.'+name,problems);if(problems.length)throw fail(problems.join(' '),'WORKFLOW_CONTRACT_INVALID');}
      const value=await spec.execute({node,inputs,context,signal,attempt,edges,results});
      if(signal?.aborted)throw fail('Execução cancelada.','WORKFLOW_CANCELLED');
      const normalized=value&&typeof value==='object'&&!Array.isArray(value)?value:{value};
@@ -129,8 +129,8 @@ export function createWorkflowEngine({nodeTypes={},onNodeState=()=>{},signal,max
    emit({nodeId:node.id,status:'failed',error:String(lastError?.message||lastError)});throw Object.assign(lastError||fail('Falha desconhecida no nó.'),{nodeId:node.id});
   };
   if(!group)return invoke();
-  const previous=resourceLocks.get(group)||Promise.resolve();let release;const current=new Promise(resolve=>{release=resolve;});resourceLocks.set(group,previous.then(()=>current));await previous;
-  try{return await invoke();}finally{release();if(resourceLocks.get(group)===current)resourceLocks.delete(group);}
+  const previous=resourceLocks.get(group)||Promise.resolve();let release;const current=new Promise(resolve=>{release=resolve;});const chain=previous.then(()=>current);resourceLocks.set(group,chain);await previous;
+  try{return await invoke();}finally{release();if(resourceLocks.get(group)===chain)resourceLocks.delete(group);}
  }
  return {async execute(workflow,context={}){
   const validation=validateWorkflow(workflow,{nodeTypes});if(!validation.valid)throw fail(validation.errors.join(' '));
