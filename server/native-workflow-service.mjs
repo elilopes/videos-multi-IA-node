@@ -5,6 +5,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createWorkflowEngine, validateWorkflow } from './workflow-engine.mjs';
+import { createNativeVideoWorkflowNodes, validateNativeArchitectureInputs } from './native-video-workflow-nodes.mjs';
 
 const clone=value=>JSON.parse(JSON.stringify(value));
 const builtins=Object.freeze({
@@ -18,7 +19,8 @@ const builtins=Object.freeze({
 
 export function createNativeWorkflowService({statePath,onNodeState=()=>{},onResult=async({result})=>result,nodeTypes={}}={}) {
   const workflows=new Map();
-  const registeredNodes={...builtins,...nodeTypes};
+  const registeredNodes={...builtins,...createNativeVideoWorkflowNodes(),...nodeTypes};
+  for(const type of ['video.generate','sampling.k_sampler']){const spec=registeredNodes[type];if(spec){const previous=spec.validateInputs;registeredNodes[type]={...spec,validateInputs:args=>[...(typeof previous==='function'?(previous(args)||[]):[]),...validateNativeArchitectureInputs(args)]};}}
   let writeChain=Promise.resolve();
   async function persist(){
     if(!statePath)return;
@@ -49,7 +51,7 @@ export function createNativeWorkflowService({statePath,onNodeState=()=>{},onResu
     const workflow=workflows.get(workflowId);
     if(!workflow)throw Object.assign(new Error('Workflow nativo não encontrado.'),{status:404});
     const job={id:options.jobId||context.orchestratorJobId||'inline',workflowId,projectId:String(context.projectId||''),status:'running',createdAt:new Date().toISOString()};
-    const result=await createWorkflowEngine({nodeTypes:registeredNodes,signal:options.signal,onNodeState:state=>onNodeState({...job,node:state})}).execute(workflow,context);
+    const result=await createWorkflowEngine({nodeTypes:registeredNodes,signal:options.signal,maxConcurrency:options.maxConcurrency??context.maxConcurrency??4,onNodeState:state=>onNodeState({...job,node:state})}).execute(workflow,context);
     if(options.signal?.aborted)throw Object.assign(new Error('Execução cancelada antes da publicação do resultado.'),{status:499,code:'WORKFLOW_CANCELLED'});
     return onResult({job,result,context,signal:options.signal});
   }
