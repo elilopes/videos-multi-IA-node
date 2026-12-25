@@ -139,6 +139,7 @@ class DiffusersRuntimeManager:
     def __init__(self):
         self.pipeline = None
         self.model_id = None
+        self.model_path = None
         self.spec = None
         self.adapter_names: list[str] = []
         self.device = "cpu"
@@ -198,6 +199,8 @@ class DiffusersRuntimeManager:
         import torch
         import diffusers
         options = dict(options or {})
+        if self.pipeline is not None and self.model_id == model_id and self.model_path == str(model_path) and self.options == options:
+            return self.pipeline
         spec = PIPELINE_REGISTRY.get(model_id)
         if not spec:
             return self._load_generic(model_id, model_path, mode, options)
@@ -251,7 +254,7 @@ class DiffusersRuntimeManager:
                 torch_dtype=dtype, local_files_only=True)
         self.unload()
         self.pipeline = pipeline_class.from_pretrained(model_path, **load_kwargs)
-        self.model_id, self.spec, self.options = model_id, spec, options
+        self.model_id, self.model_path, self.spec, self.options = model_id, str(model_path), spec, options
         self.device = resolved_device
         if options.get("vae_path"):
             if not hasattr(self.pipeline, "vae"):
