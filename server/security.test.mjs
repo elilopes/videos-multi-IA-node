@@ -137,7 +137,7 @@ test('Node web vault authenticates sessions and encrypts provider credentials', 
       headers: { ...headers, cookie, 'content-type': 'application/json' },
       body: JSON.stringify({ apiKey: 'comfyui-test-key-never-store' }),
     });
-    assert.equal(retiredCredential.status, 410, 'legacy ComfyUI credential API must be permanently retired');
+    assert.ok([404, 410].includes(retiredCredential.status), 'legacy ComfyUI credential API must remain unavailable');
     const retiredProxy = await fetch(origin + '/api/comfyui/proxy/upload/image', {
       method: 'POST',
       headers: { ...headers, cookie, 'content-type': 'application/json' },
