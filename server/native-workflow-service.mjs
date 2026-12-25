@@ -20,7 +20,7 @@ const builtins=Object.freeze({
 export function createNativeWorkflowService({statePath,onNodeState=()=>{},onResult=async({result})=>result,nodeTypes={}}={}) {
   const workflows=new Map();
   const registeredNodes={...builtins,...createNativeVideoWorkflowNodes(),...nodeTypes};
-  for(const type of ['video.generate','sampling.k_sampler']){const spec=registeredNodes[type];if(spec){const previous=spec.validateInputs;registeredNodes[type]={...spec,validateInputs:args=>[...(typeof previous==='function'?(previous(args)||[]):[]),...validateNativeArchitectureInputs(args)]};}}
+  for(const type of ['video.generate','sampling.k_sampler']){const spec=registeredNodes[type];if(spec){const previous=spec.validateInputs;registeredNodes[type]={...spec,concurrencyGroup:spec.concurrencyGroup||'gpu',validateInputs:args=>[...(typeof previous==='function'?(previous(args)||[]):[]),...validateNativeArchitectureInputs(args)]};}}
   let writeChain=Promise.resolve();
   async function persist(){
     if(!statePath)return;
@@ -57,7 +57,8 @@ export function createNativeWorkflowService({statePath,onNodeState=()=>{},onResu
   }
   return {
     recover,
-    capabilities:()=>({format:'multiai.workflow',version:1,execution:'video-orchestrator',runtimeDependency:null,registeredNodeTypes:Object.keys(registeredNodes),modelOperators:Object.keys(nodeTypes).filter(type=>type.startsWith('model.')||type.startsWith('sampling.')||type==='video.generate'),modelExecution:'adapter-dependent'}),
+    capabilities:()=>({format:'multiai.workflow',version:1,execution:'video-orchestrator',runtimeDependency:null,registeredNodeTypes:Object.keys(registeredNodes),modelOperators:Object.keys(registeredNodes).filter(type=>type.startsWith('model.')||type.startsWith('sampling.')||type==='video.generate'),modelExecution:'adapter-dependent',maxConcurrency:32,gpuConcurrency:'serialized-by-resource-group'}),
+    catalog:()=>Object.entries(registeredNodes).map(([type,spec])=>({type,category:spec.category||'Core',title:spec.title||type,inputs:spec.inputs||{},outputs:spec.outputs||['value'],outputTypes:spec.outputTypes||{},execution:'native-adapter'})),
     save,get:id=>clone(workflows.get(id)||null),
     list:({projectId}={})=>[...workflows.values()].filter(item=>!projectId||item.projectId===projectId).map(clone),
     remove:async id=>{const removed=workflows.delete(id);if(removed)await persist();return {removed};},
