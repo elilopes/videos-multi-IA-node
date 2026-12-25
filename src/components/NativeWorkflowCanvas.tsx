@@ -52,9 +52,9 @@ export default function NativeWorkflowCanvas({nodes,edges,catalog,selectedNodeId
  const movePointer=(event:ReactPointerEvent<HTMLDivElement>)=>{
   if(wireDrag&&root.current){const point=worldPoint(event);setWireDrag(old=>old?{...old,cursor:point}:null);return;}
   const state=drag.current;if(!state)return;
+  if(state.kind==='select'){const current=worldPoint(event);drag.current={...state,current};setMarquee({start:state.start,current});return;}
   const dx=event.clientX-state.startX,dy=event.clientY-state.startY;
   if(state.kind==='pan')setPan({x:state.origin.x+dx,y:state.origin.y+dy});
-  else if(state.kind==='select'){const current=worldPoint(event);drag.current={...state,current};setMarquee({start:state.start,current});}
   else if(state.kind==='node')onMoveNodes(Object.fromEntries(state.nodeIds.map(id=>{const origin=state.origins[id];return [id,{x:Math.max(12,origin.x+dx/zoom),y:Math.max(12,origin.y+dy/zoom)}];})));
  };
  const endPointer=(event:ReactPointerEvent<HTMLDivElement>)=>{
@@ -81,7 +81,8 @@ export default function NativeWorkflowCanvas({nodes,edges,catalog,selectedNodeId
    <button type="button" aria-label="Desfazer" title="Desfazer (Ctrl/Cmd+Z)" disabled={!canUndo} onClick={onUndo}><Undo2 size={14}/></button><button type="button" aria-label="Refazer" title="Refazer (Ctrl/Cmd+Shift+Z)" disabled={!canRedo} onClick={onRedo}><Redo2 size={14}/></button><button type="button" aria-label="Redefinir visualização" onClick={()=>{setZoom(1);setPan({x:0,y:0});}}><RotateCcw size={14}/></button><button type="button" aria-label="Organizar nós automaticamente" onClick={()=>{onAutoLayout();setPan({x:0,y:0});setZoom(1);}}>Organizar</button><button type="button" aria-label="Excluir nós selecionados" disabled={!selectedNodeIds.length} onClick={()=>onDeleteNodes(selectedNodeIds)}><Trash2 size={14}/></button>
   </div>
   <div className="native-graph-viewport" style={{transform:'translate('+pan.x+'px,'+pan.y+'px) scale('+zoom+')'}}>
-   {marquee&&<div className="native-graph-marquee" style={{position:'absolute',left:Math.min(marquee.start.x,marquee.current.x),top:Math.min(marquee.start.y,marquee.current.y),width:Math.abs(marquee.current.x-marquee.start.x),height:Math.abs(marquee.current.y-marquee.start.y),border:'1px solid var(--accent-color, #6b8afd)',background:'rgba(107,138,253,.14)',pointerEvents:'none',zIndex:100}}/>}\n   <svg className="native-graph-wires" width="1800" height="1200" viewBox="0 0 1800 1200" aria-label="Conexões do grafo">
+   {marquee&&<div className="native-graph-marquee" style={{position:'absolute',left:Math.min(marquee.start.x,marquee.current.x),top:Math.min(marquee.start.y,marquee.current.y),width:Math.abs(marquee.current.x-marquee.start.x),height:Math.abs(marquee.current.y-marquee.start.y),border:'1px solid var(--accent-color, #6b8afd)',background:'rgba(107,138,253,.14)',pointerEvents:'none',zIndex:100}}/>}
+   <svg className="native-graph-wires" width="1800" height="1200" viewBox="0 0 1800 1200" aria-label="Conexões do grafo">
     <defs><marker id="native-graph-arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" fill="currentColor"/></marker></defs>
     {wireDrag&&(()=>{const source=nodeById.get(wireDrag.from.node);if(!source)return null;const a=portPoint(source,wireDrag.from.port,'output'),b=wireDrag.cursor,curve=Math.max(70,Math.abs(b.x-a.x)*.45);return <path d={'M '+a.x+' '+a.y+' C '+(a.x+curve)+' '+a.y+', '+(b.x-curve)+' '+b.y+', '+b.x+' '+b.y} fill="none" stroke="currentColor" strokeWidth="2.5" strokeDasharray="7 5" opacity=".85" pointerEvents="none"/>;})()}
     {edges.map(edge=>{
