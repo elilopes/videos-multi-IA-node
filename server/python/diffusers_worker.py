@@ -117,7 +117,7 @@ def main():
    from diffusers_runtime_manager import DiffusersRuntimeManager
    manager=DiffusersRuntimeManager()
    model_id=str(p.get('modelId') or os.path.basename(model))
-   mode='image-to-video' if p.get('imagePath') or p.get('mode')=='image-to-video' else 'text-to-video'
+   mode='text-to-video' if animatediff_control_mode else ('image-to-video' if p.get('imagePath') or p.get('mode')=='image-to-video' else 'text-to-video')
    loras=[{'name':item.get('name'),'path':item.get('path'),'weight':item.get('weight',1.0)} for item in p.get('loras',[]) if item.get('name') or item.get('path')]
    if p.get('loraPath'): loras.append({'path':checked(p['loraPath']),'weight':float(p.get('loraScale',1.0))})
    base_model_path=checked(p.get('modelPath')) if control_video_mode else model
