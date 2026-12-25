@@ -390,6 +390,7 @@ if __name__=='__main__': unittest.main()
             __radd__ = __add__
             def __truediv__(self, value): return Tensor(self.value / value)
         class Pipe:
+            def __call__(self, prompt_embeds=None, negative_prompt_embeds=None): pass
             def encode_prompt(self, prompt, device=None, num_videos_per_prompt=1, do_classifier_free_guidance=False, negative_prompt=None):
                 value = {"first": 2.0, "second": 6.0}[prompt]
                 return Tensor(value), Tensor(-1.0)
