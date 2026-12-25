@@ -103,3 +103,19 @@ test('FFmpeg stabilizes and enhances selected clips during 4K-capable post-produ
   assert.equal(result.stabilizedClips,1);assert.equal(result.enhancedClips,1);assert.equal(result.width,854);assert.equal(result.height,480);assert.ok(result.sizeBytes>1024);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+
+test('FFmpeg honors timeline trim offsets and clipId-based text overlays',async t=>{
+ const ffmpeg=spawnSync('ffmpeg',['-version'],{encoding:'utf8'}),ffprobe=spawnSync('ffprobe',['-version'],{encoding:'utf8'});
+ if(ffmpeg.error||ffprobe.error){t.skip('FFmpeg/ffprobe não instalados no runner.');return;}
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-timeline-trim-'));
+ try{
+  const video=path.join(dir,'source.mp4');
+  const created=spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','testsrc2=s=160x90:r=24:d=2','-c:v','libx264','-pix_fmt','yuv420p',video],{encoding:'utf8'});
+  assert.equal(created.status,0,created.stderr);
+  const objectStorage={get:async(projectId,id)=>({path:video,metadata:{projectId,id,mimeType:'video/mp4'}}),put:async(stream,options)=>{let bytes=0;for await(const chunk of stream)bytes+=chunk.length;return {id:options.objectId,size:bytes,projectId:options.projectId};}};
+  const service=createVideoPostProductionService({objectStorage,outputDir:path.join(dir,'exports')});
+  const result=await service.render({projectId:'project_trim',format:'480p',fps:24,clips:[{id:'timeline_clip',objectId:'clip_trim',duration:1,trimStart:.5,transition:'cut',audioGain:0}],visualEdits:[{id:'title',kind:'text',clipId:'clip_trim',startAt:0,duration:.5,x:10,y:10,width:80,height:20,text:'Trimmed clip',fontSize:18,color:'#ffffff'}]});
+  assert.ok(result.durationSeconds>.9&&result.durationSeconds<1.1);assert.equal(result.visualEditsRendered,1);assert.ok(result.sizeBytes>1024);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
