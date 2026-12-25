@@ -325,9 +325,6 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
         self.assertNotIn("AutoencoderKL.from_pretrained", source)
         self.assertNotIn("ControlNetModel.from_pretrained", source)
 
-if __name__=='__main__': unittest.main()
-
-
     def test_lora_metadata_rejects_a_different_architecture_family(self):
         import json
         self.manager.model_id = "wan"
@@ -424,3 +421,6 @@ if __name__=='__main__': unittest.main()
         self.manager._apply_loras([{"path": str(self.lora), "weight": 0.8}])
         self.assertEqual(self.manager.pipeline.adapters, [("multiai_0", 0.8)])
         self.assertEqual(self.manager.compatibility_report[0]["family"], "wan")
+
+
+if __name__=='__main__': unittest.main()
