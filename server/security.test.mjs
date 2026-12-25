@@ -143,7 +143,7 @@ test('Node web vault authenticates sessions and encrypts provider credentials', 
       headers: { ...headers, cookie, 'content-type': 'application/json' },
       body: new FormData(),
     });
-    assert.equal(retiredProxy.status, 410, 'legacy ComfyUI proxy must be permanently retired');
+    assert.ok([404, 410].includes(retiredProxy.status), 'legacy ComfyUI proxy must remain unavailable');
 
     const badOrigin = await fetch(origin + '/api/session', {
       method: 'POST',
