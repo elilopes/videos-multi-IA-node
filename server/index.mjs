@@ -527,7 +527,7 @@ const { createOllamaRuntime } = await import('./ollama-runtime.mjs');
 const localModelManager = createLocalModelManager();
 const { createNativeWorkflowService } = await import('./native-workflow-service.mjs');
 const { createWorkflow } = await import('./workflow-engine.mjs');
-const { convertComfyWorkflow } = await import('./workflow-import-comfyui.mjs');
+const { convertLegacyWorkflow } = await import('./workflow-import-legacy.mjs');
 const { createPythonRuntimeManager } = await import('./python-runtime-manager.mjs');
 const { createNativeNodeLibrary } = await import('./native-node-library.mjs');
 const pythonRuntimeManager = createPythonRuntimeManager({ projectRoot: ROOT, modelsRoot: path.resolve(process.env.MULTIAI_MODELS_PATH || path.join(ROOT, 'data', 'models')) });
@@ -1515,5 +1515,5 @@ server.on('upgrade', (_req, socket) => socket.destroy());
 
 server.listen(PORT, HOST, () => {
   process.stdout.write('MultiAI Node secure backend listening on ' + HOST + ':' + PORT + '\n');
-  process.stdout.write('[MultiAI] Workflows nativos habilitados; inicialização automática do runtime legado desativada.\n');
+  process.stdout.write('[MultiAI] Workflows nativos habilitados; nenhum runtime externo de workflow é iniciado automaticamente.\n');
 });

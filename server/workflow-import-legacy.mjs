@@ -1,6 +1,6 @@
 /**
- * Converts ComfyUI workflow JSON into the MultiAI internal graph format.
- * It never contacts, starts, downloads, or requires ComfyUI.
+ * Converts legacy workflow JSON into the MultiAI internal graph format.
+ * It never contacts, starts, downloads, or requires workflow legado.
  */
 import { createWorkflow, WORKFLOW_FORMAT, WORKFLOW_VERSION } from './workflow-engine.mjs';
 
@@ -23,7 +23,7 @@ const NODE_MAP={
 const safeId=value=>String(value).replace(/[^A-Za-z0-9_-]/g,'_').slice(0,128)||'node';
 const unsupported=(type)=>({status:'unsupported',executable:false,sourceType:type,reason:'Este tipo de nó ainda não possui implementação nativa validada no MultiAI.'});
 
-export function convertComfyWorkflow(input,{name='Imported workflow'}={}) {
+export function convertLegacyWorkflow(input,{name='Imported workflow'}={}) {
   let source=input;
   if(typeof source==='string'){try{source=JSON.parse(source);}catch{throw new Error('JSON do workflow inválido.');}}
   if(!source||typeof source!=='object'||Array.isArray(source)) throw new Error('Workflow de origem precisa ser um objeto JSON.');
@@ -39,7 +39,7 @@ export function convertComfyWorkflow(input,{name='Imported workflow'}={}) {
     const id=safeId(node.id??index);
     const inputs={...(node.inputs||{})};
     if(Array.isArray(node.widgets_values)) inputs.widgetsValues=node.widgets_values;
-    const item={id,type:mapped||'legacy.unsupported',label:sourceType,inputs,metadata:{source:'comfyui-json',sourceNodeId:String(node.id??index),sourceType}};
+    const item={id,type:mapped||'legacy.unsupported',label:sourceType,inputs,metadata:{source:'legacy-graph-json',sourceNodeId:String(node.id??index),sourceType}};
     // Mapping identifies a planned native equivalent, not an implementation.
     // Until a tested adapter is registered, every imported node stays non-executable.
     Object.assign(item,unsupported(sourceType));
@@ -66,6 +66,6 @@ export function convertComfyWorkflow(input,{name='Imported workflow'}={}) {
   const validEdges=edges.filter(edge=>ids.has(edge.from.node)&&ids.has(edge.to.node));
   if(validEdges.length!==edges.length) warnings.push((edges.length-validEdges.length)+' conexão(ões) inválida(s) foram descartadas.');
   const workflow=createWorkflow({name, nodes:normalized, edges:validEdges, outputs:[]});
-  workflow.metadata={importedFrom:'comfyui',importedAt:new Date().toISOString(),sourceVersion:source.version||null};
-  return {workflow,report:{source:'comfyui-json',converted:converted.length,unsupported:unsupportedNodes,warnings,canExecute:false}};
+  workflow.metadata={importedFrom:'legacy-graph',importedAt:new Date().toISOString(),sourceVersion:source.version||null};
+  return {workflow,report:{source:'legacy-graph-json',converted:converted.length,unsupported:unsupportedNodes,warnings,canExecute:false}};
 }
