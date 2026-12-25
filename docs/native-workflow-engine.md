@@ -53,3 +53,40 @@ The standard CI matrix builds/tests Linux, Windows and macOS code paths, validat
 ### Condicionamento ControlNet para vídeo
 
 Para CogVideoX, o adaptador de condicionamento usa o pipeline oficial CogVideoXFunControlPipeline, que recebe control_video (sequência de quadros), e não o contrato de imagem control_image do ControlNet de imagem. No editor, conecte um nó model.controlnet.load apontando para um checkpoint completo CogVideoX-Fun e um nó video.control.load apontando para o vídeo de pose/estrutura. O worker escolhe o pipeline controlado no mesmo gerenciador Diffusers e decodifica o vídeo de controle antes da inferência. A combinação com image-to-video é rejeitada porque esse adaptador declara somente text-to-video.
+
+
+## Execução avançada e pós-produção nativa
+
+A engine agenda nós DAG independentes em paralelo, com limite configurável por execução
+(`maxConcurrency`, padrão 4 e máximo 32). Nós que declaram o mesmo
+`concurrencyGroup` compartilham um lock; os adaptadores de geração e sampling local
+usam o grupo `gpu` para impedir concorrência não controlada na GPU, enquanto operações
+CPU e preparação de timeline podem avançar em paralelo.
+
+Contratos podem declarar `schema` por entrada ou `inputSchemas` por nó. A validação
+suporta objetos aninhados, propriedades obrigatórias, arrays tipados, enums, limites
+numéricos, múltiplos, comprimentos, padrões e política de propriedades adicionais.
+Os mesmos contratos estruturais são revalidados em runtime após a resolução das conexões.
+
+Adaptadores de geração podem declarar `validateInputs({ node, inputs, context, phase })`
+para rejeitar configurações específicas de arquitetura antes da inferência e novamente
+em runtime. Os adaptadores nativos validam alinhamento espacial, cadência temporal,
+frames, FPS, steps, guidance e requisitos de imagem quando aplicáveis.
+
+A política de recuperação é por nó: `retry: { attempts, delayMs }` aplica retentativas
+limitadas com backoff; `onError: "continue"` exige um objeto `fallback` que cumpra
+todas as portas e tipos de saída declarados. Estados `running`, `retrying`,
+`succeeded`, `failed` e `recovered` incluem tentativa e duração para telemetria.
+
+### Operadores de vídeo e pós-produção
+
+- `video.clip.source` cria um clipe com referência de mídia, trim, duração e transição.
+- `video.trim` ajusta início/fim sem perder a origem do ativo.
+- `video.color.grade`, `video.stabilize` e `video.enhance` configuram filtros por clipe.
+- `video.overlay` anexa texto, imagem ou máscaras temporizadas ao clipe.
+- `video.audio.track` configura trilha, ganho e fades.
+- `video.render` envia clipes, trilhas e efeitos para o serviço FFmpeg compartilhado,
+  valida o MP4 e persiste o resultado no armazenamento do projeto.
+
+Os operadores são publicados no catálogo do editor visual e executados pelo mesmo
+orquestrador/histórico dos demais jobs. Nenhum runtime ComfyUI é inicializado.
