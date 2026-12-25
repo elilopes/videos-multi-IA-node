@@ -1,26 +1,32 @@
 import json,sys,os,traceback,uuid,inspect
 from collections import OrderedDict
 sys.path.insert(0,os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-def configure_scheduler(pipe,diffusers,name):
+def configure_scheduler(pipe,diffusers,name,model_id=None):
  name=str(name or 'default').lower()
- aliases={'dpm++':'dpmpp_2m','dpm++_2m':'dpmpp_2m','dpm++_sde':'dpmpp_sde','euler_ancestral':'euler_a'}
+ aliases={'dpm++':'dpmpp_2m','dpm++_2m':'dpmpp_2m','dpm++_sde':'dpmpp_sde','euler_ancestral':'euler_a','flow-matching-euler':'flowmatch_euler'}
  name=aliases.get(name,name)
  if name in ('','default'): return 'default'
  specs={
-  'euler':('EulerDiscreteScheduler',{}),
-  'euler_a':('EulerAncestralDiscreteScheduler',{}),
+  'euler':('EulerDiscreteScheduler',{}),'euler_a':('EulerAncestralDiscreteScheduler',{}),
   'dpmpp_2m':('DPMSolverMultistepScheduler',{'algorithm_type':'dpmsolver++','solver_order':2}),
   'dpmpp_sde':('DPMSolverMultistepScheduler',{'algorithm_type':'sde-dpmsolver++','solver_order':2}),
-  'ddim':('DDIMScheduler',{}),'heun':('HeunDiscreteScheduler',{}),
-  'lms':('LMSDiscreteScheduler',{}),'pndm':('PNDMScheduler',{}),
-  'unipc':('UniPCMultistepScheduler',{}),'deis':('DEISMultistepScheduler',{}),
-  'tcd':('TangentialSchurDecompositionScheduler',{}),
+  'ddim':('DDIMScheduler',{}),'cogvideox_ddim':('CogVideoXDDIMScheduler',{}),'heun':('HeunDiscreteScheduler',{}),
+  'lms':('LMSDiscreteScheduler',{}),'pndm':('PNDMScheduler',{}),'unipc':('UniPCMultistepScheduler',{}),
+  'deis':('DEISMultistepScheduler',{}),'tcd':('TangentialSchurDecompositionScheduler',{}),
   'flowmatch_euler':('FlowMatchEulerDiscreteScheduler',{})
  }
  if name not in specs: raise RuntimeError('Sampler/scheduler não reconhecido: '+name)
- class_name,overrides=specs[name]
+ try:
+  from diffusers_runtime_manager import PIPELINE_REGISTRY,canonical_model_id
+  model_spec=PIPELINE_REGISTRY.get(canonical_model_id(model_id or ''),{})
+  allowed=model_spec.get('schedulers')
+  if allowed and name not in allowed: raise RuntimeError('Scheduler '+name+' não é compatível com a arquitetura '+str(model_id)+'; opções: '+', '.join(sorted(allowed))+'.')
+  class_name=model_spec.get('schedulers',{}).get(name) or specs[name][0]
+ except ImportError:
+  class_name=specs[name][0]
+ overrides=specs[name][1]
  scheduler_class=getattr(diffusers,class_name,None)
- if scheduler_class is None: raise RuntimeError('Scheduler '+name+' não está disponível nesta versão do Diffusers.')
+ if scheduler_class is None: raise RuntimeError('Scheduler '+name+' ('+class_name+') não está disponível nesta versão do Diffusers.')
  try: pipe.scheduler=scheduler_class.from_config(pipe.scheduler.config,**overrides)
  except Exception as exc: raise RuntimeError('Scheduler '+name+' incompatível com '+pipe.__class__.__name__+': '+str(exc))
  return name
@@ -164,7 +170,7 @@ def main():
     if wan_vace_mode and len(control_frames)<2: raise RuntimeError('Wan VACE exige ao menos dois quadros no vídeo de controle.')
    scheduler_value=str(p.get('scheduler') or '').lower()
    if scheduler_value in ('','default'): scheduler_value=str(p.get('sampler') or 'default').lower()
-   scheduler_name=configure_scheduler(pipe,diffusers,scheduler_value)
+   scheduler_name=configure_scheduler(pipe,diffusers,scheduler_value,model_id)
    steps=max(1,min(100,int(p.get('steps',25))))
    seed=int(p.get('seed',-1));actual_seed=seed if seed>=0 else int.from_bytes(os.urandom(4),'little');generator=torch.Generator(device='cpu' if execution_device=='mps' else execution_device).manual_seed(actual_seed)
    kwargs={'prompt':prompt,'num_inference_steps':steps,'generator':generator}
