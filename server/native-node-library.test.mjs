@@ -89,3 +89,31 @@ test('ControlNet node rejects video-control adapters that are not ControlNet wei
   assert.equal(result.controlnet.adapter,'animatediff-controlnet');
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+
+test('advanced conditioning nodes preserve weighted segments and multimodal references',()=>{
+ const library=createNativeNodeLibrary();
+ const weighted=library.nodeTypes['conditioning.weighted'].execute({node:{inputs:{negative:'blur',segments:[{text:'cinematic lighting',weight:1.5},{text:'wide shot',weight:.5}]}}});
+ assert.deepEqual(weighted.prompt.weightedSegments,[{text:'cinematic lighting',weight:1.5},{text:'wide shot',weight:.5}]);
+ const bundle=library.nodeTypes['conditioning.bundle'].execute({node:{inputs:{prompt:weighted.prompt,mask:{maskPath:'/models/mask.png'},controlnetScale:.8}}});
+ assert.equal(bundle.conditioning.mask.maskPath,'/models/mask.png');assert.equal(bundle.conditioning.controlnetScale,.8);
+ assert.throws(()=>library.nodeTypes['conditioning.weighted'].execute({node:{inputs:{segments:[{text:'zero',weight:0}]}}}),error=>error.code==='NODE_INPUT_INVALID');
+});
+test('frame and mask operators delegate extraction, transforms and mask composition to Python runtime',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-frames-masks-'));
+ try{
+  const video=path.join(dir,'source.mp4'),mask=path.join(dir,'mask.png');await writeFile(video,'video');await writeFile(mask,'mask');
+  const calls=[];const library=createNativeNodeLibrary({modelsRoot:dir,pythonRuntime:{invoke:async(operation,payload)=>{calls.push({operation,payload});if(operation==='extract_frames')return {framePaths:['/tmp/frame-0.png'],count:1};if(operation==='transform_frames')return {framePaths:['/tmp/frame-rotated.png'],count:1};return {maskPath:'/tmp/combined-mask.png',width:64,height:64};}}});
+  const extracted=await library.nodeTypes['frame.extract'].execute({node:{inputs:{path:'source.mp4',stride:2}}});
+  assert.equal(extracted.count,1);assert.equal(calls[0].operation,'extract_frames');
+  const transformed=await library.nodeTypes['frame.transform'].execute({inputs:{sequence:extracted.sequence,transform:{rotation:90}}});
+  assert.equal(transformed.count,1);assert.equal(calls[1].payload.transform.rotation,90);
+  const loaded=await library.nodeTypes['mask.load'].execute({node:{inputs:{path:'mask.png',invert:true}}});
+  const combined=await library.nodeTypes['mask.combine'].execute({node:{inputs:{masks:[loaded.mask],operation:'union',feather:2}}});
+  assert.equal(combined.mask.maskPath,'/tmp/combined-mask.png');assert.equal(calls[2].operation,'combine_masks');
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+test('native node library exposes frame, mask and conditioning operators',()=>{
+ const types=new Set(createNativeNodeLibrary().catalog().map(item=>item.type));
+ for(const type of ['conditioning.weighted','conditioning.bundle','frame.extract','frame.select','frame.transform','mask.load','mask.combine'])assert.ok(types.has(type),type);
+});
