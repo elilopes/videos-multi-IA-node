@@ -16,7 +16,7 @@ from typing import Any
 
 PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
     "cog2": {
-        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline", "control_pipeline_class": "diffusers.CogVideoXFunControlPipeline", "control_video_tasks": ["text-to-video"], "vae_class": "diffusers.AutoencoderKLCogVideoX",
+        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline", "family": "cogvideox", "schedulers": {"euler": "EulerDiscreteScheduler", "euler_a": "EulerAncestralDiscreteScheduler", "ddim": "CogVideoXDDIMScheduler", "dpmpp_2m": "DPMSolverMultistepScheduler", "unipc": "UniPCMultistepScheduler"}, "control_pipeline_class": "diffusers.CogVideoXFunControlPipeline", "control_video_tasks": ["text-to-video"], "vae_class": "diffusers.AutoencoderKLCogVideoX",
         "mode_classes": {"image-to-video": "diffusers.CogVideoXImageToVideoPipeline"},
         "quantizable_components": ["transformer"], "quantized_component_classes": {"transformer": "diffusers.CogVideoXTransformer3DModel"}, "lora": True,
         "tasks": ["text-to-video", "image-to-video"],
@@ -34,17 +34,17 @@ PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
         "tasks": ["text-to-video", "image-to-video"],
     },
     "svd": {
-        "version": ">=0.32.2,<1.0", "class": "diffusers.StableVideoDiffusionPipeline", "vae_class": "diffusers.AutoencoderKLTemporalDecoder",
+        "version": ">=0.32.2,<1.0", "class": "diffusers.StableVideoDiffusionPipeline", "family": "svd", "schedulers": {"euler": "EulerDiscreteScheduler", "euler_a": "EulerAncestralDiscreteScheduler"}, "vae_class": "diffusers.AutoencoderKLTemporalDecoder",
         "mode_classes": {}, "quantizable_components": [], "lora": True,
         "tasks": ["image-to-video"],
     },
     "wan": {
-        "version": ">=0.33.0,<1.0", "class": "diffusers.WanPipeline",
+        "version": ">=0.33.0,<1.0", "class": "diffusers.WanPipeline", "family": "wan", "schedulers": {"flowmatch_euler": "FlowMatchEulerDiscreteScheduler"},
         "mode_classes": {}, "quantizable_components": [], "lora": True,
         "tasks": ["text-to-video"],
     },
     "wan-vace": {
-        "version": ">=0.34.0,<1.0", "class": "diffusers.WanPipeline",
+        "version": ">=0.34.0,<1.0", "class": "diffusers.WanPipeline", "family": "wan", "schedulers": {"flowmatch_euler": "FlowMatchEulerDiscreteScheduler"},
         "control_pipeline_class": "diffusers.WanVACEPipeline",
         "control_video_tasks": ["text-to-video"],
         "vae_class": "diffusers.AutoencoderKLWan",
@@ -52,17 +52,17 @@ PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
         "tasks": ["text-to-video"],
     },
     "hunyuan": {
-        "version": ">=0.32.0,<1.0", "class": "diffusers.HunyuanVideoPipeline",
+        "version": ">=0.32.0,<1.0", "class": "diffusers.HunyuanVideoPipeline", "family": "hunyuan", "schedulers": {"flowmatch_euler": "FlowMatchEulerDiscreteScheduler"},
         "mode_classes": {}, "quantizable_components": [], "lora": True,
         "tasks": ["text-to-video"],
     },
     "ltx": {
-        "version": ">=0.32.0,<1.0", "class": "diffusers.LTXPipeline",
+        "version": ">=0.32.0,<1.0", "class": "diffusers.LTXPipeline", "family": "ltx", "schedulers": {"flowmatch_euler": "FlowMatchEulerDiscreteScheduler"},
         "mode_classes": {}, "quantizable_components": [], "lora": True,
         "tasks": ["text-to-video"],
     },
     "animatediff-controlnet": {
-        "version": ">=0.30.0,<1.0", "class": "diffusers.AnimateDiffControlNetPipeline",
+        "version": ">=0.30.0,<1.0", "class": "diffusers.AnimateDiffControlNetPipeline", "family": "animatediff", "schedulers": {"euler": "EulerDiscreteScheduler", "euler_a": "EulerAncestralDiscreteScheduler", "ddim": "DDIMScheduler", "dpmpp_2m": "DPMSolverMultistepScheduler", "unipc": "UniPCMultistepScheduler"},
         "controlnet_class": "diffusers.ControlNetModel", "motion_adapter_class": "diffusers.MotionAdapter", "vae_class": "diffusers.AutoencoderKL",
         "requires_controlnet": True, "mode_classes": {}, "quantizable_components": [],
         "lora": True, "tasks": ["text-to-video"],
@@ -73,6 +73,49 @@ DTYPES = {"float16": "float16", "bfloat16": "bfloat16", "float32": "float32"}
 QUANTIZATIONS = {"none", "int4", "int8", "fp8"}
 OFFLOADS = {"none", "model", "sequential"}
 
+
+MODEL_ID_ALIASES = {"cogvideox-2b": "cog2", "cogvideox-5b": "cog5", "cogvideox-1.5": "cog15", "stable-video-diffusion": "svd", "wan2.1": "wan", "wan2.2": "wan", "hunyuanvideo": "hunyuan", "ltx-video": "ltx"}
+
+def canonical_model_id(model_id: str) -> str:
+    value = str(model_id or "").strip().lower()
+    return MODEL_ID_ALIASES.get(value, value)
+
+def inspect_component_metadata(component_path: str) -> dict[str, Any]:
+    target = Path(component_path).resolve()
+    candidates = [target.with_suffix(target.suffix + ".json"), target / "adapter_config.json", target / "config.json", target / "model_index.json"]
+    for candidate in candidates:
+        if candidate.is_file():
+            try:
+                data = json.loads(candidate.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    data = dict(data)
+                    data["_metadata_file"] = candidate.name
+                    return data
+            except (OSError, json.JSONDecodeError):
+                continue
+    return {}
+
+def validate_component_compatibility(model_id: str, component_path: str, kind: str, spec: dict[str, Any] | None = None) -> dict[str, Any]:
+    model_key = canonical_model_id(model_id)
+    model_spec = spec or PIPELINE_REGISTRY.get(model_key, {})
+    metadata = inspect_component_metadata(component_path)
+    expected_family = model_spec.get("family")
+    declared_model = metadata.get("modelId") or metadata.get("model_id") or metadata.get("base_model") or metadata.get("baseModel")
+    compatible = metadata.get("compatible_models") or metadata.get("compatibleModels")
+    declared_family = metadata.get("architecture") or metadata.get("model_family") or metadata.get("family")
+    if declared_model and canonical_model_id(str(declared_model)) != model_key:
+        if not (isinstance(compatible, list) and model_key in [canonical_model_id(str(item)) for item in compatible]):
+            raise RuntimeError(kind + " declara compatibilidade com " + str(declared_model) + ", não com " + model_id + ".")
+    if isinstance(compatible, list) and compatible and model_key not in [canonical_model_id(str(item)) for item in compatible] and (not declared_model or canonical_model_id(str(declared_model)) != model_key):
+        raise RuntimeError(kind + " não declara compatibilidade com a arquitetura " + model_id + ".")
+    if declared_family and expected_family and str(declared_family).lower() not in {expected_family, model_key}:
+        raise RuntimeError(kind + " pertence à família " + str(declared_family) + ", incompatível com " + expected_family + ".")
+    if kind.lower() == "vae":
+        expected_class = str(model_spec.get("vae_class", "diffusers.AutoencoderKL")).rsplit(".", 1)[-1]
+        declared_class = metadata.get("_class_name") or metadata.get("class_name")
+        if declared_class and str(declared_class).rsplit(".", 1)[-1] != expected_class:
+            raise RuntimeError("VAE declara classe " + str(declared_class) + "; a arquitetura " + model_id + " exige " + expected_class + ".")
+    return {"status": "verified" if declared_model or compatible or declared_family or metadata.get("_class_name") else "runtime-validation", "modelId": model_key, "family": expected_family, "metadata": metadata.get("_metadata_file")}
 
 def register_pipeline_spec(model_id: str, spec: dict[str, Any]) -> None:
     if not model_id or not isinstance(spec, dict) or not isinstance(spec.get("class"), str):
@@ -407,6 +450,7 @@ class DiffusersRuntimeManager:
         target = Path(vae_path).resolve()
         if not target.exists():
             raise FileNotFoundError(str(target))
+        validate_component_compatibility(self.model_id or "", str(target), "VAE", self.spec)
         vae_class_path = self.spec.get("vae_class", "diffusers.AutoencoderKL")
         vae_class = _resolve_class(vae_class_path)
         import torch
@@ -474,12 +518,7 @@ class DiffusersRuntimeManager:
             target = (candidate if candidate.is_absolute() else lora_root / candidate).resolve()
             if not target.is_file() or lora_root not in target.parents:
                 raise RuntimeError("LoRA local não encontrada ou fora da biblioteca autorizada: " + filename)
-            sidecar = target.with_suffix(target.suffix + ".json")
-            if sidecar.exists():
-                metadata = json.loads(sidecar.read_text(encoding="utf-8"))
-                expected = metadata.get("modelId")
-                if expected and expected != self.model_id:
-                    raise RuntimeError("LoRA " + filename + " declara compatibilidade com " + str(expected) + ", não " + self.model_id)
+            validate_component_compatibility(self.model_id, str(target), "LoRA", self.spec)
             adapter_name = "multiai_" + str(index)
             if candidate.is_absolute():
                 self.pipeline.load_lora_weights(str(target), adapter_name=adapter_name)
