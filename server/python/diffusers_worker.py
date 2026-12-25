@@ -98,7 +98,11 @@ def main():
    info={'controlnetPath':control_path,'class':manager.pipeline.__class__.__name__,'adapter':'control_video'}
    manager.unload();respond(True,info);return
   if op in ('sample','generate_video'):
-   control_video_mode=bool(p.get('controlnetPath'))
+   model_id_hint=str(p.get('modelId') or '').lower()
+  animatediff_control_mode=model_id_hint=='animatediff-controlnet'
+  control_video_mode=bool(p.get('controlnetPath')) and not animatediff_control_mode
+   if animatediff_control_mode and (not p.get('controlnetPath') or not p.get('motionAdapterPath') or not p.get('imagePath')):
+    raise RuntimeError('AnimateDiff ControlNet exige ControlNet, MotionAdapter e imagem de controle conectados.')
    if control_video_mode and not p.get('controlVideoPath'):
     raise RuntimeError('CogVideoX Fun Control exige um vídeo conectado ao nó Video Control Input.')
    if p.get('controlVideoPath') and not control_video_mode:
@@ -117,7 +121,7 @@ def main():
    loras=[{'name':item.get('name'),'path':item.get('path'),'weight':item.get('weight',1.0)} for item in p.get('loras',[]) if item.get('name') or item.get('path')]
    if p.get('loraPath'): loras.append({'path':checked(p['loraPath']),'weight':float(p.get('loraScale',1.0))})
    base_model_path=checked(p.get('modelPath')) if control_video_mode else model
-   options={'model_path':base_model_path,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none'),'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'device':str(p.get('device') or 'auto'),'loras':loras,'control_video':control_video_mode,'vae_path':checked(p['vaePath']) if p.get('vaePath') else None}
+   options={'model_path':base_model_path,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none'),'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'device':str(p.get('device') or 'auto'),'loras':loras,'control_video':control_video_mode,'controlnet_path':checked(p['controlnetPath']) if animatediff_control_mode else None,'motion_adapter_path':checked(p['motionAdapterPath']) if animatediff_control_mode else None,'vae_path':checked(p['vaePath']) if p.get('vaePath') else None}
    cache_key=json.dumps({'modelId':model_id,'modelPath':model,'mode':mode,'options':options},sort_keys=True)
    manager=PIPELINE_MANAGERS.get(cache_key)
    if manager is not None:
@@ -147,7 +151,9 @@ def main():
    else: kwargs['control_video']=control_frames[:241]
    if p.get('imagePath'):
     from PIL import Image
-    kwargs['image']=Image.open(checked(p['imagePath'])).convert('RGB')
+    image=Image.open(checked(p['imagePath'])).convert('RGB')
+    if animatediff_control_mode: kwargs['control_image']=image
+    else: kwargs['image']=image
 
    height=int(p.get('height',480));width=int(p.get('width',832))
    if 64<=height<=2048 and height%8==0: kwargs['height']=height
@@ -163,7 +169,6 @@ def main():
    filename='multiai-'+uuid.uuid4().hex+'.mp4';outputPath=os.path.join(outroot,filename)
    export_to_video(generated,outputPath,fps=max(1,min(60,int(p.get('fps',24)))))
    pipeline_class=pipe.__class__.__name__
-   if manager is not None: manager.unload()
    respond(True,{'path':outputPath,'filename':filename,'frames':len(generated),'seed':actual_seed,'modelPath':model,'device':execution_device,'pipelineClass':pipeline_class});return
   if op=='load_image':
    from PIL import Image
