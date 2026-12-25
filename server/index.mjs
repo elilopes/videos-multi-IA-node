@@ -612,6 +612,13 @@ const submitWithContinuity=async input=>{const context=buildContext({projectId:i
 const runNativeDiffusersVideo=async input=>{
   const projectId=String(input.projectId||'');const modelId=String(input.modelId||input.offlineModelId||'');const prompt=String(input.prompt||input.promptText||'').trim();
   if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId)||!modelId||!prompt)throw Object.assign(new Error('Geração Diffusers exige projeto, modelo local e prompt.'),{status:400});
+  let preflight=await localVideoRuntime.validate({runtime:'diffusers',modelId});
+  if(!preflight.weights?.manifestValid||!preflight.weights?.checksumsValid)throw Object.assign(new Error(preflight.installationCheck?.reason||'Pesos Diffusers ausentes ou inválidos; baixe e valide o modelo antes de gerar.'),{status:409,code:'DIFFUSERS_WEIGHTS_INVALID',details:preflight.weights});
+  if(!preflight.pythonRuntime?.compatible&&process.env.MULTIAI_AUTO_PROVISION_PYTHON!=='false'){
+    await pythonRuntimeManager.provision({signal:input.signal});
+    preflight=await localVideoRuntime.validate({runtime:'diffusers',modelId});
+  }
+  if(!preflight.ready)throw Object.assign(new Error(preflight.installationCheck?.reason||'Ambiente Diffusers não está pronto para inferência.'),{status:503,code:'DIFFUSERS_RUNTIME_UNAVAILABLE',details:preflight});
   const savedOptions=await localVideoRuntime.readDiffusersConfig(projectId,modelId).catch(()=>null)||{};
   const options={offload:savedOptions.offload||'none',quantization:savedOptions.quantization||'none',dtype:savedOptions.dtype||'float16',device:savedOptions.device||'auto',loras:Array.isArray(savedOptions.loras)?savedOptions.loras:[]};
   const fps=Math.max(1,Math.min(60,Number(input.fps)||24));const duration=Math.max(1,Math.min(10,Number(input.durationSeconds)||5));

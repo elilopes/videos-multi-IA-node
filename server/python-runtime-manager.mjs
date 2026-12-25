@@ -102,7 +102,8 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
   return structuredClone(cached);
  }
 
- async function provision(){
+ async function provision(options={}){
+  const signal=options.signal;
   if(provisionPromise)return provisionPromise;
   provisionPromise=(async()=>{
    const current=await detect({refresh:true});
@@ -115,12 +116,12 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
    if(!base)throw Object.assign(new Error('Python não foi encontrado. Instale Python ou configure MULTIAI_PYTHON; nenhum ambiente foi criado.'),{status:503,code:'PYTHON_NOT_FOUND',details:current});
    await fs.mkdir(path.dirname(envPath),{recursive:true});
    await Promise.all(Object.values(runtimeEnv).map(directory=>fs.mkdir(directory,{recursive:true})));
-   await run(base,['-m','venv',envPath],600000,'',undefined,runtimeEnv);
-   await run(envPython,['-m','pip','install','--cache-dir',runtimeEnv.PIP_CACHE_DIR,'--disable-pip-version-check','--upgrade','pip'],1200000,'',undefined,runtimeEnv);
+   await run(base,['-m','venv',envPath],600000,'',signal,runtimeEnv);
+   await run(envPython,['-m','pip','install','--cache-dir',runtimeEnv.PIP_CACHE_DIR,'--disable-pip-version-check','--upgrade','pip'],1200000,'',signal,runtimeEnv);
    const installArgs=['-m','pip','install','--cache-dir',runtimeEnv.PIP_CACHE_DIR,'--disable-pip-version-check','torch','torchvision','diffusers','transformers','accelerate','safetensors','Pillow','imageio','imageio-ffmpeg','peft'];
    if(process.env.MULTIAI_TORCH_INDEX_URL)installArgs.push('--index-url',process.env.MULTIAI_TORCH_INDEX_URL);
    if(process.env.MULTIAI_INSTALL_BITSANDBYTES==='true'&&process.platform==='linux')installArgs.push('bitsandbytes');
-   await run(envPython,installArgs,7200000,'',undefined,runtimeEnv);
+   await run(envPython,installArgs,7200000,'',signal,runtimeEnv);
    cached=null;
    const installed=await detect({refresh:true});
    if(!installed.compatible)throw Object.assign(new Error('O ambiente isolado foi criado, mas a validação final de PyTorch/Diffusers falhou.'),{status:503,code:'DIFFUSERS_PROVISIONING_VALIDATION_FAILED',details:installed});
@@ -131,7 +132,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
 
  async function invoke(operation,payload={},options={}){
   let state=await detect();
-  if(!state.selected?.compatible)state=await provision();
+  if(!state.selected?.compatible)state=await provision({signal:options.signal});
   if(!state.selected?.compatible)throw Object.assign(new Error('Nenhum ambiente Python compatível com PyTorch e Diffusers está disponível.'),{code:'DIFFUSERS_RUNTIME_UNAVAILABLE',status:503,details:state});
   const worker=path.join(projectRoot,'server','python','diffusers_worker.py');
   const code="import runpy,sys; p=sys.argv[1]; sys.argv=[p]; runpy.run_path(p,run_name='__main__')";
