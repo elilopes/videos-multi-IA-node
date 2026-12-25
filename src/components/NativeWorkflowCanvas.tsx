@@ -12,7 +12,7 @@ const positionOf=(node:WorkflowNode,index:number):Position=>{
  const value=node.metadata?.position as Partial<Position>|undefined;
  return {x:Number.isFinite(value?.x)?Number(value?.x):72+(index%3)*330,y:Number.isFinite(value?.y)?Number(value?.y):72+Math.floor(index/3)*230};
 };
-export default function NativeWorkflowCanvas({nodes,edges,catalog,selectedNodeId,onSelectNode,onMoveNode,onConnect,onDeleteNode,onRemoveEdge}:{nodes:WorkflowNode[];edges:WorkflowEdge[];catalog:CatalogNode[];selectedNodeId:string;onSelectNode:(id:string)=>void;onMoveNode:(id:string,position:Position)=>void;onConnect:(from:WorkflowEdge['from'],to:WorkflowEdge['to'])=>void;onDeleteNode:(id:string)=>void;onRemoveEdge:(id:string)=>void;onAutoLayout:()=>void}){
+export default function NativeWorkflowCanvas({nodes,edges,catalog,selectedNodeId,onSelectNode,onMoveNode,onConnect,onDeleteNode,onRemoveEdge,onAutoLayout}:{nodes:WorkflowNode[];edges:WorkflowEdge[];catalog:CatalogNode[];selectedNodeId:string;onSelectNode:(id:string)=>void;onMoveNode:(id:string,position:Position)=>void;onConnect:(from:WorkflowEdge['from'],to:WorkflowEdge['to'])=>void;onDeleteNode:(id:string)=>void;onRemoveEdge:(id:string)=>void;onAutoLayout:()=>void}){
  const [zoom,setZoom]=useState(1),[pan,setPan]=useState<Position>({x:0,y:0}),[pending,setPending]=useState<{node:string;port:string}|null>(null),[wireDrag,setWireDrag]=useState<{from:{node:string;port:string};cursor:Position}|null>(null);
  const drag=useRef<DragState>(null),root=useRef<HTMLDivElement>(null);
  const specs=new Map<string,CatalogNode>(catalog.map(item=>[item.type,item] as const));
