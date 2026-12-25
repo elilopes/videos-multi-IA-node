@@ -274,7 +274,7 @@ def main():
     kwargs.pop('prompt',None);kwargs['prompt_embeds']=prompt_embeds
     if negative_embeds is not None: kwargs['negative_prompt_embeds']=negative_embeds
    elif negative_prompt: kwargs['negative_prompt']=negative_prompt
-      if not control_video_mode: kwargs['num_frames']=frames
+   if not control_video_mode: kwargs['num_frames']=frames
    elif wan_vace_mode:
     from PIL import Image
     kwargs['video']=control_frames
