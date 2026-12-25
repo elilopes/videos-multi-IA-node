@@ -542,8 +542,11 @@ const nativeWorkflowService = createNativeWorkflowService({
       const media = output?.video?.path ? output.video : output?.result?.path ? output.result : null;
       if (!media?.path) continue;
       const filename = path.basename(String(media.filename || media.path));
-      const stored = await objectStorage.put(createReadStream(media.path), { projectId, filename, mimeType: 'video/mp4' });
-      await fs.unlink(media.path).catch(() => {});
+      const alreadyStored = Boolean(media.storageObjectId);
+      const stored = alreadyStored
+        ? { id: media.storageObjectId, filename, mimeType: 'video/mp4', size: Number(media.sizeBytes || 0), createdAt: new Date().toISOString() }
+        : await objectStorage.put(createReadStream(media.path), { projectId, filename, mimeType: 'video/mp4' });
+      if (!alreadyStored) await fs.unlink(media.path).catch(() => {});
       const asset = { id: stored.id, projectId, runId: job.id, workflowId: job.workflowId, sceneId: String(context?.sceneId || ''), filename: stored.filename, mimeType: stored.mimeType, size: stored.size, providerId: 'local', model: path.basename(String(media.modelPath || '')), sourceUrl: '/api/storage/objects/' + stored.id + '?projectId=' + encodeURIComponent(projectId), status: 'available', createdAt: stored.createdAt, updatedAt: stored.createdAt, workflowNodeId: nodeId };
       assets.push(asset);
     }
@@ -670,7 +673,7 @@ const runNativeWorkflow=async input=>{
   const projectId=String(input.projectId||'');const workflowId=String(input.workflowId||'');
   if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId)||!workflowId)throw Object.assign(new Error('Execução de workflow exige projeto e workflow válidos.'),{status:400});
   const workflow=nativeWorkflowService.get(workflowId);if(!workflow)throw Object.assign(new Error('Workflow nativo não encontrado.'),{status:404});
-  const result=await nativeWorkflowService.executeInline(workflowId,{projectId,sceneId:String(input.sceneId||''),prompt:String(input.prompt||''),promptOverride:input.overridePrompt?String(input.prompt||''):undefined,source:'video-orchestrator',orchestratorJobId:input.orchestratorJobId},{jobId:input.orchestratorJobId,signal:input.signal});
+  const result=await nativeWorkflowService.executeInline(workflowId,{projectId,sceneId:String(input.sceneId||''),prompt:String(input.prompt||''),promptOverride:input.overridePrompt?String(input.prompt||''):undefined,source:'video-orchestrator',orchestratorJobId:input.orchestratorJobId,postProductionService:videoPostProduction},{jobId:input.orchestratorJobId,signal:input.signal});
   const asset=result?.assets?.[0];if(!asset)throw Object.assign(new Error('O workflow não publicou um vídeo na biblioteca do projeto.'),{status:422});
   return {resultUrl:asset.sourceUrl,resultStorageUri:asset.sourceUrl,assetId:asset.id,asset,workflowId};
 };
