@@ -102,6 +102,6 @@ export default function NativeWorkflowCanvas({nodes,edges,catalog,selectedNodeId
     </article>;
    })}
   </div>
-  <div className="native-graph-help">{pending?'Saída selecionada: '+pending.node.slice(0,8)+'.'+pending.port+' — clique em uma entrada para conectar.':'Shift/Ctrl/Cmd + clique seleciona vários nós; Shift + arraste o fundo cria uma seleção retangular; arraste qualquer nó selecionado para mover o grupo. Arraste o fundo para mover o grafo; use a roda para zoom. Arraste uma saída até uma entrada. Use Organizar para distribuir os nós.'}</div>
+  <div className="native-graph-help">{pending?'Saída selecionada: '+pending.node.slice(0,8)+'.'+pending.port+' — clique em uma entrada para conectar.':'Shift/Ctrl/Cmd + clique seleciona vários nós; Shift + arraste o fundo cria uma seleção retangular; Ctrl/Cmd+Z desfaz e Ctrl/Cmd+Shift+Z refaz; arraste qualquer nó selecionado para mover o grupo. Arraste o fundo para mover o grafo; use a roda para zoom. Arraste uma saída até uma entrada. Use Organizar para distribuir os nós.'}</div>
  </div>;
 }
