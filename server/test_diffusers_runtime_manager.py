@@ -393,3 +393,19 @@ if __name__=='__main__': unittest.main()
         positive, negative = diffusers_worker.encode_weighted_prompt(Pipe(), [{"text": "first", "weight": 1}, {"text": "second", "weight": 3}], "avoid", "cpu")
         self.assertAlmostEqual(positive.value, 5.0)
         self.assertAlmostEqual(negative.value, -1.0)
+
+
+    def test_cogvideox_scheduler_uses_its_registered_ddim_implementation(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).with_name("python")))
+        import diffusers_worker
+        from types import SimpleNamespace
+        class Scheduler:
+            @classmethod
+            def from_config(cls, config, **kwargs):
+                return SimpleNamespace(config=config, overrides=kwargs)
+        fake = SimpleNamespace(CogVideoXDDIMScheduler=Scheduler)
+        pipe = SimpleNamespace(scheduler=SimpleNamespace(config={"beta": "linear"}))
+        self.assertEqual(diffusers_worker.configure_scheduler(pipe, fake, "ddim", "cog5"), "ddim")
+        with self.assertRaisesRegex(RuntimeError, "não é compatível com a arquitetura cog5"):
+            diffusers_worker.configure_scheduler(pipe, fake, "euler", "cog5")
