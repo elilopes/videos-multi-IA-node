@@ -391,8 +391,8 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
             def encode_prompt(self, prompt, device=None, num_videos_per_prompt=1, do_classifier_free_guidance=False, negative_prompt=None):
                 value = {"first": 2.0, "second": 6.0}[prompt]
                 return Tensor(value), Tensor(-1.0)
-        positive, negative = diffusers_worker.encode_weighted_prompt(Pipe(), [{"text": "first", "weight": 1}, {"text": "second", "weight": 3}], "avoid", "cpu")
-        self.assertAlmostEqual(positive.value, 5.0)
+        positive, negative = diffusers_worker.encode_weighted_prompt(Pipe(), [{"text": "first", "weight": 1}, {"text": "second", "weight": 2}], "avoid", "cpu")
+        self.assertAlmostEqual(positive.value, 14.0 / 3.0)
         self.assertAlmostEqual(negative.value, -1.0)
 
 
