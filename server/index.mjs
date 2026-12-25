@@ -612,18 +612,29 @@ const submitWithContinuity=async input=>{const context=buildContext({projectId:i
 const runNativeDiffusersVideo=async input=>{
   const projectId=String(input.projectId||'');const modelId=String(input.modelId||input.offlineModelId||'');const prompt=String(input.prompt||input.promptText||'').trim();
   if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId)||!modelId||!prompt)throw Object.assign(new Error('Geração Diffusers exige projeto, modelo local e prompt.'),{status:400});
+  const savedOptions=await localVideoRuntime.readDiffusersConfig(projectId,modelId).catch(()=>null)||{};
+  const options={offload:savedOptions.offload||'none',quantization:savedOptions.quantization||'none',dtype:savedOptions.dtype||'float16',device:savedOptions.device||'auto',loras:Array.isArray(savedOptions.loras)?savedOptions.loras:[]};
   const fps=Math.max(1,Math.min(60,Number(input.fps)||24));const duration=Math.max(1,Math.min(10,Number(input.durationSeconds)||5));
+  const sourceImage=String(input.sourceImage||'');
+  if(modelId==='svd'&&!sourceImage)throw Object.assign(new Error('Stable Video Diffusion exige uma imagem inicial.'),{status:400});
   const nodes=[
     {id:'model',type:'model.checkpoint.load',label:'Load model',inputs:{model:modelId}},
     {id:'prompt',type:'text.encode',label:'Prompt',inputs:{text:prompt}},
-    {id:'video',type:'video.generate',label:'Generate video',inputs:{frames:Math.max(8,Math.min(241,Math.round(duration*fps))),fps,width:Math.max(64,Math.min(2048,Math.floor((Number(input.width)||832)/8)*8)),height:Math.max(64,Math.min(2048,Math.floor((Number(input.height)||480)/8)*8)),steps:Math.max(1,Math.min(100,Number(input.steps)||25)),cfg:Number(input.guidanceScale||input.cfg||7),seed:Number(input.seed??-1),scheduler:String(input.scheduler||'euler')}}
+    {id:'video',type:'video.generate',label:'Generate video',inputs:{frames:Math.max(8,Math.min(241,Math.round(duration*fps))),fps,width:Math.max(64,Math.min(2048,Math.floor((Number(input.width)||832)/8)*8)),height:Math.max(64,Math.min(2048,Math.floor((Number(input.height)||480)/8)*8)),steps:Math.max(1,Math.min(100,Number(input.steps)||25)),cfg:Number(input.guidanceScale||input.cfg||7),seed:Number(input.seed??-1),scheduler:String(input.scheduler||'euler'),offload:options.offload,quantization:options.quantization,dtype:options.dtype,device:options.device}}
   ];
   const edges=[
     {id:'model-to-video',from:{node:'model',port:'model'},to:{node:'video',port:'model'}},
     {id:'prompt-to-video',from:{node:'prompt',port:'prompt'},to:{node:'video',port:'prompt'}}
   ];
+  let previousLora='model';
+  for(let index=0;index<options.loras.length;index++){
+    const item=options.loras[index],id='lora-'+(index+1);
+    nodes.push({id,type:'model.lora.apply',label:'LoRA '+item.name,inputs:{lora:path.join(modelId,'loras',item.name),scale:Number(item.weight)}});
+    edges.push({id:'lora-chain-'+index,from:{node:previousLora,port:previousLora==='model'?'model':'pipeline'},to:{node:id,port:'model'}});
+    previousLora=id;
+  }
+  if(previousLora!=='model')edges.push({id:'lora-to-video',from:{node:previousLora,port:'pipeline'},to:{node:'video',port:'pipeline'}});
   let temporaryImage=null;
-  const sourceImage=String(input.sourceImage||'');
   if(sourceImage){
     const match=sourceImage.match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/);
     if(!match)throw Object.assign(new Error('Imagem de referência precisa ser enviada como data URL PNG, JPEG ou WebP para o adaptador Diffusers local.'),{status:400});

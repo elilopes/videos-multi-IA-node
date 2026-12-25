@@ -27,6 +27,16 @@ def main():
   def load_controlnet(path):
    target=checked(path)
    return ControlNetModel.from_single_file(target,torch_dtype=dtype,local_files_only=True) if os.path.isfile(target) else ControlNetModel.from_pretrained(target,torch_dtype=dtype,local_files_only=True)
+  if op=='diagnostics':
+   from diffusers_runtime_manager import DiffusersRuntimeManager, estimate_vram
+   model_id=str(p.get('modelId') or '')
+   model_path=str(p.get('modelPath') or os.path.join(p['modelsRoot'],model_id))
+   root=os.path.realpath(p['modelsRoot']);target=os.path.realpath(model_path)
+   if os.path.commonpath([root,target])!=root: raise RuntimeError('Caminho do modelo fora da biblioteca MultiAI.')
+   manager=DiffusersRuntimeManager()
+   capabilities=manager.capabilities(model_id or None)
+   estimate=estimate_vram(model_path,str(p.get('dtype') or 'float16'),str(p.get('quantization') or 'none'),int(p.get('width',1280)),int(p.get('height',720)),int(p.get('frames',49)))
+   respond(True,{'capabilities':capabilities,'memory':capabilities.get('memory'),'estimate':estimate});return
   if op=='load_model':
    model=checked(p['modelPath'])
    pipe=DiffusionPipeline.from_single_file(model,torch_dtype=dtype,local_files_only=True) if os.path.isfile(model) else DiffusionPipeline.from_pretrained(model,torch_dtype=dtype,local_files_only=True)
