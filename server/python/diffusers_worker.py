@@ -214,7 +214,7 @@ def main():
    control_adapter=str(p.get('controlAdapter') or '').lower()
    animatediff_control_mode=model_id_hint=='animatediff-controlnet' or control_adapter=='animatediff-controlnet'
    wan_vace_mode=model_id_hint=='wan-vace' or control_adapter=='wan-vace-control'
-   cogvideox_control_mode=bool(p.get('controlnetPath')) and not animatediff_control_mode and not wan_vace_mode
+   cogvideox_control_mode=model_id_hint.startswith('cog') and bool(p.get('controlVideoPath')) and not animatediff_control_mode
    control_video_mode=cogvideox_control_mode or wan_vace_mode
    if animatediff_control_mode and (not p.get('controlnetPath') or not p.get('motionAdapterPath') or not p.get('imagePath')):
     raise RuntimeError('AnimateDiff ControlNet exige ControlNet, MotionAdapter e imagem de controle conectados.')
@@ -226,7 +226,7 @@ def main():
     raise RuntimeError('Os adaptadores de vídeo controlado exigem um clipe de controle; não combine este fluxo com image-to-video.')
    if p.get('controlImagePath'):
     raise RuntimeError('Este adaptador de vídeo usa um clipe de controle (video.control.load), não uma imagem control_image.');
-   model=checked(p.get('modelPath') if wan_vace_mode else (p.get('controlnetPath') if cogvideox_control_mode else p.get('modelPath')))
+   model=checked(p.get('modelPath'))
    prompt_value=p.get('prompt')
    if isinstance(prompt_value,dict):
     negative_prompt=str(prompt_value.get('negativePrompt') or p.get('negativePrompt') or '').strip()
