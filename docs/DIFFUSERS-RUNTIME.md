@@ -8,7 +8,7 @@ The only Diffusers inference worker is `server/python/diffusers_worker.py`. It d
 
 - Device placement supports `auto`, `cpu`, `cuda` and Apple `mps`. Auto selects CUDA, then MPS, then CPU.
 - FP16 is used on CUDA/MPS when selected; CPU falls back to FP32. BF16 is capability-gated.
-- CPU offload and bitsandbytes INT4/INT8 quantization require CUDA. bitsandbytes is optional; Linux provisioning can install it with `MULTIAI_INSTALL_BITSANDBYTES=true`.
+- CPU offload and bitsandbytes INT4/INT8 quantization require CUDA. bitsandbytes is optional; Linux provisioning can install it with `MULTIAI_INSTALL_BITSANDBYTES=true`. FP8 is intentionally disabled until a model-specific backend exposes a validated implementation.
 - MPS jobs use a CPU random generator for compatibility with PyTorch MPS.
 - Memory diagnostics include RAM, CUDA/MPS availability, model weight estimates and a heuristic peak VRAM estimate. Estimates are advisory, not a guarantee.
 - Unsupported model/device/offload/quantization combinations fail with explicit errors.
