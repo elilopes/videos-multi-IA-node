@@ -83,18 +83,21 @@ def main():
     pipe=manager.load_generic(model_id,model,mode,options)
    execution_device=manager.device
    if p.get('vaePath'):
+    if not hasattr(pipe,'vae'): raise RuntimeError('Este pipeline não expõe um componente VAE substituível.')
     pipe.vae=load_vae(p['vaePath'])
    if p.get('controlnetPath'):
     if not p.get('controlImagePath'):
      raise RuntimeError('ControlNet exige uma imagem conectada à entrada controlImage.')
     call_parameters=inspect.signature(pipe.__call__).parameters
-    if 'control_image' not in call_parameters and not any(parameter.kind==inspect.Parameter.VAR_KEYWORD for parameter in call_parameters.values()):
-     raise RuntimeError('O pipeline '+pipe.__class__.__name__+' não aceita control_image; escolha um pipeline Diffusers de vídeo compatível com ControlNet.')
+    if 'control_image' not in call_parameters or not hasattr(pipe,'controlnet'):
+     raise RuntimeError('O pipeline '+pipe.__class__.__name__+' não declara o contrato explícito de ControlNet (componente controlnet + parâmetro control_image). Escolha um adaptador de vídeo compatível.')
     controlnet=load_controlnet(p['controlnetPath'])
     if hasattr(pipe,'register_modules'): pipe.register_modules(controlnet=controlnet)
     else: pipe.controlnet=controlnet
-   scheduler_name=str(p.get('scheduler') or p.get('sampler') or 'default').lower()
-   scheduler_classes={'euler':getattr(diffusers,'EulerDiscreteScheduler',None),'euler_a':getattr(diffusers,'EulerAncestralDiscreteScheduler',None),'dpm++':getattr(diffusers,'DPMSolverMultistepScheduler',None),'ddim':getattr(diffusers,'DDIMScheduler',None),'heun':getattr(diffusers,'HeunDiscreteScheduler',None),'lms':getattr(diffusers,'LMSDiscreteScheduler',None),'pndm':getattr(diffusers,'PNDMScheduler',None),'unipc':getattr(diffusers,'UniPCMultistepScheduler',None),'deis':getattr(diffusers,'DEISMultistepScheduler',None),'tcd':getattr(diffusers,'TangentialSchurDecompositionScheduler',None),'flowmatch_euler':getattr(diffusers,'FlowMatchEulerDiscreteScheduler',None)}
+   scheduler_value=str(p.get('scheduler') or '').lower()
+   if scheduler_value in ('','default'): scheduler_value=str(p.get('sampler') or 'default').lower()
+   scheduler_name=scheduler_value
+   scheduler_classes={'euler':getattr(diffusers,'EulerDiscreteScheduler',None),'euler_a':getattr(diffusers,'EulerAncestralDiscreteScheduler',None),'euler_ancestral':getattr(diffusers,'EulerAncestralDiscreteScheduler',None),'dpm++':getattr(diffusers,'DPMSolverMultistepScheduler',None),'dpm++_2m':getattr(diffusers,'DPMSolverMultistepScheduler',None),'dpmpp_2m':getattr(diffusers,'DPMSolverMultistepScheduler',None),'dpm++_sde':getattr(diffusers,'DPMSolverMultistepScheduler',None),'dpmpp_sde':getattr(diffusers,'DPMSolverMultistepScheduler',None),'ddim':getattr(diffusers,'DDIMScheduler',None),'heun':getattr(diffusers,'HeunDiscreteScheduler',None),'lms':getattr(diffusers,'LMSDiscreteScheduler',None),'pndm':getattr(diffusers,'PNDMScheduler',None),'unipc':getattr(diffusers,'UniPCMultistepScheduler',None),'deis':getattr(diffusers,'DEISMultistepScheduler',None),'tcd':getattr(diffusers,'TangentialSchurDecompositionScheduler',None),'flowmatch_euler':getattr(diffusers,'FlowMatchEulerDiscreteScheduler',None)}
    if scheduler_name not in ('default','') and scheduler_name not in scheduler_classes:
     raise RuntimeError('Sampler/scheduler não reconhecido: '+scheduler_name)
    if scheduler_name in scheduler_classes:
@@ -120,8 +123,8 @@ def main():
     from PIL import Image
     control_image=Image.open(checked(p['controlImagePath'])).convert('RGB')
     call_parameters=inspect.signature(pipe.__call__).parameters
-    if 'control_image' not in call_parameters and not any(parameter.kind==inspect.Parameter.VAR_KEYWORD for parameter in call_parameters.values()):
-     raise RuntimeError('O pipeline '+pipe.__class__.__name__+' não aceita control_image; escolha um pipeline Diffusers com ControlNet compatível.')
+    if 'control_image' not in call_parameters or not hasattr(pipe,'controlnet'):
+     raise RuntimeError('O pipeline '+pipe.__class__.__name__+' não declara o contrato explícito de ControlNet (componente controlnet + parâmetro control_image). Escolha um adaptador de vídeo compatível.')
     kwargs['control_image']=control_image
     if 'controlnet_conditioning_scale' in call_parameters:
      kwargs['controlnet_conditioning_scale']=max(0.0,min(2.0,float(p.get('controlnetScale',1.0))))
