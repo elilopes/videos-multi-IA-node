@@ -62,7 +62,7 @@ PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
         "tasks": ["text-to-video"],
     },
     "animatediff-controlnet": {
-        "version": ">=0.30.0,<1.0", "class": "diffusers.AnimateDiffControlNetPipeline", "family": "animatediff", "schedulers": {"euler": "EulerDiscreteScheduler", "euler_a": "EulerAncestralDiscreteScheduler", "ddim": "DDIMScheduler", "dpmpp_2m": "DPMSolverMultistepScheduler", "dpmpp_sde": "DPMSolverMultistepScheduler", "unipc": "UniPCMultistepScheduler"},
+        "version": ">=0.30.0,<1.0", "class": "diffusers.AnimateDiffControlNetPipeline", "family": "animatediff", "schedulers": {"euler": "EulerDiscreteScheduler", "euler_a": "EulerAncestralDiscreteScheduler", "heun": "HeunDiscreteScheduler", "ddim": "DDIMScheduler", "dpmpp_2m": "DPMSolverMultistepScheduler", "dpmpp_sde": "DPMSolverMultistepScheduler", "unipc": "UniPCMultistepScheduler"},
         "controlnet_class": "diffusers.ControlNetModel", "motion_adapter_class": "diffusers.MotionAdapter", "vae_class": "diffusers.AutoencoderKL",
         "requires_controlnet": True, "mode_classes": {}, "quantizable_components": [],
         "lora": True, "tasks": ["text-to-video"],
