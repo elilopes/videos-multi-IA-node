@@ -425,7 +425,6 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
         self.assertEqual(self.manager.compatibility_report[0]["family"], "wan")
 
 
-if __name__=='__main__': unittest.main()
 
     def test_component_metadata_rejects_declared_incompatible_base_model(self):
         import json
@@ -478,3 +477,6 @@ if __name__=='__main__': unittest.main()
         sidecar.write_text(json.dumps({"base_model_name_or_path": "Wan-AI/Wan2.1", "compatible_models": ["cogvideox"]}), encoding="utf-8")
         with self.assertRaisesRegex(RuntimeError, "não declara compatibilidade"):
             validate_component_compatibility("wan", str(self.lora), "LoRA", {"family": "wan", "lora": True})
+
+if __name__ == '__main__':
+    unittest.main()
