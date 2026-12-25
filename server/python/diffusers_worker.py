@@ -99,8 +99,8 @@ def main():
    manager.unload();respond(True,info);return
   if op in ('sample','generate_video'):
    model_id_hint=str(p.get('modelId') or '').lower()
-  animatediff_control_mode=model_id_hint=='animatediff-controlnet'
-  control_video_mode=bool(p.get('controlnetPath')) and not animatediff_control_mode
+   animatediff_control_mode=model_id_hint=='animatediff-controlnet'
+   control_video_mode=bool(p.get('controlnetPath')) and not animatediff_control_mode
    if animatediff_control_mode and (not p.get('controlnetPath') or not p.get('motionAdapterPath') or not p.get('imagePath')):
     raise RuntimeError('AnimateDiff ControlNet exige ControlNet, MotionAdapter e imagem de controle conectados.')
    if control_video_mode and not p.get('controlVideoPath'):
@@ -152,7 +152,9 @@ def main():
    if p.get('imagePath'):
     from PIL import Image
     image=Image.open(checked(p['imagePath'])).convert('RGB')
-    if animatediff_control_mode: kwargs['control_image']=image
+    if animatediff_control_mode:
+     kwargs['control_image']=image
+     kwargs['controlnet_conditioning_scale']=float(p.get('controlnetScale',1.0))
     else: kwargs['image']=image
 
    height=int(p.get('height',480));width=int(p.get('width',832))
