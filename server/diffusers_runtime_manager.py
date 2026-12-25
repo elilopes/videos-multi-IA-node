@@ -39,7 +39,7 @@ PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
         "tasks": ["image-to-video"],
     },
     "wan": {
-        "version": ">=0.33.0,<1.0", "class": "diffusers.WanPipeline", "family": "wan", "schedulers": {"flowmatch_euler": "FlowMatchEulerDiscreteScheduler"},
+        "version": ">=0.33.0,<1.0", "class": "diffusers.WanPipeline", "family": "wan", "schedulers": {"flowmatch_euler": "FlowMatchEulerDiscreteScheduler"}, "vae_class": "diffusers.AutoencoderKLWan",
         "mode_classes": {}, "quantizable_components": [], "lora": True,
         "tasks": ["text-to-video"],
     },
