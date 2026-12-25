@@ -105,9 +105,9 @@ test('frame and mask operators delegate extraction, transforms and mask composit
   const video=path.join(dir,'source.mp4'),mask=path.join(dir,'mask.png');await writeFile(video,'video');await writeFile(mask,'mask');
   const calls=[];const library=createNativeNodeLibrary({modelsRoot:dir,pythonRuntime:{invoke:async(operation,payload)=>{calls.push({operation,payload});if(operation==='extract_frames')return {framePaths:['/tmp/frame-0.png'],count:1};if(operation==='transform_frames')return {framePaths:['/tmp/frame-rotated.png'],count:1};return {maskPath:'/tmp/combined-mask.png',width:64,height:64};}}});
   const extracted=await library.nodeTypes['frame.extract'].execute({node:{inputs:{path:'source.mp4',stride:2}}});
-  assert.equal(extracted.count,1);assert.equal(calls[0].operation,'extract_frames');
+  assert.equal(extracted.sequence.count,1);assert.equal(calls[0].operation,'extract_frames');
   const transformed=await library.nodeTypes['frame.transform'].execute({inputs:{sequence:extracted.sequence,transform:{rotation:90}}});
-  assert.equal(transformed.count,1);assert.equal(calls[1].payload.transform.rotation,90);
+  assert.equal(transformed.sequence.count,1);assert.equal(calls[1].payload.transform.rotation,90);
   const loaded=await library.nodeTypes['mask.load'].execute({node:{inputs:{path:'mask.png',invert:true}}});
   const combined=await library.nodeTypes['mask.combine'].execute({node:{inputs:{masks:[loaded.mask],operation:'union',feather:2}}});
   assert.equal(combined.mask.maskPath,'/tmp/combined-mask.png');assert.equal(calls[2].operation,'combine_masks');
