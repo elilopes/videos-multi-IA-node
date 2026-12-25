@@ -116,3 +116,26 @@ test('post-production render operator delegates to the injected FFmpeg service',
  const result=await service.executeInline('render-operator',{projectId:'project-render',postProductionService:{render:async input=>{payload=input;return {id:'export-1',format:'mp4'};}}});
  assert.equal(result.outputs.rendered.id,'export-1');assert.equal(payload.projectId,'project-render');assert.equal(payload.clips[0].objectId,'video-asset');assert.equal(payload.fps,30);
 });
+
+
+test('architecture scheduler matrix rejects Euler on Wan and accepts FlowMatch Euler',async()=>{
+ const library=createNativeNodeLibrary(),service=createNativeWorkflowService({nodeTypes:library.nodeTypes});
+ const invalid=createWorkflow({id:'wan-euler-invalid',nodes:[{id:'generate',type:'video.generate',inputs:{model:{modelId:'wan'},modelId:'wan',frames:25,width:832,height:480,steps:20,prompt:'scene',scheduler:'default',sampler:'euler'}}]});
+ await assert.rejects(()=>service.save(invalid),error=>error.code==='NATIVE_WORKFLOW_INVALID'&&/não é compatível/.test(error.message));
+ const valid=createWorkflow({id:'wan-flowmatch-valid',nodes:[{id:'generate',type:'video.generate',inputs:{model:{modelId:'wan'},modelId:'wan',frames:25,width:832,height:480,steps:20,prompt:'scene',scheduler:'flowmatch_euler'}}]});
+ assert.equal((await service.save(valid)).id,'wan-flowmatch-valid');
+});
+test('transform, composition and post-processing operators produce executable clip instructions',()=>{
+ const library=createNativeNodeLibrary(),videoNodes=(await import('./native-video-workflow-nodes.mjs')).createNativeVideoWorkflowNodes();
+ const clip={objectId:'video-asset',duration:8};
+ const transformed=videoNodes['video.transform'].execute({inputs:{clip,rotation:90,flipHorizontal:true,cropX:10,cropY:5,cropWidth:80,cropHeight:90}});
+ assert.equal(transformed.clip.rotation,90);assert.equal(transformed.clip.flipHorizontal,true);assert.equal(transformed.clip.cropX,10);
+ const composite=videoNodes['video.composite'].execute({inputs:{clip:transformed.clip,layers:[{assetId:'poster-asset',x:10,y:10,width:30,height:20,startAt:1,duration:3}]}});
+ assert.equal(composite.clip.visualEdits[0].assetId,'poster-asset');assert.equal(composite.clip.visualEdits[0].clipId,'video-asset');
+ const processed=videoNodes['video.postprocess'].execute({inputs:{clip:composite.clip,filterPreset:'cinematic',stabilize:true,enhancement:'strong',contrast:120}});
+ assert.equal(processed.clip.filterPreset,'cinematic');assert.equal(processed.clip.stabilize,true);assert.equal(processed.clip.enhancement,'strong');assert.equal(processed.clip.contrast,120);
+});
+test('native service catalog exposes advanced frame, mask and composition operators',()=>{
+ const service=createNativeWorkflowService({nodeTypes:createNativeNodeLibrary().nodeTypes});
+ for(const type of ['frame.extract','frame.select','frame.transform','mask.load','mask.combine','conditioning.weighted','conditioning.bundle','video.transform','video.frame.rate','video.composite','video.postprocess'])assert.ok(service.catalog().some(node=>node.type===type),type);
+});
