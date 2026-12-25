@@ -342,7 +342,7 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
         sidecar.write_text(json.dumps({"modelId": "wan-vace", "compatible_models": ["wan"]}), encoding="utf-8")
         self.manager._apply_loras([{"path": str(self.lora), "weight": 1.0}])
         self.assertEqual(self.manager.pipeline.adapters, [("multiai_0", 1.0)])
-        self.assertEqual(self.manager.compatibility_report[0]["status"], "verified")
+        self.assertEqual(self.manager.compatibility_report[0]["status"], "metadata-verified")
 
     def test_vae_metadata_rejects_a_component_class_from_another_architecture(self):
         import json
@@ -424,3 +424,47 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
 
 
 if __name__=='__main__': unittest.main()
+
+    def test_component_metadata_rejects_declared_incompatible_base_model(self):
+        import json
+        from diffusers_runtime_manager import validate_component_compatibility
+        sidecar = self.lora.with_suffix(self.lora.suffix + ".json")
+        sidecar.write_text(json.dumps({"base_model_name_or_path": "THUDM/CogVideoX-5B"}), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "não com wan"):
+            validate_component_compatibility("wan", str(self.lora), "LoRA", {"family": "wan", "lora": True})
+
+    def test_component_metadata_reports_family_only_as_unverified_until_runtime_load(self):
+        import json
+        from diffusers_runtime_manager import validate_component_compatibility
+        sidecar = self.lora.with_suffix(self.lora.suffix + ".json")
+        sidecar.write_text(json.dumps({"base_model_name_or_path": "Wan-AI/Wan2.1-T2V-14B"}), encoding="utf-8")
+        result = validate_component_compatibility("wan-vace", str(self.lora), "LoRA", {"family": "wan", "lora": True})
+        self.assertEqual(result["status"], "family-only")
+        self.assertEqual(result["family"], "wan")
+
+    def test_controlnet_component_class_is_checked_before_loading(self):
+        import json
+        from diffusers_runtime_manager import validate_component_compatibility
+        control = Path(self.temp.name) / "controlnet"
+        control.mkdir()
+        (control / "config.json").write_text(json.dumps({"_class_name": "AutoencoderKL"}), encoding="utf-8")
+        spec = {"family": "animatediff", "controlnet_class": "diffusers.ControlNetModel"}
+        with self.assertRaisesRegex(RuntimeError, "exige ControlNetModel"):
+            validate_component_compatibility("animatediff-controlnet", str(control), "ControlNet", spec)
+
+    def test_safetensors_metadata_is_merged_when_library_is_available(self):
+        import sys
+        from types import ModuleType
+        from unittest.mock import patch
+        from diffusers_runtime_manager import inspect_component_metadata
+        fake = ModuleType("safetensors")
+        class SafeHandle:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def metadata(self): return {"ss_sd_model_name": "Wan-AI/Wan2.1", "ss_network_dim": "32"}
+        fake.safe_open = lambda *args, **kwargs: SafeHandle()
+        with patch.dict(sys.modules, {"safetensors": fake}):
+            result = inspect_component_metadata(str(self.lora))
+        self.assertEqual(result["ss_sd_model_name"], "Wan-AI/Wan2.1")
+        self.assertEqual(result["ss_network_dim"], "32")
+        self.assertIn("safetensors-metadata", result["_metadata_file"])

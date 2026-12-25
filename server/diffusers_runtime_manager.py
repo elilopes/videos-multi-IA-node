@@ -575,7 +575,7 @@ class DiffusersRuntimeManager:
         if "control_image" not in parameters or not hasattr(self.pipeline, "controlnet"):
             raise RuntimeError("O pipeline " + self.pipeline.__class__.__name__ + " não declara componente ControlNet e parâmetro control_image; este adaptador não oferece condicionamento ControlNet.")
         if not self.spec.get("controlnet_class") or not self.spec.get("requires_controlnet"):
-            raise RuntimeError("O adaptador ativo não declara suporte a um componente ControlNet.")
+            raise RuntimeError("O adaptador ativo não declara componente ControlNet.")
         target = Path(controlnet_path).resolve()
         if not target.exists():
             raise FileNotFoundError(str(target))
