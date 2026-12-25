@@ -59,6 +59,8 @@ const versionAtLeast=(value,minimum)=>{
  return true;
 };
 
+export const isSupportedPythonVersion=value=>versionAtLeast(value,'3.10')&&!versionAtLeast(value,'3.13');
+
 function waitForProvision(promise,signal){
  if(!signal)return promise;
  if(signal.aborted)return Promise.reject(Object.assign(new Error('Execução Python cancelada.'),{status:499,code:'WORKFLOW_CANCELLED'}));
@@ -96,7 +98,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
     const required=['torch','torchvision','diffusers','transformers','accelerate','safetensors','PIL','imageio','imageio_ffmpeg','peft'];
     const missing=required.filter(name=>!data.modules?.[name]);
     const incompatible=[];
-    if(!versionAtLeast(data.python,'3.10')||versionAtLeast(data.python,'3.13'))incompatible.push('Python 3.10–3.12');
+    if(!isSupportedPythonVersion(data.python))incompatible.push('Python 3.10–3.12');
     if(!versionAtLeast(data.versions?.torch,'2.2'))incompatible.push('PyTorch >=2.2');
     if(!versionAtLeast(data.versions?.diffusers,'0.32'))incompatible.push('Diffusers >=0.32');
     if(!versionAtLeast(data.versions?.transformers,'4.46'))incompatible.push('Transformers >=4.46');
@@ -133,8 +135,9 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
     throw Object.assign(new Error('Provisionamento Diffusers indisponível nesta arquitetura/plataforma. Use um backend local compatível ou provedores online.'),{status:501,code:'DIFFUSERS_PLATFORM_UNSUPPORTED',details:current});
    if(process.env.MULTIAI_AUTO_PROVISION_PYTHON==='false')
     throw Object.assign(new Error('Nenhum ambiente compatível encontrado e o provisionamento automático está desativado por configuração.'),{status:503,code:'DIFFUSERS_RUNTIME_UNAVAILABLE',details:current});
-   const base=current.pythonCandidates.find(item=>item.available)?.executable;
-   if(!base)throw Object.assign(new Error('Python não foi encontrado. Instale Python ou configure MULTIAI_PYTHON; nenhum ambiente foi criado.'),{status:503,code:'PYTHON_NOT_FOUND',details:current});
+   const baseCandidate=current.pythonCandidates.find(item=>item.available&&isSupportedPythonVersion(item.python));
+   const base=baseCandidate?.executable;
+   if(!base)throw Object.assign(new Error('Nenhum Python 3.10, 3.11 ou 3.12 foi encontrado para provisionar o ambiente Diffusers. Instale uma dessas versões ou configure MULTIAI_PYTHON; nenhum ambiente incompatível foi criado.'),{status:503,code:'PYTHON_VERSION_UNSUPPORTED',details:current});
    await fs.mkdir(path.dirname(envPath),{recursive:true});
    await Promise.all(Object.values(runtimeEnv).map(directory=>fs.mkdir(directory,{recursive:true})));
    await run(base,['-m','venv',envPath],600000,'',signal,runtimeEnv);

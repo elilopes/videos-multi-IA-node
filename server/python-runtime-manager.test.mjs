@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildPythonInstallPlan} from './python-runtime-manager.mjs';
+import {buildPythonInstallPlan,isSupportedPythonVersion} from './python-runtime-manager.mjs';
 
 test('PyTorch index override is isolated to torch and torchvision installation',()=>{
  const plan=buildPythonInstallPlan({cacheDir:'/cache/pip',torchIndexUrl:'https://download.pytorch.org/whl/cu128',platform:'linux'});
@@ -17,4 +17,12 @@ test('bitsandbytes is only added when explicitly requested on Linux',()=>{
  assert.ok(buildPythonInstallPlan({platform:'linux',installBitsAndBytes:true}).runtimeArgs.includes('bitsandbytes'));
  assert.ok(!buildPythonInstallPlan({platform:'win32',installBitsAndBytes:true}).runtimeArgs.includes('bitsandbytes'));
  assert.ok(!buildPythonInstallPlan({platform:'linux'}).runtimeArgs.includes('bitsandbytes'));
+});
+
+test('Python environment provisioning only accepts supported interpreter minors',()=>{
+ assert.equal(isSupportedPythonVersion('3.10.14'),true);
+ assert.equal(isSupportedPythonVersion('3.11.9'),true);
+ assert.equal(isSupportedPythonVersion('3.12.8'),true);
+ assert.equal(isSupportedPythonVersion('3.9.19'),false);
+ assert.equal(isSupportedPythonVersion('3.13.1'),false);
 });
