@@ -91,41 +91,109 @@ def infer_model_family(value: str) -> str | None:
     return None
 
 def inspect_component_metadata(component_path: str) -> dict[str, Any]:
+    """Read Diffusers config, PEFT adapter config and SafeTensors metadata."""
     target = Path(component_path).resolve()
-    candidates = [target.with_suffix(target.suffix + ".json"), target / "adapter_config.json", target / "config.json", target / "model_index.json"]
+    candidates = (
+        [target / "adapter_config.json", target / "config.json", target / "model_index.json"]
+        if target.is_dir() else
+        [target.with_suffix(target.suffix + ".json"), target.parent / "adapter_config.json", target.parent / "config.json"]
+    )
+    merged: dict[str, Any] = {}
+    sources: list[str] = []
     for candidate in candidates:
-        if candidate.is_file():
-            try:
-                data = json.loads(candidate.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    data = dict(data)
-                    data["_metadata_file"] = candidate.name
-                    return data
-            except (OSError, json.JSONDecodeError):
-                continue
-    return {}
+        if not candidate.is_file():
+            continue
+        try:
+            data = json.loads(candidate.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                merged.update(data)
+                sources.append(candidate.name)
+        except (OSError, json.JSONDecodeError):
+            continue
+    if target.is_file() and target.suffix.lower() == ".safetensors":
+        try:
+            from safetensors import safe_open
+            with safe_open(str(target), framework="pt", device="cpu") as handle:
+                metadata = handle.metadata() or {}
+            for key, value in metadata.items():
+                if key in {"modelspec.architecture", "modelspec.title", "ss_base_model_version", "ss_sd_model_name", "ss_network_module", "ss_network_dim", "ss_network_alpha"}:
+                    merged.setdefault(key, value)
+            # Common trainer metadata stores a JSON model specification in a single key.
+            for key in ("modelspec", "multiai", "adapter_config"):
+                raw = metadata.get(key)
+                if raw:
+                    try:
+                        parsed = json.loads(raw)
+                        if isinstance(parsed, dict):
+                            merged.update(parsed)
+                    except (TypeError, json.JSONDecodeError):
+                        pass
+            if metadata:
+                sources.append("safetensors-metadata")
+        except (ImportError, OSError, ValueError):
+            # Loading the component later remains the authoritative runtime check.
+            pass
+    if sources:
+        merged["_metadata_file"] = ",".join(sources)
+    return merged
+
 
 def validate_component_compatibility(model_id: str, component_path: str, kind: str, spec: dict[str, Any] | None = None) -> dict[str, Any]:
     model_key = canonical_model_id(model_id)
     model_spec = spec or PIPELINE_REGISTRY.get(model_key, {})
     metadata = inspect_component_metadata(component_path)
     expected_family = model_spec.get("family")
-    declared_model = metadata.get("modelId") or metadata.get("model_id") or metadata.get("base_model") or metadata.get("baseModel") or metadata.get("base_model_name_or_path")
+    declared_model = (metadata.get("modelId") or metadata.get("model_id") or metadata.get("base_model")
+                      or metadata.get("baseModel") or metadata.get("base_model_name_or_path")
+                      or metadata.get("ss_sd_model_name"))
     compatible = metadata.get("compatible_models") or metadata.get("compatibleModels")
-    declared_family = metadata.get("architecture") or metadata.get("model_family") or metadata.get("family") or (infer_model_family(str(declared_model)) if declared_model else None)
-    if declared_model and canonical_model_id(str(declared_model)) != model_key and not (expected_family and infer_model_family(str(declared_model)) == expected_family):
-        if not (isinstance(compatible, list) and (model_key in [canonical_model_id(str(item)) for item in compatible] or any(infer_model_family(str(item)) == expected_family for item in compatible))):
+    if isinstance(compatible, str):
+        compatible = [item.strip() for item in compatible.split(",") if item.strip()]
+    declared_family = (metadata.get("architecture") or metadata.get("model_family") or metadata.get("family")
+                       or metadata.get("modelspec.architecture")
+                       or (infer_model_family(str(declared_model)) if declared_model else None))
+    exact_match = bool(declared_model and canonical_model_id(str(declared_model)) == model_key)
+    compatible_match = isinstance(compatible, list) and any(
+        canonical_model_id(str(item)) == model_key for item in compatible
+    )
+    family_only = False
+    if declared_model and not exact_match and not compatible_match:
+        declared_model_family = infer_model_family(str(declared_model))
+        if expected_family and declared_model_family == expected_family:
+            family_only = True
+        else:
             raise RuntimeError(kind + " declara compatibilidade com " + str(declared_model) + ", não com " + model_id + ".")
-    if isinstance(compatible, list) and compatible and model_key not in [canonical_model_id(str(item)) for item in compatible] and not (expected_family and any(infer_model_family(str(item)) == expected_family for item in compatible)) and (not declared_model or canonical_model_id(str(declared_model)) != model_key and infer_model_family(str(declared_model)) != expected_family):
-        raise RuntimeError(kind + " não declara compatibilidade com a arquitetura " + model_id + ".")
-    if declared_family and expected_family and str(declared_family).lower() not in {expected_family, model_key}:
-        raise RuntimeError(kind + " pertence à família " + str(declared_family) + ", incompatível com " + expected_family + ".")
-    if kind.lower() == "vae":
-        expected_class = str(model_spec.get("vae_class", "diffusers.AutoencoderKL")).rsplit(".", 1)[-1]
-        declared_class = metadata.get("_class_name") or metadata.get("class_name")
-        if declared_class and str(declared_class).rsplit(".", 1)[-1] != expected_class:
-            raise RuntimeError("VAE declara classe " + str(declared_class) + "; a arquitetura " + model_id + " exige " + expected_class + ".")
-    return {"status": "verified" if declared_model or compatible or declared_family or metadata.get("_class_name") else "runtime-validation", "modelId": model_key, "family": expected_family, "metadata": metadata.get("_metadata_file")}
+    if isinstance(compatible, list) and compatible and not (exact_match or compatible_match or family_only):
+        raise RuntimeError(kind + " não declara compatibilidade com o modelo " + model_id + ".")
+    if declared_family and expected_family:
+        normalized_family = str(declared_family).lower()
+        if normalized_family not in {expected_family, model_key} and infer_model_family(normalized_family) != expected_family:
+            raise RuntimeError(kind + " pertence à família " + str(declared_family) + ", incompatível com " + expected_family + ".")
+    expected_classes = {
+        "vae": model_spec.get("vae_class", "diffusers.AutoencoderKL"),
+        "controlnet": model_spec.get("controlnet_class"),
+        "motionadapter": model_spec.get("motion_adapter_class"),
+        "motion_adapter": model_spec.get("motion_adapter_class"),
+    }
+    expected_class = expected_classes.get(kind.lower())
+    declared_class = metadata.get("_class_name") or metadata.get("class_name") or metadata.get("architectures")
+    if isinstance(declared_class, list):
+        declared_class = declared_class[0] if declared_class else None
+    if expected_class and declared_class:
+        expected_name = str(expected_class).rsplit(".", 1)[-1]
+        declared_name = str(declared_class).rsplit(".", 1)[-1]
+        if declared_name != expected_name:
+            raise RuntimeError(kind + " declara classe " + declared_name + "; a arquitetura " + model_id + " exige " + expected_name + ".")
+    if exact_match or compatible_match:
+        status = "metadata-verified"
+    elif family_only or declared_family:
+        status = "family-only"
+    else:
+        status = "runtime-validation"
+    return {"status": status, "modelId": model_key, "family": expected_family,
+            "declaredModel": str(declared_model) if declared_model else None,
+            "declaredClass": str(declared_class) if declared_class else None,
+            "metadata": metadata.get("_metadata_file")}
 
 def register_pipeline_spec(model_id: str, spec: dict[str, Any]) -> None:
     if not model_id or not isinstance(spec, dict) or not isinstance(spec.get("class"), str):
@@ -316,10 +384,20 @@ class DiffusersRuntimeManager:
             control_path = Path(options["controlnet_path"]).resolve()
             motion_path = Path(options["motion_adapter_path"]).resolve()
             if not control_path.exists() or not motion_path.exists(): raise FileNotFoundError("ControlNet ou MotionAdapter não encontrado.")
+            control_compatibility = validate_component_compatibility(model_id, str(control_path), "ControlNet", spec)
+            motion_compatibility = validate_component_compatibility(model_id, str(motion_path), "MotionAdapter", spec)
             load_kwargs = {"torch_dtype": dtype, "local_files_only": True}
-            control = control_class.from_pretrained(str(control_path), **load_kwargs)
-            motion = motion_class.from_pretrained(str(motion_path), **load_kwargs)
+            control_loader = getattr(control_class, "from_single_file", None) if control_path.is_file() else control_class.from_pretrained
+            motion_loader = getattr(motion_class, "from_single_file", None) if motion_path.is_file() else motion_class.from_pretrained
+            if not callable(control_loader) or not callable(motion_loader):
+                raise RuntimeError("A classe registrada não oferece carregamento single-file para ControlNet/MotionAdapter.")
+            control = control_loader(str(control_path), **load_kwargs)
+            motion = motion_loader(str(motion_path), **load_kwargs)
             self.unload()
+            self.compatibility_report.extend([
+                {"kind": "controlnet", **control_compatibility, "status": "runtime-validated"},
+                {"kind": "motion_adapter", **motion_compatibility, "status": "runtime-validated"},
+            ])
             self.pipeline = pipeline_class.from_pretrained(model_path, controlnet=control, motion_adapter=motion, **load_kwargs)
             import inspect
             if "control_image" not in inspect.signature(self.pipeline.__call__).parameters:
@@ -383,7 +461,14 @@ class DiffusersRuntimeManager:
                 model_path, subfolder=component, quantization_config=quant_config,
                 torch_dtype=dtype, local_files_only=True)
         self.unload()
-        self.pipeline = pipeline_class.from_pretrained(model_path, **load_kwargs)
+        model_target = Path(model_path).resolve()
+        if model_target.is_file():
+            single_file_loader = getattr(pipeline_class, "from_single_file", None)
+            if not callable(single_file_loader):
+                raise RuntimeError("O adaptador " + model_id + " não oferece from_single_file(); forneça um diretório Diffusers com model_index.json.")
+            self.pipeline = single_file_loader(str(model_target), **load_kwargs)
+        else:
+            self.pipeline = pipeline_class.from_pretrained(str(model_target), **load_kwargs)
         self.model_id, self.model_path, self.spec, self.options = model_id, str(model_path), spec, options
         self.device = resolved_device
         if options.get("vae_path"):
@@ -477,7 +562,7 @@ class DiffusersRuntimeManager:
             vae = vae_class.from_pretrained(str(target), **kwargs)
         if self.options.get("offload", "none") == "none" and self.device in {"cuda", "mps"}:
             vae.to(self.device)
-        if self.compatibility_report and self.compatibility_report[-1].get("kind") == "vae" and self.compatibility_report[-1].get("status") == "runtime-validation":
+        if self.compatibility_report and self.compatibility_report[-1].get("kind") == "vae" and self.compatibility_report[-1].get("status") in {"runtime-validation", "family-only"}:
             self.compatibility_report[-1]["status"] = "runtime-validated"
         return vae
 
@@ -489,10 +574,13 @@ class DiffusersRuntimeManager:
         parameters = inspect.signature(self.pipeline.__call__).parameters
         if "control_image" not in parameters or not hasattr(self.pipeline, "controlnet"):
             raise RuntimeError("O pipeline " + self.pipeline.__class__.__name__ + " não declara componente ControlNet e parâmetro control_image; este adaptador não oferece condicionamento ControlNet.")
+        if not self.spec.get("controlnet_class") or not self.spec.get("requires_controlnet"):
+            raise RuntimeError("O adaptador ativo não declara suporte a um componente ControlNet.")
         target = Path(controlnet_path).resolve()
         if not target.exists():
             raise FileNotFoundError(str(target))
-        controlnet_class_path = self.spec.get("controlnet_class", "diffusers.ControlNetModel")
+        compatibility = validate_component_compatibility(self.model_id or "", str(target), "ControlNet", self.spec)
+        controlnet_class_path = self.spec["controlnet_class"]
         controlnet_class = _resolve_class(controlnet_class_path)
         import torch
         dtype = _dtype(torch, self.options.get("dtype", "float32"))
@@ -509,6 +597,7 @@ class DiffusersRuntimeManager:
             self.pipeline.controlnet = component
         if getattr(self.pipeline, "controlnet", None) is None:
             raise RuntimeError("O ControlNet não foi anexado ao pipeline.")
+        self.compatibility_report.append({"kind": "controlnet", **compatibility, "status": "runtime-validated"})
         return self.pipeline.controlnet
     def _apply_loras(self, loras: list[dict[str, Any]]):
         if not isinstance(loras, list) or len(loras) > 8:
@@ -546,7 +635,7 @@ class DiffusersRuntimeManager:
         if names:
             self.pipeline.set_adapters(names, adapter_weights=weights)
             for report in self.compatibility_report[report_start:]:
-                if report.get("kind") == "lora" and report.get("status") == "runtime-validation": report["status"] = "runtime-validated"
+                if report.get("kind") == "lora" and report.get("status") in {"runtime-validation", "family-only"}: report["status"] = "runtime-validated"
         self.adapter_names = names
 
     def set_lora_weights(self, weights: list[float]):
