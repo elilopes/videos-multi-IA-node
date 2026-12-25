@@ -7,7 +7,7 @@ type CatalogNode={type:string;category:string;title:string;inputs?:Record<string
 type Position={x:number;y:number};
 type DragState={kind:'node';nodeId:string;startX:number;startY:number;origin:Position}|{kind:'pan';startX:number;startY:number;origin:Position}|null;
 const width=248;
-const nodeHeight=(node:WorkflowNode,spec?:CatalogNode)=>92+Math.max(Object.keys(spec?.inputs||{}).length,spec?.outputs?.length||1)*20;
+const nodeHeight=(spec?:CatalogNode)=>92+Math.max(Object.keys(spec?.inputs||{}).length,spec?.outputs?.length||1)*20;
 const positionOf=(node:WorkflowNode,index:number):Position=>{
  const value=node.metadata?.position as Partial<Position>|undefined;
  return {x:Number.isFinite(value?.x)?Number(value?.x):72+(index%3)*330,y:Number.isFinite(value?.y)?Number(value?.y):72+Math.floor(index/3)*230};
@@ -77,7 +77,7 @@ export default function NativeWorkflowCanvas({nodes,edges,catalog,selectedNodeId
     })}
    </svg>
    {nodes.map((node,index)=>{
-    const spec=specs.get(node.type),pos=positionOf(node,index),inputs=ports(node,'input'),outputs=ports(node,'output'),height=nodeHeight(node,spec);
+    const spec=specs.get(node.type),pos=positionOf(node,index),inputs=ports(node,'input'),outputs=ports(node,'output'),height=nodeHeight(spec);
     return <article key={node.id} className={'native-graph-node '+(selectedNodeId===node.id?'selected':'')+(node.executable===false?' unsupported':'')} style={{left:pos.x,top:pos.y,width,height}} onPointerDown={event=>beginNodeDrag(event,node)} onClick={()=>onSelectNode(node.id)}>
      <header><span className="native-graph-node-index">{index+1}</span><strong>{node.label||spec?.title||node.type}</strong><button type="button" aria-label="Remover nó" onClick={event=>{event.stopPropagation();onDeleteNode(node.id);}}><Trash2 size={13}/></button></header>
      <small className="native-graph-node-type">{node.type}</small>
