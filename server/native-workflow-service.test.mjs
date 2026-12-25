@@ -160,3 +160,18 @@ test('Wan VACE and AnimateDiff require their complete control input sets',async(
  const vaceValid=createWorkflow({id:'vace-valid',nodes:[{id:'generate',type:'video.generate',inputs:{model:{modelId:'wan-vace'},modelId:'wan-vace',frames:25,width:832,height:480,steps:20,prompt:'scene',scheduler:'flowmatch_euler',controlVideo:{controlVideoPath:'/models/control.mp4'},mask:{maskPath:'/models/mask.png'}}}]});
  assert.equal((await service.save(vaceValid)).id,'vace-valid');
 });
+
+
+test('video generation consumes a connected sampling configuration and validates its scheduler',async()=>{
+ let payload;
+ const library=createNativeNodeLibrary({pythonRuntime:{invoke:async(operation,value)=>{payload={operation,value};return {path:'/tmp/sampling-config-video.mp4',frames:25,seed:42};}}});
+ const service=createNativeWorkflowService({nodeTypes:library.nodeTypes});
+ const workflow=createWorkflow({id:'sampling-config-connected',nodes:[
+  {id:'sampling',type:'sampling.config',inputs:{steps:12,guidanceScale:5,seed:42,scheduler:'flowmatch_euler'}},
+  {id:'generate',type:'video.generate',inputs:{model:{modelId:'wan',modelPath:'/models/wan'},modelId:'wan',modelPath:'/models/wan',frames:25,width:832,height:480,prompt:'A river at sunrise'}}
+ ],edges:[{from:{node:'sampling',port:'sampling'},to:{node:'generate',port:'sampling'}}],outputs:[{name:'video',node:'generate',port:'video'}]});
+ await service.save(workflow);
+ const result=await service.executeInline(workflow.id,{projectId:'project-sampling'});
+ assert.equal(result.outputs.video.path,'/tmp/sampling-config-video.mp4');
+ assert.equal(payload.operation,'generate_video');assert.equal(payload.value.steps,12);assert.equal(payload.value.guidanceScale,5);assert.equal(payload.value.seed,42);assert.equal(payload.value.scheduler,'flowmatch_euler');
+});
