@@ -50,7 +50,7 @@ def get_cached_pipeline_manager(cache_key, manager_factory):
    evicted.unload()
  return manager,cache_hit
 
-def encode_weighted_prompt(pipe,segments,negative_prompt,device):
+def encode_weighted_prompt(pipe,segments,negative_prompt,device,do_cfg=True):
  if not hasattr(pipe,'encode_prompt'): raise RuntimeError('Este pipeline não expõe encode_prompt para condicionamento textual ponderado.')
  if not isinstance(segments,list) or not segments: raise RuntimeError('Condicionamento ponderado exige ao menos um segmento de texto.')
  signature=inspect.signature(pipe.encode_prompt);accepted=set(signature.parameters);embeddings=[];negative_embeddings=[];weights=[]
@@ -58,7 +58,7 @@ def encode_weighted_prompt(pipe,segments,negative_prompt,device):
   if not isinstance(item,dict) or not str(item.get('text') or '').strip(): raise RuntimeError('Segmento de condicionamento inválido.')
   weight=float(item.get('weight',1.0))
   if not 0.0<=weight<=2.0: raise RuntimeError('Peso de condicionamento deve ficar entre 0 e 2.')
-  values={'prompt':str(item['text']),'device':device,'num_videos_per_prompt':1,'do_classifier_free_guidance':bool(negative_prompt),'negative_prompt':negative_prompt or None}
+  values={'prompt':str(item['text']),'device':device,'num_videos_per_prompt':1,'do_classifier_free_guidance':bool(do_cfg),'negative_prompt':negative_prompt or None}
   encoded=pipe.encode_prompt(**{key:value for key,value in values.items() if key in accepted})
   if isinstance(encoded,dict): positive=encoded.get('prompt_embeds');negative=encoded.get('negative_prompt_embeds')
   elif isinstance(encoded,(tuple,list)): positive=encoded[0] if encoded else None;negative=encoded[1] if len(encoded)>1 else None
@@ -264,15 +264,14 @@ def main():
    scheduler_name=configure_scheduler(pipe,diffusers,scheduler_value,model_id)
    steps=max(1,min(100,int(p.get('steps',25))))
    seed=int(p.get('seed',-1));actual_seed=seed if seed>=0 else int.from_bytes(os.urandom(4),'little');generator=torch.Generator(device='cpu' if execution_device=='mps' else execution_device).manual_seed(actual_seed)
-   kwargs={'prompt':prompt,'num_inference_steps':steps,'generator':generator}
+   guidance=float(p.get('guidanceScale',7));kwargs={'prompt':prompt,'num_inference_steps':steps,'generator':generator,'guidance_scale':max(0,min(30,guidance))}
    weighted_segments=p.get('weightedSegments') or (prompt_value.get('weightedSegments') if isinstance(prompt_value,dict) else None)
    if weighted_segments:
-    prompt_embeds,negative_embeds=encode_weighted_prompt(pipe,weighted_segments,negative_prompt,execution_device)
+    prompt_embeds,negative_embeds=encode_weighted_prompt(pipe,weighted_segments,negative_prompt,execution_device,guidance>1)
     kwargs.pop('prompt',None);kwargs['prompt_embeds']=prompt_embeds
     if negative_embeds is not None: kwargs['negative_prompt_embeds']=negative_embeds
    elif negative_prompt: kwargs['negative_prompt']=negative_prompt
-   guidance=float(p.get('guidanceScale',7));kwargs['guidance_scale']=max(0,min(30,guidance))
-   if not control_video_mode: kwargs['num_frames']=frames
+      if not control_video_mode: kwargs['num_frames']=frames
    elif wan_vace_mode:
     from PIL import Image
     kwargs['video']=control_frames
