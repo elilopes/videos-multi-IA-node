@@ -63,7 +63,7 @@ def main():
    from diffusers_runtime_manager import DiffusersRuntimeManager
    model=checked(p['modelPath'])
    manager=DiffusersRuntimeManager()
-   model_id=str(p.get('modelId') or os.path.basename(model))
+   model_id='animatediff-controlnet' if animatediff_control_mode else str(p.get('modelId') or os.path.basename(model))
    load_options={'device':requested_device,'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32'))}
    manager.load(model_id,model,'text-to-video',load_options)
    pipe=manager.pipeline
@@ -99,7 +99,7 @@ def main():
    manager.unload();respond(True,info);return
   if op in ('sample','generate_video'):
    model_id_hint=str(p.get('modelId') or '').lower()
-   animatediff_control_mode=model_id_hint=='animatediff-controlnet'
+   animatediff_control_mode=model_id_hint=='animatediff-controlnet' or str(p.get('controlAdapter') or '')=='animatediff-controlnet'
    control_video_mode=bool(p.get('controlnetPath')) and not animatediff_control_mode
    if animatediff_control_mode and (not p.get('controlnetPath') or not p.get('motionAdapterPath') or not p.get('imagePath')):
     raise RuntimeError('AnimateDiff ControlNet exige ControlNet, MotionAdapter e imagem de controle conectados.')
