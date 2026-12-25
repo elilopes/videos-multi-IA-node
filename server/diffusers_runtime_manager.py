@@ -459,8 +459,8 @@ class DiffusersRuntimeManager:
         if loras and not (hasattr(self.pipeline, "load_lora_weights") and hasattr(self.pipeline, "set_adapters")):
             raise RuntimeError("A versão/classe do pipeline não oferece API de LoRA compatível.")
         names, weights = [], []
-        root = Path(self.options.get("model_path") or "")
-        lora_root = (root / "loras").resolve()
+        root = Path(self.options.get("model_path") or self.model_path or "").resolve()
+        lora_root = Path(self.options.get("lora_root") or (root / "loras")).resolve()
         for index, item in enumerate(loras):
             if not isinstance(item, dict):
                 raise RuntimeError("Configuração LoRA inválida.")
@@ -473,7 +473,7 @@ class DiffusersRuntimeManager:
                 raise RuntimeError("Peso LoRA deve estar entre 0 e 2.")
             target = (candidate if candidate.is_absolute() else lora_root / candidate).resolve()
             if not target.is_file() or lora_root not in target.parents:
-                raise RuntimeError("LoRA local não encontrada: " + filename)
+                raise RuntimeError("LoRA local não encontrada ou fora da biblioteca autorizada: " + filename)
             sidecar = target.with_suffix(target.suffix + ".json")
             if sidecar.exists():
                 metadata = json.loads(sidecar.read_text(encoding="utf-8"))

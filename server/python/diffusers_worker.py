@@ -79,13 +79,12 @@ def main():
    from diffusers_runtime_manager import DiffusersRuntimeManager
    model=checked(p['modelPath'])
    manager=DiffusersRuntimeManager()
-   model_id='animatediff-controlnet' if animatediff_control_mode else str(p.get('modelId') or os.path.basename(model))
-   load_options={'device':requested_device,'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32'))}
-   manager.load(model_id,model,'text-to-video',load_options)
-   pipe=manager.pipeline
-   manager.unload()
-   info={'modelPath':model,'pipelineClass':pipe.__class__.__name__,'device':device,'torch':torch.__version__,'diffusers':diffusers.__version__}
-   del pipe
+   model_id=str(p.get('modelId') or os.path.basename(model))
+   load_options={'device':requested_device,'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'model_path':model,'lora_root':root,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none')}
+   cache_key=build_pipeline_cache_key(model_id,model,str(p.get('mode') or 'text-to-video'),load_options)
+   manager,cache_hit=get_cached_pipeline_manager(cache_key,DiffusersRuntimeManager)
+   pipe=manager.load(model_id,model,str(p.get('mode') or 'text-to-video'),load_options)
+   info={'modelPath':model,'pipelineClass':pipe.__class__.__name__,'device':manager.device,'torch':torch.__version__,'diffusers':diffusers.__version__,'cacheHit':cache_hit}
    respond(True,info);return
   if op=='apply_lora':
    from diffusers_runtime_manager import DiffusersRuntimeManager
@@ -131,16 +130,27 @@ def main():
    if p.get('controlImagePath'):
     raise RuntimeError('Este adaptador de vídeo usa um clipe de controle (video.control.load), não uma imagem control_image.');
    model=checked(p.get('modelPath') if wan_vace_mode else (p.get('controlnetPath') if cogvideox_control_mode else p.get('modelPath')))
-   prompt=str(p.get('prompt') or '').strip()
+   prompt_value=p.get('prompt')
+   if isinstance(prompt_value,dict):
+    negative_prompt=str(prompt_value.get('negativePrompt') or p.get('negativePrompt') or '').strip()
+    prompt=str(prompt_value.get('prompt') or '').strip()
+   else:
+    prompt=str(prompt_value or '').strip()
+    negative_prompt=str(p.get('negativePrompt') or '').strip()
    if not prompt: raise ValueError('O prompt do pipeline de vídeo está vazio.')
    from diffusers_runtime_manager import DiffusersRuntimeManager
    manager=DiffusersRuntimeManager()
    model_id='wan-vace' if wan_vace_mode else str(p.get('modelId') or os.path.basename(model))
    mode='text-to-video' if (animatediff_control_mode or wan_vace_mode) else ('image-to-video' if p.get('imagePath') or p.get('mode')=='image-to-video' else 'text-to-video')
-   loras=[{'name':item.get('name'),'path':item.get('path'),'weight':item.get('weight',1.0)} for item in p.get('loras',[]) if item.get('name') or item.get('path')]
-   if p.get('loraPath'): loras.append({'path':checked(p['loraPath']),'weight':float(p.get('loraScale',1.0))})
-   base_model_path=model if wan_vace_mode else (checked(p.get('modelPath')) if cogvideox_control_mode else model)
-   options={'model_path':base_model_path,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none'),'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'device':str(p.get('device') or 'auto'),'loras':loras,'control_video':control_video_mode,'controlnet_path':checked(p['controlnetPath']) if animatediff_control_mode else None,'motion_adapter_path':checked(p['motionAdapterPath']) if animatediff_control_mode else None,'vae_path':checked(p['vaePath']) if p.get('vaePath') else None}
+   loras=[]
+   for item in p.get('loras',[]):
+    if not isinstance(item,dict): raise RuntimeError('Entrada LoRA inválida.')
+    source=item.get('path') or item.get('name')
+    if not source: raise RuntimeError('Caminho LoRA ausente.')
+    loras.append({'name':item.get('name') or os.path.basename(str(source)),'path':checked(source),'weight':float(item.get('weight',1.0))})
+   if p.get('loraPath'): loras.append({'name':os.path.basename(str(p['loraPath'])),'path':checked(p['loraPath']),'weight':float(p.get('loraScale',1.0))})
+   base_model_path=checked(p.get('modelPath')) if p.get('modelPath') else model
+   options={'model_path':base_model_path,'lora_root':root,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none'),'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'device':str(p.get('device') or 'auto'),'loras':loras,'control_video':control_video_mode,'controlnet_path':checked(p['controlnetPath']) if animatediff_control_mode else None,'motion_adapter_path':checked(p['motionAdapterPath']) if animatediff_control_mode else None,'vae_path':checked(p['vaePath']) if p.get('vaePath') else None}
    cache_key=build_pipeline_cache_key(model_id,model,mode,options)
    manager,cache_hit=get_cached_pipeline_manager(cache_key,DiffusersRuntimeManager)
    pipe=manager.load(model_id,model,mode,options)
@@ -158,6 +168,7 @@ def main():
    steps=max(1,min(100,int(p.get('steps',25))))
    seed=int(p.get('seed',-1));actual_seed=seed if seed>=0 else int.from_bytes(os.urandom(4),'little');generator=torch.Generator(device='cpu' if execution_device=='mps' else execution_device).manual_seed(actual_seed)
    kwargs={'prompt':prompt,'num_inference_steps':steps,'generator':generator}
+   if negative_prompt: kwargs['negative_prompt']=negative_prompt
    guidance=float(p.get('guidanceScale',7));kwargs['guidance_scale']=max(0,min(30,guidance))
    if not control_video_mode: kwargs['num_frames']=frames
    elif wan_vace_mode:

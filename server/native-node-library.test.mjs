@@ -66,3 +66,26 @@ test('native library exposes typed utility, conditioning, LoRA stack, video and 
  assert.deepEqual(library.nodeTypes['conditioning.combine'].execute({node:{inputs:{prefix:'A',positive:'red fox',suffix:'in snow',negative:'blur'}}}),{prompt:{prompt:'A red fox in snow',negativePrompt:'blur'}});
  assert.throws(()=>library.nodeTypes['sampling.config'].execute({node:{inputs:{steps:0}}}),error=>error.code==='NODE_INPUT_INVALID');
 });
+
+test('LoRA loader validates weight files and bounds the adapter weight',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-lora-'));
+ try{
+  await writeFile(path.join(dir,'valid.safetensors'),'weights');
+  await writeFile(path.join(dir,'invalid.txt'),'weights');
+  const library=createNativeNodeLibrary({modelsRoot:dir});
+  const valid=await library.nodeTypes['model.lora.apply'].execute({node:{id:'lora',inputs:{lora:'valid.safetensors',scale:1.25}},inputs:{model:{modelPath:path.join(dir,'base'),modelId:'cog2'}}});
+  assert.equal(valid.pipeline.loras[0].weight,1.25);
+  await assert.rejects(()=>library.nodeTypes['model.lora.apply'].execute({node:{id:'lora',inputs:{lora:'invalid.txt'}}}),error=>error.code==='LORA_FORMAT_INVALID');
+  await assert.rejects(()=>library.nodeTypes['model.lora.apply'].execute({node:{id:'lora',inputs:{lora:'valid.safetensors',scale:3}}}),error=>error.code==='NODE_INPUT_INVALID');
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+test('ControlNet node rejects video-control adapters that are not ControlNet weights',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-controlnet-'));
+ try{
+  await writeFile(path.join(dir,'config.json'),JSON.stringify({}));
+  const library=createNativeNodeLibrary({modelsRoot:dir});
+  await assert.rejects(()=>library.nodeTypes['model.controlnet.load'].execute({node:{id:'control',inputs:{controlnet:'.',adapter:'cogvideox-fun-control'}}}),error=>error.code==='CONTROL_ADAPTER_UNSUPPORTED');
+  const result=await library.nodeTypes['model.controlnet.load'].execute({node:{id:'control',inputs:{controlnet:'.'}}});
+  assert.equal(result.controlnet.adapter,'animatediff-controlnet');
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
