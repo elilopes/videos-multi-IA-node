@@ -80,6 +80,16 @@ def canonical_model_id(model_id: str) -> str:
     value = str(model_id or "").strip().lower()
     return MODEL_ID_ALIASES.get(value, value)
 
+def infer_model_family(value: str) -> str | None:
+    text = str(value or "").lower()
+    if "cogvideo" in text: return "cogvideox"
+    if "wan" in text: return "wan"
+    if "hunyuan" in text: return "hunyuan"
+    if "ltx" in text: return "ltx"
+    if "stable-video" in text or "svd" in text: return "svd"
+    if "animatediff" in text: return "animatediff"
+    return None
+
 def inspect_component_metadata(component_path: str) -> dict[str, Any]:
     target = Path(component_path).resolve()
     candidates = [target.with_suffix(target.suffix + ".json"), target / "adapter_config.json", target / "config.json", target / "model_index.json"]
@@ -100,13 +110,13 @@ def validate_component_compatibility(model_id: str, component_path: str, kind: s
     model_spec = spec or PIPELINE_REGISTRY.get(model_key, {})
     metadata = inspect_component_metadata(component_path)
     expected_family = model_spec.get("family")
-    declared_model = metadata.get("modelId") or metadata.get("model_id") or metadata.get("base_model") or metadata.get("baseModel")
+    declared_model = metadata.get("modelId") or metadata.get("model_id") or metadata.get("base_model") or metadata.get("baseModel") or metadata.get("base_model_name_or_path")
     compatible = metadata.get("compatible_models") or metadata.get("compatibleModels")
-    declared_family = metadata.get("architecture") or metadata.get("model_family") or metadata.get("family")
-    if declared_model and canonical_model_id(str(declared_model)) != model_key:
-        if not (isinstance(compatible, list) and model_key in [canonical_model_id(str(item)) for item in compatible]):
+    declared_family = metadata.get("architecture") or metadata.get("model_family") or metadata.get("family") or (infer_model_family(str(declared_model)) if declared_model else None)
+    if declared_model and canonical_model_id(str(declared_model)) != model_key and not (expected_family and infer_model_family(str(declared_model)) == expected_family):
+        if not (isinstance(compatible, list) and (model_key in [canonical_model_id(str(item)) for item in compatible] or any(infer_model_family(str(item)) == expected_family for item in compatible))):
             raise RuntimeError(kind + " declara compatibilidade com " + str(declared_model) + ", não com " + model_id + ".")
-    if isinstance(compatible, list) and compatible and model_key not in [canonical_model_id(str(item)) for item in compatible] and (not declared_model or canonical_model_id(str(declared_model)) != model_key):
+    if isinstance(compatible, list) and compatible and model_key not in [canonical_model_id(str(item)) for item in compatible] and not (expected_family and any(infer_model_family(str(item)) == expected_family for item in compatible)) and (not declared_model or canonical_model_id(str(declared_model)) != model_key and infer_model_family(str(declared_model)) != expected_family):
         raise RuntimeError(kind + " não declara compatibilidade com a arquitetura " + model_id + ".")
     if declared_family and expected_family and str(declared_family).lower() not in {expected_family, model_key}:
         raise RuntimeError(kind + " pertence à família " + str(declared_family) + ", incompatível com " + expected_family + ".")
