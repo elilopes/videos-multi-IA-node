@@ -102,6 +102,12 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
    let source='clipbase'+i;
    const trimStart=number(clip.trimStart,0,0,Math.max(0,media.duration-duration));
     filters.push('['+i+':v:0]trim=start='+trimStart.toFixed(3)+':duration='+duration.toFixed(3)+',setpts=PTS-STARTPTS['+source+']');
+    const rotation=Number(clip.rotation||0);
+   if(![0,90,180,270].includes(rotation))throw bad('Rotação inválida no clipe '+(i+1)+'.');
+   if(rotation===90||rotation===270){const rotated='cliprotate'+i;filters.push('['+source+']transpose='+(rotation===90?'clock':'cclock')+'['+rotated+']');source=rotated;}
+   else if(rotation===180){const rotated='cliprotate'+i;filters.push('['+source+']hflip,vflip['+rotated+']');source=rotated;}
+   if(clip.flipHorizontal||clip.flipVertical){const flipped='clipflip'+i;filters.push('['+source+']'+(clip.flipHorizontal?'hflip':'null')+(clip.flipVertical?(clip.flipHorizontal?',vflip':'vflip'):'')+'['+flipped+']');source=flipped;}
+
    if(clip.stabilize===true){
     const stabilized='clipstab'+i;
     filters.push('['+source+']deshake=rx=32:ry=32:edge=mirror['+stabilized+']');
@@ -128,7 +134,9 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
     source=cropped;
    }
    const filterPreset=String(clip.filterPreset||'none'),filterIntensity=number(clip.filterIntensity,70,0,100)/100;
-   const filterChain=['scale='+width+':'+height+':force_original_aspect_ratio=decrease:flags=lanczos','pad='+width+':'+height+':(ow-iw)/2:(oh-ih)/2:color=black','fps='+fps,'setsar=1','eq=brightness='+brightness.toFixed(3)+':contrast='+contrast.toFixed(3)+':saturation='+saturation.toFixed(3)];
+   const frameRate=number(clip.frameRate,fps,1,120),frameRateMode=['drop','blend','motion'].includes(clip.frameRateMode)?clip.frameRateMode:'drop';
+   const frameFilters=frameRateMode==='motion'?['minterpolate=fps='+frameRate+':mi_mode=mci:mc_mode=aobmc:me_mode=bidir']:frameRateMode==='blend'?['tblend=all_mode=average','fps='+frameRate]:['fps='+frameRate];
+   const filterChain=['scale='+width+':'+height+':force_original_aspect_ratio=decrease:flags=lanczos','pad='+width+':'+height+':(ow-iw)/2:(oh-ih)/2:color=black',...frameFilters,'fps='+fps,'setsar=1','eq=brightness='+brightness.toFixed(3)+':contrast='+contrast.toFixed(3)+':saturation='+saturation.toFixed(3)];
    if(filterPreset==='natural')filterChain.push('eq=contrast='+(1+.025*filterIntensity).toFixed(3)+':saturation='+(1+.025*filterIntensity).toFixed(3));
    else if(filterPreset==='vivid')filterChain.push('eq=contrast='+(1+.10*filterIntensity).toFixed(3)+':saturation='+(1+.42*filterIntensity).toFixed(3));
    else if(filterPreset==='cinematic'){filterChain.push('eq=contrast='+(1+.14*filterIntensity).toFixed(3)+':saturation='+(1-.16*filterIntensity).toFixed(3));filterChain.push('colorbalance=rs='+(0.035*filterIntensity).toFixed(3)+':gs='+(0.005*filterIntensity).toFixed(3)+':bs='+(-0.035*filterIntensity).toFixed(3)+':rh='+(0.045*filterIntensity).toFixed(3)+':gh='+(0.012*filterIntensity).toFixed(3)+':bh='+(-0.045*filterIntensity).toFixed(3));}
@@ -222,7 +230,7 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
   const stat=await fs.stat(output);if(stat.size<1024)throw bad('FFmpeg produziu um arquivo vazio ou inválido.',422);
   const metadata=await probe(output);if(!metadata.video||metadata.video.width!==width||metadata.video.height!==height||metadata.duration<=0)throw bad('A validação final do MP4 falhou: resolução ou duração inválida.',422);
   const stored=await objectStorage.put(createReadStream(output),{projectId,objectId:id,filename:'timeline-export-'+id+'.mp4',mimeType:'video/mp4'});
-  return {id,filename:path.basename(output),resultUrl:'/api/video-post-production/exports/'+id,storageObjectId:stored.id,storageUrl:'/api/storage/objects/'+stored.id+'?projectId='+encodeURIComponent(projectId),format:'mp4',codec:'h264',audioPresent:metadata.audioPresent,width:metadata.video.width,height:metadata.video.height,durationSeconds:metadata.duration,sizeBytes:stat.size,visualEditsRendered:visualEdits.length,pixelMasksRendered:visualEdits.filter(edit=>edit.kind==='pixel-mask').length,stabilizedClips:clipData.filter(({clip})=>clip.stabilize===true).length,enhancedClips:clipData.filter(({clip})=>['balanced','strong'].includes(clip.enhancement)).length,filteredClips:clipData.filter(({clip})=>clip.filterPreset&&clip.filterPreset!=='none'&&number(clip.filterIntensity,70,0,100)>0).length};
+  return {id,filename:path.basename(output),resultUrl:'/api/video-post-production/exports/'+id,storageObjectId:stored.id,storageUrl:'/api/storage/objects/'+stored.id+'?projectId='+encodeURIComponent(projectId),format:'mp4',codec:'h264',audioPresent:metadata.audioPresent,width:metadata.video.width,height:metadata.video.height,durationSeconds:metadata.duration,sizeBytes:stat.size,visualEditsRendered:visualEdits.length,pixelMasksRendered:visualEdits.filter(edit=>edit.kind==='pixel-mask').length,stabilizedClips:clipData.filter(({clip})=>clip.stabilize===true).length,enhancedClips:clipData.filter(({clip})=>['balanced','strong'].includes(clip.enhancement)).length,transformedClips:clipData.filter(({clip})=>Number(clip.rotation||0)!==0||clip.flipHorizontal||clip.flipVertical||Number(clip.cropWidth??100)!==100||Number(clip.cropHeight??100)!==100).length,frameRateConversions:clipData.filter(({clip})=>clip.frameRateMode&&clip.frameRateMode!=='drop').length,compositedLayers:visualEdits.filter(edit=>edit.kind==='overlay').length,filteredClips:clipData.filter(({clip})=>clip.filterPreset&&clip.filterPreset!=='none'&&number(clip.filterIntensity,70,0,100)>0).length};
  };
  const get=async id=>{if(!/^[a-f0-9-]{36}$/.test(String(id)))throw bad('ID de exportação inválido.');const file=path.join(root,'export-'+id+'.mp4');try{const stat=await fs.stat(file);return {path:file,size:stat.size};}catch{throw bad('Exportação não encontrada.',404);}};
  return {render,get};
