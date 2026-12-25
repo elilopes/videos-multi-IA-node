@@ -263,6 +263,8 @@ class DiffusersRuntimeManager:
         import torch
         from diffusers import DiffusionPipeline
         options = dict(options or {})
+        if options.get("quantization", "none") != "none":
+            raise RuntimeError("Este adaptador genérico não declara quantização validada; selecione um modelo com adaptador especializado ou desative quantização.")
         offload = options.get("offload", "none")
         placement = options.get("device", "auto")
         if offload not in OFFLOADS or placement not in {"auto", "cpu", "cuda", "mps"}:
@@ -334,7 +336,10 @@ class DiffusersRuntimeManager:
                 if expected and expected != self.model_id:
                     raise RuntimeError("LoRA " + filename + " declara compatibilidade com " + str(expected) + ", não " + self.model_id)
             adapter_name = "multiai_" + str(index)
-            self.pipeline.load_lora_weights(str(lora_root), weight_name=filename, adapter_name=adapter_name)
+            if candidate.is_absolute():
+                self.pipeline.load_lora_weights(str(target), adapter_name=adapter_name)
+            else:
+                self.pipeline.load_lora_weights(str(lora_root), weight_name=target.name, adapter_name=adapter_name)
             names.append(adapter_name)
             weights.append(weight)
         if names:
