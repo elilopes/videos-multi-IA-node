@@ -119,3 +119,21 @@ test('FFmpeg honors timeline trim offsets and clipId-based text overlays',async 
   assert.ok(result.durationSeconds>.9&&result.durationSeconds<1.1);assert.equal(result.visualEditsRendered,1);assert.ok(result.sizeBytes>1024);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+
+test('FFmpeg applies native frame transforms, frame-rate conversion and image composition',async t=>{
+ const ffmpeg=spawnSync('ffmpeg',['-version'],{encoding:'utf8'}),ffprobe=spawnSync('ffprobe',['-version'],{encoding:'utf8'});
+ if(ffmpeg.error||ffprobe.error){t.skip('FFmpeg/ffprobe não instalados no runner.');return;}
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-transform-composite-'));
+ try{
+  const video=path.join(dir,'source.mp4'),poster=path.join(dir,'poster.png');
+  const source=spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','testsrc2=s=160x90:r=24:d=1','-c:v','libx264','-pix_fmt','yuv420p',video],{encoding:'utf8'});
+  const image=spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','color=c=yellow:s=80x40','-frames:v','1',poster],{encoding:'utf8'});
+  assert.equal(source.status,0,source.stderr);assert.equal(image.status,0,image.stderr);
+  const media=new Map([['clip_transform',video],['poster_asset',poster]]);
+  const objectStorage={get:async(projectId,id)=>({path:media.get(id),metadata:{projectId,id,mimeType:id==='poster_asset'?'image/png':'video/mp4'}}),put:async(stream,options)=>{let bytes=0;for await(const chunk of stream)bytes+=chunk.length;return {id:options.objectId,size:bytes,projectId:options.projectId};}};
+  const service=createVideoPostProductionService({objectStorage,outputDir:path.join(dir,'exports')});
+  const result=await service.render({projectId:'project_transform',format:'480p',fps:24,clips:[{id:'clip_transform',objectId:'clip_transform',duration:1,rotation:90,flipHorizontal:true,frameRate:12,frameRateMode:'blend',transition:'cut'}],visualEdits:[{id:'poster-layer',kind:'overlay',assetId:'poster_asset',clipId:'clip_transform',startAt:0,duration:.8,x:10,y:10,width:30,height:20}]});
+  assert.equal(result.transformedClips,1);assert.equal(result.frameRateConversions,1);assert.equal(result.compositedLayers,1);assert.equal(result.width,854);assert.equal(result.height,480);assert.ok(result.sizeBytes>1024);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
