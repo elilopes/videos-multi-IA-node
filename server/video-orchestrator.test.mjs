@@ -20,7 +20,7 @@ test('manual routing can select the configured Runway adapter and keeps its mode
   assert.equal(submitted.providerId,'runway');
   assert.equal(submitted.model,'Gen-4.5');
   assert.equal(orchestrator.list()[0].status,'submitted');
- }finally{orchestrator.close();await rm(dir,{recursive:true,force:true});}
+ }finally{await orchestrator.close();await rm(dir,{recursive:true,force:true});}
 });
 
 test('automatic routing compares configured prices and enforces global/project concurrency',async()=>{
@@ -36,7 +36,7 @@ test('automatic routing compares configured prices and enforces global/project c
   await orchestrator.handle({method:'GET'},{},new URL('http://local/api/video-orchestrator/jobs?projectId=project_a'),{readJson:async()=>({}),send:(res,status,data)=>({status,data})});
   await new Promise(r=>setTimeout(r,40));
   assert.equal(maxActive,1);assert.equal(submitted.length,2);assert.ok(orchestrator.list().some(j=>j.status==='succeeded'));assert.ok(orchestrator.list().some(j=>j.status==='submitted'));
- }finally{await orchestrator.close();await rm(dir,{recursive:true,force:true});}
+ }finally{await await orchestrator.close();await rm(dir,{recursive:true,force:true});}
 });
 
 test('fallback is attempted after primary provider submission fails',async()=>{
@@ -45,11 +45,12 @@ test('fallback is attempted after primary provider submission fails',async()=>{
   const calls=[];const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>true,maxConcurrent:1,pricing:{kling:{'kling-4.0':0.1},veo:{'veo-3.1-fast-generate-001':0.2}},submitVideo:async input=>{calls.push(input.providerId);if(input.providerId==='kling')throw new Error('provider unavailable');return {id:'remote-ok'};}});
   await orchestrator.recover();
   await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_b',videoId:'video_b',durationSeconds:8,outputGcsUri:'gs://bucket/out'}),send:(res,status,data)=>({status,data})});
-  await new Promise(r=>setTimeout(r,60));
+  const deadline=Date.now()+2000;
+  while(calls.length<2&&Date.now()<deadline)await new Promise(r=>setTimeout(r,10));
   assert.deepEqual(calls,['kling','veo']);
   assert.equal(orchestrator.list()[0].status,'submitted');
   assert.equal(orchestrator.list()[0].fallbackFrom,'kling');
-  orchestrator.close();
+  await orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
@@ -67,7 +68,7 @@ test('manual Replicate and fal.ai jobs are routable without fabricated pricing a
    for(let attempt=0;attempt<100&&!submitted;attempt++)await new Promise(resolve=>setTimeout(resolve,10));
    assert.ok(submitted, `Video submission did not start for ${providerId}. Job state: ${JSON.stringify(orchestrator.list()[0])}`);
    assert.equal(submitted.providerId,providerId);assert.equal(submitted.model,model);assert.deepEqual(submitted.modelInput,modelInput);
-   orchestrator.close();
+   await orchestrator.close();
   }
  }finally{await rm(dir,{recursive:true,force:true});}
 });
@@ -79,7 +80,7 @@ test('project budget blocks a batch of variants before enqueue',async()=>{
   await orchestrator.recover();
   const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_c',videoId:'video_c',durationSeconds:5,variantsCount:3,budgetLimit:1}),send:(res,status,data)=>({status,data})});
   assert.equal(result.status,409);assert.match(result.data.error,/Limite de gastos/);
-  orchestrator.close();
+  await orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
@@ -102,7 +103,7 @@ test('an accepted provider job that fails is automatically resubmitted to its fa
   assert.deepEqual(calls,['kling','veo']);
   assert.equal(orchestrator.list()[0].status,'succeeded');
   assert.equal(orchestrator.list()[0].fallbackFrom,'kling');
-  orchestrator.close();
+  await orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
@@ -121,7 +122,7 @@ test('automatic routing keeps start/end transitions on Kling and disables Veo fa
   assert.equal(submitted.providerId,'kling');
   assert.equal(submitted.model,'kling-4.0');
   assert.equal(submitted.referenceImages[1].role,'last_frame');
-  orchestrator.close();
+  await orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
@@ -137,7 +138,7 @@ test('offline jobs use the selected local runtime without requiring online provi
   for(let attempt=0;attempt<100&&(!executed||orchestrator.list()[0]?.status!=='succeeded');attempt++)await new Promise(resolve=>setTimeout(resolve,10));
   const job=orchestrator.list()[0];
   assert.equal(executed.modelId,'cog5');assert.equal(executed.runtime,'diffusers');assert.equal(job.status,'succeeded');assert.equal(job.providerId,'local');assert.equal(job.resultUrl,'/api/local/videos/test.mp4');
-  orchestrator.close();
+  await orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
@@ -157,7 +158,7 @@ test('local video jobs expose the automatically published project media URL',asy
   assert.equal(received.projectId,'project_local');
   assert.equal(job.status,'succeeded');
   assert.equal(job.resultUrl,'/api/storage/objects/object_local?projectId=project_local');
-  orchestrator.close();
+  await orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
@@ -172,7 +173,7 @@ test('manual routing validates Kling 4.5 Preview duration, resolution and audio 
   assert.equal(accepted.status,202);assert.equal(accepted.data.plan.selected.model,'kling-4.5-preview');
   const invalid=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({...base,videoId:'video_k45_invalid',durationSeconds:46}),send:(res,status,data)=>({status,data})});
   assert.equal(invalid.status,400);assert.match(invalid.data.error,/Duração incompatível/);
- }finally{await orchestrator.close();await rm(dir,{recursive:true,force:true});}
+ }finally{await await orchestrator.close();await rm(dir,{recursive:true,force:true});}
 });
 
 test('manual routing never silently switches to another provider when the chosen model is incompatible',async()=>{
@@ -182,7 +183,7 @@ test('manual routing never silently switches to another provider when the chosen
   await orchestrator.recover();
   const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_manual',videoId:'video_manual',providerId:'runway',strategy:'manual',allowedProviders:['runway'],models:{runway:'Gen-4.5'},durationSeconds:30,resolution:'720p',mode:'text-to-video'}),send:(res,status,data)=>({status,data})});
   assert.equal(result.status,400);assert.match(result.data.error,/Duração incompatível/);assert.equal(orchestrator.list().length,0);
-  orchestrator.close();
+  await orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
@@ -194,7 +195,7 @@ test('automatic routing selects Kling 4.5 Preview for 31–45 second requests wh
   await orchestrator.recover();
   const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_auto45',videoId:'video_auto45',strategy:'automatic',allowedProviders:['kling'],durationSeconds:45,resolution:'1080p',mode:'text-to-video',audioMode:'with-audio'}),send:(res,status,data)=>({status,data})});
   assert.equal(result.status,202);assert.equal(result.data.plan.selected.model,'kling-4.5-preview');
- }finally{await orchestrator.close();await rm(dir,{recursive:true,force:true});}
+ }finally{await await orchestrator.close();await rm(dir,{recursive:true,force:true});}
 });
 
 test('local Diffusers execution shares orchestrator queue and persists native library references',async()=>{
@@ -219,7 +220,7 @@ test('retired ComfyUI local runtime cannot be selected by orchestrator',async()=
   const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>false,runLocalVideo:async()=>({})});
   await orchestrator.recover();
   assert.throws(()=>orchestrator.estimate({providerId:'local',offlineModelId:'cog2',localRuntime:'comfyui'}),/runtime válido/);
-  await orchestrator.close();
+  await await orchestrator.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
