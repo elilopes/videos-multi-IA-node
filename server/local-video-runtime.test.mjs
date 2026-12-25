@@ -180,7 +180,7 @@ test('Diffusers adapter reuses shared Python environment and delegates inference
   const prepared=await runtime.install('diffusers','cog5');
   assert.equal(prepared.provisioning,'reused-existing');assert.equal(provisionCalls,1);
   const diagnostics=await runtime.diffusersDiagnostics({modelId:'cog5',device:'auto'});assert.equal(diagnostics.ready,true);assert.equal(diagnosticOperation,'diagnostics');assert.equal(diagnosticPayload.modelId,'cog5');
-  await runtime.saveDiffusersConfig({projectId:'project-1',modelId:'cog5',offload:'none',quantization:'none',dtype:'float16',device:'mps',loras:[{name:'style.safetensors',weight:0.7}]});
+  await runtime.saveDiffusersConfig({projectId:'project-1',modelId:'cog5',options:{offload:'none',quantization:'none',dtype:'float16',device:'mps',loras:[{name:'style.safetensors',weight:0.7}]}});
   const saved=await runtime.readDiffusersConfig('project-1','cog5');assert.equal(saved.device,'mps');assert.equal(saved.loras[0].weight,0.7);
   await assert.rejects(()=>runtime.generate({modelId:'cog5',runtime:'diffusers',prompt:'test'}),error=>error.code==='USE_NATIVE_WORKFLOW_ORCHESTRATOR');
  }finally{

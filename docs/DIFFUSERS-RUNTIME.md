@@ -2,7 +2,7 @@
 
 The React/Node application uses one Python/PyTorch/Diffusers environment manager and one inference worker. `server/python-runtime-manager.mjs` detects and validates existing Python 3.10–3.12 environments, reuses a compatible interpreter, or provisions a managed environment when required. It maintains shared pip and Hugging Face caches and never creates a second Diffusers-specific venv. `MULTIAI_PYTHON_PREFERENCE=isolated` prefers a compatible managed venv; an already compatible managed venv is reused.
 
-The only Diffusers inference worker is `server/python/diffusers_worker.py`. It delegates registered CogVideoX/SVD model loading, device placement, LoRA application, quantization, offload and cleanup to `server/diffusers_runtime_manager.py`. The legacy `local_runtime_worker.py` no longer contains Diffusers preflight, diagnostics or generation commands; it remains for non-Diffusers native model adapters.
+The only Diffusers inference worker is `server/python/diffusers_worker.py`. It delegates registered CogVideoX and Stable Video Diffusion (SVD) model loading, device placement, LoRA application, quantization, offload and cleanup to `server/diffusers_runtime_manager.py`. The legacy `local_runtime_worker.py` no longer contains Diffusers preflight, diagnostics or generation commands; it remains for non-Diffusers native model adapters.
 
 ## Device and memory policy
 

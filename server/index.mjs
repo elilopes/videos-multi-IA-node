@@ -1106,7 +1106,7 @@ server.headersTimeout = 60 * 1000;
         if(!workflow)return send(res,404,{error:'Workflow nativo não encontrado.'});
         const projectId=String(context.projectId||workflow.projectId||'');if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId))return send(res,400,{error:'projectId é obrigatório para enfileirar o workflow no orquestrador.'});
         const videoId=String(context.videoId||'workflow-'+randomBytes(10).toString('hex'));
-        const queued=await videoOrchestrator.enqueue({providerId:'local',localRuntime:'workflow',workflowId:nativeWorkflowMatch[1],projectId,videoId,prompt:String(context.prompt||workflow.name||''),overridePrompt:Boolean(context.overridePrompt),sceneId:String(context.sceneId||''),strategy:'manual'});
+        const queued=await videoOrchestrator.enqueue({providerId:'local',localRuntime:'workflow',workflowId:nativeWorkflowMatch[1],projectId,videoId,prompt:String(context.prompt||workflow.name||''),overridePrompt:Boolean(context.overridePrompt),sceneId:String(context.sceneId||''),overridePrompt:Boolean(context.overridePrompt),strategy:'manual'});
         return send(res,202,{job:queued.jobs[0],queuePosition:queued.queuePosition,plan:queued.plan});
       } catch (error) { return send(res,error.status||400,{error:error.message||'Falha ao enfileirar workflow nativo.',code:error.code||'NATIVE_WORKFLOW_EXECUTION_FAILED'}); }
     }
