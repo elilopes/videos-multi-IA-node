@@ -38,6 +38,27 @@ PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
         "mode_classes": {}, "quantizable_components": [], "lora": True,
         "tasks": ["image-to-video"],
     },
+    "wan": {
+        "version": ">=0.33.0,<1.0", "class": "diffusers.WanPipeline",
+        "mode_classes": {}, "quantizable_components": [], "lora": True,
+        "tasks": ["text-to-video"],
+    },
+    "hunyuan": {
+        "version": ">=0.32.0,<1.0", "class": "diffusers.HunyuanVideoPipeline",
+        "mode_classes": {}, "quantizable_components": [], "lora": True,
+        "tasks": ["text-to-video"],
+    },
+    "ltx": {
+        "version": ">=0.32.0,<1.0", "class": "diffusers.LTXPipeline",
+        "mode_classes": {}, "quantizable_components": [], "lora": True,
+        "tasks": ["text-to-video"],
+    },
+    "animatediff-controlnet": {
+        "version": ">=0.30.0,<1.0", "class": "diffusers.AnimateDiffControlNetPipeline",
+        "controlnet_class": "diffusers.ControlNetModel", "motion_adapter_class": "diffusers.MotionAdapter",
+        "requires_controlnet": True, "mode_classes": {}, "quantizable_components": [],
+        "lora": True, "tasks": ["text-to-video"],
+    },
 }
 
 DTYPES = {"float16": "float16", "bfloat16": "bfloat16", "float32": "float32"}
@@ -207,6 +228,44 @@ class DiffusersRuntimeManager:
         if not _version_ok(diffusers.__version__, spec.get("version", "")):
             raise RuntimeError("Diffusers " + diffusers.__version__ + " incompatível; esperado " + spec["version"])
         control_video = bool(options.get("control_video"))
+        if spec.get("requires_controlnet"):
+            if not options.get("controlnet_path") or not options.get("motion_adapter_path"):
+                raise RuntimeError("AnimateDiff ControlNet exige um checkpoint ControlNet e um MotionAdapter compatíveis.")
+            if mode not in spec.get("tasks", []):
+                raise RuntimeError("O adaptador AnimateDiff ControlNet não declara suporte a " + mode + ".")
+            offload = options.get("offload", "none")
+            quantization = options.get("quantization", "none")
+            dtype_name = options.get("dtype", "float16")
+            placement = options.get("device", "auto")
+            if quantization != "none":
+                raise RuntimeError("Este adaptador AnimateDiff não declara quantização validada.")
+            mps_available = bool(hasattr(torch.backends, "mps") and torch.backends.mps.is_available())
+            if placement == "cuda" and not torch.cuda.is_available(): raise RuntimeError("CUDA não está disponível.")
+            if placement == "mps" and not mps_available: raise RuntimeError("MPS não está disponível.")
+            resolved = placement if placement != "auto" else ("cuda" if torch.cuda.is_available() else "mps" if mps_available else "cpu")
+            if offload != "none" and resolved != "cuda": raise RuntimeError("CPU offload exige CUDA neste adaptador.")
+            dtype = _dtype(torch, dtype_name)
+            pipeline_class = _resolve_class(spec["class"])
+            control_class = _resolve_class(spec["controlnet_class"])
+            motion_class = _resolve_class(spec["motion_adapter_class"])
+            control_path = Path(options["controlnet_path"]).resolve()
+            motion_path = Path(options["motion_adapter_path"]).resolve()
+            if not control_path.exists() or not motion_path.exists(): raise FileNotFoundError("ControlNet ou MotionAdapter não encontrado.")
+            load_kwargs = {"torch_dtype": dtype, "local_files_only": True}
+            control = control_class.from_pretrained(str(control_path), **load_kwargs)
+            motion = motion_class.from_pretrained(str(motion_path), **load_kwargs)
+            self.unload()
+            self.pipeline = pipeline_class.from_pretrained(model_path, controlnet=control, motion_adapter=motion, **load_kwargs)
+            self.model_id, self.model_path, self.spec, self.options = model_id, str(model_path), spec, options
+            self.device = resolved
+            self._apply_loras(options.get("loras", []))
+            if resolved == "cuda":
+                if offload == "model": self.pipeline.enable_model_cpu_offload()
+                elif offload == "sequential": self.pipeline.enable_sequential_cpu_offload()
+                else: self.pipeline.to("cuda")
+            elif resolved == "mps": self.pipeline.to("mps")
+            else: self.pipeline.to("cpu")
+            return self.pipeline
         if control_video:
             if mode not in spec.get("control_video_tasks", []):
                 raise RuntimeError("O adaptador não declara condicionamento de vídeo para " + mode + ".")
