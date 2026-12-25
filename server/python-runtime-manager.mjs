@@ -140,8 +140,11 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
    let base=baseCandidate?.executable;
    if(!base){
     try{
-     await run(uvCommand,['python','install','3.12'],1800000,'',signal,runtimeEnv);
-     const located=await run(uvCommand,['python','find','3.12'],30000,'',signal,runtimeEnv);
+     let launcher=uvCommand,launcherPrefix=[];
+     try{await run(launcher,['--version'],20000,'',signal,runtimeEnv);}
+     catch(error){if(error.code==='WORKFLOW_CANCELLED')throw error;launcher='npx';launcherPrefix=['--yes','@astral-sh/uv'];}
+     await run(launcher,[...launcherPrefix,'python','install','3.12'],1800000,'',signal,runtimeEnv);
+     const located=await run(launcher,[...launcherPrefix,'python','find','3.12'],30000,'',signal,runtimeEnv);
      base=located.stdout.trim().split(/\r?\n/).at(-1);
      if(!base)throw new Error('uv não retornou o caminho do Python instalado.');
      const probe=await run(base,['-c','import sys; print(sys.version.split()[0])'],20000,'',signal,runtimeEnv);
