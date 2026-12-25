@@ -106,7 +106,7 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
    if(![0,90,180,270].includes(rotation))throw bad('Rotação inválida no clipe '+(i+1)+'.');
    if(rotation===90||rotation===270){const rotated='cliprotate'+i;filters.push('['+source+']transpose='+(rotation===90?'clock':'cclock')+'['+rotated+']');source=rotated;}
    else if(rotation===180){const rotated='cliprotate'+i;filters.push('['+source+']hflip,vflip['+rotated+']');source=rotated;}
-   if(clip.flipHorizontal||clip.flipVertical){const flipped='clipflip'+i;filters.push('['+source+']'+(clip.flipHorizontal?'hflip':'null')+(clip.flipVertical?(clip.flipHorizontal?',vflip':'vflip'):'')+'['+flipped+']');source=flipped;}
+   if(clip.flipHorizontal||clip.flipVertical){const flipped='clipflip'+i,flipChain=[clip.flipHorizontal?'hflip':null,clip.flipVertical?'vflip':null].filter(Boolean).join(',');filters.push('['+source+']'+flipChain+'['+flipped+']');source=flipped;}
 
    if(clip.stabilize===true){
     const stabilized='clipstab'+i;
