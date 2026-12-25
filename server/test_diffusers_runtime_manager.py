@@ -343,6 +343,7 @@ if __name__=='__main__': unittest.main()
         sidecar.write_text(json.dumps({"modelId": "wan-vace", "compatible_models": ["wan"]}), encoding="utf-8")
         self.manager._apply_loras([{"path": str(self.lora), "weight": 1.0}])
         self.assertEqual(self.manager.pipeline.adapters, [("multiai_0", 1.0)])
+        self.assertEqual(self.manager.compatibility_report[0]["status"], "verified")
 
     def test_vae_metadata_rejects_a_component_class_from_another_architecture(self):
         import json
@@ -419,3 +420,4 @@ if __name__=='__main__': unittest.main()
         sidecar.write_text(json.dumps({"base_model_name_or_path": "Wan-AI/Wan2.1-T2V-14B-Diffusers"}), encoding="utf-8")
         self.manager._apply_loras([{"path": str(self.lora), "weight": 0.8}])
         self.assertEqual(self.manager.pipeline.adapters, [("multiai_0", 0.8)])
+        self.assertEqual(self.manager.compatibility_report[0]["family"], "wan")
