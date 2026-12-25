@@ -327,7 +327,7 @@ class DiffusersRuntimeManager:
                 raise RuntimeError("Peso LoRA deve estar entre 0 e 2.")
             candidate = Path(filename)
             target = (candidate if candidate.is_absolute() else lora_root / candidate).resolve()
-            if not target.is_file() or (not candidate.is_absolute() and lora_root not in target.parents):
+            if not target.is_file() or lora_root not in target.parents:
                 raise RuntimeError("LoRA local não encontrada: " + filename)
             sidecar = target.with_suffix(target.suffix + ".json")
             if sidecar.exists():
