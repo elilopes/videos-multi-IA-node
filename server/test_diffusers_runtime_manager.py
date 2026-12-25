@@ -186,6 +186,58 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
         self.assertEqual(diffusers_worker.configure_scheduler(pipe, fake, "dpm++_sde"), "dpmpp_sde")
         self.assertEqual(pipe.scheduler.overrides["algorithm_type"], "sde-dpmsolver++")
 
+    def test_video_adapter_registry_includes_wan_hunyuan_ltx_and_animatediff_controlnet(self):
+        from diffusers_runtime_manager import PIPELINE_REGISTRY
+        self.assertEqual(PIPELINE_REGISTRY["wan"]["class"], "diffusers.WanPipeline")
+        self.assertEqual(PIPELINE_REGISTRY["hunyuan"]["class"], "diffusers.HunyuanVideoPipeline")
+        self.assertEqual(PIPELINE_REGISTRY["ltx"]["class"], "diffusers.LTXPipeline")
+        self.assertTrue(PIPELINE_REGISTRY["animatediff-controlnet"]["requires_controlnet"])
+
+    def test_animatediff_controlnet_loads_base_model_motion_adapter_and_controlnet(self):
+        import sys
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import patch
+        class Component:
+            @classmethod
+            def from_pretrained(cls, path, **kwargs):
+                instance = cls()
+                instance.path = path
+                return instance
+        class Pipeline:
+            @classmethod
+            def from_pretrained(cls, path, **kwargs):
+                instance = cls()
+                instance.base_path = path
+                instance.components = kwargs
+                return instance
+            def to(self, device): self.device = device; return self
+        fake_diffusers = ModuleType("diffusers")
+        fake_diffusers.__version__ = "0.35.0"
+        fake_diffusers.AnimateDiffControlNetPipeline = Pipeline
+        fake_diffusers.ControlNetModel = Component
+        fake_diffusers.MotionAdapter = Component
+        fake_torch = ModuleType("torch")
+        fake_torch.float32 = "float32"; fake_torch.float16 = "float16"; fake_torch.bfloat16 = "bfloat16"
+        fake_torch.cuda = SimpleNamespace(is_available=lambda: False)
+        fake_torch.backends = SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False))
+        with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {"torch": fake_torch, "diffusers": fake_diffusers}), patch("diffusers_runtime_manager._version_ok", return_value=True):
+            root = Path(folder)
+            base, control, motion = root / "base", root / "control", root / "motion"
+            base.mkdir(); control.mkdir(); motion.mkdir()
+            manager = DiffusersRuntimeManager()
+            pipeline = manager.load("animatediff-controlnet", str(base), "text-to-video", {
+                "device": "cpu", "dtype": "float32", "offload": "none", "quantization": "none",
+                "controlnet_path": str(control), "motion_adapter_path": str(motion), "loras": [],
+            })
+            self.assertIsInstance(pipeline, Pipeline)
+            self.assertEqual(pipeline.base_path, str(base))
+            self.assertEqual(pipeline.components["controlnet"].path, str(control))
+            self.assertEqual(pipeline.components["motion_adapter"].path, str(motion))
+
+    def test_diffusers_worker_source_compiles(self):
+        worker = Path(__file__).with_name("python") / "diffusers_worker.py"
+        compile(worker.read_text(encoding="utf-8"), str(worker), "exec")
+
     def test_worker_has_no_direct_vae_or_controlnet_model_loaders(self):
         worker = Path(__file__).with_name("python") / "diffusers_worker.py"
         source = worker.read_text(encoding="utf-8")
