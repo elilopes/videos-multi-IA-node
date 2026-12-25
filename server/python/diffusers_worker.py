@@ -67,7 +67,14 @@ def main():
    controlnet=load_controlnet(p['controlnetPath'])
    respond(True,{'controlnetPath':p['controlnetPath'],'class':controlnet.__class__.__name__});return
   if op in ('sample','generate_video'):
-   model=checked(p.get('modelPath'))
+   control_video_mode=bool(p.get('controlnetPath'))
+   if control_video_mode and not p.get('controlVideoPath'):
+    raise RuntimeError('CogVideoX Fun Control exige um vídeo conectado ao nó Video Control Input.')
+   if p.get('controlVideoPath') and not control_video_mode:
+    raise RuntimeError('Um vídeo de controle exige um pipeline CogVideoX Fun Control conectado.')
+   if control_video_mode and p.get('imagePath'):
+    raise RuntimeError('CogVideoX Fun Control é um adaptador text-to-video; não combine control_video com image-to-video.')
+   model=checked(p.get('controlnetPath') if control_video_mode else p.get('modelPath'))
    prompt=str(p.get('prompt') or '').strip()
    if not prompt: raise ValueError('O prompt do pipeline de vídeo está vazio.')
    from diffusers_runtime_manager import DiffusersRuntimeManager
@@ -76,19 +83,17 @@ def main():
    mode='image-to-video' if p.get('imagePath') or p.get('mode')=='image-to-video' else 'text-to-video'
    loras=[{'name':item.get('name'),'path':item.get('path'),'weight':item.get('weight',1.0)} for item in p.get('loras',[]) if item.get('name') or item.get('path')]
    if p.get('loraPath'): loras.append({'path':checked(p['loraPath']),'weight':float(p.get('loraScale',1.0))})
-   options={'model_path':model,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none'),'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'device':str(p.get('device') or 'auto'),'loras':loras}
-   if model_id in ('cog2','cog5','cog15','svd'):
-    pipe=manager.load(model_id,model,mode,options)
-   else:
-    pipe=manager.load(model_id,model,mode,options)
+   options={'model_path':model,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none'),'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'device':str(p.get('device') or 'auto'),'loras':loras,'control_video':control_video_mode}
+   pipe=manager.load(model_id,model,mode,options)
    execution_device=manager.device
    if p.get('vaePath'):
     if not hasattr(pipe,'vae'): raise RuntimeError('Este pipeline não expõe um componente VAE substituível.')
     pipe.vae=manager.load_vae_component(p['vaePath'])
-   if p.get('controlnetPath'):
-    if not p.get('controlImagePath'):
-     raise RuntimeError('ControlNet exige uma imagem conectada à entrada controlImage.')
-    manager.attach_controlnet(p['controlnetPath'])
+   if control_video_mode:
+    from diffusers.utils import load_video
+    control_frames=load_video(checked(p['controlVideoPath']))
+    if not control_frames: raise RuntimeError('O vídeo de controle não contém quadros decodificáveis.')
+    kwargs['control_video']=control_frames[:241]
    scheduler_value=str(p.get('scheduler') or '').lower()
    if scheduler_value in ('','default'): scheduler_value=str(p.get('sampler') or 'default').lower()
    scheduler_name=scheduler_value
@@ -108,21 +113,11 @@ def main():
    kwargs={'prompt':prompt,'num_inference_steps':steps,'generator':generator}
    guidance=float(p.get('guidanceScale',7));kwargs['guidance_scale']=max(0,min(30,guidance))
    frames=max(8,min(241,int(p.get('frames',49))))
-   kwargs['num_frames']=frames
+   if not control_video_mode: kwargs['num_frames']=frames
    if p.get('imagePath'):
     from PIL import Image
     kwargs['image']=Image.open(checked(p['imagePath'])).convert('RGB')
-   if p.get('controlImagePath'):
-    if not p.get('controlnetPath'):
-     raise RuntimeError('Uma imagem de controle exige um nó ControlNet conectado.')
-    from PIL import Image
-    control_image=Image.open(checked(p['controlImagePath'])).convert('RGB')
-    call_parameters=inspect.signature(pipe.__call__).parameters
-    if 'control_image' not in call_parameters or not hasattr(pipe,'controlnet'):
-     raise RuntimeError('O pipeline '+pipe.__class__.__name__+' não declara o contrato explícito de ControlNet (componente controlnet + parâmetro control_image). Escolha um adaptador de vídeo compatível.')
-    kwargs['control_image']=control_image
-    if 'controlnet_conditioning_scale' in call_parameters:
-     kwargs['controlnet_conditioning_scale']=max(0.0,min(2.0,float(p.get('controlnetScale',1.0))))
+
    height=int(p.get('height',480));width=int(p.get('width',832))
    if 64<=height<=2048 and height%8==0: kwargs['height']=height
    if 64<=width<=2048 and width%8==0: kwargs['width']=width

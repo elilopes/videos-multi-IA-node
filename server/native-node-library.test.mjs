@@ -17,3 +17,12 @@ test('video generation fails explicitly without a compatible Python adapter',asy
  const library=createNativeNodeLibrary();
  await assert.rejects(()=>library.nodeTypes['video.generate'].execute({node:{id:'x',inputs:{modelPath:'model',prompt:'A moving scene'}},inputs:{model:{modelPath:'/models/model'},prompt:'A moving scene'}}),error=>error.code==='DIFFUSERS_RUNTIME_UNAVAILABLE');
 });
+
+test('native node catalog exposes a video control input and CogVideoX Fun control pipeline adapter',async()=>{
+ const {createNativeNodeLibrary}=await import('./native-node-library.mjs');
+ const library=createNativeNodeLibrary({modelsRoot:'/tmp/multiai-test-models',invoke:async()=>({})});
+ const catalog=library.catalog();
+ assert.ok(catalog.some(node=>node.type==='model.controlnet.load'));
+ assert.ok(catalog.some(node=>node.type==='video.control.load'));
+ assert.equal(library.nodeTypes['video.generate'].inputs.controlVideo.type,'object');
+});

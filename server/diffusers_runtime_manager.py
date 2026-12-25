@@ -16,13 +16,13 @@ from typing import Any
 
 PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
     "cog2": {
-        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline", "vae_class": "diffusers.AutoencoderKLCogVideoX",
+        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline", "control_pipeline_class": "diffusers.CogVideoXFunControlPipeline", "control_video_tasks": ["text-to-video"], "vae_class": "diffusers.AutoencoderKLCogVideoX",
         "mode_classes": {"image-to-video": "diffusers.CogVideoXImageToVideoPipeline"},
         "quantizable_components": ["transformer"], "quantized_component_classes": {"transformer": "diffusers.CogVideoXTransformer3DModel"}, "lora": True,
         "tasks": ["text-to-video", "image-to-video"],
     },
     "cog5": {
-        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline",
+        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline", "control_pipeline_class": "diffusers.CogVideoXFunControlPipeline", "control_video_tasks": ["text-to-video"], "vae_class": "diffusers.AutoencoderKLCogVideoX",
         "mode_classes": {"image-to-video": "diffusers.CogVideoXImageToVideoPipeline"},
         "quantizable_components": ["transformer"], "lora": True,
         "tasks": ["text-to-video", "image-to-video"],
@@ -203,8 +203,17 @@ class DiffusersRuntimeManager:
             return self._load_generic(model_id, model_path, mode, options)
         if not _version_ok(diffusers.__version__, spec.get("version", "")):
             raise RuntimeError("Diffusers " + diffusers.__version__ + " incompatível; esperado " + spec["version"])
-        if mode not in spec.get("tasks", []):
-            raise RuntimeError("O adaptador não declara suporte a " + mode + ".")
+        control_video = bool(options.get("control_video"))
+        if control_video:
+            if mode not in spec.get("control_video_tasks", []):
+                raise RuntimeError("O adaptador não declara condicionamento de vídeo para " + mode + ".")
+            pipeline_class_path = spec.get("control_pipeline_class")
+            if not pipeline_class_path:
+                raise RuntimeError("Este modelo não registra um pipeline de vídeo controlado.")
+        else:
+            if mode not in spec.get("tasks", []):
+                raise RuntimeError("O adaptador não declara suporte a " + mode + ".")
+            pipeline_class_path = spec.get("mode_classes", {}).get(mode, spec["class"])
         offload = options.get("offload", "none")
         quantization = options.get("quantization", "none")
         dtype_name = options.get("dtype", "float16" if torch.cuda.is_available() else "float32")
@@ -224,12 +233,11 @@ class DiffusersRuntimeManager:
         dtype = _dtype(torch, dtype_name)
         if quantization != "none" and offload != "none":
             raise RuntimeError("Este adaptador não homologou CPU offload combinado com componentes bitsandbytes quantizados; desative offload ou quantização.")
-        if offload == "model" and not hasattr(_resolve_class(spec.get("mode_classes", {}).get(mode, spec["class"])), "enable_model_cpu_offload"):
+        if offload == "model" and not hasattr(_resolve_class(pipeline_class_path), "enable_model_cpu_offload"):
             raise RuntimeError("A classe de pipeline não oferece enable_model_cpu_offload().")
-        if offload == "sequential" and not hasattr(_resolve_class(spec.get("mode_classes", {}).get(mode, spec["class"])), "enable_sequential_cpu_offload"):
+        if offload == "sequential" and not hasattr(_resolve_class(pipeline_class_path), "enable_sequential_cpu_offload"):
             raise RuntimeError("A classe de pipeline não oferece enable_sequential_cpu_offload().")
         quant_config = self._quantization_config(torch, dtype, quantization, spec)
-        pipeline_class_path = spec.get("mode_classes", {}).get(mode, spec["class"])
         pipeline_class = _resolve_class(pipeline_class_path)
         load_kwargs = {"torch_dtype": dtype, "local_files_only": True}
         if quant_config is not None:

@@ -48,3 +48,8 @@ The editor now uses a graph canvas with movable nodes, pan, zoom and click-to-co
 ## Validation boundaries
 
 The standard CI matrix builds/tests Linux, Windows and macOS code paths, validates the graph and native operators, and checks Python worker syntax. It does not download multi-gigabyte model weights or claim real GPU inference. The manual `Real Diffusers Inference` workflow provides optional CUDA (Linux/Windows) and MPS (macOS) inference jobs on configured self-hosted runners with local model weights and FFmpeg/ffprobe installed.
+
+
+### Condicionamento ControlNet para vídeo
+
+Para CogVideoX, o adaptador de condicionamento usa o pipeline oficial CogVideoXFunControlPipeline, que recebe control_video (sequência de quadros), e não o contrato de imagem control_image do ControlNet de imagem. No editor, conecte um nó model.controlnet.load apontando para um checkpoint completo CogVideoX-Fun e um nó video.control.load apontando para o vídeo de pose/estrutura. O worker escolhe o pipeline controlado no mesmo gerenciador Diffusers e decodifica o vídeo de controle antes da inferência. A combinação com image-to-video é rejeitada porque esse adaptador declara somente text-to-video.
