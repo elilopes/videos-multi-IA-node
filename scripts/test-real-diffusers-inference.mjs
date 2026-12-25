@@ -14,10 +14,10 @@ const prompt=String(process.env.MULTIAI_REAL_INFERENCE_PROMPT||'A cinematic trac
 const runtime=createPythonRuntimeManager({projectRoot:root,modelsRoot});
 let state=await runtime.detect();
 if(!state.compatible)state=await runtime.provision();
-if(!state.compatible)throw new Error('O ambiente Python/PyTorch/Diffusers não passou na validação de compatibilidade.');
+if(!state.compatible)throw new Error('O ambiente Python/PyTorch/Diffusers não passou na validação de compatibilidade.');\nconst expectedDevice=String(process.env.MULTIAI_EXPECTED_DEVICE||'').toLowerCase();\nconst requestedDevice=String(process.env.MULTIAI_REAL_INFERENCE_DEVICE||'auto').toLowerCase();\nif(expectedDevice&&!['cuda','mps'].includes(expectedDevice))throw new Error('MULTIAI_EXPECTED_DEVICE deve ser cuda ou mps.');\nif(expectedDevice==='cuda'&&!state.selected?.cuda?.available)throw new Error('Runner da matriz exige CUDA real, mas torch.cuda.is_available() retornou false.');\nif(expectedDevice==='mps'&&!state.selected?.mps?.available)throw new Error('Runner da matriz exige Apple MPS real, mas torch.backends.mps.is_available() retornou false.');\nif(expectedDevice&&requestedDevice!=='auto'&&requestedDevice!==expectedDevice)throw new Error('Dispositivo solicitado '+requestedDevice+' diverge do hardware esperado '+expectedDevice+'.');
 const result=await runtime.invoke('generate_video',{
  modelPath,modelId,prompt,imagePath:imagePath||undefined,
- device:process.env.MULTIAI_REAL_INFERENCE_DEVICE||'auto',
+ device:expectedDevice||process.env.MULTIAI_REAL_INFERENCE_DEVICE||'auto',
  width:720,height:480,frames:8,fps:8,steps:4,guidanceScale:5,seed:2026,
  scheduler:'euler'
 },{timeout:6*60*60*1000});
