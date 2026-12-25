@@ -62,3 +62,29 @@ test('workflow validator rejects incompatible typed edges',()=>{
  assert.equal(result.valid,false);
  assert.ok(result.errors.some(message=>message.includes('Tipos incompatíveis')));
 });
+
+test('validator safely rejects malformed edges and duplicate target connections',()=>{
+ const malformed=createWorkflow({nodes:[{id:'a',type:'x'}],edges:[null,{from:{node:'a',port:'value'}}]});
+ assert.equal(validateWorkflow(malformed).valid,false);
+ const duplicate=createWorkflow({nodes:[{id:'a',type:'x'},{id:'b',type:'x'},{id:'c',type:'x'}],edges:[
+  {from:{node:'a',port:'value'},to:{node:'c',port:'input'}},
+  {from:{node:'b',port:'value'},to:{node:'c',port:'input'}}
+ ]});
+ assert.equal(validateWorkflow(duplicate).valid,false);
+});
+test('runtime enforces union, array and connected output contracts',async()=>{
+ const nodeTypes={
+  'test.source':{outputs:['value'],outputTypes:{value:'array'},execute:()=>({value:[]})},
+  'test.target':{inputs:{value:{type:['string','array'],required:true}},outputs:['result'],execute:({inputs})=>({result:inputs.value.length})}
+ };
+ const workflow=createWorkflow({nodes:[{id:'a',type:'test.source'},{id:'b',type:'test.target'}],edges:[{from:{node:'a',port:'value'},to:{node:'b',port:'value'}}],outputs:[{node:'b',port:'result'}]});
+ const result=await createWorkflowEngine({nodeTypes}).execute(workflow);
+ assert.equal(result.outputs.b,0);
+ const bad=createWorkflow({nodes:[{id:'a',type:'test.source'},{id:'b',type:'test.target'}],edges:[{from:{node:'a',port:'missing'},to:{node:'b',port:'value'}}]});
+ assert.equal(validateWorkflow(bad,{nodeTypes}).valid,false);
+});
+test('runtime does not substitute a missing named output with generic value',async()=>{
+ const nodeTypes={'test.source':{outputs:['value'],execute:()=>({value:1})},'test.target':{inputs:{data:{required:true}},execute:({inputs})=>({value:inputs.data})}};
+ const workflow=createWorkflow({nodes:[{id:'a',type:'test.source'},{id:'b',type:'test.target'}],edges:[{from:{node:'a',port:'other'},to:{node:'b',port:'data'}}]});
+ await assert.rejects(()=>createWorkflowEngine({nodeTypes}).execute(workflow),/Porta de saída inexistente/);
+});

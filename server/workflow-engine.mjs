@@ -9,6 +9,10 @@ export const WORKFLOW_VERSION = 1;
 
 const fail = (message, code='WORKFLOW_INVALID') => Object.assign(new Error(message), { code });
 const idPattern = /^[A-Za-z0-9_-]{1,128}$/;
+const matchesType=(value,declared)=>{
+  const types=Array.isArray(declared)?declared:[declared];
+  return types.some(type=>type==='any'||(type==='null'?value===null:type==='array'?Array.isArray(value):type==='object'?value!==null&&typeof value==='object'&&!Array.isArray(value):typeof value===type));
+};
 
 export function createWorkflow({ id=randomUUID(), name='Untitled workflow', nodes=[], edges=[], outputs=[] }={}) {
   return { format: WORKFLOW_FORMAT, version: WORKFLOW_VERSION, id, name, nodes, edges, outputs };
@@ -36,18 +40,19 @@ export function validateWorkflow(workflow, { nodeTypes }={}) {
     if (spec?.inputs) {
       const configured=node.inputs&&typeof node.inputs==='object'&&!Array.isArray(node.inputs)?node.inputs:{};
       for (const [name,definition] of Object.entries(spec.inputs)) {
-        const connected=edges.some(edge=>edge.to.node===node.id&&edge.to.port===name);
+        const connected=edges.some(edge=>edge?.to?.node===node.id&&edge?.to?.port===name);
         if (definition.required && configured[name]===undefined && !connected) errors.push('Entrada obrigatória ausente: '+node.id+'.'+name);
-        if (configured[name]!==undefined && definition.type && typeof configured[name]!==definition.type) errors.push('Tipo inválido na entrada '+node.id+'.'+name+'; esperado '+definition.type+'.');
+        if (configured[name]!==undefined && definition.type && !matchesType(configured[name],definition.type)) errors.push('Tipo inválido na entrada '+node.id+'.'+name+'; esperado '+(Array.isArray(definition.type)?definition.type.join('|'):definition.type)+'.');
       }
     }
   }
-  const edgeIds=new Set();
+  const edgeIds=new Set();const targetPorts=new Set();
   for (const edge of edges) {
-    if (!edge || !ids.has(edge.from?.node) || !ids.has(edge.to?.node)) { errors.push('Conexão referencia nó inexistente.'); continue; }
+    if (!edge || typeof edge!=='object' || !edge.from || !edge.to || !ids.has(edge.from.node) || !ids.has(edge.to.node) || typeof edge.from.port!=='string' || !edge.from.port || typeof edge.to.port!=='string' || !edge.to.port) { errors.push('Conexão malformada ou referencia nó/porta inexistente.'); continue; }
     const key=String(edge.id||[edge.from.node,edge.from.port,edge.to.node,edge.to.port].join(':'));
     if (edgeIds.has(key)) errors.push('Conexão duplicada: '+key);
     edgeIds.add(key);
+    const targetPortKey=edge.to.node+'\\0'+edge.to.port;if(targetPorts.has(targetPortKey))errors.push('Mais de uma conexão alimenta a mesma porta: '+edge.to.node+'.'+edge.to.port);targetPorts.add(targetPortKey);
     if (edge.from.node===edge.to.node) errors.push('Conexão de um nó para ele mesmo não é permitida: '+edge.from.node);
     const sourceNode=nodes.find(item=>item.id===edge.from.node);
     const targetNode=nodes.find(item=>item.id===edge.to.node);
@@ -110,11 +115,14 @@ export function createWorkflowEngine({ nodeTypes={}, onNodeState=()=>{}, signal 
         const inputs={...(node.inputs||{})};
         for(const edge of edges.filter(item=>item.to.node===id)){
           const source=results.get(edge.from.node);
-          inputs[edge.to.port]=source?.[edge.from.port] ?? source?.value;
+          if(!source||!Object.prototype.hasOwnProperty.call(source,edge.from.port))throw fail('O nó '+edge.from.node+' não produziu a porta conectada '+edge.from.port+'.','WORKFLOW_OUTPUT_MISSING');
+          inputs[edge.to.port]=source[edge.from.port];
         }
         onNodeState({nodeId:id,status:'running'});
         try{
+          for(const [name,definition] of Object.entries(spec.inputs||{})){if(definition.required&&inputs[name]===undefined)throw fail('Entrada obrigatória não resolvida em tempo de execução: '+id+'.'+name,'WORKFLOW_INPUT_MISSING');if(inputs[name]!==undefined&&definition.type&&!matchesType(inputs[name],definition.type))throw fail('Tipo inválido em tempo de execução: '+id+'.'+name,'WORKFLOW_INPUT_TYPE');}
           const value=await spec.execute({node,inputs,context,signal});
+          if(signal?.aborted)throw fail('Execução cancelada.','WORKFLOW_CANCELLED');
           const normalized=value&&typeof value==='object'&&!Array.isArray(value)?value:{value};
           results.set(id,normalized);
           onNodeState({nodeId:id,status:'succeeded'});

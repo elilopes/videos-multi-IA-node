@@ -38,17 +38,25 @@ def main():
    estimate=estimate_vram(model_path,str(p.get('dtype') or 'float16'),str(p.get('quantization') or 'none'),int(p.get('width',1280)),int(p.get('height',720)),int(p.get('frames',49)))
    respond(True,{'capabilities':capabilities,'memory':capabilities.get('memory'),'estimate':estimate});return
   if op=='load_model':
+   from diffusers_runtime_manager import DiffusersRuntimeManager
    model=checked(p['modelPath'])
-   pipe=DiffusionPipeline.from_single_file(model,torch_dtype=dtype,local_files_only=True) if os.path.isfile(model) else DiffusionPipeline.from_pretrained(model,torch_dtype=dtype,local_files_only=True)
-   pipe.to(device)
+   manager=DiffusersRuntimeManager()
+   model_id=str(p.get('modelId') or os.path.basename(model))
+   load_options={'device':requested_device,'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32'))}
+   manager.load(model_id,model,'text-to-video',load_options) if model_id in ('cog2','cog5','cog15','svd') else manager.load_generic(model_id,model,'text-to-video',load_options)
+   pipe=manager.pipeline
+   manager.unload()
    info={'modelPath':model,'pipelineClass':pipe.__class__.__name__,'device':device,'torch':torch.__version__,'diffusers':diffusers.__version__}
    del pipe
    respond(True,info);return
   if op=='apply_lora':
+   from diffusers_runtime_manager import DiffusersRuntimeManager
    model=checked(p['modelPath']);lora=checked(p['loraPath'])
-   pipe=DiffusionPipeline.from_pretrained(model,torch_dtype=dtype,local_files_only=True);pipe.to(device)
-   pipe.load_lora_weights(lora,adapter_name='multiai_lora')
-   pipe.set_adapters(['multiai_lora'],adapter_weights=[float(p.get('scale',1.0))])
+   manager=DiffusersRuntimeManager()
+   model_id=str(p.get('modelId') or os.path.basename(model))
+   load_options={'device':requested_device,'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'loras':[{'path':lora,'weight':float(p.get('scale',1.0))}]}
+   manager.load(model_id,model,'text-to-video',load_options) if model_id in ('cog2','cog5','cog15','svd') else manager.load_generic(model_id,model,'text-to-video',load_options)
+   pipe=manager.pipeline
    info={'modelPath':model,'loraPath':lora,'scale':float(p.get('scale',1.0)),'pipelineClass':pipe.__class__.__name__}
    del pipe
    respond(True,info);return
@@ -62,27 +70,18 @@ def main():
    model=checked(p.get('modelPath'))
    prompt=str(p.get('prompt') or '').strip()
    if not prompt: raise ValueError('O prompt do pipeline de vídeo está vazio.')
-   manager=None
+   from diffusers_runtime_manager import DiffusersRuntimeManager
+   manager=DiffusersRuntimeManager()
    model_id=str(p.get('modelId') or os.path.basename(model))
    mode='image-to-video' if p.get('imagePath') or p.get('mode')=='image-to-video' else 'text-to-video'
-   if model_id in ('cog2','cog5','cog15','svd') and os.path.isdir(model):
-    from diffusers_runtime_manager import DiffusersRuntimeManager
-    manager=DiffusersRuntimeManager()
-    options={'model_path':model,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none'),'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'device':str(p.get('device') or 'auto'),'loras':[{'name':item.get('name'),'weight':item.get('weight',1.0)} for item in p.get('loras',[]) if item.get('name')]}
+   loras=[{'name':item.get('name'),'path':item.get('path'),'weight':item.get('weight',1.0)} for item in p.get('loras',[]) if item.get('name') or item.get('path')]
+   if p.get('loraPath'): loras.append({'path':checked(p['loraPath']),'weight':float(p.get('loraScale',1.0))})
+   options={'model_path':model,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none'),'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'device':str(p.get('device') or 'auto'),'loras':loras}
+   if model_id in ('cog2','cog5','cog15','svd'):
     pipe=manager.load(model_id,model,mode,options)
-    execution_device=manager.device
    else:
-    pipe=DiffusionPipeline.from_single_file(model,torch_dtype=dtype) if os.path.isfile(model) else DiffusionPipeline.from_pretrained(model,torch_dtype=dtype,local_files_only=True)
-    pipe.to(device)
-    execution_device=device
-   if manager is None:
-    loras=list(p.get('loras') or [])
-    if p.get('loraPath'): loras.append({'path':p['loraPath'],'weight':p.get('loraScale',1.0)})
-    names=[];weights=[]
-    for index,item in enumerate(loras):
-     lora_path=checked(item.get('path') or os.path.join(model,'loras',str(item.get('name') or '')))
-     adapter_name='multiai_lora_'+str(index);pipe.load_lora_weights(lora_path,adapter_name=adapter_name);names.append(adapter_name);weights.append(float(item.get('weight',1.0)))
-    if names: pipe.set_adapters(names,adapter_weights=weights)
+    pipe=manager.load_generic(model_id,model,mode,options)
+   execution_device=manager.device
    if p.get('vaePath'):
     pipe.vae=load_vae(p['vaePath'])
    if p.get('controlnetPath'):
@@ -96,9 +95,16 @@ def main():
     else: pipe.controlnet=controlnet
    scheduler_name=str(p.get('scheduler') or p.get('sampler') or 'default').lower()
    scheduler_classes={'euler':getattr(diffusers,'EulerDiscreteScheduler',None),'euler_a':getattr(diffusers,'EulerAncestralDiscreteScheduler',None),'dpm++':getattr(diffusers,'DPMSolverMultistepScheduler',None),'ddim':getattr(diffusers,'DDIMScheduler',None),'heun':getattr(diffusers,'HeunDiscreteScheduler',None),'lms':getattr(diffusers,'LMSDiscreteScheduler',None),'pndm':getattr(diffusers,'PNDMScheduler',None),'unipc':getattr(diffusers,'UniPCMultistepScheduler',None),'deis':getattr(diffusers,'DEISMultistepScheduler',None),'tcd':getattr(diffusers,'TangentialSchurDecompositionScheduler',None),'flowmatch_euler':getattr(diffusers,'FlowMatchEulerDiscreteScheduler',None)}
-   if scheduler_name in scheduler_classes and scheduler_classes[scheduler_name] is not None:
-    pipe.scheduler=scheduler_classes[scheduler_name].from_config(pipe.scheduler.config)
-   if manager is None: pass
+   if scheduler_name not in ('default','') and scheduler_name not in scheduler_classes:
+    raise RuntimeError('Sampler/scheduler não reconhecido: '+scheduler_name)
+   if scheduler_name in scheduler_classes:
+    scheduler_class=scheduler_classes[scheduler_name]
+    if scheduler_class is None:
+     raise RuntimeError('Scheduler '+scheduler_name+' não está disponível nesta versão do Diffusers.')
+    try:
+     pipe.scheduler=scheduler_class.from_config(pipe.scheduler.config)
+    except Exception as scheduler_error:
+     raise RuntimeError('Scheduler '+scheduler_name+' incompatível com '+pipe.__class__.__name__+': '+str(scheduler_error))
    steps=max(1,min(100,int(p.get('steps',25))))
    seed=int(p.get('seed',-1));actual_seed=seed if seed>=0 else int.from_bytes(os.urandom(4),'little');generator=torch.Generator(device='cpu' if execution_device=='mps' else execution_device).manual_seed(actual_seed)
    kwargs={'prompt':prompt,'num_inference_steps':steps,'generator':generator}

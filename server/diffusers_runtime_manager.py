@@ -257,6 +257,53 @@ class DiffusersRuntimeManager:
             self.pipeline.to("mps")
         return self.pipeline
 
+    def load_generic(self, model_id: str, model_path: str, mode: str = "text-to-video",
+                     options: dict[str, Any] | None = None):
+        """Load a non-specialized local Diffusers checkpoint through the same lifecycle manager."""
+        import torch
+        from diffusers import DiffusionPipeline
+        options = dict(options or {})
+        offload = options.get("offload", "none")
+        placement = options.get("device", "auto")
+        if offload not in OFFLOADS or placement not in {"auto", "cpu", "cuda", "mps"}:
+            raise RuntimeError("Placement ou estratégia de offload inválida.")
+        mps_available = bool(hasattr(torch.backends, "mps") and torch.backends.mps.is_available())
+        if placement == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("CUDA foi solicitado, mas não está disponível.")
+        if placement == "mps" and not mps_available:
+            raise RuntimeError("MPS foi solicitado, mas não está disponível.")
+        resolved = placement if placement != "auto" else ("cuda" if torch.cuda.is_available() else "mps" if mps_available else "cpu")
+        if offload != "none" and resolved != "cuda":
+            raise RuntimeError("CPU offload do Diffusers requer CUDA.")
+        dtype = _dtype(torch, options.get("dtype", "float16" if resolved in {"cuda", "mps"} else "float32"))
+        target = Path(model_path).resolve()
+        if not target.exists():
+            raise FileNotFoundError(str(target))
+        self.unload()
+        kwargs = {"torch_dtype": dtype, "local_files_only": True}
+        if target.is_file():
+            pipeline = DiffusionPipeline.from_single_file(str(target), **kwargs)
+        else:
+            pipeline = DiffusionPipeline.from_pretrained(str(target), **kwargs)
+        self.pipeline = pipeline
+        self.model_id = model_id
+        self.spec = {"lora": True, "tasks": [mode]}
+        self.options = {**options, "model_path": str(target)}
+        self.device = resolved
+        self._apply_loras(options.get("loras", []))
+        if resolved == "cuda":
+            if offload == "model":
+                pipeline.enable_model_cpu_offload()
+            elif offload == "sequential":
+                pipeline.enable_sequential_cpu_offload()
+            else:
+                pipeline.to("cuda")
+        elif resolved == "mps":
+            pipeline.to("mps")
+        else:
+            pipeline.to("cpu")
+        return pipeline
+
     def _apply_loras(self, loras: list[dict[str, Any]]):
         if not isinstance(loras, list) or len(loras) > 8:
             raise RuntimeError("Informe de zero a oito LoRAs.")
@@ -270,14 +317,15 @@ class DiffusersRuntimeManager:
         for index, item in enumerate(loras):
             if not isinstance(item, dict):
                 raise RuntimeError("Configuração LoRA inválida.")
-            filename = str(item.get("name", ""))
+            filename = str(item.get("path") or item.get("name", ""))
             weight = float(item.get("weight", 1.0))
             if Path(filename).name != filename or filename in {"", ".", ".."}:
                 raise RuntimeError("Nome de LoRA inválido.")
             if not 0.0 <= weight <= 2.0:
                 raise RuntimeError("Peso LoRA deve estar entre 0 e 2.")
-            target = (lora_root / filename).resolve()
-            if lora_root not in target.parents or not target.is_file():
+            candidate = Path(filename)
+            target = (candidate if candidate.is_absolute() else lora_root / candidate).resolve()
+            if not target.is_file() or (not candidate.is_absolute() and lora_root not in target.parents):
                 raise RuntimeError("LoRA local não encontrada: " + filename)
             sidecar = target.with_suffix(target.suffix + ".json")
             if sidecar.exists():
