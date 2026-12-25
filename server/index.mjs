@@ -558,6 +558,7 @@ await nativeWorkflowService.recover();
 const { createNativeWorkflowStorage } = await import('./native-workflow-storage.mjs');
 const nativeWorkflowStorage = createNativeWorkflowStorage({
   configPath: path.resolve(process.env.MULTIAI_NATIVE_WORKFLOW_SETTINGS_PATH || path.join(ROOT, 'data', 'native-workflow-storage.json')),
+  legacyConfigPath: path.join(ROOT, 'data', 'comfyui-workflow-storage.json'),
   defaultDirectory: process.env.MULTIAI_NATIVE_WORKFLOWS_DIRECTORY || ''
 });
 const ollamaRuntime = createOllamaRuntime();

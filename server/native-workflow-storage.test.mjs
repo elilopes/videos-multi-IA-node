@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,rm,access} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {createNativeWorkflowStorage} from './native-workflow-storage.mjs';
@@ -26,6 +26,6 @@ test('native workflow storage migrates existing ComfyUI folder setting without d
   await writeFile(legacy,JSON.stringify({directory:path.join(dir,'legacy-library')}));
   const storage=createNativeWorkflowStorage({configPath:path.join(dir,'native.json'),legacyConfigPath:legacy});
   const settings=await storage.getSettings();
-  assert.equal(settings.configured,true);assert.equal(settings.directory,path.join(dir,'legacy-library'));
+  assert.equal(settings.configured,true);assert.equal(settings.directory,path.join(dir,'legacy-library'));await access(legacy);await access(path.join(dir,'native.json'));
  }finally{await rm(dir,{recursive:true,force:true});}
 });
