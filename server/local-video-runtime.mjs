@@ -320,7 +320,7 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null}={
   const environment=await pythonRuntimeManager.detect();
   if(!environment.compatible)return {installed:Boolean(environment.selected?.available),ready:false,modelId,environment,reason:'Ambiente Python/PyTorch/Diffusers incompatível ou incompleto.'};
   const details=await pythonRuntimeManager.invoke('diagnostics',{modelId,modelPath:await modelPath(modelId),dtype:String(input.dtype||'float16'),quantization:String(input.quantization||'none'),device:String(input.device||'auto'),width:Math.max(64,Math.min(4096,Number(input.width)||1280)),height:Math.max(64,Math.min(4096,Number(input.height)||720)),frames:Math.max(1,Math.min(256,Number(input.frames)||49))},{timeout:120000});
-  return {installed:true,ready:!details.capabilities?.error,modelId,environment,...details};
+  return {installed:true,ready:!details.capabilities?.error,modelId,environment,...details.capabilities,capabilities:details.capabilities,estimate:details.estimate,memoryEstimate:details.estimate,memory:details.memory||details.capabilities?.memory};
  };
 
  const handle=async(req,res,url,io)=>{

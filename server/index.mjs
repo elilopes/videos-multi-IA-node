@@ -619,7 +619,7 @@ const runNativeDiffusersVideo=async input=>{
     preflight=await localVideoRuntime.validate({runtime:'diffusers',modelId});
   }
   if(!preflight.ready)throw Object.assign(new Error(preflight.installationCheck?.reason||'Ambiente Diffusers não está pronto para inferência.'),{status:503,code:'DIFFUSERS_RUNTIME_UNAVAILABLE',details:preflight});
-  const savedOptions=await localVideoRuntime.readDiffusersConfig(projectId,modelId).catch(()=>null)||{};
+  const savedRecord=input.diffusersOptions?await localVideoRuntime.saveDiffusersConfig({projectId,modelId,options:input.diffusersOptions}):await localVideoRuntime.readDiffusersConfig(projectId,modelId).catch(()=>null);const savedOptions=savedRecord?.config||savedRecord||{};
   const options={offload:savedOptions.offload||'none',quantization:savedOptions.quantization||'none',dtype:savedOptions.dtype||'float16',device:savedOptions.device||'auto',loras:Array.isArray(savedOptions.loras)?savedOptions.loras:[]};
   const fps=Math.max(1,Math.min(60,Number(input.fps)||24));const duration=Math.max(1,Math.min(10,Number(input.durationSeconds)||5));
   const sourceImage=String(input.sourceImage||'');
