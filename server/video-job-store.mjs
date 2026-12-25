@@ -19,6 +19,8 @@ export function createPersistentVideoJobStore({ filePath, legacyOrchestratorPath
     }
     } catch (error) {
       if (error.code !== 'ENOENT') throw new Error('Unified video job store is unreadable; original file was preserved.');
+      if (legacyOrchestratorPath) { try { state.orchestrator = JSON.parse(await fs.readFile(legacyOrchestratorPath, 'utf8')); } catch (legacyError) { if (legacyError.code !== 'ENOENT') throw legacyError; } }
+      if (legacyProvidersPath) { try { state.providers = JSON.parse(await fs.readFile(legacyProvidersPath, 'utf8')); } catch (legacyError) { if (legacyError.code !== 'ENOENT') throw legacyError; } }
     }
     loaded = true;
     return state;
