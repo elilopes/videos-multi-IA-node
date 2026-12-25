@@ -17,13 +17,13 @@ export function validateNativeArchitectureInputs({node,inputs={}}={}){
  if(cfg!==undefined&&(!Number.isFinite(Number(cfg))||Number(cfg)<0||Number(cfg)>30))errors.push('cfg/guidanceScale deve estar entre 0 e 30.');
  const schedulerAliases={'dpm++':'dpmpp_2m','dpm++_2m':'dpmpp_2m','dpm++_sde':'dpmpp_sde','euler_ancestral':'euler_a','flow-matching-euler':'flowmatch_euler'};const schedulerConfigured=String(node?.inputs?.scheduler||inputs.scheduler||'default').toLowerCase(),schedulerRaw=schedulerConfigured==='default'?String(node?.inputs?.sampler||inputs.sampler||'default').toLowerCase():schedulerConfigured,scheduler=schedulerAliases[schedulerRaw]||schedulerRaw;const schedulerFamilies={cogvideox:['ddim'],svd:['euler'],wan:['flowmatch_euler'],hunyuan:['flowmatch_euler'],ltx:['flowmatch_euler'],animatediff:['euler','euler_a','ddim','dpmpp_2m','dpmpp_sde','unipc']};const family=/^cog/.test(modelId)?'cogvideox':/wan/.test(modelId)?'wan':/hunyuan/.test(modelId)?'hunyuan':/ltx/.test(modelId)?'ltx':/svd|stable.?video/.test(modelId)?'svd':/animatediff/.test(modelId)?'animatediff':null;if(family&&scheduler!=='default'&&schedulerFamilies[family]&&!schedulerFamilies[family].includes(scheduler))errors.push('Scheduler '+scheduler+' não é compatível com '+modelId+'. Opções: '+schedulerFamilies[family].join(', ')+'.');
  if(inputs.mask||node?.inputs?.mask||inputs.maskPath||node?.inputs?.maskPath){if(!/wan-vace/.test(modelId))errors.push('Máscara de vídeo por frames requer o adaptador Wan VACE; esta arquitetura não declara entrada de máscara compatível.');}
- const alignment=/ltx/i.test(modelId)?32:8;
+ const alignment=/ltx/i.test(modelId)?32:/cogvideo|wan|hunyuan/i.test(modelId)?16:8;
  for(const [key,value] of [['width',width],['height',height]])if(value!==undefined&&Number(value)%alignment!==0)errors.push(key+' deve ser múltiplo de '+alignment+' para '+(modelId||'o modelo selecionado')+'.');
- const temporal=/cogvideo|wan(?:21|22|2|$)|hunyuan/i.test(modelId)?4:/ltx/i.test(modelId)?8:0;
+ const temporal=/cogvideo|wan(?:21|22|2|[-_]|$)|hunyuan/i.test(modelId)?4:/ltx/i.test(modelId)?8:0;
  if(temporal&&frames!==undefined&&(Number(frames)-1)%temporal!==0)errors.push('frames deve seguir a cadência 1 + k×'+temporal+' exigida pelo adaptador '+modelId+'.');
  if(/stable.?video.?diffusion|(?:^|[-_])svd(?:$|[-_])/.test(modelId)){
   if(frames!==undefined&&(Number(frames)<14||Number(frames)>25))errors.push('Stable Video Diffusion aceita entre 14 e 25 frames.');
-  if(!(inputs.image||node?.inputs?.image||inputs.imagePath||node?.inputs?.imagePath))errors.push('Stable Video Diffusion exige uma imagem de referência.');
+  if(!(inputs.image||node?.inputs?.image||inputs.imagePath||node?.inputs?.imagePath||inputs.conditioning?.image||node?.inputs?.conditioning?.image))errors.push('Stable Video Diffusion exige uma imagem de referência.');
  }
  return errors;
 }
