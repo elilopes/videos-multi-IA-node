@@ -175,3 +175,32 @@ test('video generation consumes a connected sampling configuration and validates
  assert.equal(result.outputs.video.path,'/tmp/sampling-config-video.mp4');
  assert.equal(payload.operation,'generate_video');assert.equal(payload.value.steps,12);assert.equal(payload.value.guidanceScale,5);assert.equal(payload.value.seed,42);assert.equal(payload.value.scheduler,'flowmatch_euler');
 });
+
+
+test('Wan VACE combines weighted text, control video and frame mask in one generation request',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-vace-conditioning-'));
+ try{
+  await writeFile(path.join(dir,'control.mp4'),'video');await writeFile(path.join(dir,'mask.png'),'mask');
+  let payload;
+  const library=createNativeNodeLibrary({modelsRoot:dir,pythonRuntime:{invoke:async(operation,value)=>{payload={operation,value};return {path:'/tmp/vace-combined.mp4',frames:25,seed:11};}}});
+  const service=createNativeWorkflowService({nodeTypes:library.nodeTypes});
+  const workflow=createWorkflow({id:'vace-combined-conditioning',nodes:[
+   {id:'weighted',type:'conditioning.weighted',inputs:{negative:'blur',segments:[{text:'cinematic river',weight:1.4},{text:'golden sunrise',weight:.6}]}},
+   {id:'control',type:'video.control.load',inputs:{path:'control.mp4'}},
+   {id:'mask',type:'mask.load',inputs:{path:'mask.png',threshold:128,feather:2}},
+   {id:'bundle',type:'conditioning.bundle',inputs:{controlnetScale:.85}},
+   {id:'generate',type:'video.generate',inputs:{model:{modelId:'wan-vace',modelPath:'/models/wan-vace'},modelId:'wan-vace',modelPath:'/models/wan-vace',frames:25,width:832,height:480,steps:20,scheduler:'flowmatch_euler'}}
+  ],edges:[
+   {from:{node:'weighted',port:'prompt'},to:{node:'bundle',port:'prompt'}},
+   {from:{node:'control',port:'controlVideo'},to:{node:'bundle',port:'controlVideo'}},
+   {from:{node:'mask',port:'mask'},to:{node:'bundle',port:'mask'}},
+   {from:{node:'weighted',port:'prompt'},to:{node:'generate',port:'prompt'}},
+   {from:{node:'bundle',port:'conditioning'},to:{node:'generate',port:'conditioning'}}
+  ],outputs:[{name:'video',node:'generate',port:'video'}]});
+  await service.save(workflow);
+  const result=await service.executeInline(workflow.id,{projectId:'project-vace'});
+  assert.equal(result.outputs.video.path,'/tmp/vace-combined.mp4');
+  assert.equal(payload.operation,'generate_video');assert.equal(payload.value.modelId,'wan-vace');
+  assert.equal(payload.value.weightedSegments.length,2);assert.equal(payload.value.controlVideoPath,path.join(dir,'control.mp4'));assert.equal(payload.value.maskPath,path.join(dir,'mask.png'));assert.equal(payload.value.maskThreshold,128);assert.equal(payload.value.maskFeather,2);assert.equal(payload.value.controlnetScale,.85);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
