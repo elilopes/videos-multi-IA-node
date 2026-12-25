@@ -67,7 +67,7 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
   }
   const visualAssets=new Map(),pixelMaskAssets=new Map();
   for(const edit of visualEdits){
-   const target=clipData.find(({clip})=>edit.clipId?String(clip.id||clip.objectId)===String(edit.clipId):String(clip.videoId||'')===String(edit.videoId));
+   const target=clipData.find(({clip})=>edit.clipId?(String(clip.id||'')===String(edit.clipId)||String(clip.objectId||'')===String(edit.clipId)):String(clip.videoId||'')===String(edit.videoId));
    if(!target)throw bad('O efeito visual referencia um vídeo que não está na timeline.');
    if(edit.kind==='overlay'){
     if(visualAssets.has(edit.assetId))continue;
@@ -142,7 +142,8 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
    filters.push('['+source+']'+filterChain.join(',')+'['+current+']');
    let effectIndex=0;
    for(const edit of visualEdits){
-    if(edit.clipId?String(edit.clipId)!==String(clip.id||clip.objectId):String(edit.videoId)!==String(clip.videoId||''))continue;
+    if(edit.clipId&&String(edit.clipId)!==String(clip.id||'')&&String(edit.clipId)!==String(clip.objectId||''))continue;
+     if(!edit.clipId&&String(edit.videoId)!==String(clip.videoId||''))continue;
     const localStart=Number(edit.startAt)-clipCoordinateStarts[i],localEnd=localStart+Number(edit.duration);
     if(localEnd<=0||localStart>=duration)continue;
     const start=Math.max(0,localStart),end=Math.min(duration,localEnd);
