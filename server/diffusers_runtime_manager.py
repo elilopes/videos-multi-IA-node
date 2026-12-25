@@ -16,25 +16,25 @@ from typing import Any
 
 PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
     "cog2": {
-        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline", "family": "cogvideox", "schedulers": {"euler": "EulerDiscreteScheduler", "euler_a": "EulerAncestralDiscreteScheduler", "ddim": "CogVideoXDDIMScheduler", "dpmpp_2m": "DPMSolverMultistepScheduler", "dpmpp_sde": "DPMSolverMultistepScheduler", "unipc": "UniPCMultistepScheduler"}, "control_pipeline_class": "diffusers.CogVideoXFunControlPipeline", "control_video_tasks": ["text-to-video"], "vae_class": "diffusers.AutoencoderKLCogVideoX",
+        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline", "family": "cogvideox", "schedulers": {"ddim": "CogVideoXDDIMScheduler"}, "control_pipeline_class": "diffusers.CogVideoXFunControlPipeline", "control_video_tasks": ["text-to-video"], "vae_class": "diffusers.AutoencoderKLCogVideoX",
         "mode_classes": {"image-to-video": "diffusers.CogVideoXImageToVideoPipeline"},
         "quantizable_components": ["transformer"], "quantized_component_classes": {"transformer": "diffusers.CogVideoXTransformer3DModel"}, "lora": True,
         "tasks": ["text-to-video", "image-to-video"],
     },
     "cog5": {
-        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline", "family": "cogvideox", "schedulers": {"euler": "EulerDiscreteScheduler", "euler_a": "EulerAncestralDiscreteScheduler", "ddim": "CogVideoXDDIMScheduler", "dpmpp_2m": "DPMSolverMultistepScheduler", "dpmpp_sde": "DPMSolverMultistepScheduler", "unipc": "UniPCMultistepScheduler"}, "control_pipeline_class": "diffusers.CogVideoXFunControlPipeline", "control_video_tasks": ["text-to-video"], "vae_class": "diffusers.AutoencoderKLCogVideoX",
+        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline", "family": "cogvideox", "schedulers": {"ddim": "CogVideoXDDIMScheduler"}, "control_pipeline_class": "diffusers.CogVideoXFunControlPipeline", "control_video_tasks": ["text-to-video"], "vae_class": "diffusers.AutoencoderKLCogVideoX",
         "mode_classes": {"image-to-video": "diffusers.CogVideoXImageToVideoPipeline"},
         "quantizable_components": ["transformer"], "lora": True,
         "tasks": ["text-to-video", "image-to-video"],
     },
     "cog15": {
-        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline", "family": "cogvideox", "schedulers": {"euler": "EulerDiscreteScheduler", "euler_a": "EulerAncestralDiscreteScheduler", "ddim": "CogVideoXDDIMScheduler", "dpmpp_2m": "DPMSolverMultistepScheduler", "dpmpp_sde": "DPMSolverMultistepScheduler", "unipc": "UniPCMultistepScheduler"}, "control_pipeline_class": "diffusers.CogVideoXFunControlPipeline", "control_video_tasks": ["text-to-video"], "vae_class": "diffusers.AutoencoderKLCogVideoX",
+        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline", "family": "cogvideox", "schedulers": {"ddim": "CogVideoXDDIMScheduler"}, "control_pipeline_class": "diffusers.CogVideoXFunControlPipeline", "control_video_tasks": ["text-to-video"], "vae_class": "diffusers.AutoencoderKLCogVideoX",
         "mode_classes": {"image-to-video": "diffusers.CogVideoXImageToVideoPipeline"},
         "quantizable_components": ["transformer"], "lora": True,
         "tasks": ["text-to-video", "image-to-video"],
     },
     "svd": {
-        "version": ">=0.32.2,<1.0", "class": "diffusers.StableVideoDiffusionPipeline", "family": "svd", "schedulers": {"euler": "EulerDiscreteScheduler", "euler_a": "EulerAncestralDiscreteScheduler"}, "vae_class": "diffusers.AutoencoderKLTemporalDecoder",
+        "version": ">=0.32.2,<1.0", "class": "diffusers.StableVideoDiffusionPipeline", "family": "svd", "schedulers": {"euler": "EulerDiscreteScheduler"}, "vae_class": "diffusers.AutoencoderKLTemporalDecoder",
         "mode_classes": {}, "quantizable_components": [], "lora": True,
         "tasks": ["image-to-video"],
     },
