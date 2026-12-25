@@ -22,7 +22,7 @@ PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
         "tasks": ["text-to-video", "image-to-video"],
     },
     "cog5": {
-        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline", "control_pipeline_class": "diffusers.CogVideoXFunControlPipeline", "control_video_tasks": ["text-to-video"], "vae_class": "diffusers.AutoencoderKLCogVideoX",
+        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline", "family": "cogvideox", "schedulers": {"euler": "EulerDiscreteScheduler", "euler_a": "EulerAncestralDiscreteScheduler", "ddim": "CogVideoXDDIMScheduler", "dpmpp_2m": "DPMSolverMultistepScheduler", "dpmpp_sde": "DPMSolverMultistepScheduler", "unipc": "UniPCMultistepScheduler"}, "control_pipeline_class": "diffusers.CogVideoXFunControlPipeline", "control_video_tasks": ["text-to-video"], "vae_class": "diffusers.AutoencoderKLCogVideoX",
         "mode_classes": {"image-to-video": "diffusers.CogVideoXImageToVideoPipeline"},
         "quantizable_components": ["transformer"], "lora": True,
         "tasks": ["text-to-video", "image-to-video"],
@@ -52,17 +52,17 @@ PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
         "tasks": ["text-to-video"],
     },
     "hunyuan": {
-        "version": ">=0.32.0,<1.0", "class": "diffusers.HunyuanVideoPipeline", "family": "hunyuan", "schedulers": {"flowmatch_euler": "FlowMatchEulerDiscreteScheduler"},
+        "version": ">=0.32.0,<1.0", "class": "diffusers.HunyuanVideoPipeline", "family": "hunyuan", "schedulers": {"flowmatch_euler": "FlowMatchEulerDiscreteScheduler"}, "vae_class": "diffusers.AutoencoderKLHunyuanVideo",
         "mode_classes": {}, "quantizable_components": [], "lora": True,
         "tasks": ["text-to-video"],
     },
     "ltx": {
-        "version": ">=0.32.0,<1.0", "class": "diffusers.LTXPipeline", "family": "ltx", "schedulers": {"flowmatch_euler": "FlowMatchEulerDiscreteScheduler"},
+        "version": ">=0.32.0,<1.0", "class": "diffusers.LTXPipeline", "family": "ltx", "schedulers": {"flowmatch_euler": "FlowMatchEulerDiscreteScheduler"}, "vae_class": "diffusers.AutoencoderKLLTXVideo",
         "mode_classes": {}, "quantizable_components": [], "lora": True,
         "tasks": ["text-to-video"],
     },
     "animatediff-controlnet": {
-        "version": ">=0.30.0,<1.0", "class": "diffusers.AnimateDiffControlNetPipeline", "family": "animatediff", "schedulers": {"euler": "EulerDiscreteScheduler", "euler_a": "EulerAncestralDiscreteScheduler", "ddim": "DDIMScheduler", "dpmpp_2m": "DPMSolverMultistepScheduler", "unipc": "UniPCMultistepScheduler"},
+        "version": ">=0.30.0,<1.0", "class": "diffusers.AnimateDiffControlNetPipeline", "family": "animatediff", "schedulers": {"euler": "EulerDiscreteScheduler", "euler_a": "EulerAncestralDiscreteScheduler", "ddim": "DDIMScheduler", "dpmpp_2m": "DPMSolverMultistepScheduler", "dpmpp_sde": "DPMSolverMultistepScheduler", "unipc": "UniPCMultistepScheduler"},
         "controlnet_class": "diffusers.ControlNetModel", "motion_adapter_class": "diffusers.MotionAdapter", "vae_class": "diffusers.AutoencoderKL",
         "requires_controlnet": True, "mode_classes": {}, "quantizable_components": [],
         "lora": True, "tasks": ["text-to-video"],
