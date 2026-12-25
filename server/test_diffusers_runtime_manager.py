@@ -21,13 +21,13 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
     def test_absolute_lora_path_is_loaded_as_file_not_as_weight_name(self):
         self.manager._apply_loras([{'path':str(self.lora),'weight':0.75}])
         args,kwargs=self.manager.pipeline.calls[0]
-        self.assertEqual(args,(str(self.lora),))
+        self.assertEqual(Path(args[0]).resolve(), self.lora.resolve())
         self.assertEqual(kwargs['adapter_name'],'multiai_0')
         self.assertEqual(self.manager.pipeline.adapters,[('multiai_0',0.75)])
     def test_relative_lora_name_uses_model_lora_directory(self):
         self.manager._apply_loras([{'name':'detail.safetensors','weight':1.0}])
         args,kwargs=self.manager.pipeline.calls[0]
-        self.assertEqual(args,(str(self.lora_root),))
+        self.assertEqual(Path(args[0]).resolve(), self.lora_root.resolve())
         self.assertEqual(kwargs['weight_name'],'detail.safetensors')
     def test_rejects_lora_path_outside_model_lora_directory(self):
         outside=Path(self.temp.name)/'outside.safetensors';outside.write_bytes(b'x')
@@ -145,7 +145,7 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
             manager.options = {"dtype": "float32", "offload": "model"}
             manager.device = "cuda"
             vae = manager.load_vae_component(folder)
-            self.assertEqual(vae.path, folder)
+            self.assertEqual(Path(vae.path).resolve(), Path(folder).resolve())
             self.assertEqual(vae.moves, [])
 
     def test_vae_component_moves_to_mps_without_cpu_offload(self):
