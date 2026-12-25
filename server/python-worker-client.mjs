@@ -40,7 +40,7 @@ function createWorker(key, executable, workerPath, env) {
         const index = pending.indexOf(item);
         if (index >= 0) pending.splice(index, 1);
         clearTimeout(item.timer);
-        reject(Object.assign(new Error('Execução Diffusers cancelada.'), { status: 499, code: 'WORKFLOW_CANCELLED' }));
+        reject(Object.assign(new Error('Execução Diffusers cancelada.'), { status: 499, code: 'WORKFLOW_CANCELLED' }));\n        child.kill('SIGTERM');
       };
       if (signal?.aborted) return item.abort();
       signal?.addEventListener('abort', item.abort, { once: true });
