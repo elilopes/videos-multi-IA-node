@@ -253,6 +253,10 @@ class DiffusersRuntimeManager:
         self.pipeline = pipeline_class.from_pretrained(model_path, **load_kwargs)
         self.model_id, self.spec, self.options = model_id, spec, options
         self.device = resolved_device
+        if options.get("vae_path"):
+            if not hasattr(self.pipeline, "vae"):
+                raise RuntimeError("Este pipeline não expõe um componente VAE substituível.")
+            self.pipeline.vae = self.load_vae_component(options["vae_path"])
         self._apply_loras(options.get("loras", []))
         if self.device == "cuda":
             if offload == "model":
@@ -300,6 +304,10 @@ class DiffusersRuntimeManager:
         self.spec = {"lora": True, "tasks": [mode]}
         self.options = {**options, "model_path": str(target)}
         self.device = resolved
+        if options.get("vae_path"):
+            if not hasattr(pipeline, "vae"):
+                raise RuntimeError("Este pipeline não expõe um componente VAE substituível.")
+            pipeline.vae = self.load_vae_component(options["vae_path"])
         self._apply_loras(options.get("loras", []))
         if resolved == "cuda":
             if offload == "model":
@@ -329,8 +337,12 @@ class DiffusersRuntimeManager:
         if target.is_file():
             if not hasattr(vae_class, "from_single_file"):
                 raise RuntimeError("O adaptador VAE " + vae_class_path + " não aceita checkpoint single-file.")
-            return vae_class.from_single_file(str(target), **kwargs)
-        return vae_class.from_pretrained(str(target), **kwargs)
+            vae = vae_class.from_single_file(str(target), **kwargs)
+        else:
+            vae = vae_class.from_pretrained(str(target), **kwargs)
+        if self.options.get("offload", "none") == "none" and self.device in {"cuda", "mps"}:
+            vae.to(self.device)
+        return vae
 
     def attach_controlnet(self, controlnet_path: str):
         """Attach ControlNet only to pipelines exposing its explicit call contract."""

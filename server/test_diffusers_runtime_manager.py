@@ -126,4 +126,46 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
             self.assertIsInstance(pipeline, ControlVideoPipeline)
             self.assertEqual(pipeline.loaded_path, folder)
 
+
+    def test_vae_component_is_placed_before_pipeline_offload_hooks(self):
+        import sys
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import patch
+        class FakeVAE:
+            @classmethod
+            def from_pretrained(cls, path, **kwargs):
+                instance = cls(); instance.path = path; instance.moves = []; return instance
+            def to(self, device): self.moves.append(device); return self
+        fake_torch = ModuleType("torch")
+        fake_torch.float32 = "float32"
+        with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {"torch": fake_torch}), patch("diffusers_runtime_manager._resolve_class", return_value=FakeVAE):
+            manager = DiffusersRuntimeManager()
+            manager.pipeline = SimpleNamespace(vae=None)
+            manager.spec = {"vae_class": "diffusers.AutoencoderKL"}
+            manager.options = {"dtype": "float32", "offload": "model"}
+            manager.device = "cuda"
+            vae = manager.load_vae_component(folder)
+            self.assertEqual(vae.path, folder)
+            self.assertEqual(vae.moves, [])
+
+    def test_vae_component_moves_to_mps_without_cpu_offload(self):
+        import sys
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import patch
+        class FakeVAE:
+            @classmethod
+            def from_pretrained(cls, path, **kwargs):
+                instance = cls(); instance.moves = []; return instance
+            def to(self, device): self.moves.append(device); return self
+        fake_torch = ModuleType("torch")
+        fake_torch.float32 = "float32"
+        with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {"torch": fake_torch}), patch("diffusers_runtime_manager._resolve_class", return_value=FakeVAE):
+            manager = DiffusersRuntimeManager()
+            manager.pipeline = SimpleNamespace(vae=None)
+            manager.spec = {"vae_class": "diffusers.AutoencoderKL"}
+            manager.options = {"dtype": "float32", "offload": "none"}
+            manager.device = "mps"
+            vae = manager.load_vae_component(folder)
+            self.assertEqual(vae.moves, ["mps"])
+
 if __name__=='__main__': unittest.main()

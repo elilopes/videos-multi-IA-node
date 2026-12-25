@@ -86,12 +86,9 @@ def main():
    loras=[{'name':item.get('name'),'path':item.get('path'),'weight':item.get('weight',1.0)} for item in p.get('loras',[]) if item.get('name') or item.get('path')]
    if p.get('loraPath'): loras.append({'path':checked(p['loraPath']),'weight':float(p.get('loraScale',1.0))})
    base_model_path=checked(p.get('modelPath')) if control_video_mode else model
-   options={'model_path':base_model_path,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none'),'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'device':str(p.get('device') or 'auto'),'loras':loras,'control_video':control_video_mode}
+   options={'model_path':base_model_path,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none'),'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'device':str(p.get('device') or 'auto'),'loras':loras,'control_video':control_video_mode,'vae_path':checked(p['vaePath']) if p.get('vaePath') else None}
    pipe=manager.load(model_id,model,mode,options)
    execution_device=manager.device
-   if p.get('vaePath'):
-    if not hasattr(pipe,'vae'): raise RuntimeError('Este pipeline não expõe um componente VAE substituível.')
-    pipe.vae=manager.load_vae_component(p['vaePath'])
    control_frames=None
    if control_video_mode:
     from diffusers.utils import load_video
