@@ -157,3 +157,10 @@ test('mask operators delegate invert, threshold and feather to the real worker',
  assert.deepEqual(calls.map(item=>item.payload.operation),['invert','union','union']);
  assert.equal(calls[1].payload.threshold,128);assert.equal(calls[2].payload.feather,3);
 });
+
+test('scheduler validator resolves registered short model IDs and normalizes CogVideoX scheduler aliases',()=>{
+ const node=createNativeNodeLibrary().nodeTypes['sampling.scheduler.validate'];
+ assert.deepEqual(node.execute({inputs:{modelId:'cog5',scheduler:'cogvideox_ddim'}}).sampling,{modelId:'cog5',scheduler:'ddim',validated:true});
+ assert.deepEqual(node.execute({inputs:{modelId:'wan-vace',scheduler:'flowmatch_euler'}}).sampling,{modelId:'wan-vace',scheduler:'flowmatch_euler',validated:true});
+ assert.throws(()=>node.execute({inputs:{modelId:'cog2',scheduler:'euler'}}),error=>error.code==='SCHEDULER_INCOMPATIBLE');
+});

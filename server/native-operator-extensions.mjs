@@ -107,9 +107,9 @@ export function createNativeOperatorExtensions({modelsRoot,invoke,ensureMaskSour
    outputs:['sampling'],outputTypes:{sampling:'object'},
    execute:({inputs})=>{
     const id=String(inputs.modelId).toLowerCase(),scheduler=String(inputs.scheduler).toLowerCase();
-    const aliases={'dpm++':'dpmpp_2m','dpm++_2m':'dpmpp_2m','dpm++_sde':'dpmpp_sde','euler_ancestral':'euler_a','flow-matching-euler':'flowmatch_euler'};
+    const aliases={'dpm++':'dpmpp_2m','dpm++_2m':'dpmpp_2m','dpm++_sde':'dpmpp_sde','euler_ancestral':'euler_a','flow-matching-euler':'flowmatch_euler','cogvideox_ddim':'ddim'};
     const selected=aliases[scheduler]||scheduler;
-    const family=/cogvideo|cogvideox/.test(id)?'cogvideox':/wan/.test(id)?'wan':/hunyuan/.test(id)?'hunyuan':/ltx/.test(id)?'ltx':/svd|stable.?video/.test(id)?'svd':/animatediff/.test(id)?'animatediff':null;
+    const family=/cogvideo|cogvideox|^cog(?:2|5|15)$/.test(id)?'cogvideox':/wan/.test(id)?'wan':/hunyuan/.test(id)?'hunyuan':/ltx/.test(id)?'ltx':/svd|stable.?video/.test(id)?'svd':/animatediff/.test(id)?'animatediff':null;
     const allowed={cogvideox:['ddim','cogvideox_ddim'],wan:['flowmatch_euler'],hunyuan:['flowmatch_euler'],ltx:['flowmatch_euler'],svd:['euler'],animatediff:['euler','euler_a','heun','ddim','dpmpp_2m','dpmpp_sde','unipc']};
     if(!family)throw fail('Arquitetura não registrada para validação de scheduler: '+id,'MODEL_ARCHITECTURE_UNKNOWN');
     if(!allowed[family].includes(selected))throw fail('Scheduler '+selected+' incompatível com '+family+'. Opções: '+allowed[family].join(', '),'SCHEDULER_INCOMPATIBLE');
