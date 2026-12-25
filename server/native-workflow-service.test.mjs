@@ -140,3 +140,12 @@ test('native service catalog exposes advanced frame, mask and composition operat
  const service=createNativeWorkflowService({nodeTypes:createNativeNodeLibrary().nodeTypes});
  for(const type of ['frame.extract','frame.select','frame.transform','frame.sequence.render','mask.load','mask.combine','conditioning.weighted','conditioning.bundle','video.transform','video.frame.rate','video.composite','video.postprocess'])assert.ok(service.catalog().some(node=>node.type===type),type);
 });
+
+
+test('CogVideoX scheduler validation only accepts its registered DDIM scheduler',async()=>{
+ const service=createNativeWorkflowService({nodeTypes:createNativeNodeLibrary().nodeTypes});
+ const invalid=createWorkflow({id:'cog-euler-invalid',nodes:[{id:'generate',type:'video.generate',inputs:{model:{modelId:'cog5'},modelId:'cog5',frames:25,width:832,height:480,steps:20,prompt:'scene',sampler:'euler'}}]});
+ await assert.rejects(()=>service.save(invalid),error=>error.code==='NATIVE_WORKFLOW_INVALID'&&/Scheduler euler não é compatível/.test(error.message));
+ const valid=createWorkflow({id:'cog-ddim-valid',nodes:[{id:'generate',type:'video.generate',inputs:{model:{modelId:'cog5'},modelId:'cog5',frames:25,width:832,height:480,steps:20,prompt:'scene',scheduler:'ddim'}}]});
+ assert.equal((await service.save(valid)).id,'cog-ddim-valid');
+});
