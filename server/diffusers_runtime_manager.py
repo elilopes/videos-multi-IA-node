@@ -432,7 +432,7 @@ class DiffusersRuntimeManager:
             pipeline = DiffusionPipeline.from_pretrained(str(target), **kwargs)
         self.pipeline = pipeline
         self.model_id = model_id
-        self.spec = {"lora": True, "tasks": [mode]}
+        self.spec = {"lora": True, "family": infer_model_family(model_id), "tasks": [mode]}
         self.options = {**options, "model_path": str(target)}
         self.device = resolved
         if options.get("vae_path"):
@@ -475,6 +475,8 @@ class DiffusersRuntimeManager:
             vae = vae_class.from_pretrained(str(target), **kwargs)
         if self.options.get("offload", "none") == "none" and self.device in {"cuda", "mps"}:
             vae.to(self.device)
+        if self.compatibility_report and self.compatibility_report[-1].get("kind") == "vae" and self.compatibility_report[-1].get("status") == "runtime-validation":
+            self.compatibility_report[-1]["status"] = "runtime-validated"
         return vae
 
     def attach_controlnet(self, controlnet_path: str):
@@ -514,6 +516,7 @@ class DiffusersRuntimeManager:
         if loras and not (hasattr(self.pipeline, "load_lora_weights") and hasattr(self.pipeline, "set_adapters")):
             raise RuntimeError("A versão/classe do pipeline não oferece API de LoRA compatível.")
         names, weights = [], []
+        report_start = len(self.compatibility_report)
         root = Path(self.options.get("model_path") or self.model_path or "").resolve()
         lora_root = Path(self.options.get("lora_root") or (root / "loras")).resolve()
         for index, item in enumerate(loras):
@@ -540,6 +543,8 @@ class DiffusersRuntimeManager:
             weights.append(weight)
         if names:
             self.pipeline.set_adapters(names, adapter_weights=weights)
+            for report in self.compatibility_report[report_start:]:
+                if report.get("kind") == "lora" and report.get("status") == "runtime-validation": report["status"] = "runtime-validated"
         self.adapter_names = names
 
     def set_lora_weights(self, weights: list[float]):
