@@ -99,4 +99,31 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
             self.assertEqual(manager.model_id, "custom-video")
             self.assertFalse(hasattr(manager, "load_generic"))
 
+
+    def test_control_video_uses_the_registered_cogvideox_fun_pipeline(self):
+        import sys
+        import diffusers_runtime_manager as runtime_module
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import patch
+        class ControlVideoPipeline:
+            @classmethod
+            def from_pretrained(cls, path, **kwargs):
+                instance = cls()
+                instance.loaded_path = path
+                return instance
+        fake_diffusers = ModuleType("diffusers")
+        fake_diffusers.__version__ = "0.35.0"
+        fake_diffusers.CogVideoXFunControlPipeline = ControlVideoPipeline
+        fake_torch = ModuleType("torch")
+        fake_torch.float32 = "float32"
+        fake_torch.float16 = "float16"
+        fake_torch.bfloat16 = "bfloat16"
+        fake_torch.cuda = SimpleNamespace(is_available=lambda: False)
+        fake_torch.backends = SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False))
+        with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {"torch": fake_torch, "diffusers": fake_diffusers}), patch.object(runtime_module, "_version_ok", return_value=True):
+            manager = DiffusersRuntimeManager()
+            pipeline = manager.load("cog2", folder, "text-to-video", {"device": "cpu", "dtype": "float32", "control_video": True})
+            self.assertIsInstance(pipeline, ControlVideoPipeline)
+            self.assertEqual(pipeline.loaded_path, folder)
+
 if __name__=='__main__': unittest.main()
