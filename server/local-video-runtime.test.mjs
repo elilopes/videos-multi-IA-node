@@ -170,7 +170,8 @@ test('Diffusers adapter reuses shared Python environment and delegates inference
   await writeFile(path.join(modelDir,'weights.safetensors'),Buffer.from('test-checkpoint-content'));
   const {createLocalVideoRuntime}=await import('./local-video-runtime.mjs?shared-diffusers='+randomUUID());
   let provisionCalls=0;
-  const pythonRuntimeManager={detect:async()=>({compatible:true,selected:{torch:'2.7',modules:{diffusers:true}}}),provision:async()=>{provisionCalls++;return {compatible:true,provisioning:'reused-existing'};}};
+  let diagnosticOperation=null,diagnosticPayload=null;
+  const pythonRuntimeManager={detect:async()=>({compatible:true,selected:{available:true,torch:'2.7',modules:{diffusers:true}}}),provision:async()=>{provisionCalls++;return {compatible:true,provisioning:'reused-existing'};},invoke:async(operation,payload)=>{diagnosticOperation=operation;diagnosticPayload=payload;return {capabilities:{error:null,features:{mps:true}},memory:{mps:{available:true}},estimate:{peakVRAM:5}};}};
   const runtime=createLocalVideoRuntime({pythonRuntimeManager});
   await runtime.pinModel({modelId:'cog5',revision:'test-commit-shared'});
   const report=await runtime.validate({modelId:'cog5',runtime:'diffusers'});
@@ -178,6 +179,9 @@ test('Diffusers adapter reuses shared Python environment and delegates inference
   assert.equal(report.pythonRuntime.compatible,true);
   const prepared=await runtime.install('diffusers','cog5');
   assert.equal(prepared.provisioning,'reused-existing');assert.equal(provisionCalls,1);
+  const diagnostics=await runtime.diffusersDiagnostics({modelId:'cog5',device:'auto'});assert.equal(diagnostics.ready,true);assert.equal(diagnosticOperation,'diagnostics');assert.equal(diagnosticPayload.modelId,'cog5');
+  await runtime.saveDiffusersConfig({projectId:'project-1',modelId:'cog5',offload:'none',quantization:'none',dtype:'float16',device:'mps',loras:[{name:'style.safetensors',weight:0.7}]});
+  const saved=await runtime.readDiffusersConfig('project-1','cog5');assert.equal(saved.device,'mps');assert.equal(saved.loras[0].weight,0.7);
   await assert.rejects(()=>runtime.generate({modelId:'cog5',runtime:'diffusers',prompt:'test'}),error=>error.code==='USE_NATIVE_WORKFLOW_ORCHESTRATOR');
  }finally{
   if(previousData===undefined)delete process.env.MULTIAI_LOCAL_AI_PATH;else process.env.MULTIAI_LOCAL_AI_PATH=previousData;

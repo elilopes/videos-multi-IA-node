@@ -1,54 +1,32 @@
-# Diffusers Runtime Manager
+# Central Diffusers runtime
 
-O MultiAI Film Studio possui um **Diffusers Runtime Manager central**, independente dos adaptadores. O gerenciador compartilhado fica em `server/diffusers_runtime_manager.py`; o worker de execução delega a ele carregamento, validação de classe/versão, placement, quantização, LoRAs, telemetria e descarregamento. Os adaptadores Node/Python continuam declarando capacidades e particularidades de cada modelo.
+The React/Node application uses one Python/PyTorch/Diffusers environment manager and one inference worker. `server/python-runtime-manager.mjs` detects and validates existing Python 3.10–3.12 environments, reuses a compatible interpreter, or provisions a managed environment when required. It maintains shared pip and Hugging Face caches and never creates a second Diffusers-specific venv. `MULTIAI_PYTHON_PREFERENCE=isolated` prefers a compatible managed venv; an already compatible managed venv is reused.
 
-## Arquitetura e registro de pipelines
+The only Diffusers inference worker is `server/python/diffusers_worker.py`. It delegates registered CogVideoX/SVD model loading, device placement, LoRA application, quantization, offload and cleanup to `server/diffusers_runtime_manager.py`. The legacy `local_runtime_worker.py` no longer contains Diffusers preflight, diagnostics or generation commands; it remains for non-Diffusers native model adapters.
 
-O registro central declara, por modelo:
-- caminho completo da classe de pipeline e intervalo compatível de versões Diffusers;
-- classes alternativas por tarefa, como I2V;
-- tarefas aceitas (T2V/I2V);
-- componentes que podem ser quantizados e classe especializada de carregamento;
-- suporte declarado a LoRA.
+## Device and memory policy
 
-Atualmente, o registro inclui CogVideoX 2B, 5B, 1.5 5B e Stable Video Diffusion. O carregador usa `from_pretrained(..., local_files_only=True)` para checkpoints locais. Novas famílias devem adicionar um registro explícito e validar classe, versão, componentes, tarefas e checkpoint; não há fallback para uma classe arbitrária que possa carregar pesos incorretamente.
+- Device placement supports `auto`, `cpu`, `cuda` and Apple `mps`. Auto selects CUDA, then MPS, then CPU.
+- FP16 is used on CUDA/MPS when selected; CPU falls back to FP32. BF16 is capability-gated.
+- CPU offload and bitsandbytes INT4/INT8 quantization require CUDA. bitsandbytes is optional; Linux provisioning can install it with `MULTIAI_INSTALL_BITSANDBYTES=true`.
+- MPS jobs use a CPU random generator for compatibility with PyTorch MPS.
+- Memory diagnostics include RAM, CUDA/MPS availability, model weight estimates and a heuristic peak VRAM estimate. Estimates are advisory, not a guarantee.
+- Unsupported model/device/offload/quantization combinations fail with explicit errors.
 
-## Ciclo de vida
+## Native operators
 
-O manager centraliza:
-- criação e carregamento do pipeline;
-- seleção de dispositivo `auto|cpu|cuda`;
-- `enable_model_cpu_offload()` e `enable_sequential_cpu_offload()`;
-- carregamento e combinação de até oito adapters LoRA, com peso individual;
-- desativação de LoRAs e atualização de pesos pela API do pipeline;
-- liberação de hooks, coleta de lixo, sincronização CUDA, `empty_cache()` e `ipc_collect()` ao descarregar.
+The graph library exposes local checkpoint loading (Diffusers directories and supported single-file weights), chained LoRAs, VAE, ControlNet, text/image conditioning, scheduler selection and video generation. ControlNet requires both a ControlNet model and a connected conditioning image; the selected pipeline must accept `control_image`. VAE and ControlNet can be loaded from local Diffusers directories or supported single-file weights.
 
-O manager é criado por execução de geração no worker. Portanto, não mantém um pipeline residente entre jobs: descarrega o pipeline no bloco `finally`, inclusive quando a inferência falha.
+LoRA project settings are validated and stored by project/model in the backend. The local video orchestrator reads those settings when creating a native graph and adds a chain of `model.lora.apply` nodes. Offload, quantization, precision and device settings are passed to the same central worker. The editor can also construct these nodes manually.
 
-## Memória e quantização
+## API
 
-- Precisões: FP16, BF16 (com verificação da GPU) e FP32.
-- INT8 e INT4: bitsandbytes/Transformers, somente em componentes explicitamente registrados. No momento, o transformer CogVideoX.
-- FP8: permanece desabilitado até haver backend, checkpoint, componente e combinação de hardware efetivamente homologados. A mera presença de torchao/Quanto não habilita FP8 automaticamente.
-- CPU/GPU: CPU pode ser selecionada quando o pipeline/precisão permitir; CUDA explícita falha se o PyTorch não detectar GPU.
-- Offloading: usa as APIs oficiais do pipeline; combinações não compatíveis são rejeitadas antes da inferência.
+- `GET /api/local-ai/status`: shared Python/PyTorch/Diffusers environment status plus non-Diffusers native adapters.
+- `GET /api/local-ai/diffusers/manager?modelId=...`: central runtime capabilities, memory and model estimate.
+- `GET /api/local-ai/diffusers/config?projectId=...&modelId=...`: read project/model settings.
+- `PUT /api/local-ai/diffusers/config`: save offload, quantization, dtype, device and LoRA list.
+- `POST /api/video-orchestrator/jobs`: all Diffusers generation is scheduled through the shared video queue and history.
 
-A estimativa de VRAM combina tamanho dos pesos locais, precisão/quantização e um termo heurístico de ativações. É uma aproximação, não uma garantia de memória. A interface compara o pico estimado com a VRAM livre reportada pelo PyTorch e bloqueia a execução sem offload quando a estimativa já excede a memória livre. O diagnóstico também apresenta RAM disponível, VRAM total/livre, alocada/reservada e presença de CUDA, PEFT, bitsandbytes, Quanto e TorchAO.
+## Real inference validation
 
-## LoRA
-
-Importe arquivos LoRA pelo formulário ou coloque-os em `modelos/<modelId>/loras/`. A API lista nome, tamanho e SHA-256; o upload aceita `.safetensors` e `.bin` de até 128 MiB. A interface permite selecionar múltiplos adapters e controlar cada peso (0–2). O gerenciador valida nome/caminho, limite, suporte da classe e metadados opcionais de compatibilidade no arquivo lateral `<arquivo>.safetensors.json` (campo `modelId`). A validação definitiva da arquitetura/checkpoint ocorre no carregamento do adapter pelo Diffusers/PEFT; adapters incompatíveis geram erro, não são silenciosamente ignorados.
-
-## Configuração por projeto e diagnóstico
-
-- `GET /api/local-ai/diffusers/manager?modelId=...`: diagnóstico de versões, recursos e memória, com estimativa de VRAM.
-- `GET /api/local-ai/diffusers/config?projectId=...&modelId=...`: lê a configuração persistida.
-- `PUT /api/local-ai/diffusers/config`: salva dispositivo, offload, precisão, quantização e lista de LoRAs no backend, separada por projeto e modelo.
-
-A tela de geração carrega a configuração do projeto, permite salvá-la e executa preflight de compatibilidade e memória antes de enviar o job.
-
-## Instalação e limites
-
-Em Configurações de IA, instale o ambiente Diffusers e baixe os pesos para `modelos/<modelId>/`. O ambiente inclui PyTorch, Diffusers, Transformers, Accelerate, PEFT, bitsandbytes e psutil. A instalação não baixa silenciosamente os checkpoints de inferência.
-
-O suporte atual não é universal: arquiteturas com APIs próprias, pipelines modulares, código oficial externo ou componentes não registrados continuam nos runtimes nativos/ComfyUI. O preflight não substitui uma geração de teste real em cada GPU/driver/combinação de checkpoint, quantização e LoRA.
+The normal CI matrix validates Node/TypeScript/Python syntax and mocked adapter behavior on Linux, Windows and macOS. It does not download large model weights. The manual `Real Diffusers Inference` workflow runs actual MP4 inference on configured self-hosted CUDA (Linux/Windows) and MPS (macOS) runners. Runners must have a local model under `MULTIAI_MODELS_ROOT`, a supported Python interpreter, FFmpeg/ffprobe and any required PyTorch wheel index configured.
