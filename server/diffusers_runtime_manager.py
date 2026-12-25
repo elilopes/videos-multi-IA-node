@@ -224,6 +224,7 @@ class DiffusersRuntimeManager:
         self.model_path = None
         self.spec = None
         self.adapter_names: list[str] = []
+        self.compatibility_report: list[dict[str, Any]] = []
         self.device = "cpu"
         self.options: dict[str, Any] = {}
 
