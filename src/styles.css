@@ -181,7 +181,7 @@
 .native-graph-port.pending i{background:#c9a9ff}
 .native-graph-toolbar{position:absolute;z-index:10;top:10px;right:10px;display:flex;align-items:center;gap:4px;padding:5px;border:1px solid #494453;border-radius:8px;background:#191820eF;color:#ddd7e8}
 .native-graph-toolbar button{display:grid;place-items:center;width:28px;height:27px;border:0;border-radius:5px;background:#302c3a;color:#e7e0f1;cursor:pointer}
-.native-graph-toolbar button:hover{background:#514071}
+.native-graph-toolbar button:hover{background:#514071}.native-graph-toolbar button:disabled{opacity:.35;cursor:not-allowed}.native-graph-toolbar button:disabled:hover{background:#302c3a}
 .native-graph-toolbar span{min-width:40px;text-align:center;font-size:10px}
 .native-graph-help{position:absolute;z-index:10;left:10px;right:10px;bottom:10px;padding:8px 10px;border:1px solid #393442;border-radius:7px;background:#191820eF;color:#bdb6c8;font-size:10px;line-height:1.5;pointer-events:none}
 @media(max-width:680px){.native-graph-canvas{height:540px}.native-graph-toolbar{top:7px;right:7px}.native-graph-help{font-size:9px}}
