@@ -55,7 +55,7 @@ PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
     },
     "animatediff-controlnet": {
         "version": ">=0.30.0,<1.0", "class": "diffusers.AnimateDiffControlNetPipeline",
-        "controlnet_class": "diffusers.ControlNetModel", "motion_adapter_class": "diffusers.MotionAdapter",
+        "controlnet_class": "diffusers.ControlNetModel", "motion_adapter_class": "diffusers.MotionAdapter", "vae_class": "diffusers.AutoencoderKL",
         "requires_controlnet": True, "mode_classes": {}, "quantizable_components": [],
         "lora": True, "tasks": ["text-to-video"],
     },
@@ -256,8 +256,14 @@ class DiffusersRuntimeManager:
             motion = motion_class.from_pretrained(str(motion_path), **load_kwargs)
             self.unload()
             self.pipeline = pipeline_class.from_pretrained(model_path, controlnet=control, motion_adapter=motion, **load_kwargs)
+            import inspect
+            if "control_image" not in inspect.signature(self.pipeline.__call__).parameters:
+                raise RuntimeError("AnimateDiff ControlNet carregado, mas não declara o parâmetro control_image.")
             self.model_id, self.model_path, self.spec, self.options = model_id, str(model_path), spec, options
             self.device = resolved
+            if options.get("vae_path"):
+                if not hasattr(self.pipeline, "vae"): raise RuntimeError("Este pipeline não expõe VAE substituível.")
+                self.pipeline.vae = self.load_vae_component(options["vae_path"])
             self._apply_loras(options.get("loras", []))
             if resolved == "cuda":
                 if offload == "model": self.pipeline.enable_model_cpu_offload()
