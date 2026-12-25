@@ -102,3 +102,32 @@ test('runtime rejects nodes that omit a declared output port',async()=>{
  const workflow=createWorkflow({nodes:[{id:'a',type:'test.bad'}],outputs:[{node:'a',port:'video'}]});
  await assert.rejects(()=>createWorkflowEngine({nodeTypes}).execute(workflow),error=>error.code==='WORKFLOW_OUTPUT_MISSING');
 });
+
+
+test('workflow engine runs independent nodes concurrently within the configured limit',async()=>{
+ let active=0,peak=0;
+ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ const nodeTypes={'test.work':{outputs:['value'],execute:async({node})=>{active++;peak=Math.max(peak,active);await wait(20);active--;return {value:node.inputs.value};}}};
+ const workflow=createWorkflow({nodes:[1,2,3,4].map(value=>({id:'n'+value,type:'test.work',inputs:{value}})),outputs:[{name:'last',node:'n4',port:'value'}]});
+ const result=await createWorkflowEngine({nodeTypes,maxConcurrency:2}).execute(workflow);
+ assert.equal(result.outputs.last,4);assert.equal(peak,2);
+});
+test('workflow engine retries a failed node and reports attempt lifecycle',async()=>{
+ let calls=0;const events=[];
+ const nodeTypes={'test.flaky':{outputs:['value'],retry:{attempts:3,delayMs:0},execute:async()=>{calls++;if(calls<2)throw new Error('temporary');return {value:'recovered'};}}};
+ const workflow=createWorkflow({nodes:[{id:'retry',type:'test.flaky'}],outputs:[{node:'retry',port:'value'}]});
+ const result=await createWorkflowEngine({nodeTypes,onNodeState:event=>events.push(event)}).execute(workflow);
+ assert.equal(calls,2);assert.equal(result.outputs.retry,'recovered');assert.ok(events.some(event=>event.status==='retrying'));assert.ok(events.some(event=>event.status==='succeeded'&&event.attempt===2));
+});
+test('workflow engine applies per-node fallback after exhausted retries',async()=>{
+ const nodeTypes={'test.failing':{outputs:['value'],execute:()=>{throw new Error('permanent');}}};
+ const workflow=createWorkflow({nodes:[{id:'fallback',type:'test.failing',onError:'continue',fallback:{value:'safe'}}],outputs:[{name:'safe',node:'fallback',port:'value'}]});
+ const result=await createWorkflowEngine({nodeTypes}).execute(workflow);
+ assert.equal(result.outputs.safe,'safe');
+});
+test('workflow contracts validate nested arrays, required fields and numeric bounds',()=>{
+ const nodeTypes={'test.structured':{inputs:{settings:{type:'object',schema:{type:'object',required:['width','layers'],properties:{width:{type:'integer',minimum:64,maximum:4096},layers:{type:'array',minItems:1,maxItems:2,items:{type:'object',required:['name'],properties:{name:{type:'string',minLength:1}}}}}}}},execute:()=>({value:true})}};
+ const valid=createWorkflow({nodes:[{id:'a',type:'test.structured',inputs:{settings:{width:1024,layers:[{name:'base'}]}}}]});
+ const invalid=createWorkflow({nodes:[{id:'a',type:'test.structured',inputs:{settings:{width:32,layers:[{}]}}}]});
+ assert.equal(validateWorkflow(valid,{nodeTypes}).valid,true);assert.equal(validateWorkflow(invalid,{nodeTypes}).valid,false);
+});
