@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { invokePersistentPythonWorker, closePersistentPythonWorkers } from './python-worker-client.mjs';
 
 const run=(command,args,timeout=20000,input='',signal,env={})=>new Promise((resolve,reject)=>{
  const child=spawn(command,args,{windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...process.env,...env}});
@@ -171,15 +172,14 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
   if(!state.selected?.compatible)state=await provision({signal:options.signal});
   if(!state.selected?.compatible)throw Object.assign(new Error('Nenhum ambiente Python compatível com PyTorch e Diffusers está disponível.'),{code:'DIFFUSERS_RUNTIME_UNAVAILABLE',status:503,details:state});
   const worker=path.join(projectRoot,'server','python','diffusers_worker.py');
-  const code="import runpy,sys; p=sys.argv[1]; sys.argv=[p]; runpy.run_path(p,run_name='__main__')";
-  const request=JSON.stringify({operation,payload:{modelsRoot,...payload}});
-  const {stdout}=await run(state.selected.executable,['-c',code,worker],options.timeout||3600000,request+'\n',options.signal,runtimeEnv);
-  const lines=stdout.trim().split(/\r?\n/);
-  let result;
-  try{result=JSON.parse(lines.at(-1));}
-  catch{throw Object.assign(new Error('Resposta inválida do adaptador Diffusers: '+stdout.slice(-1000)),{status:502});}
-  if(!result.ok)throw Object.assign(new Error(result.error||'Falha no adaptador Diffusers.'),{status:422,details:result});
-  return result.data;
+  return invokePersistentPythonWorker({
+   executable:state.selected.executable,
+   workerPath:worker,
+   env:runtimeEnv,
+   payload:{operation,payload:{modelsRoot,...payload}},
+   timeout:options.timeout||3600000,
+   signal:options.signal
+  });
  }
- return {detect,provision,invoke,modelsRoot,environmentPath:envPath,cacheRoot};
+ return {detect,provision,invoke,close:closePersistentPythonWorkers,modelsRoot,environmentPath:envPath,cacheRoot};
 }
