@@ -49,8 +49,8 @@ const run=(command,args,options={})=>new Promise((resolve,reject)=>{
  let stdout='',stderr='';child.stdout.on('data',d=>stdout+=d);child.stderr.on('data',d=>stderr+=d);
  child.on('error',reject);child.on('close',code=>code===0?resolve({stdout,stderr}):reject(Object.assign(new Error((stderr||stdout||'Processo terminou com código '+code).slice(-5000)),{code,stdout,stderr})));
 });
-const pythonFor=(runtime,modelId)=>path.join(DATA,'venvs',runtime==='native'&&modelId?'native-'+modelId:runtime,process.platform==='win32'?'Scripts/python.exe':'bin/python');
-const pythonBaseFor=(runtime,modelId)=>runtime==='native'&&['pyramid','pyramid-mini'].includes(modelId)?(process.env.MULTIAI_PYTHON_PYRAMID||PYTHON):PYTHON;
+const pythonFor=(runtime,modelId)=>{if(runtime!=='native')throw Object.assign(new Error('Diffusers não possui venv próprio; use o gerenciador central PythonRuntimeManager.'),{status:410,code:'DIFFUSERS_RUNTIME_CENTRALIZED'});return path.join(DATA,'venvs',modelId?'native-'+modelId:'native',process.platform==='win32'?'Scripts/python.exe':'bin/python');};
+const pythonBaseFor=(runtime,modelId)=>{if(runtime!=='native')throw Object.assign(new Error('Diffusers não possui Python base separado.'),{status:410,code:'DIFFUSERS_RUNTIME_CENTRALIZED'});return ['pyramid','pyramid-mini'].includes(modelId)?(process.env.MULTIAI_PYTHON_PYRAMID||PYTHON):PYTHON;};
 const pipFor=runtime=>[pythonFor(runtime),['-m','pip']];
 async function ensureDirs(){await fs.mkdir(path.join(DATA,'venvs'),{recursive:true,mode:0o700});await fs.mkdir(MODELS,{recursive:true,mode:0o700});}
 async function modelPath(id){return path.join(MODELS,id);}
