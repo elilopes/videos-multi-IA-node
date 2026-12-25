@@ -121,3 +121,21 @@ O registro de pipelines declara família de arquitetura, classe VAE e schedulers
 LoRAs e VAEs são verificados contra metadados sidecar/config quando disponíveis: `modelId`, `base_model_name_or_path`, `compatible_models`, `architecture` e `_class_name`. Um metadado que declara outra família/classe é rejeitado. Quando o arquivo não contém metadados suficientes, o estado é registrado como `runtime-validation`: o Diffusers ainda precisa aceitar a API e carregar os pesos, mas não é possível provar compatibilidade universal de um checkpoint arbitrário apenas pelo nome do arquivo. O resultado do worker inclui o relatório de compatibilidade.
 
 A compatibilidade LoRA/VAE é específica ao adaptador registrado; a engine não converte pesos incompatíveis nem promete que um LoRA treinado para uma variante funcione em todas as variantes da mesma família.
+
+
+## Operadores nativos adicionais
+
+O catálogo inclui adaptadores complementares para composição e validação de pipelines:
+
+- model.vae.apply valida o VAE contra o modelo Diffusers real antes de anexá-lo ao descritor do pipeline.
+- model.controlnet.apply e model.motion_adapter.apply conectam componentes carregados ao pipeline sem converter vídeo de controle em pesos ControlNet.
+- model.lora.remove remove uma LoRA específica da pilha sem descartar os demais adaptadores.
+- conditioning.image, conditioning.video, conditioning.mask e conditioning.merge estruturam condicionamentos multimodais.
+- sampling.scheduler.validate valida o scheduler pela família arquitetural antes da inferência.
+- frame.reverse e frame.range permitem reorganizar e recortar sequências sem reprocessar os arquivos.
+- mask.invert, mask.threshold e mask.feather usam o worker Python/Pillow para produzir máscaras reais.
+- image.inspect, image.transform e image.composite usam Pillow para inspecionar dimensões, transformar e compor imagens. Os resultados são gravados em native-workflow-results, sem download automático.
+
+As operações de imagem e máscara validam os caminhos no worker e limitam a entrada à biblioteca de modelos e ao diretório de resultados MultiAI. A validação do scheduler é uma pré-validação; o runtime Diffusers ainda verifica a classe concreta e a configuração do scheduler ao carregar o pipeline.
+
+Esses adaptadores ampliam a biblioteca, mas não prometem compatibilidade de pesos arbitrários: VAE, LoRA, ControlNet e motion adapters continuam sujeitos à validação de arquitetura e às capacidades efetivamente expostas pelo pipeline instalado.
