@@ -82,7 +82,8 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
  };
  const envPath=path.resolve(process.env.MULTIAI_PYTHON_ENV_PATH||path.join(projectRoot,'data','python-runtime','venv'));
  const envPython=process.platform==='win32'?path.join(envPath,'Scripts','python.exe'):path.join(envPath,'bin','python');
- const candidates=[process.env.MULTIAI_PYTHON,process.env.PYTHON,envPython,process.platform==='win32'?'py':'python3','python'].filter(Boolean);\n const uvCommand=process.env.MULTIAI_UV||'uv';
+ const candidates=[process.env.MULTIAI_PYTHON,process.env.PYTHON,envPython,process.platform==='win32'?'py':'python3','python'].filter(Boolean);
+ const uvCommand=process.env.MULTIAI_UV||'uv';
  let cached=null,provisionPromise=null;
  const launcherArgs=(executable,args)=>executable==='py'?['-3',...args]:args;
 
@@ -136,8 +137,17 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
    if(process.env.MULTIAI_AUTO_PROVISION_PYTHON==='false')
     throw Object.assign(new Error('Nenhum ambiente compatível encontrado e o provisionamento automático está desativado por configuração.'),{status:503,code:'DIFFUSERS_RUNTIME_UNAVAILABLE',details:current});
    const baseCandidate=current.pythonCandidates.find(item=>item.available&&isSupportedPythonVersion(item.python));
-   const base=baseCandidate?.executable;
-   if(!base)throw Object.assign(new Error('Nenhum Python 3.10, 3.11 ou 3.12 foi encontrado para provisionar o ambiente Diffusers. Instale uma dessas versões ou configure MULTIAI_PYTHON; nenhum ambiente incompatível foi criado.'),{status:503,code:'PYTHON_VERSION_UNSUPPORTED',details:current});
+   let base=baseCandidate?.executable;
+   if(!base){
+    try{
+     await run(uvCommand,['python','install','3.12'],1800000,'',signal,runtimeEnv);
+     const located=await run(uvCommand,['python','find','3.12'],30000,'',signal,runtimeEnv);
+     base=located.stdout.trim().split(/\r?\n/).at(-1);
+     if(!base)throw new Error('uv não retornou o caminho do Python instalado.');
+     const probe=await run(base,['-c','import sys; print(sys.version.split()[0])'],20000,'',signal,runtimeEnv);
+     if(!isSupportedPythonVersion(probe.stdout.trim()))throw new Error('Versão Python provisionada incompatível.');
+    }catch(error){throw Object.assign(new Error('Não foi encontrado Python compatível e o bootstrap por uv falhou: '+String(error.message||error)+'. Instale uv ou configure MULTIAI_PYTHON.'),{status:503,code:'PYTHON_BOOTSTRAP_UNAVAILABLE',details:current});}
+   }
    await fs.mkdir(path.dirname(envPath),{recursive:true});
    await Promise.all(Object.values(runtimeEnv).map(directory=>fs.mkdir(directory,{recursive:true})));
    await run(base,['-m','venv',envPath],600000,'',signal,runtimeEnv);
