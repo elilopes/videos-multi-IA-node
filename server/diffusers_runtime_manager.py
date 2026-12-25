@@ -237,6 +237,8 @@ class DiffusersRuntimeManager:
             quantization = options.get("quantization", "none")
             dtype_name = options.get("dtype", "float16")
             placement = options.get("device", "auto")
+            if offload not in OFFLOADS or placement not in {"auto", "cpu", "cuda", "mps"}:
+                raise RuntimeError("Placement ou estratégia de offload inválida para AnimateDiff ControlNet.")
             if quantization != "none":
                 raise RuntimeError("Este adaptador AnimateDiff não declara quantização validada.")
             mps_available = bool(hasattr(torch.backends, "mps") and torch.backends.mps.is_available())
