@@ -18,14 +18,4 @@ test('native workflow storage persists project JSON in configured folder',async(
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
-test('native workflow storage migrates existing ComfyUI folder setting without deleting source',async()=>{
- const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-workflow-migration-'));
- try{
-  const legacy=path.join(dir,'legacy.json');
-  const {writeFile}=await import('node:fs/promises');
-  await writeFile(legacy,JSON.stringify({directory:path.join(dir,'legacy-library')}));
-  const storage=createNativeWorkflowStorage({configPath:path.join(dir,'native.json'),legacyConfigPath:legacy});
-  const settings=await storage.getSettings();
-  assert.equal(settings.configured,true);assert.equal(settings.directory,path.join(dir,'legacy-library'));await access(legacy);await access(path.join(dir,'native.json'));
- }finally{await rm(dir,{recursive:true,force:true});}
-});
+

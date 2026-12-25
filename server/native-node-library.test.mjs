@@ -9,7 +9,7 @@ test('native node library registers core, model, sampling and video node familie
  const library=createNativeNodeLibrary({modelsRoot:path.resolve('data/models')});
  const catalog=library.catalog();const types=new Set(catalog.map(item=>item.type));
  for(const type of ['core.constant','model.checkpoint.load','model.lora.apply','model.vae.load','model.controlnet.load','model.motion_adapter.load','sampling.k_sampler','video.generate'])assert.ok(types.has(type),type);
- assert.ok(catalog.length>=13);
+ assert.ok(catalog.length>=22);
 });
 test('model loader rejects paths outside model library',async()=>{
  const library=createNativeNodeLibrary({modelsRoot:path.resolve('data/models'),pythonRuntime:{invoke:async()=>{throw new Error('must not run');}}});
@@ -57,4 +57,12 @@ test('checkpoint loader preserves explicit architecture adapter id',async()=>{
   const result=await library.nodeTypes['model.checkpoint.load'].execute({node:{id:'model',inputs:{model:'.',modelId:'wan'}}});
   assert.equal(result.model.modelId,'wan');
  }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('native library exposes typed utility, conditioning, LoRA stack, video and sampling nodes',()=>{
+ const library=createNativeNodeLibrary();const catalog=library.catalog();const types=new Set(catalog.map(item=>item.type));
+ for(const type of ['core.string','core.number','core.boolean','core.array','core.switch','core.math','conditioning.prompt','conditioning.combine','model.lora.stack','video.settings','sampling.config'])assert.ok(types.has(type),type);
+ assert.equal(library.nodeTypes['core.math'].execute({node:{inputs:{a:6,b:7,operation:'multiply'}}}).value,42);
+ assert.deepEqual(library.nodeTypes['conditioning.combine'].execute({node:{inputs:{prefix:'A',positive:'red fox',suffix:'in snow',negative:'blur'}}}),{prompt:{prompt:'A red fox in snow',negativePrompt:'blur'}});
+ assert.throws(()=>library.nodeTypes['sampling.config'].execute({node:{inputs:{steps:0}}}),error=>error.code==='NODE_INPUT_INVALID');
 });

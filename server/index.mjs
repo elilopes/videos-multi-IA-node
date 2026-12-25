@@ -558,7 +558,6 @@ await nativeWorkflowService.recover();
 const { createNativeWorkflowStorage } = await import('./native-workflow-storage.mjs');
 const nativeWorkflowStorage = createNativeWorkflowStorage({
   configPath: path.resolve(process.env.MULTIAI_NATIVE_WORKFLOW_SETTINGS_PATH || path.join(ROOT, 'data', 'native-workflow-storage.json')),
-  legacyConfigPath: path.join(ROOT, 'data', 'comfyui-workflow-storage.json'),
   defaultDirectory: process.env.MULTIAI_NATIVE_WORKFLOWS_DIRECTORY || ''
 });
 const ollamaRuntime = createOllamaRuntime();
@@ -1078,9 +1077,6 @@ server.headersTimeout = 60 * 1000;
       return send(res, 200, result);
     }
 
-    if (url.pathname.startsWith('/api/comfyui/') || url.pathname === '/api/local-ai/comfyui-detect') {
-      return send(res, 410, { error: 'Esta API de runtime legado foi removida. Use os endpoints da engine nativa MultiAI.', code: 'LEGACY_WORKFLOW_API_RETIRED' });
-    }
     if (url.pathname === '/api/local/models/download' && req.method === 'POST') {
       try { const input = await bodyJson(req, 8192); return send(res, 200, await localModelManager.download({ modelId: input.modelId, revision: input.revision, variant: input.variant })); }
       catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao baixar modelo para a biblioteca nativa.', code: error.code || 'MODEL_DOWNLOAD_FAILED' }); }
