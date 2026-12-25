@@ -73,3 +73,46 @@ test('native model operators load checkpoint, chained LoRAs, VAE and ControlNet 
   assert.equal(invoked.payload.offload,'model');
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+
+test('native workflow service registers typed timeline and post-production operators',async()=>{
+ const service=createNativeWorkflowService();
+ const caps=service.capabilities();
+ for(const type of ['video.clip.source','video.trim','video.color.grade','video.stabilize','video.enhance','video.overlay','video.audio.track','video.render'])assert.ok(caps.registeredNodeTypes.includes(type),type);
+ const workflow=createWorkflow({id:'timeline-contract',nodes:[
+  {id:'source',type:'video.clip.source',inputs:{objectId:'asset-video',duration:12,trimStart:2,trimEnd:10}},
+  {id:'trim',type:'video.trim',inputs:{start:1,end:6}},
+  {id:'grade',type:'video.color.grade',inputs:{brightness:5,contrast:110,saturation:95}},
+  {id:'stabilize',type:'video.stabilize',inputs:{enabled:true}},
+  {id:'enhance',type:'video.enhance',inputs:{level:'balanced'}}
+ ],edges:[
+  {from:{node:'source',port:'clip'},to:{node:'trim',port:'clip'}},
+  {from:{node:'trim',port:'clip'},to:{node:'grade',port:'clip'}},
+  {from:{node:'grade',port:'clip'},to:{node:'stabilize',port:'clip'}},
+  {from:{node:'stabilize',port:'clip'},to:{node:'enhance',port:'clip'}}
+ ],outputs:[{name:'clip',node:'enhance',port:'clip'}]});
+ const saved=await service.save(workflow);const result=await service.executeInline(saved.id);
+ assert.equal(result.outputs.clip.objectId,'asset-video');assert.equal(result.outputs.clip.duration,5);assert.equal(result.outputs.clip.stabilize,true);assert.equal(result.outputs.clip.enhancement,'balanced');assert.equal(result.outputs.clip.contrast,110);
+});
+test('architecture contracts reject invalid LTX dimensions and temporal cadence',async()=>{
+ const library=createNativeNodeLibrary();
+ const service=createNativeWorkflowService({nodeTypes:library.nodeTypes});
+ const workflow=createWorkflow({id:'ltx-invalid',nodes:[{id:'generate',type:'video.generate',inputs:{modelId:'ltx23',frames:24,width:854,height:480,steps:20,prompt:'scene'}}]});
+ await assert.rejects(()=>service.save(workflow),error=>error.code==='NATIVE_WORKFLOW_INVALID'&&/múltiplo de 32|1 \+ k×8/.test(error.message));
+});
+test('architecture contracts accept aligned Wan generation parameters',async()=>{
+ const library=createNativeNodeLibrary();
+ const service=createNativeWorkflowService({nodeTypes:library.nodeTypes});
+ const workflow=createWorkflow({id:'wan-valid',nodes:[{id:'generate',type:'video.generate',inputs:{modelId:'wan22',frames:25,width:832,height:480,steps:20,prompt:'scene'}}]});
+ const saved=await service.save(workflow);assert.equal(saved.id,'wan-valid');
+});
+test('post-production render operator delegates to the injected FFmpeg service',async()=>{
+ let payload;
+ const service=createNativeWorkflowService();
+ const workflow=createWorkflow({id:'render-operator',nodes:[
+  {id:'render',type:'video.render',inputs:{clips:[{objectId:'video-asset',duration:3}],audioTracks:[],format:'720p',fps:30}}
+ ],outputs:[{name:'rendered',node:'render',port:'video'}]});
+ await service.save(workflow);
+ const result=await service.executeInline('render-operator',{projectId:'project-render',postProductionService:{render:async input=>{payload=input;return {id:'export-1',format:'mp4'};}}});
+ assert.equal(result.outputs.rendered.id,'export-1');assert.equal(payload.projectId,'project-render');assert.equal(payload.clips[0].objectId,'video-asset');assert.equal(payload.fps,30);
+});
