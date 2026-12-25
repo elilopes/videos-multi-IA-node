@@ -18,7 +18,7 @@ test('workflow validator rejects cycles and duplicate ids',()=>{
  assert.equal(validateWorkflow(duplicate).valid,false);
 });
 test('workflow legado graph JSON is converted without runtime calls and reports unsupported nodes',()=>{
- const {workflow,report}=convertComfyWorkflow({nodes:[{id:1,type:'LoadImage',inputs:{image:'input.png'}},{id:2,type:'CustomNodeFoo',inputs:{image:['1',0]}}],links:[[7,1,0,2,0]]});
+ const {workflow,report}=convertLegacyWorkflow({nodes:[{id:1,type:'LoadImage',inputs:{image:'input.png'}},{id:2,type:'CustomNodeFoo',inputs:{image:['1',0]}}],links:[[7,1,0,2,0]]});
  assert.equal(workflow.format,'multiai.workflow');
  assert.equal(workflow.edges.length,1);
  assert.equal(workflow.nodes[0].type,'image.load');
@@ -27,7 +27,7 @@ test('workflow legado graph JSON is converted without runtime calls and reports 
  assert.ok(report.unsupported.some(node=>node.sourceType==='CustomNodeFoo'));
 });
 test('workflow legado API prompt JSON is converted and connections are reconstructed',()=>{
- const {workflow}=convertComfyWorkflow({prompt:{'1':{class_type:'LoadImage',inputs:{image:'x.png'}},'2':{class_type:'SaveImage',inputs:{images:['1',0]}}}});
+ const {workflow}=convertLegacyWorkflow({prompt:{'1':{class_type:'LoadImage',inputs:{image:'x.png'}},'2':{class_type:'SaveImage',inputs:{images:['1',0]}}}});
  assert.equal(workflow.edges.length,1);
  assert.equal(workflow.edges[0].from.node,'1');
  assert.equal(workflow.edges[0].to.node,'2');
