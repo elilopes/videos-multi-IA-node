@@ -656,7 +656,7 @@ const runNativeWorkflow=async input=>{
   const projectId=String(input.projectId||'');const workflowId=String(input.workflowId||'');
   if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId)||!workflowId)throw Object.assign(new Error('Execução de workflow exige projeto e workflow válidos.'),{status:400});
   const workflow=nativeWorkflowService.get(workflowId);if(!workflow)throw Object.assign(new Error('Workflow nativo não encontrado.'),{status:404});
-  const result=await nativeWorkflowService.executeInline(workflowId,{projectId,sceneId:String(input.sceneId||''),prompt:String(input.prompt||''),source:'video-orchestrator',orchestratorJobId:input.orchestratorJobId},{jobId:input.orchestratorJobId,signal:input.signal});
+  const result=await nativeWorkflowService.executeInline(workflowId,{projectId,sceneId:String(input.sceneId||''),prompt:String(input.prompt||''),promptOverride:input.overridePrompt?String(input.prompt||''):undefined,source:'video-orchestrator',orchestratorJobId:input.orchestratorJobId},{jobId:input.orchestratorJobId,signal:input.signal});
   const asset=result?.assets?.[0];if(!asset)throw Object.assign(new Error('O workflow não publicou um vídeo na biblioteca do projeto.'),{status:422});
   return {resultUrl:asset.sourceUrl,resultStorageUri:asset.sourceUrl,assetId:asset.id,asset,workflowId};
 };
@@ -1106,7 +1106,7 @@ server.headersTimeout = 60 * 1000;
         if(!workflow)return send(res,404,{error:'Workflow nativo não encontrado.'});
         const projectId=String(context.projectId||workflow.projectId||'');if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId))return send(res,400,{error:'projectId é obrigatório para enfileirar o workflow no orquestrador.'});
         const videoId=String(context.videoId||'workflow-'+randomBytes(10).toString('hex'));
-        const queued=await videoOrchestrator.enqueue({providerId:'local',localRuntime:'workflow',workflowId:nativeWorkflowMatch[1],projectId,videoId,prompt:String(context.prompt||workflow.name||''),sceneId:String(context.sceneId||''),strategy:'manual'});
+        const queued=await videoOrchestrator.enqueue({providerId:'local',localRuntime:'workflow',workflowId:nativeWorkflowMatch[1],projectId,videoId,prompt:String(context.prompt||workflow.name||''),overridePrompt:Boolean(context.overridePrompt),sceneId:String(context.sceneId||''),strategy:'manual'});
         return send(res,202,{job:queued.jobs[0],queuePosition:queued.queuePosition,plan:queued.plan});
       } catch (error) { return send(res,error.status||400,{error:error.message||'Falha ao enfileirar workflow nativo.',code:error.code||'NATIVE_WORKFLOW_EXECUTION_FAILED'}); }
     }

@@ -14,8 +14,7 @@ async function request<T>(path:string, init?:RequestInit):Promise<T>{
 }
 
 export async function syncProjectSnapshot(projectId:string){
-  const remoteJobResult=await request<{jobs:Array<Record<string,unknown>>}>('/api/video-jobs?projectId='+encodeURIComponent(projectId)).catch(()=>({jobs:[]}));
-  const [projects,conversations,messages,scenes,characters,videos,assets,comfyJobs,memories,scripts,projectAssets,personas,crews,splitComparisons,agentRuns,productionSequences,timelineVersions]=await Promise.all([
+  const [projects,conversations,messages,scenes,characters,videos,assets,memories,scripts,projectAssets,personas,crews,splitComparisons,agentRuns,productionSequences,timelineVersions]=await Promise.all([
     db.projects.where('id').equals(projectId).toArray(),
     db.conversations.where('projectId').equals(projectId).toArray(),
     db.messages.where('projectId').equals(projectId).toArray(),
@@ -23,7 +22,6 @@ export async function syncProjectSnapshot(projectId:string){
     db.characters.where('projectId').equals(projectId).toArray(),
     db.videos.where('projectId').equals(projectId).toArray(),
     db.generatedAssets.where('projectId').equals(projectId).toArray(),
-    db.comfyRuns.where('projectId').equals(projectId).toArray(),
     db.contextMemories.where('projectId').equals(projectId).toArray(),
     db.scriptDocuments.where('projectId').equals(projectId).toArray(),
     db.projectAssets.where('projectId').equals(projectId).toArray(),
@@ -34,7 +32,7 @@ export async function syncProjectSnapshot(projectId:string){
     db.productionSequences.where('projectId').equals(projectId).toArray(),
     db.timelineVersions.where('projectId').equals(projectId).toArray()
   ]);
-  const collections:Record<string,Array<any>>={projects,conversations,messages,scenes,characters,videos,assets:assets.map(asset=>{const metadata={...asset};delete metadata.blob;return metadata;}),jobs:[...comfyJobs,...remoteJobResult.jobs],memories,scripts,projectAssets,personas,crews,comparisons:splitComparisons,agentRuns,productionSequences,timelineVersions};
+  const collections:Record<string,Array<any>>={projects,conversations,messages,scenes,characters,videos,assets:assets.map(asset=>{const metadata={...asset};delete metadata.blob;return metadata;}),memories,scripts,projectAssets,personas,crews,comparisons:splitComparisons,agentRuns,productionSequences,timelineVersions};
   let accepted=0;
   for(const [name,allRecords] of Object.entries(collections)){
     const currentIds=new Set(allRecords.map(record=>String(record.id)));
@@ -66,7 +64,7 @@ export async function hydrateProjectSnapshot(projectId:string){
   const snapshot=await request<{collections:Record<string,Array<Record<string,unknown>>>;events?:ProjectTimelineEvent[]}>('/api/project-data/snapshot?'+params.toString());
   const mappings:Array<[string,any]>=[
     ['projects',db.projects],['conversations',db.conversations],['messages',db.messages],['scenes',db.scenes],
-    ['characters',db.characters],['videos',db.videos],['assets',db.generatedAssets],['jobs',db.comfyRuns],['memories',db.contextMemories],['scripts',db.scriptDocuments],['projectAssets',db.projectAssets],['personas',db.personas],['crews',db.crews],['comparisons',db.splitComparisons],['agentRuns',db.agentRuns],['productionSequences',db.productionSequences],['timelineVersions',db.timelineVersions]
+    ['characters',db.characters],['videos',db.videos],['assets',db.generatedAssets],['memories',db.contextMemories],['scripts',db.scriptDocuments],['projectAssets',db.projectAssets],['personas',db.personas],['crews',db.crews],['comparisons',db.splitComparisons],['agentRuns',db.agentRuns],['productionSequences',db.productionSequences],['timelineVersions',db.timelineVersions]
   ];
   let restored=0;
   for(const [name,table] of mappings){
