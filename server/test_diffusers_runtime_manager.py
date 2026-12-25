@@ -238,6 +238,8 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
             self.assertEqual(pipeline.base_path, str(base))
             self.assertTrue(os.path.samefile(pipeline.components["controlnet"].path, str(control)))
             self.assertTrue(os.path.samefile(pipeline.components["motion_adapter"].path, str(motion)))
+            self.assertEqual({item["kind"] for item in manager.compatibility_report}, {"controlnet", "motion_adapter"})
+            self.assertTrue(all(item["status"] == "runtime-validated" for item in manager.compatibility_report))
 
     def test_wan_vace_uses_its_native_control_video_pipeline(self):
         import sys
@@ -468,3 +470,11 @@ if __name__=='__main__': unittest.main()
         self.assertEqual(result["ss_sd_model_name"], "Wan-AI/Wan2.1")
         self.assertEqual(result["ss_network_dim"], "32")
         self.assertIn("safetensors-metadata", result["_metadata_file"])
+
+    def test_explicit_compatible_models_list_is_authoritative(self):
+        import json
+        from diffusers_runtime_manager import validate_component_compatibility
+        sidecar = self.lora.with_suffix(self.lora.suffix + ".json")
+        sidecar.write_text(json.dumps({"base_model_name_or_path": "Wan-AI/Wan2.1", "compatible_models": ["cogvideox"]}), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "não declara compatibilidade"):
+            validate_component_compatibility("wan", str(self.lora), "LoRA", {"family": "wan", "lora": True})

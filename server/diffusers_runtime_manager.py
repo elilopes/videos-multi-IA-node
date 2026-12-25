@@ -163,7 +163,7 @@ def validate_component_compatibility(model_id: str, component_path: str, kind: s
             family_only = True
         else:
             raise RuntimeError(kind + " declara compatibilidade com " + str(declared_model) + ", não com " + model_id + ".")
-    if isinstance(compatible, list) and compatible and not (exact_match or compatible_match or family_only):
+    if isinstance(compatible, list) and compatible and not (exact_match or compatible_match):
         raise RuntimeError(kind + " não declara compatibilidade com o modelo " + model_id + ".")
     if declared_family and expected_family:
         normalized_family = str(declared_family).lower()
