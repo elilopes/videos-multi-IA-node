@@ -1,4 +1,5 @@
 import json,sys,os,traceback,uuid,inspect
+from collections import OrderedDict
 sys.path.insert(0,os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 def configure_scheduler(pipe,diffusers,name):
  name=str(name or 'default').lower()
@@ -24,7 +25,8 @@ def configure_scheduler(pipe,diffusers,name):
  except Exception as exc: raise RuntimeError('Scheduler '+name+' incompatível com '+pipe.__class__.__name__+': '+str(exc))
  return name
 
-PIPELINE_MANAGERS = {}
+PIPELINE_MANAGERS = OrderedDict()
+PIPELINE_CACHE_LIMIT = max(1, min(8, int(os.environ.get('MULTIAI_DIFFUSERS_PIPELINE_CACHE_SIZE', '2'))))
 
 def respond(ok,data=None,error=None):
  print(json.dumps({'ok':ok,'data':data,'error':error},ensure_ascii=False,default=str),flush=True)
@@ -118,9 +120,14 @@ def main():
    options={'model_path':base_model_path,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none'),'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'device':str(p.get('device') or 'auto'),'loras':loras,'control_video':control_video_mode,'vae_path':checked(p['vaePath']) if p.get('vaePath') else None}
    cache_key=json.dumps({'modelId':model_id,'modelPath':model,'mode':mode,'options':options},sort_keys=True)
    manager=PIPELINE_MANAGERS.get(cache_key)
-   if manager is None:
+   if manager is not None:
+    PIPELINE_MANAGERS.move_to_end(cache_key)
+   else:
     manager=DiffusersRuntimeManager()
     PIPELINE_MANAGERS[cache_key]=manager
+    while len(PIPELINE_MANAGERS)>PIPELINE_CACHE_LIMIT:
+     _,evicted=PIPELINE_MANAGERS.popitem(last=False)
+     evicted.unload()
    pipe=manager.load(model_id,model,mode,options)
    execution_device=manager.device
    control_frames=None
