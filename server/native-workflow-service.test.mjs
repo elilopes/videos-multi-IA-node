@@ -149,3 +149,14 @@ test('CogVideoX scheduler validation only accepts its registered DDIM scheduler'
  const valid=createWorkflow({id:'cog-ddim-valid',nodes:[{id:'generate',type:'video.generate',inputs:{model:{modelId:'cog5'},modelId:'cog5',frames:25,width:832,height:480,steps:20,prompt:'scene',scheduler:'ddim'}}]});
  assert.equal((await service.save(valid)).id,'cog-ddim-valid');
 });
+
+
+test('Wan VACE and AnimateDiff require their complete control input sets',async()=>{
+ const service=createNativeWorkflowService({nodeTypes:createNativeNodeLibrary().nodeTypes});
+ const vaceMissing=createWorkflow({id:'vace-no-video',nodes:[{id:'generate',type:'video.generate',inputs:{model:{modelId:'wan-vace'},modelId:'wan-vace',frames:25,width:832,height:480,steps:20,prompt:'scene',scheduler:'flowmatch_euler',mask:{maskPath:'mask.png'}}}]});
+ await assert.rejects(()=>service.save(vaceMissing),error=>error.code==='NATIVE_WORKFLOW_INVALID'&&/Wan VACE exige um vídeo de controle/.test(error.message));
+ const animateMissing=createWorkflow({id:'animate-no-control',nodes:[{id:'generate',type:'video.generate',inputs:{model:{modelId:'animatediff-controlnet'},modelId:'animatediff-controlnet',frames:16,width:512,height:512,steps:20,prompt:'scene'}}]});
+ await assert.rejects(()=>service.save(animateMissing),error=>error.code==='NATIVE_WORKFLOW_INVALID'&&/AnimateDiff ControlNet exige/.test(error.message));
+ const vaceValid=createWorkflow({id:'vace-valid',nodes:[{id:'generate',type:'video.generate',inputs:{model:{modelId:'wan-vace'},modelId:'wan-vace',frames:25,width:832,height:480,steps:20,prompt:'scene',scheduler:'flowmatch_euler',controlVideo:{controlVideoPath:'/models/control.mp4'},mask:{maskPath:'/models/mask.png'}}}]});
+ assert.equal((await service.save(vaceValid)).id,'vace-valid');
+});
