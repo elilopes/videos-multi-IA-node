@@ -218,7 +218,6 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null}={
  const generate=async input=>{
   const {modelId,runtime}=input;
   if(runtime==='diffusers')throw Object.assign(new Error('Geração Diffusers é executada exclusivamente pelo orquestrador de workflows nativos; envie o job para /api/video-orchestrator/jobs.'),{status:409,code:'USE_NATIVE_WORKFLOW_ORCHESTRATOR'});
-  if(runtime==='comfyui')throw Object.assign(new Error('Geração pelo runtime ComfyUI foi desativada. Use a engine nativa MultiAI/Diffusers.'),{status:410,code:'COMFYUI_RUNTIME_DEPRECATED'});
   if(runtime!=='native')throw Object.assign(new Error('Runtime de geração local não suportado.'),{status:400});
   if(input.transitionMode)throw Object.assign(new Error('Transição com quadro inicial e final ainda não está implementada nos adaptadores offline.'),{status:400});
   const check=await validate({modelId,runtime});
