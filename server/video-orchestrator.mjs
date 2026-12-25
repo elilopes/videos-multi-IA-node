@@ -126,7 +126,24 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
     }finally{refreshing=false;}
   };
   const recover=async()=>{
-    try{const data=JSON.parse(await fs.readFile(statePath,'utf8'));jobs=Array.isArray(data.jobs)?data.jobs.filter(j=>j&&validId(j.id)):[];budgets=data.budgets&&typeof data.budgets==='object'?data.budgets:{};idempotency=data.idempotency&&typeof data.idempotency==='object'?data.idempotency:{};for(const j of jobs)if(['queued','submitting'].includes(j.status)){j.status='interrupted';j.error='O processo Node foi reiniciado antes da submissão. Reenvie esta cena para retomar.';j.updatedAt=now();}}
+    try{
+      const data=JSON.parse(await fs.readFile(statePath,'utf8'));
+      jobs=Array.isArray(data.jobs)?data.jobs.filter(j=>j&&validId(j.id)):[];
+      budgets=data.budgets&&typeof data.budgets==='object'?data.budgets:{};
+      idempotency=data.idempotency&&typeof data.idempotency==='object'?data.idempotency:{};
+      queue=[];
+      for(const job of jobs){
+        if(job.status==='queued'&&job.payload&&validId(job.projectId)){
+          queue.push({id:job.id,projectId:job.projectId,payload:job.payload});
+        }else if(job.status==='queued'||job.status==='submitting'){
+          job.status='interrupted';
+          job.error=job.status==='submitting'
+            ?'A submissão foi interrompida em estado incerto. Verifique o provedor antes de reenviar para evitar duplicidade.'
+            :'O job aguardava execução, mas o payload não pôde ser recuperado.';
+          job.updatedAt=now();
+        }
+      }
+    }
     catch(e){if(e.code!=='ENOENT')throw new Error('Arquivo do orquestrador ilegível; não foi sobrescrito.');}
     active=0;activeByProject.clear();for(const j of jobs)if(['submitted','running','submitting'].includes(j.status)){active++;activeByProject.set(j.projectId,(activeByProject.get(j.projectId)||0)+1);}
     await persist();await refreshRemote();pump();timer=setInterval(()=>{void refreshRemote().then(pump);},5000);timer.unref?.();

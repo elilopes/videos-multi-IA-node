@@ -260,3 +260,26 @@ test('running local workflow jobs can be cancelled through the central queue',as
   assert.equal(orchestrator.list()[0].status,'cancelled');
  }finally{await orchestrator?.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test('queued jobs are restored after restart while uncertain submissions remain interrupted',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-recovery-'));
+ let orchestrator;
+ try{
+  const statePath=path.join(dir,'queue.json');
+  const queuedId='11111111-1111-4111-8111-111111111111';
+  const uncertainId='22222222-2222-4222-8222-222222222222';
+  const baseJob={projectId:'project_recovery',videoId:'video_recovery',providerId:'local',variant:1,variantsCount:1,plan:{selected:{providerId:'local',model:'wan21',runtime:'native'},fallback:null},createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};
+  await (await import('node:fs/promises')).writeFile(statePath,JSON.stringify({version:2,jobs:[
+   {...baseJob,id:queuedId,status:'queued',payload:{projectId:'project_recovery',videoId:'video_recovery',providerId:'local',localRuntime:'native'}},
+   {...baseJob,id:uncertainId,status:'submitting',payload:{projectId:'project_recovery',videoId:'video_uncertain',providerId:'local',localRuntime:'native'}}
+  ]}));
+  let restored;
+  orchestrator=createVideoOrchestrator({statePath,isConfigured:()=>false,runLocalVideo:async input=>{restored=input;return {resultUrl:'/recovered.mp4'};}});
+  await orchestrator.recover();
+  for(let attempt=0;attempt<100&&orchestrator.list().find(job=>job.id===queuedId)?.status!=='succeeded';attempt++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.ok(restored,'queued job was not restored to the scheduler');
+  assert.equal(restored.videoId,'video_recovery');
+  assert.equal(orchestrator.list().find(job=>job.id===queuedId)?.status,'succeeded');
+  assert.equal(orchestrator.list().find(job=>job.id===uncertainId)?.status,'interrupted');
+ }finally{await orchestrator?.close();await rm(dir,{recursive:true,force:true});}
+});
