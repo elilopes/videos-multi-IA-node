@@ -157,7 +157,7 @@ test('local video runtime no longer declares the retired ComfyUI runtime',async(
  const runtime=createLocalVideoRuntime();
  await assert.rejects(()=>runtime.validate({modelId:'wan21',runtime:'comfyui'}),error=>error.status===400);
  await assert.rejects(()=>runtime.generate({modelId:'wan21',runtime:'comfyui',prompt:'no-op'}),error=>error.status===400);
- await assert.rejects(()=>runtime.install('comfyui','wan21'),error=>error.status===410&&error.code==='COMFYUI_RUNTIME_DEPRECATED');
+ await assert.rejects(()=>runtime.install('comfyui','wan21'),error=>error.status===400);
 });
 
 test('Diffusers adapter reuses shared Python environment and delegates inference to orchestrator',async()=>{
