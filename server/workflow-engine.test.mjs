@@ -131,3 +131,16 @@ test('workflow contracts validate nested arrays, required fields and numeric bou
  const invalid=createWorkflow({nodes:[{id:'a',type:'test.structured',inputs:{settings:{width:32,layers:[{}]}}}]});
  assert.equal(validateWorkflow(valid,{nodeTypes}).valid,true);assert.equal(validateWorkflow(invalid,{nodeTypes}).valid,false);
 });
+
+
+test('workflow engine serializes GPU resource groups while allowing bounded CPU work',async()=>{
+ let gpuActive=0,gpuPeak=0,cpuActive=0,cpuPeak=0;
+ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ const nodeTypes={
+  'test.gpu':{outputs:['value'],concurrencyGroup:'gpu',execute:async()=>{gpuActive++;gpuPeak=Math.max(gpuPeak,gpuActive);await wait(15);gpuActive--;return {value:true};}},
+  'test.cpu':{outputs:['value'],execute:async()=>{cpuActive++;cpuPeak=Math.max(cpuPeak,cpuActive);await wait(15);cpuActive--;return {value:true};}}
+ };
+ const nodes=[{id:'g1',type:'test.gpu'},{id:'g2',type:'test.gpu'},{id:'c1',type:'test.cpu'},{id:'c2',type:'test.cpu'}];
+ await createWorkflowEngine({nodeTypes,maxConcurrency:4}).execute(createWorkflow({nodes}));
+ assert.equal(gpuPeak,1);assert.ok(cpuPeak>=1);
+});
