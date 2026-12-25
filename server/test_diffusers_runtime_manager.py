@@ -178,7 +178,9 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
             def from_config(cls, config, **kwargs):
                 return SimpleNamespace(config=config, overrides=kwargs, name=cls.__name__)
         fake = SimpleNamespace(DPMSolverMultistepScheduler=type("DPM", (Scheduler,), {}))
-        pipe = SimpleNamespace(scheduler=SimpleNamespace(config={"beta": "linear"}), __class__=type("FakePipe", (), {}))
+        class FakePipe: pass
+        pipe = FakePipe()
+        pipe.scheduler = SimpleNamespace(config={"beta": "linear"})
         self.assertEqual(diffusers_worker.configure_scheduler(pipe, fake, "dpm++_2m"), "dpmpp_2m")
         self.assertEqual(pipe.scheduler.overrides["algorithm_type"], "dpmsolver++")
         self.assertEqual(diffusers_worker.configure_scheduler(pipe, fake, "dpm++_sde"), "dpmpp_sde")
