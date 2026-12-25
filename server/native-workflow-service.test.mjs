@@ -138,5 +138,5 @@ test('transform, composition and post-processing operators produce executable cl
 });
 test('native service catalog exposes advanced frame, mask and composition operators',()=>{
  const service=createNativeWorkflowService({nodeTypes:createNativeNodeLibrary().nodeTypes});
- for(const type of ['frame.extract','frame.select','frame.transform','mask.load','mask.combine','conditioning.weighted','conditioning.bundle','video.transform','video.frame.rate','video.composite','video.postprocess'])assert.ok(service.catalog().some(node=>node.type===type),type);
+ for(const type of ['frame.extract','frame.select','frame.transform','frame.sequence.render','mask.load','mask.combine','conditioning.weighted','conditioning.bundle','video.transform','video.frame.rate','video.composite','video.postprocess'])assert.ok(service.catalog().some(node=>node.type===type),type);
 });
