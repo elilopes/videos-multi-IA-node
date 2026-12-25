@@ -53,7 +53,8 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
    const clip=input.clips[i];if(!SAFE_ID.test(String(clip.objectId||'')))throw bad('Vídeo ausente ou referência inválida no clipe '+(i+1)+'.');
    const item=await objectStorage.get(projectId,String(clip.objectId));
    const media=await probe(item.path);if(!media.video||media.duration<=0)throw bad('O arquivo do clipe '+(i+1)+' não contém vídeo decodificável.',422);
-   const duration=number(clip.duration,media.duration,.25,media.duration);
+   const trimStart=number(clip.trimStart,0,0,Math.max(0,media.duration-.25));
+    const duration=number(clip.duration,media.duration-trimStart,.25,media.duration-trimStart);
    const transition=TRANSITIONS.has(clip.transition)?clip.transition:'cut';
    inputs.push({path:item.path,type:'video'});clipData.push({clip,media,duration,transition});
   }
@@ -66,7 +67,7 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
   }
   const visualAssets=new Map(),pixelMaskAssets=new Map();
   for(const edit of visualEdits){
-   const target=clipData.find(({clip})=>edit.clipId?String(clip.id)===String(edit.clipId):String(clip.videoId||'')===String(edit.videoId));
+   const target=clipData.find(({clip})=>edit.clipId?String(clip.id||clip.objectId)===String(edit.clipId):String(clip.videoId||'')===String(edit.videoId));
    if(!target)throw bad('O efeito visual referencia um vídeo que não está na timeline.');
    if(edit.kind==='overlay'){
     if(visualAssets.has(edit.assetId))continue;
@@ -99,7 +100,8 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
    const {clip,duration,media}=clipData[i],brightness=number(clip.brightness,0,-50,50)/100,contrast=number(clip.contrast,100,50,200)/100,saturation=number(clip.saturation,100,0,200)/100;
    let current='vbase'+i;clipLabels.push(current);
    let source='clipbase'+i;
-   filters.push('['+i+':v:0]trim=duration='+duration.toFixed(3)+',setpts=PTS-STARTPTS['+source+']');
+   const trimStart=number(clip.trimStart,0,0,Math.max(0,media.duration-duration));
+    filters.push('['+i+':v:0]trim=start='+trimStart.toFixed(3)+':duration='+duration.toFixed(3)+',setpts=PTS-STARTPTS['+source+']');
    if(clip.stabilize===true){
     const stabilized='clipstab'+i;
     filters.push('['+source+']deshake=rx=32:ry=32:edge=mirror['+stabilized+']');
@@ -140,7 +142,7 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
    filters.push('['+source+']'+filterChain.join(',')+'['+current+']');
    let effectIndex=0;
    for(const edit of visualEdits){
-    if(edit.clipId?String(edit.clipId)!==String(clip.id):String(edit.videoId)!==String(clip.videoId||''))continue;
+    if(edit.clipId?String(edit.clipId)!==String(clip.id||clip.objectId):String(edit.videoId)!==String(clip.videoId||''))continue;
     const localStart=Number(edit.startAt)-clipCoordinateStarts[i],localEnd=localStart+Number(edit.duration);
     if(localEnd<=0||localStart>=duration)continue;
     const start=Math.max(0,localStart),end=Math.min(duration,localEnd);
@@ -181,7 +183,7 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
    clipLabels[i]=finalLabel;
    if(media.audioPresent&&number(clip.audioGain,100,0,200)>0){
     const a='aclip'+i;audioLabels.push(a);
-    filters.push('['+i+':a:0]atrim=duration='+duration.toFixed(3)+',asetpts=PTS-STARTPTS,volume='+(number(clip.audioGain,100,0,200)/100).toFixed(3)+',adelay='+Math.round(clipTimelineStarts[i]*1000)+'|'+Math.round(clipTimelineStarts[i]*1000)+'['+a+']');
+    filters.push('['+i+':a:0]atrim=start='+number(clip.trimStart,0,0,Math.max(0,media.duration-duration)).toFixed(3)+':duration='+duration.toFixed(3)+',asetpts=PTS-STARTPTS,volume='+(number(clip.audioGain,100,0,200)/100).toFixed(3)+',adelay='+Math.round(clipTimelineStarts[i]*1000)+'|'+Math.round(clipTimelineStarts[i]*1000)+'['+a+']');
    }
   }
   let current=clipLabels[0];
