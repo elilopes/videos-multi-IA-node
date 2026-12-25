@@ -40,7 +40,7 @@ export default function OfflineVideoModelsPanel({onNotice}:{onNotice:(message:st
  const runtimeOf=(model:Model):Runtime=>{const saved=choices[model.id];return saved&&model.runtimes.includes(saved)?saved:model.runtimes[0]||'native';};
  const refresh=async()=>{const [hardwareResult,pythonResult,modelsResult]=await Promise.all([fetch('/api/local/hardware',{credentials:'same-origin'}).then(readApiJson).catch(()=>null),fetch('/api/local/python-runtime',{credentials:'same-origin'}).then(readApiJson).catch(()=>null),fetch('/api/local/models',{credentials:'same-origin'}).then(readApiJson).catch(()=>({models:[]}))]);setHardware(hardwareResult);setPython(pythonResult);setInstalledModels(modelsResult.models||[]);};
  useEffect(()=>{void refresh();},[]);
- const chooseRuntime=(model:Model,next:Runtime)=>{setRuntime(next);const value={...choices,[model.id]:next};setChoices(value);localStorage.setItem(STORAGE,JSON.stringify(value));};
+ const chooseRuntime=(model:Model,next:Runtime)=>{setRuntime(next);const value={...choices,[model.id]:next};setChoices(value);localStorage.setItem(STORAGE,JSON.stringify(value));window.dispatchEvent(new CustomEvent('multiai-offline-runtime-changed',{detail:{[model.id]:next}}));};
  const request=async(action:string)=>{
   if(!selected)return;setBusy(action);setError('');
   try{

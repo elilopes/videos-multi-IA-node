@@ -7,7 +7,7 @@ import { isProviderEnabled, subscribeProviderPreferences } from '../lib/provider
 type Job = { id:string; projectId:string; videoId:string; providerId:'kling'|'veo'|'runway'|'replicate'|'fal'; status:string; prompt:string; model?:string; mode?:string; durationSeconds?:number; resolution?:string; aspectRatio?:string; extensionJob?:boolean; continuationJob?:boolean; parentJobId?:string; extensionSeconds?:number; continuationSeconds?:number; sourceDurationSeconds?:number; resultUrl?:string|null; resultStorageUri?:string|null; error?:string; cancellationNote?:string; pollError?:string; cancelSupported?:boolean; createdAt?:string; updatedAt?:string };
 const labels:Record<string,string>={submitting:'Enviando',queued:'Na fila',running:'Gerando',succeeded:'Concluído',failed:'Falhou',cancelled:'Cancelado',cancel_requested:'Cancelamento solicitado',cancelled_local:'Acompanhamento encerrado',submission_unknown:'Verificação necessária'};
 const orchestrationLabels:Record<string,string>={queued:'Na fila',submitting:'Submetendo ao provedor',submitted:'Aceito pelo provedor',running:'Gerando',succeeded:'Concluído',failed:'Falhou',cancelled:'Cancelado',interrupted:'Interrompido'};
-const readOfflineRuntime=(id:string):'diffusers'|'native'=>{try{const saved=JSON.parse(localStorage.getItem('multiai-offline-runtime-v1')||'{}');return saved[id]==='native'||(!saved[id]&&id==='opensora')?'native':'diffusers';}catch{return id==='opensora'?'native':'diffusers';}};
+const readOfflineRuntime=(id:string):'diffusers'|'native'=>{try{const saved=JSON.parse(localStorage.getItem('multiai-native-offline-runtime-v2')||'{}');if(saved[id]==='native'||saved[id]==='diffusers')return saved[id];}catch{}return ['cog2','cog5','cog15','svd'].includes(id)?'diffusers':'native';};
 
 export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{projectId:string;videos:GeneratedVideo[];onNotice:(message:string)=>void;onRefresh:()=>Promise<void>}){
  const [jobs,setJobs]=useState<Job[]>([]);
@@ -192,8 +192,8 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
     if(diffusersDtype==='bfloat16'&&check.features?.cuda&&!check.features?.bf16)throw new Error('A GPU detectada não oferece BF16.');
     if(diffusersQuant!=='none'&&(!check.features?.cuda||!check.features?.bitsandbytes))throw new Error('A quantização selecionada exige CUDA e bitsandbytes detectados no runtime.');
     const gpu=check.memory?.cuda?.devices?.[0],estimated=check.memoryEstimate?.estimatedPeakBytes;
-    if(diffusersDevice==='cuda'&&!gpu)throw new Error('CUDA foi selecionado, mas nenhuma GPU CUDA foi detectada pelo PyTorch.');
-    if(diffusersDevice==='mps'&&!check.features?.mps)throw new Error('Apple MPS foi selecionado, mas o PyTorch não detectou suporte MPS neste dispositivo.');
+    if(check.ready&&diffusersDevice==='cuda'&&!gpu)throw new Error('CUDA foi selecionado, mas nenhuma GPU CUDA foi detectada pelo PyTorch.');
+    if(check.ready&&diffusersDevice==='mps'&&!check.features?.mps)throw new Error('Apple MPS foi selecionado, mas o PyTorch não detectou suporte MPS neste dispositivo.');
     if(diffusersDevice==='cpu'&&diffusersOffload!=='none')throw new Error('CPU explícita não usa enable_model_cpu_offload/sequential; selecione offload=Sem offload.');
     if(diffusersOffload==='none'&&gpu&&estimated&&gpu.freeBytes<estimated){
      if(diffusersQuant==='none'&&diffusersDevice!=='cpu'){
