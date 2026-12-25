@@ -119,6 +119,18 @@ def main():
    for index,frame in enumerate(selected):
     target=os.path.join(folder,'frame-%06d.png'%index);frame.save(target,format='PNG');paths.append(target)
    respond(True,{'framePaths':paths,'count':len(paths),'sourceStart':start,'stride':stride});return
+  if op=='encode_frames':
+   from PIL import Image
+   from diffusers.utils import export_to_video
+   paths=p.get('framePaths')
+   if not isinstance(paths,list) or not paths or len(paths)>1000: raise RuntimeError('A sequência deve conter de 1 a 1000 frames.')
+   fps=float(p.get('fps',24))
+   if not 1<=fps<=120: raise RuntimeError('FPS deve estar entre 1 e 120.')
+   frames=[Image.open(checked_media(source)).convert('RGB') for source in paths]
+   filename='frames-'+uuid.uuid4().hex+'.mp4';target=os.path.join(output_root,filename)
+   export_to_video(frames,target,fps=fps)
+   if not os.path.isfile(target) or os.path.getsize(target)<1024: raise RuntimeError('A codificação da sequência de frames não produziu um vídeo válido.')
+   respond(True,{'path':target,'frames':len(frames),'fps':fps,'sizeBytes':os.path.getsize(target)});return
   if op=='transform_frames':
    from PIL import Image,ImageOps
    paths=p.get('framePaths')
