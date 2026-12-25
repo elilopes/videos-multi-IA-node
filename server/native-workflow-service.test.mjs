@@ -97,13 +97,13 @@ test('native workflow service registers typed timeline and post-production opera
 test('architecture contracts reject invalid LTX dimensions and temporal cadence',async()=>{
  const library=createNativeNodeLibrary();
  const service=createNativeWorkflowService({nodeTypes:library.nodeTypes});
- const workflow=createWorkflow({id:'ltx-invalid',nodes:[{id:'generate',type:'video.generate',inputs:{modelId:'ltx23',frames:24,width:854,height:480,steps:20,prompt:'scene'}}]});
+ const workflow=createWorkflow({id:'ltx-invalid',nodes:[{id:'generate',type:'video.generate',inputs:{model:{modelId:'ltx23'},modelId:'ltx23',frames:24,width:854,height:480,steps:20,prompt:'scene'}}]});
  await assert.rejects(()=>service.save(workflow),error=>error.code==='NATIVE_WORKFLOW_INVALID'&&/múltiplo de 32|1 \+ k×8/.test(error.message));
 });
 test('architecture contracts accept aligned Wan generation parameters',async()=>{
  const library=createNativeNodeLibrary();
  const service=createNativeWorkflowService({nodeTypes:library.nodeTypes});
- const workflow=createWorkflow({id:'wan-valid',nodes:[{id:'generate',type:'video.generate',inputs:{modelId:'wan22',frames:25,width:832,height:480,steps:20,prompt:'scene'}}]});
+ const workflow=createWorkflow({id:'wan-valid',nodes:[{id:'generate',type:'video.generate',inputs:{model:{modelId:'wan22'},modelId:'wan22',frames:25,width:832,height:480,steps:20,prompt:'scene'}}]});
  const saved=await service.save(workflow);assert.equal(saved.id,'wan-valid');
 });
 test('post-production render operator delegates to the injected FFmpeg service',async()=>{
