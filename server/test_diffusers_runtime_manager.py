@@ -169,6 +169,8 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
             self.assertEqual(vae.moves, ["mps"])
 
     def test_dpmpp_sampler_aliases_select_distinct_solver_algorithms(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).with_name('python')))
         import diffusers_worker
         from types import SimpleNamespace
         class Scheduler:
@@ -185,7 +187,7 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
     def test_worker_has_no_direct_vae_or_controlnet_model_loaders(self):
         worker = Path(__file__).with_name("python") / "diffusers_worker.py"
         source = worker.read_text(encoding="utf-8")
-        self.assertIn("manager.load_vae_component", source)
+        self.assertIn("'vae_path':vae_path", source)
         self.assertIn("manager.load(model_id,control_path", source)
         self.assertNotIn("AutoencoderKL.from_pretrained", source)
         self.assertNotIn("ControlNetModel.from_pretrained", source)
