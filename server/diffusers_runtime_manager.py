@@ -43,6 +43,14 @@ PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
         "mode_classes": {}, "quantizable_components": [], "lora": True,
         "tasks": ["text-to-video"],
     },
+    "wan-vace": {
+        "version": ">=0.34.0,<1.0", "class": "diffusers.WanPipeline",
+        "control_pipeline_class": "diffusers.WanVACEPipeline",
+        "control_video_tasks": ["text-to-video"],
+        "vae_class": "diffusers.AutoencoderKLWan",
+        "mode_classes": {}, "quantizable_components": [], "lora": True,
+        "tasks": ["text-to-video"],
+    },
     "hunyuan": {
         "version": ">=0.32.0,<1.0", "class": "diffusers.HunyuanVideoPipeline",
         "mode_classes": {}, "quantizable_components": [], "lora": True,

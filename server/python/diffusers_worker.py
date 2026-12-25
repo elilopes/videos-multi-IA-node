@@ -28,6 +28,22 @@ def configure_scheduler(pipe,diffusers,name):
 PIPELINE_MANAGERS = OrderedDict()
 PIPELINE_CACHE_LIMIT = max(1, min(8, int(os.environ.get('MULTIAI_DIFFUSERS_PIPELINE_CACHE_SIZE', '2'))))
 
+def build_pipeline_cache_key(model_id, model_path, mode, options):
+ return json.dumps({'modelId':model_id,'modelPath':model_path,'mode':mode,'options':options},sort_keys=True)
+
+def get_cached_pipeline_manager(cache_key, manager_factory):
+ manager=PIPELINE_MANAGERS.get(cache_key)
+ cache_hit=manager is not None
+ if cache_hit:
+  PIPELINE_MANAGERS.move_to_end(cache_key)
+ else:
+  manager=manager_factory()
+  PIPELINE_MANAGERS[cache_key]=manager
+  while len(PIPELINE_MANAGERS)>PIPELINE_CACHE_LIMIT:
+   _,evicted=PIPELINE_MANAGERS.popitem(last=False)
+   evicted.unload()
+ return manager,cache_hit
+
 def respond(ok,data=None,error=None):
  print(json.dumps({'ok':ok,'data':data,'error':error},ensure_ascii=False,default=str),flush=True)
 def main():
@@ -99,46 +115,43 @@ def main():
    manager.unload();respond(True,info);return
   if op in ('sample','generate_video'):
    model_id_hint=str(p.get('modelId') or '').lower()
-   animatediff_control_mode=model_id_hint=='animatediff-controlnet' or str(p.get('controlAdapter') or '')=='animatediff-controlnet'
-   control_video_mode=bool(p.get('controlnetPath')) and not animatediff_control_mode
+   control_adapter=str(p.get('controlAdapter') or '').lower()
+   animatediff_control_mode=model_id_hint=='animatediff-controlnet' or control_adapter=='animatediff-controlnet'
+   wan_vace_mode=model_id_hint=='wan-vace' or control_adapter=='wan-vace-control'
+   cogvideox_control_mode=bool(p.get('controlnetPath')) and not animatediff_control_mode and not wan_vace_mode
+   control_video_mode=cogvideox_control_mode or wan_vace_mode
    if animatediff_control_mode and (not p.get('controlnetPath') or not p.get('motionAdapterPath') or not p.get('imagePath')):
     raise RuntimeError('AnimateDiff ControlNet exige ControlNet, MotionAdapter e imagem de controle conectados.')
    if control_video_mode and not p.get('controlVideoPath'):
-    raise RuntimeError('CogVideoX Fun Control exige um vídeo conectado ao nó Video Control Input.')
+    raise RuntimeError(('Wan VACE exige um vídeo de controle conectado ao nó Video Control Input.' if wan_vace_mode else 'CogVideoX Fun Control exige um vídeo conectado ao nó Video Control Input.'))
    if p.get('controlVideoPath') and not control_video_mode:
     raise RuntimeError('Um vídeo de controle exige um pipeline CogVideoX Fun Control conectado.')
    if control_video_mode and p.get('imagePath'):
-    raise RuntimeError('CogVideoX Fun Control é um adaptador text-to-video; não combine control_video com image-to-video.')
+    raise RuntimeError('Os adaptadores de vídeo controlado exigem um clipe de controle; não combine este fluxo com image-to-video.')
    if p.get('controlImagePath'):
     raise RuntimeError('Este adaptador de vídeo usa um clipe de controle (video.control.load), não uma imagem control_image.');
-   model=checked(p.get('controlnetPath') if control_video_mode else p.get('modelPath'))
+   model=checked(p.get('modelPath') if wan_vace_mode else (p.get('controlnetPath') if cogvideox_control_mode else p.get('modelPath')))
    prompt=str(p.get('prompt') or '').strip()
    if not prompt: raise ValueError('O prompt do pipeline de vídeo está vazio.')
    from diffusers_runtime_manager import DiffusersRuntimeManager
    manager=DiffusersRuntimeManager()
-   model_id=str(p.get('modelId') or os.path.basename(model))
-   mode='text-to-video' if animatediff_control_mode else ('image-to-video' if p.get('imagePath') or p.get('mode')=='image-to-video' else 'text-to-video')
+   model_id='wan-vace' if wan_vace_mode else str(p.get('modelId') or os.path.basename(model))
+   mode='text-to-video' if (animatediff_control_mode or wan_vace_mode) else ('image-to-video' if p.get('imagePath') or p.get('mode')=='image-to-video' else 'text-to-video')
    loras=[{'name':item.get('name'),'path':item.get('path'),'weight':item.get('weight',1.0)} for item in p.get('loras',[]) if item.get('name') or item.get('path')]
    if p.get('loraPath'): loras.append({'path':checked(p['loraPath']),'weight':float(p.get('loraScale',1.0))})
-   base_model_path=checked(p.get('modelPath')) if control_video_mode else model
+   base_model_path=model if wan_vace_mode else (checked(p.get('modelPath')) if cogvideox_control_mode else model)
    options={'model_path':base_model_path,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none'),'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'device':str(p.get('device') or 'auto'),'loras':loras,'control_video':control_video_mode,'controlnet_path':checked(p['controlnetPath']) if animatediff_control_mode else None,'motion_adapter_path':checked(p['motionAdapterPath']) if animatediff_control_mode else None,'vae_path':checked(p['vaePath']) if p.get('vaePath') else None}
-   cache_key=json.dumps({'modelId':model_id,'modelPath':model,'mode':mode,'options':options},sort_keys=True)
-   manager=PIPELINE_MANAGERS.get(cache_key)
-   if manager is not None:
-    PIPELINE_MANAGERS.move_to_end(cache_key)
-   else:
-    manager=DiffusersRuntimeManager()
-    PIPELINE_MANAGERS[cache_key]=manager
-    while len(PIPELINE_MANAGERS)>PIPELINE_CACHE_LIMIT:
-     _,evicted=PIPELINE_MANAGERS.popitem(last=False)
-     evicted.unload()
+   cache_key=build_pipeline_cache_key(model_id,model,mode,options)
+   manager,cache_hit=get_cached_pipeline_manager(cache_key,DiffusersRuntimeManager)
    pipe=manager.load(model_id,model,mode,options)
    execution_device=manager.device
+   frames=max(8,min(241,int(p.get('frames',49))))
    control_frames=None
    if control_video_mode:
     from diffusers.utils import load_video
-    control_frames=load_video(checked(p['controlVideoPath']))
+    control_frames=load_video(checked(p['controlVideoPath']))[:frames]
     if not control_frames: raise RuntimeError('O vídeo de controle não contém quadros decodificáveis.')
+    if wan_vace_mode and len(control_frames)<2: raise RuntimeError('Wan VACE exige ao menos dois quadros no vídeo de controle.')
    scheduler_value=str(p.get('scheduler') or '').lower()
    if scheduler_value in ('','default'): scheduler_value=str(p.get('sampler') or 'default').lower()
    scheduler_name=configure_scheduler(pipe,diffusers,scheduler_value)
@@ -146,9 +159,14 @@ def main():
    seed=int(p.get('seed',-1));actual_seed=seed if seed>=0 else int.from_bytes(os.urandom(4),'little');generator=torch.Generator(device='cpu' if execution_device=='mps' else execution_device).manual_seed(actual_seed)
    kwargs={'prompt':prompt,'num_inference_steps':steps,'generator':generator}
    guidance=float(p.get('guidanceScale',7));kwargs['guidance_scale']=max(0,min(30,guidance))
-   frames=max(8,min(241,int(p.get('frames',49))))
    if not control_video_mode: kwargs['num_frames']=frames
-   else: kwargs['control_video']=control_frames[:241]
+   elif wan_vace_mode:
+    from PIL import Image
+    kwargs['video']=control_frames
+    kwargs['mask']=[Image.new('L',frame.size,255) for frame in control_frames]
+    kwargs['num_frames']=len(control_frames)
+    kwargs['conditioning_scale']=float(p.get('controlnetScale',1.0))
+   else: kwargs['control_video']=control_frames
    if p.get('imagePath'):
     from PIL import Image
     image=Image.open(checked(p['imagePath'])).convert('RGB')
@@ -171,7 +189,7 @@ def main():
    filename='multiai-'+uuid.uuid4().hex+'.mp4';outputPath=os.path.join(outroot,filename)
    export_to_video(generated,outputPath,fps=max(1,min(60,int(p.get('fps',24)))))
    pipeline_class=pipe.__class__.__name__
-   respond(True,{'path':outputPath,'filename':filename,'frames':len(generated),'seed':actual_seed,'modelPath':model,'device':execution_device,'pipelineClass':pipeline_class});return
+   respond(True,{'path':outputPath,'filename':filename,'frames':len(generated),'seed':actual_seed,'modelPath':model,'device':execution_device,'pipelineClass':pipeline_class,'cacheHit':cache_hit,'controlAdapter':'wan-vace' if wan_vace_mode else ('cogvideox-fun-control' if cogvideox_control_mode else ('animatediff-controlnet' if animatediff_control_mode else None))});return
   if op=='load_image':
    from PIL import Image
    image=Image.open(checked(p['path'])).convert('RGB')

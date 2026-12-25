@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildPythonInstallPlan,isSupportedPythonVersion} from './python-runtime-manager.mjs';
+import {buildPythonInstallPlan,isSupportedPythonVersion,selectPythonCandidate,buildPythonBootstrapPlan} from './python-runtime-manager.mjs';
 
 test('PyTorch index override is isolated to torch and torchvision installation',()=>{
  const plan=buildPythonInstallPlan({cacheDir:'/cache/pip',torchIndexUrl:'https://download.pytorch.org/whl/cu128',platform:'linux'});
@@ -25,4 +25,24 @@ test('Python environment provisioning only accepts supported interpreter minors'
  assert.equal(isSupportedPythonVersion('3.12.8'),true);
  assert.equal(isSupportedPythonVersion('3.9.19'),false);
  assert.equal(isSupportedPythonVersion('3.13.1'),false);
+});
+
+test('Python selection reuses a compatible existing environment before isolated provisioning',()=>{
+ const existing={available:true,compatible:true,managedEnvironment:false,executable:'/usr/bin/python3'};
+ const managed={available:true,compatible:true,managedEnvironment:true,executable:'/app/data/python-runtime/venv/bin/python'};
+ const incompatible={available:true,compatible:false,managedEnvironment:false,executable:'/usr/local/bin/python3.13',modules:{torch:true}};
+ assert.equal(selectPythonCandidate([incompatible,existing,managed],'auto'),existing);
+ assert.equal(selectPythonCandidate([incompatible,existing,managed],'isolated'),managed);
+ assert.equal(selectPythonCandidate([incompatible,existing],'isolated'),null);
+});
+
+test('Python bootstrap plan uses uv directly and has an explicit npx fallback',()=>{
+ const direct=buildPythonBootstrapPlan({uvCommand:'uv',pythonVersion:'3.12'});
+ assert.equal(direct.command,'uv');
+ assert.deepEqual(direct.installArgs,['python','install','3.12']);
+ assert.deepEqual(direct.findArgs,['python','find','3.12']);
+ const fallback=buildPythonBootstrapPlan({pythonVersion:'3.12',useNpxFallback:true});
+ assert.equal(fallback.command,'npx');
+ assert.deepEqual(fallback.installArgs,['--yes','@astral-sh/uv','python','install','3.12']);
+ assert.deepEqual(fallback.findArgs,['--yes','@astral-sh/uv','python','find','3.12']);
 });

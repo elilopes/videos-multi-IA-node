@@ -3,8 +3,10 @@ on:
   workflow_dispatch:
     inputs:
       device:
-        description: "Dispositivo de inferência (auto, cuda, mps ou cpu)"
+        description: "Dispositivo de inferência (auto, cuda ou mps; use auto ao selecionar todas as plataformas)"
         required: false
+        type: choice
+        options: ["auto", "cuda", "mps"]
         default: "auto"
 jobs:
   real-inference:
@@ -26,6 +28,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Verify FFmpeg tools are installed on the hardware runner
+        run: |
+          ffmpeg -version
+          ffprobe -version
       - name: Run real local video inference and validate MP4
         run: npm run test:real-inference
         env:

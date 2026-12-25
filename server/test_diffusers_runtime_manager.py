@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -233,8 +234,82 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
             })
             self.assertIsInstance(pipeline, Pipeline)
             self.assertEqual(pipeline.base_path, str(base))
-            self.assertEqual(pipeline.components["controlnet"].path, str(control))
-            self.assertEqual(pipeline.components["motion_adapter"].path, str(motion))
+            self.assertTrue(os.path.samefile(pipeline.components["controlnet"].path, str(control)))
+            self.assertTrue(os.path.samefile(pipeline.components["motion_adapter"].path, str(motion)))
+
+    def test_wan_vace_uses_its_native_control_video_pipeline(self):
+        import sys
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import patch
+        class Pipeline:
+            @classmethod
+            def from_pretrained(cls, path, **kwargs):
+                instance = cls()
+                instance.loaded_path = path
+                return instance
+            def to(self, device): self.device = device; return self
+        fake_diffusers = ModuleType("diffusers")
+        fake_diffusers.__version__ = "0.35.0"
+        fake_diffusers.WanPipeline = Pipeline
+        fake_diffusers.WanVACEPipeline = Pipeline
+        fake_torch = ModuleType("torch")
+        fake_torch.float32 = "float32"; fake_torch.float16 = "float16"; fake_torch.bfloat16 = "bfloat16"
+        fake_torch.cuda = SimpleNamespace(is_available=lambda: False)
+        fake_torch.backends = SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False))
+        with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {"torch": fake_torch, "diffusers": fake_diffusers}), patch("diffusers_runtime_manager._version_ok", return_value=True):
+            manager = DiffusersRuntimeManager()
+            pipeline = manager.load("wan-vace", folder, "text-to-video", {
+                "device": "cpu", "dtype": "float32", "offload": "none",
+                "quantization": "none", "control_video": True, "loras": [],
+            })
+            self.assertIsInstance(pipeline, Pipeline)
+            self.assertEqual(Path(pipeline.loaded_path).resolve(), Path(folder).resolve())
+            self.assertEqual(manager.spec["control_pipeline_class"], "diffusers.WanVACEPipeline")
+
+    def test_hunyuan_and_ltx_do_not_claim_unimplemented_video_controlnet(self):
+        import sys
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import patch
+        fake_diffusers = ModuleType("diffusers")
+        fake_diffusers.__version__ = "0.35.0"
+        fake_torch = ModuleType("torch")
+        fake_torch.float32 = "float32"; fake_torch.float16 = "float16"; fake_torch.bfloat16 = "bfloat16"
+        fake_torch.cuda = SimpleNamespace(is_available=lambda: False)
+        fake_torch.backends = SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False))
+        with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {"torch": fake_torch, "diffusers": fake_diffusers}), patch("diffusers_runtime_manager._version_ok", return_value=True):
+            for model_id in ("hunyuan", "ltx"):
+                manager = DiffusersRuntimeManager()
+                with self.assertRaisesRegex(RuntimeError, "não declara condicionamento de vídeo"):
+                    manager.load(model_id, folder, "text-to-video", {
+                        "device": "cpu", "dtype": "float32", "offload": "none",
+                        "quantization": "none", "control_video": True,
+                    })
+
+    def test_persistent_worker_pipeline_cache_reuses_entries_and_evicts_lru(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).with_name("python")))
+        import diffusers_worker
+        class FakeManager:
+            def __init__(self): self.unloaded = False
+            def unload(self): self.unloaded = True
+        original_limit = diffusers_worker.PIPELINE_CACHE_LIMIT
+        diffusers_worker.PIPELINE_MANAGERS.clear()
+        diffusers_worker.PIPELINE_CACHE_LIMIT = 2
+        try:
+            first, hit = diffusers_worker.get_cached_pipeline_manager("first", FakeManager)
+            self.assertFalse(hit)
+            reused, hit = diffusers_worker.get_cached_pipeline_manager("first", FakeManager)
+            self.assertTrue(hit)
+            self.assertIs(first, reused)
+            diffusers_worker.get_cached_pipeline_manager("second", FakeManager)
+            diffusers_worker.get_cached_pipeline_manager("third", FakeManager)
+            self.assertNotIn("first", diffusers_worker.PIPELINE_MANAGERS)
+            self.assertTrue(first.unloaded)
+            self.assertEqual(list(diffusers_worker.PIPELINE_MANAGERS.keys()), ["second", "third"])
+        finally:
+            for manager in diffusers_worker.PIPELINE_MANAGERS.values(): manager.unload()
+            diffusers_worker.PIPELINE_MANAGERS.clear()
+            diffusers_worker.PIPELINE_CACHE_LIMIT = original_limit
 
     def test_diffusers_worker_source_compiles(self):
         worker = Path(__file__).with_name("python") / "diffusers_worker.py"

@@ -42,12 +42,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install Node dependencies
+        run: npm install
       - name: Build frontend assets required by Tauri
-        run: |
-          npm install
-          npm run build
-          npm run test:workflow
-          python -m unittest discover -s server -p 'test_*.py' -v
+        run: npm run build
+      - name: Run native workflow and persistent-worker tests
+        run: npm run test:workflow
+      - name: Run Diffusers adapter and cache contract tests
+        run: python -m unittest discover -s server -p 'test_*.py' -v
       - uses: dtolnay/rust-toolchain@stable
       - name: Validate native Windows PowerShell installer syntax
         shell: pwsh

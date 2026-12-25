@@ -62,6 +62,23 @@ const versionAtLeast=(value,minimum)=>{
 
 export const isSupportedPythonVersion=value=>versionAtLeast(value,'3.10')&&!versionAtLeast(value,'3.13');
 
+export function selectPythonCandidate(results, preference='auto'){
+ const compatible=results.filter(item=>item.compatible);
+ if(preference==='isolated')return compatible.find(item=>item.managedEnvironment)||null;
+ return compatible.find(item=>!item.managedEnvironment)||compatible[0]||results.find(item=>item.modules?.torch)||results.find(item=>item.available)||null;
+}
+
+export function buildPythonBootstrapPlan({uvCommand='uv',pythonVersion='3.12',useNpxFallback=false}={}){
+ const prefix=useNpxFallback?['--yes','@astral-sh/uv']:[];
+ return {
+  command:useNpxFallback?'npx':uvCommand,
+  version:pythonVersion,
+  probeArgs:['--version'],
+  installArgs:[...prefix,'python','install',pythonVersion],
+  findArgs:[...prefix,'python','find',pythonVersion],
+ };
+}
+
 function waitForProvision(promise,signal){
  if(!signal)return promise;
  if(signal.aborted)return Promise.reject(Object.assign(new Error('Execução Python cancelada.'),{status:499,code:'WORKFLOW_CANCELLED'}));
@@ -112,9 +129,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
   }
   const preference=String(process.env.MULTIAI_PYTHON_PREFERENCE||'auto');
   const compatible=results.filter(item=>item.compatible);
-  const preferred=preference==='isolated'
-   ?compatible.find(item=>item.managedEnvironment)||null
-   :compatible.find(item=>!item.managedEnvironment)||compatible[0]||results.find(item=>item.modules?.torch)||results.find(item=>item.available)||null;
+  const preferred=selectPythonCandidate(results,preference);
   cached={
    platform:process.platform,arch:process.arch,host:'backend-node',modelsRoot,
    pythonEnvironment:envPath,cacheRoot,cacheDirectories:runtimeEnv,
@@ -141,11 +156,12 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
    let base=baseCandidate?.executable;
    if(!base){
     try{
-     let launcher=uvCommand,launcherPrefix=[];
-     try{await run(launcher,['--version'],20000,'',signal,runtimeEnv);}
-     catch(error){if(error.code==='WORKFLOW_CANCELLED')throw error;launcher='npx';launcherPrefix=['--yes','@astral-sh/uv'];}
-     await run(launcher,[...launcherPrefix,'python','install','3.12'],1800000,'',signal,runtimeEnv);
-     const located=await run(launcher,[...launcherPrefix,'python','find','3.12'],30000,'',signal,runtimeEnv);
+     let useNpxFallback=false;
+     try{await run(uvCommand,['--version'],20000,'',signal,runtimeEnv);}
+     catch(error){if(error.code==='WORKFLOW_CANCELLED')throw error;useNpxFallback=true;}
+     const bootstrap=buildPythonBootstrapPlan({uvCommand,pythonVersion:'3.12',useNpxFallback});
+     await run(bootstrap.command,bootstrap.installArgs,1800000,'',signal,runtimeEnv);
+     const located=await run(bootstrap.command,bootstrap.findArgs,30000,'',signal,runtimeEnv);
      base=located.stdout.trim().split(/\r?\n/).at(-1);
      if(!base)throw new Error('uv não retornou o caminho do Python instalado.');
      const probe=await run(base,['-c','import sys; print(sys.version.split()[0])'],20000,'',signal,runtimeEnv);
