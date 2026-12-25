@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 type WorkflowNode={id:string;type:string;inputs:Record<string,unknown>};
 type CatalogNode={type:string;category:string;title:string;inputs?:Record<string,{type?:string|string[];required?:boolean}>};
 type ModelOption={id?:string;name?:string;path:string;verified?:boolean};
-type Field={key:string;label:string;kind:'text'|'textarea'|'number'|'select'|'boolean'|'model'|'video'|'lines';required?:boolean;min?:number;max?:number;step?:number;placeholder?:string;help?:string;options?:Array<{value:string;label:string}>};
+type Field={key:string;label:string;kind:'text'|'textarea'|'number'|'select'|'boolean'|'model'|'video'|'lines'|'keyvalue';required?:boolean;min?:number;max?:number;step?:number;placeholder?:string;help?:string;options?:Array<{value:string;label:string}>};
 const options=(values:string[])=>values.map(value=>({value,label:value}));
 const commonSampling:Field[]=[
  {key:'prompt',label:'Prompt positivo',kind:'textarea',placeholder:'Descreva o vídeo…',help:'Pode permanecer vazio quando o prompt vier de uma conexão.'},
@@ -27,7 +27,7 @@ const fields:Record<string,Field[]>={
  'core.array':[{key:'items',label:'Itens (um por linha)',kind:'lines',help:'Cada linha será um elemento do array.'}],
  'core.concat':[{key:'separator',label:'Texto inicial',kind:'text'},{key:'joinWith',label:'Separador',kind:'text'}],
  'core.select':[{key:'key',label:'Chave de entrada',kind:'text',required:true},{key:'default',label:'Valor padrão',kind:'text'}],
- 'core.merge':[{key:'base',label:'Objeto base (JSON)',kind:'textarea',help:'Use apenas para objetos arbitrários; conexões podem fornecer os demais campos.'}],
+ 'core.merge':[{key:'base',label:'Campos do objeto base',kind:'keyvalue',help:'Edite cada chave e valor sem precisar escrever JSON.'}],
  'core.switch':[{key:'condition',label:'Condição',kind:'boolean'},{key:'whenTrue',label:'Valor se verdadeiro',kind:'text'},{key:'whenFalse',label:'Valor se falso',kind:'text'}],
  'core.math':[{key:'a',label:'Operando A',kind:'number',required:true},{key:'operation',label:'Operação',kind:'select',required:true,options:[{value:'add',label:'Somar'},{value:'subtract',label:'Subtrair'},{value:'multiply',label:'Multiplicar'},{value:'divide',label:'Dividir'}]},{key:'b',label:'Operando B',kind:'number',required:true}],
  'core.output':[{key:'value',label:'Valor de saída',kind:'text'}],
@@ -72,6 +72,13 @@ export default function NativeWorkflowNodeForm({node,catalogNode,models,onChange
   <div className="native-node-form-heading"><strong>{catalogNode?.title||node.type}</strong><small>{catalogNode?.category||'Operador'} · parâmetros tipados</small></div>
   {configured.map(field=>{
    const value=readValue(node.inputs,field.key);
+   if(field.kind==='keyvalue'){
+    let objectValue:Record<string,unknown>={};
+    if(value&&typeof value==='object'&&!Array.isArray(value))objectValue=value as Record<string,unknown>;
+    else if(typeof value==='string'){try{const parsed=JSON.parse(value);if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))objectValue=parsed;}catch{}}
+    const entries=Object.entries(objectValue);
+    return <div className="native-node-field" key={field.key}><span>{field.label}</span>{entries.map(([entryKey,entryValue],index)=><div className="native-node-lora-row" key={index}><input aria-label="Chave" value={entryKey} placeholder="Chave" onChange={event=>{const next={...objectValue};delete next[entryKey];next[event.target.value]=entryValue;update(field.key,next);}}/><input aria-label="Valor" value={String(entryValue??'')} placeholder="Valor" onChange={event=>update(field.key,{...objectValue,[entryKey]:event.target.value})}/><button type="button" className="secondary-button" onClick={()=>{const next={...objectValue};delete next[entryKey];update(field.key,next);}}>Remover</button></div>)}<button type="button" className="secondary-button" onClick={()=>{let key='novoCampo',index=1;while(key in objectValue)key='novoCampo'+index++;update(field.key,{...objectValue,[key]:''});}}>Adicionar campo</button>{field.help&&<small>{field.help}</small>}</div>;
+   }
    if(field.key==='base'&&field.kind==='textarea'){
     let display='';try{display=value?JSON.stringify(typeof value==='string'?JSON.parse(String(value)):value,null,2):'';}catch{display=String(value);}
     return <label className="native-node-field" key={field.key}><span>{field.label}</span><textarea rows={4} value={display} placeholder="{}" onChange={event=>{try{update(field.key,JSON.parse(event.target.value));}catch{update(field.key,event.target.value);}}}/>{field.help&&<small>{field.help}</small>}</label>;
