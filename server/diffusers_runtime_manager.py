@@ -321,11 +321,11 @@ class DiffusersRuntimeManager:
                 raise RuntimeError("Configuração LoRA inválida.")
             filename = str(item.get("path") or item.get("name", ""))
             weight = float(item.get("weight", 1.0))
-            if Path(filename).name != filename or filename in {"", ".", ".."}:
-                raise RuntimeError("Nome de LoRA inválido.")
+            candidate = Path(filename)
+            if not filename or candidate.name in {"", ".", ".."} or (not candidate.is_absolute() and candidate.name != filename):
+                raise RuntimeError("Nome ou caminho de LoRA inválido.")
             if not 0.0 <= weight <= 2.0:
                 raise RuntimeError("Peso LoRA deve estar entre 0 e 2.")
-            candidate = Path(filename)
             target = (candidate if candidate.is_absolute() else lora_root / candidate).resolve()
             if not target.is_file() or lora_root not in target.parents:
                 raise RuntimeError("LoRA local não encontrada: " + filename)
