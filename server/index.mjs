@@ -1070,9 +1070,6 @@ server.headersTimeout = 60 * 1000;
       return send(res, 200, result);
     }
 
-    if (url.pathname.startsWith('/api/comfyui/') || url.pathname === '/api/local-ai/comfyui-detect') {
-      return send(res, 410, { error: 'A integração ComfyUI foi aposentada. Use a engine nativa MultiAI; a conversão de JSON legado permanece disponível.', code: 'COMFYUI_RUNTIME_DEPRECATED' });
-    }
     if (url.pathname === '/api/local/models/download' && req.method === 'POST') {
       try { const input = await bodyJson(req, 8192); return send(res, 200, await localModelManager.download({ modelId: input.modelId, revision: input.revision, variant: input.variant })); }
       catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao baixar modelo para a biblioteca nativa.', code: error.code || 'MODEL_DOWNLOAD_FAILED' }); }
@@ -1092,7 +1089,7 @@ server.headersTimeout = 60 * 1000;
     if (url.pathname === '/api/workflows/native/import' && req.method === 'POST') {
       try {
         const input = await bodyJson(req, 12 * 1024 * 1024);
-        const converted = convertComfyWorkflow(input.workflow, { name: String(input.name || 'Imported workflow').slice(0, 200) });
+        const converted = convertLegacyWorkflow(input.workflow, { name: String(input.name || 'Imported workflow').slice(0, 200) });
         return send(res, 200, converted);
       } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao converter workflow.' }); }
     }
