@@ -283,3 +283,25 @@ test('queued jobs are restored after restart while uncertain submissions remain 
   assert.equal(orchestrator.list().find(job=>job.id===uncertainId)?.status,'interrupted');
  }finally{await orchestrator?.close();await rm(dir,{recursive:true,force:true});}
 });
+
+
+test('local inference shares the central queue but is serialized by the GPU safety limit',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-local-limit-'));
+ let orchestrator;
+ try{
+  let active=0,maxActive=0;const started=[];
+  orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>false,maxConcurrent:3,maxLocalConcurrent:1,runLocalVideo:async input=>{
+   active++;maxActive=Math.max(maxActive,active);started.push(input.videoId);
+   await new Promise(resolve=>setTimeout(resolve,35));active--;
+   return {assetId:'asset-'+input.videoId,resultUrl:'/asset/'+input.videoId};
+  }});
+  await orchestrator.recover();
+  await orchestrator.enqueue({providerId:'local',localRuntime:'workflow',workflowId:'workflow_a',projectId:'project_a',videoId:'video_a'});
+  await orchestrator.enqueue({providerId:'local',localRuntime:'workflow',workflowId:'workflow_b',projectId:'project_b',videoId:'video_b'});
+  const deadline=Date.now()+2000;
+  while(started.length<2&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.deepEqual(started,['video_a','video_b']);
+  assert.equal(maxActive,1);
+  assert.ok(orchestrator.list().every(job=>job.status==='succeeded'));
+ }finally{await orchestrator?.close();await rm(dir,{recursive:true,force:true});}
+});

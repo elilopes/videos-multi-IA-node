@@ -23,10 +23,11 @@ function pricingFromEnv(raw=process.env.MULTIAI_VIDEO_PRICING_JSON||'{}'){
   return result;
 }
 
-export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,getVideoJobs=()=>[],isConfigured,pricing=pricingFromEnv(),maxConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_CONCURRENT||3),maxProjectConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_PROJECT_CONCURRENT||2)}){
+export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,getVideoJobs=()=>[],isConfigured,pricing=pricingFromEnv(),maxConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_CONCURRENT||3),maxProjectConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_PROJECT_CONCURRENT||2),maxLocalConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_LOCAL_CONCURRENT||1)}){
   const globalLimit=Number.isFinite(maxConcurrent)?Math.max(1,Math.min(32,Math.floor(maxConcurrent))):3;
   const projectLimit=Number.isFinite(maxProjectConcurrent)?Math.max(1,Math.min(globalLimit,Math.floor(maxProjectConcurrent))):Math.min(2,globalLimit);
-  let jobs=[];let budgets={};let idempotency={};let queue=[];let active=0;let timer;let refreshing=false;const activeByProject=new Map();const pendingTasks=new Set();const controllers=new Map();let chain=Promise.resolve();
+  const localLimit=Number.isFinite(maxLocalConcurrent)?Math.max(1,Math.min(globalLimit,Math.floor(maxLocalConcurrent))):1;
+  let jobs=[];let budgets={};let idempotency={};let queue=[];let active=0;let localActive=0;let timer;let refreshing=false;const activeByProject=new Map();const pendingTasks=new Set();const controllers=new Map();let chain=Promise.resolve();
   const persist=()=>{chain=chain.then(async()=>{await fs.mkdir(path.dirname(statePath),{recursive:true,mode:0o700});const tmp=statePath+'.'+process.pid+'.tmp';await fs.writeFile(tmp,JSON.stringify({version:2,jobs,budgets,idempotency}),{mode:0o600});await fs.rename(tmp,statePath);await fs.chmod(statePath,0o600).catch(()=>{});});return chain;};
   const cost=(provider,model,duration)=>{const rate=pricing?.[provider]?.[model];return Number.isFinite(rate)?Math.round(rate*duration*10000)/10000:null;};
   const candidates=input=>{
@@ -75,9 +76,9 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
   const projectSpend=projectId=>jobs.filter(j=>j.projectId===projectId&&j.status!=='cancelled').reduce((sum,j)=>sum+(j.reservedCost||0),0);
   const pump=()=>{
     while(active<globalLimit){
-      const index=queue.findIndex(item=>(activeByProject.get(item.projectId)||0)<projectLimit);
+      const index=queue.findIndex(item=>(activeByProject.get(item.projectId)||0)<projectLimit&&(item.payload?.providerId!=='local'||localActive<localLimit));
       if(index<0)return;
-      const item=queue.splice(index,1)[0];active++;activeByProject.set(item.projectId,(activeByProject.get(item.projectId)||0)+1);
+      const item=queue.splice(index,1)[0];const isLocal=item.payload?.providerId==='local';active++;if(isLocal)localActive++;activeByProject.set(item.projectId,(activeByProject.get(item.projectId)||0)+1);
       const task=(async()=>{
         const job=jobs.find(j=>j.id===item.id);if(!job)return;
         job.status='submitting';job.startedAt=now();await persist();
@@ -97,7 +98,7 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
           }
           if(current.providerId!=='local'){job.status='submitted';job.videoJobId=result.id;job.providerId=current.providerId;job.model=current.model;job.actualEstimatedCost=current.estimatedCost;job.finishedAt=now();keepSlot=true;}
         }catch(error){job.status=localController?.signal.aborted||error.code==='WORKFLOW_CANCELLED'?'cancelled':'failed';job.error=job.status==='cancelled'?null:String(error.message||error).slice(0,1000);job.finishedAt=now();}
-        finally{controllers.delete(job.id);job.updatedAt=now();if(!keepSlot){active--;activeByProject.set(item.projectId,Math.max(0,(activeByProject.get(item.projectId)||1)-1));}await persist();pump();}
+        finally{controllers.delete(job.id);job.updatedAt=now();if(isLocal)localActive=Math.max(0,localActive-1);if(!keepSlot){active--;activeByProject.set(item.projectId,Math.max(0,(activeByProject.get(item.projectId)||1)-1));}await persist();pump();}
       })();
       pendingTasks.add(task);
       void task.finally(()=>pendingTasks.delete(task));
@@ -218,7 +219,7 @@ export function createVideoOrchestrator({statePath,submitVideo,runLocalVideo,get
     if(url.pathname===base+'/plan'&&req.method==='POST'){const input=await io.readJson(req);return io.send(res,200,{plan:plan(input)});}
     if(url.pathname===base+'/budget'&&req.method==='POST'){const input=await io.readJson(req);if(!validId(input.projectId))throw fail('projectId inválido.');if(input.budgetLimit===null){delete budgets[input.projectId];await persist();return io.send(res,200,{projectId:input.projectId,budgetLimit:null});}const value=Number(input.budgetLimit);if(!Number.isFinite(value)||value<0)throw fail('Limite de gastos inválido.');budgets[input.projectId]=value;await persist();return io.send(res,200,{projectId:input.projectId,budgetLimit:value});}
     if(url.pathname===base+'/jobs'&&req.method==='POST'){const input=await io.readJson(req,12*1024*1024);try{const result=await enqueue(input);return io.send(res,202,result);}catch(e){return io.send(res,e.status||400,{error:e.message||'Falha ao enfileirar cena.'});}}
-    if(url.pathname===base+'/jobs'&&req.method==='GET'){await refreshRemote();pump();const projectId=url.searchParams.get('projectId');return io.send(res,200,{jobs:jobs.filter(j=>!projectId||j.projectId===projectId).map(safeJob),queued:queue.length,active,budgetLimit:budgets[projectId]??null,committedEstimate:projectId?projectSpend(projectId):null});}
+    if(url.pathname===base+'/jobs'&&req.method==='GET'){await refreshRemote();pump();const projectId=url.searchParams.get('projectId');return io.send(res,200,{jobs:jobs.filter(j=>!projectId||j.projectId===projectId).map(safeJob),queued:queue.length,active,localActive,localLimit,budgetLimit:budgets[projectId]??null,committedEstimate:projectId?projectSpend(projectId):null});}
     const match=url.pathname.match(/^\/api\/video-orchestrator\/jobs\/([a-f0-9-]{36})\/(retry)$/);
     if(match&&req.method==='POST'){try{return io.send(res,202,{result:await retry(match[1])});}catch(e){return io.send(res,e.status||400,{error:e.message});}}
     return false;

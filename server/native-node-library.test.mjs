@@ -26,3 +26,13 @@ test('native node catalog exposes a video control input and CogVideoX Fun contro
  assert.ok(catalog.some(node=>node.type==='video.control.load'));
  assert.equal(library.nodeTypes['video.generate'].inputs.controlVideo.type,'object');
 });
+
+
+test('control video loader rejects non-video files before Python inference',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-control-video-'));
+ try{
+  await writeFile(path.join(dir,'not-video.txt'),'x');
+  const library=createNativeNodeLibrary({modelsRoot:dir,pythonRuntime:{invoke:async()=>{throw new Error('must not invoke');}}});
+  await assert.rejects(()=>library.nodeTypes['video.control.load'].execute({node:{id:'control',inputs:{path:'not-video.txt'}}}),error=>error.code==='CONTROL_VIDEO_INVALID');
+ }finally{await rm(dir,{recursive:true,force:true});}
+});

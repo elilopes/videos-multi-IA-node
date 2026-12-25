@@ -1,5 +1,29 @@
 import json,sys,os,traceback,uuid,inspect
 sys.path.insert(0,os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+def configure_scheduler(pipe,diffusers,name):
+ name=str(name or 'default').lower()
+ aliases={'dpm++':'dpmpp_2m','dpm++_2m':'dpmpp_2m','dpm++_sde':'dpmpp_sde','euler_ancestral':'euler_a'}
+ name=aliases.get(name,name)
+ if name in ('','default'): return 'default'
+ specs={
+  'euler':('EulerDiscreteScheduler',{}),
+  'euler_a':('EulerAncestralDiscreteScheduler',{}),
+  'dpmpp_2m':('DPMSolverMultistepScheduler',{'algorithm_type':'dpmsolver++','solver_order':2}),
+  'dpmpp_sde':('DPMSolverMultistepScheduler',{'algorithm_type':'sde-dpmsolver++','solver_order':2}),
+  'ddim':('DDIMScheduler',{}),'heun':('HeunDiscreteScheduler',{}),
+  'lms':('LMSDiscreteScheduler',{}),'pndm':('PNDMScheduler',{}),
+  'unipc':('UniPCMultistepScheduler',{}),'deis':('DEISMultistepScheduler',{}),
+  'tcd':('TangentialSchurDecompositionScheduler',{}),
+  'flowmatch_euler':('FlowMatchEulerDiscreteScheduler',{})
+ }
+ if name not in specs: raise RuntimeError('Sampler/scheduler não reconhecido: '+name)
+ class_name,overrides=specs[name]
+ scheduler_class=getattr(diffusers,class_name,None)
+ if scheduler_class is None: raise RuntimeError('Scheduler '+name+' não está disponível nesta versão do Diffusers.')
+ try: pipe.scheduler=scheduler_class.from_config(pipe.scheduler.config,**overrides)
+ except Exception as exc: raise RuntimeError('Scheduler '+name+' incompatível com '+pipe.__class__.__name__+': '+str(exc))
+ return name
+
 def respond(ok,data=None,error=None):
  print(json.dumps({'ok':ok,'data':data,'error':error},ensure_ascii=False,default=str),flush=True)
 def main():
@@ -14,19 +38,13 @@ def main():
   dtype=torch.float16 if device in ('cuda','mps') else torch.float32
   if op=='inspect':
    respond(True,{'torch':torch.__version__,'diffusers':diffusers.__version__,'device':device});return
-  from diffusers import DiffusionPipeline,AutoencoderKL,ControlNetModel
+  from diffusers import DiffusionPipeline
   root=os.path.realpath(p.get('modelsRoot') or 'data/models')
   def checked(value):
    value=os.path.realpath(value)
    if os.path.commonpath([root,value])!=root: raise ValueError('Model path escapes MultiAI model directory')
    if not os.path.exists(value): raise FileNotFoundError(value)
    return value
-  def load_vae(path):
-   target=checked(path)
-   return AutoencoderKL.from_single_file(target,torch_dtype=dtype,local_files_only=True) if os.path.isfile(target) else AutoencoderKL.from_pretrained(target,torch_dtype=dtype,local_files_only=True)
-  def load_controlnet(path):
-   target=checked(path)
-   return ControlNetModel.from_single_file(target,torch_dtype=dtype,local_files_only=True) if os.path.isfile(target) else ControlNetModel.from_pretrained(target,torch_dtype=dtype,local_files_only=True)
   if op=='diagnostics':
    from diffusers_runtime_manager import DiffusersRuntimeManager, estimate_vram
    model_id=str(p.get('modelId') or '')
@@ -61,11 +79,20 @@ def main():
    del pipe
    respond(True,info);return
   if op=='load_vae':
-   vae=load_vae(p['vaePath'])
-   respond(True,{'vaePath':p['vaePath'],'class':vae.__class__.__name__});return
+   from diffusers_runtime_manager import DiffusersRuntimeManager
+   model=checked(p['modelPath']);vae_path=checked(p['vaePath'])
+   manager=DiffusersRuntimeManager();model_id=str(p.get('modelId') or os.path.basename(model))
+   manager.load(model_id,model,str(p.get('mode') or 'text-to-video'),{'device':requested_device,'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'vae_path':vae_path})
+   vae=manager.pipeline.vae;info={'modelPath':model,'vaePath':vae_path,'class':vae.__class__.__name__,'pipelineClass':manager.pipeline.__class__.__name__}
+   manager.unload();respond(True,info);return
   if op=='load_controlnet':
-   controlnet=load_controlnet(p['controlnetPath'])
-   respond(True,{'controlnetPath':p['controlnetPath'],'class':controlnet.__class__.__name__});return
+   from diffusers_runtime_manager import DiffusersRuntimeManager
+   control_path=checked(p['controlnetPath']);manager=DiffusersRuntimeManager()
+   model_id=str(p.get('modelId') or '')
+   if not model_id: raise RuntimeError('O adaptador de controle exige modelId registrado no MultiAI.')
+   manager.load(model_id,control_path,'text-to-video',{'device':requested_device,'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'control_video':True})
+   info={'controlnetPath':control_path,'class':manager.pipeline.__class__.__name__,'adapter':'control_video'}
+   manager.unload();respond(True,info);return
   if op in ('sample','generate_video'):
    control_video_mode=bool(p.get('controlnetPath'))
    if control_video_mode and not p.get('controlVideoPath'):
@@ -96,18 +123,7 @@ def main():
     if not control_frames: raise RuntimeError('O vídeo de controle não contém quadros decodificáveis.')
    scheduler_value=str(p.get('scheduler') or '').lower()
    if scheduler_value in ('','default'): scheduler_value=str(p.get('sampler') or 'default').lower()
-   scheduler_name=scheduler_value
-   scheduler_classes={'euler':getattr(diffusers,'EulerDiscreteScheduler',None),'euler_a':getattr(diffusers,'EulerAncestralDiscreteScheduler',None),'euler_ancestral':getattr(diffusers,'EulerAncestralDiscreteScheduler',None),'dpm++':getattr(diffusers,'DPMSolverMultistepScheduler',None),'dpm++_2m':getattr(diffusers,'DPMSolverMultistepScheduler',None),'dpmpp_2m':getattr(diffusers,'DPMSolverMultistepScheduler',None),'dpm++_sde':getattr(diffusers,'DPMSolverMultistepScheduler',None),'dpmpp_sde':getattr(diffusers,'DPMSolverMultistepScheduler',None),'ddim':getattr(diffusers,'DDIMScheduler',None),'heun':getattr(diffusers,'HeunDiscreteScheduler',None),'lms':getattr(diffusers,'LMSDiscreteScheduler',None),'pndm':getattr(diffusers,'PNDMScheduler',None),'unipc':getattr(diffusers,'UniPCMultistepScheduler',None),'deis':getattr(diffusers,'DEISMultistepScheduler',None),'tcd':getattr(diffusers,'TangentialSchurDecompositionScheduler',None),'flowmatch_euler':getattr(diffusers,'FlowMatchEulerDiscreteScheduler',None)}
-   if scheduler_name not in ('default','') and scheduler_name not in scheduler_classes:
-    raise RuntimeError('Sampler/scheduler não reconhecido: '+scheduler_name)
-   if scheduler_name in scheduler_classes:
-    scheduler_class=scheduler_classes[scheduler_name]
-    if scheduler_class is None:
-     raise RuntimeError('Scheduler '+scheduler_name+' não está disponível nesta versão do Diffusers.')
-    try:
-     pipe.scheduler=scheduler_class.from_config(pipe.scheduler.config)
-    except Exception as scheduler_error:
-     raise RuntimeError('Scheduler '+scheduler_name+' incompatível com '+pipe.__class__.__name__+': '+str(scheduler_error))
+   scheduler_name=configure_scheduler(pipe,diffusers,scheduler_value)
    steps=max(1,min(100,int(p.get('steps',25))))
    seed=int(p.get('seed',-1));actual_seed=seed if seed>=0 else int.from_bytes(os.urandom(4),'little');generator=torch.Generator(device='cpu' if execution_device=='mps' else execution_device).manual_seed(actual_seed)
    kwargs={'prompt':prompt,'num_inference_steps':steps,'generator':generator}

@@ -168,4 +168,26 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
             vae = manager.load_vae_component(folder)
             self.assertEqual(vae.moves, ["mps"])
 
+    def test_dpmpp_sampler_aliases_select_distinct_solver_algorithms(self):
+        import diffusers_worker
+        from types import SimpleNamespace
+        class Scheduler:
+            @classmethod
+            def from_config(cls, config, **kwargs):
+                return SimpleNamespace(config=config, overrides=kwargs, name=cls.__name__)
+        fake = SimpleNamespace(DPMSolverMultistepScheduler=type("DPM", (Scheduler,), {}))
+        pipe = SimpleNamespace(scheduler=SimpleNamespace(config={"beta": "linear"}), __class__=type("FakePipe", (), {}))
+        self.assertEqual(diffusers_worker.configure_scheduler(pipe, fake, "dpm++_2m"), "dpmpp_2m")
+        self.assertEqual(pipe.scheduler.overrides["algorithm_type"], "dpmsolver++")
+        self.assertEqual(diffusers_worker.configure_scheduler(pipe, fake, "dpm++_sde"), "dpmpp_sde")
+        self.assertEqual(pipe.scheduler.overrides["algorithm_type"], "sde-dpmsolver++")
+
+    def test_worker_has_no_direct_vae_or_controlnet_model_loaders(self):
+        worker = Path(__file__).with_name("python") / "diffusers_worker.py"
+        source = worker.read_text(encoding="utf-8")
+        self.assertIn("manager.load_vae_component", source)
+        self.assertIn("manager.load(model_id,control_path", source)
+        self.assertNotIn("AutoencoderKL.from_pretrained", source)
+        self.assertNotIn("ControlNetModel.from_pretrained", source)
+
 if __name__=='__main__': unittest.main()
