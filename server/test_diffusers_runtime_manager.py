@@ -409,3 +409,13 @@ if __name__=='__main__': unittest.main()
         self.assertEqual(diffusers_worker.configure_scheduler(pipe, fake, "ddim", "cog5"), "ddim")
         with self.assertRaisesRegex(RuntimeError, "não é compatível com a arquitetura cog5"):
             diffusers_worker.configure_scheduler(pipe, fake, "euler", "cog5")
+
+
+    def test_lora_base_model_repository_with_same_family_is_accepted(self):
+        import json
+        self.manager.model_id = "wan-vace"
+        self.manager.spec = {"lora": True, "family": "wan"}
+        sidecar = self.lora.with_suffix(self.lora.suffix + ".json")
+        sidecar.write_text(json.dumps({"base_model_name_or_path": "Wan-AI/Wan2.1-T2V-14B-Diffusers"}), encoding="utf-8")
+        self.manager._apply_loras([{"path": str(self.lora), "weight": 0.8}])
+        self.assertEqual(self.manager.pipeline.adapters, [("multiai_0", 0.8)])
