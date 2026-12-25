@@ -324,3 +324,72 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
         self.assertNotIn("ControlNetModel.from_pretrained", source)
 
 if __name__=='__main__': unittest.main()
+
+
+    def test_lora_metadata_rejects_a_different_architecture_family(self):
+        import json
+        self.manager.model_id = "wan"
+        self.manager.spec = {"lora": True, "family": "wan"}
+        sidecar = self.lora.with_suffix(self.lora.suffix + ".json")
+        sidecar.write_text(json.dumps({"architecture": "cogvideox"}), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "incompatível com wan"):
+            self.manager._apply_loras([{"path": str(self.lora), "weight": 1.0}])
+
+    def test_lora_metadata_accepts_explicit_compatible_model_list(self):
+        import json
+        self.manager.model_id = "wan"
+        self.manager.spec = {"lora": True, "family": "wan"}
+        sidecar = self.lora.with_suffix(self.lora.suffix + ".json")
+        sidecar.write_text(json.dumps({"modelId": "wan-vace", "compatible_models": ["wan"]}), encoding="utf-8")
+        self.manager._apply_loras([{"path": str(self.lora), "weight": 1.0}])
+        self.assertEqual(self.manager.pipeline.adapters, [("multiai_0", 1.0)])
+
+    def test_vae_metadata_rejects_a_component_class_from_another_architecture(self):
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        vae = Path(self.temp.name) / "vae"
+        vae.mkdir()
+        (vae / "config.json").write_text(json.dumps({"_class_name": "AutoencoderKLCogVideoX"}), encoding="utf-8")
+        self.manager.model_id = "wan"
+        self.manager.spec = {"family": "wan", "vae_class": "diffusers.AutoencoderKLWan"}
+        self.manager.pipeline = SimpleNamespace(vae=None)
+        self.manager.options = {"dtype": "float32", "offload": "none"}
+        with patch("diffusers_runtime_manager._resolve_class") as resolve:
+            with self.assertRaisesRegex(RuntimeError, "exige AutoencoderKLWan"):
+                self.manager.load_vae_component(str(vae))
+            resolve.assert_not_called()
+
+    def test_scheduler_matrix_rejects_incompatible_model_scheduler_pairs(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).with_name("python")))
+        import diffusers_worker
+        from types import SimpleNamespace
+        class Scheduler:
+            @classmethod
+            def from_config(cls, config, **kwargs):
+                return SimpleNamespace(config=config, overrides=kwargs)
+        fake = SimpleNamespace(FlowMatchEulerDiscreteScheduler=Scheduler)
+        pipe = SimpleNamespace(scheduler=SimpleNamespace(config={}))
+        with self.assertRaisesRegex(RuntimeError, "não é compatível com a arquitetura wan"):
+            diffusers_worker.configure_scheduler(pipe, fake, "euler", "wan")
+        self.assertEqual(diffusers_worker.configure_scheduler(pipe, fake, "flowmatch_euler", "wan"), "flowmatch_euler")
+
+    def test_weighted_prompt_conditioning_combines_prompt_embeddings(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).with_name("python")))
+        import diffusers_worker
+        class Tensor:
+            def __init__(self, value): self.value = value
+            def __mul__(self, weight): return Tensor(self.value * weight)
+            __rmul__ = __mul__
+            def __add__(self, other): return Tensor(self.value + (other.value if isinstance(other, Tensor) else other))
+            __radd__ = __add__
+            def __truediv__(self, value): return Tensor(self.value / value)
+        class Pipe:
+            def encode_prompt(self, prompt, device=None, num_videos_per_prompt=1, do_classifier_free_guidance=False, negative_prompt=None):
+                value = {"first": 2.0, "second": 6.0}[prompt]
+                return Tensor(value), Tensor(-1.0)
+        positive, negative = diffusers_worker.encode_weighted_prompt(Pipe(), [{"text": "first", "weight": 1}, {"text": "second", "weight": 3}], "avoid", "cpu")
+        self.assertAlmostEqual(positive.value, 5.0)
+        self.assertAlmostEqual(negative.value, -1.0)
