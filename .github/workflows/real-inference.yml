@@ -33,7 +33,8 @@ jobs:
           MULTIAI_REAL_INFERENCE_MODEL_ID: ${{ vars.MULTIAI_REAL_INFERENCE_MODEL_ID }}
           MULTIAI_REAL_INFERENCE_PROMPT: ${{ vars.MULTIAI_REAL_INFERENCE_PROMPT }}
           MULTIAI_REAL_INFERENCE_IMAGE_PATH: ${{ vars.MULTIAI_REAL_INFERENCE_IMAGE_PATH }}
-          MULTIAI_REAL_INFERENCE_DEVICE: ${{ inputs.device }}\n          MULTIAI_EXPECTED_DEVICE: ${{ matrix.platform == 'linux-cuda' && 'cuda' || matrix.platform == 'windows-cuda' && 'cuda' || 'mps' }}
+          MULTIAI_REAL_INFERENCE_DEVICE: ${{ inputs.device }}
+          MULTIAI_EXPECTED_DEVICE: ${{ matrix.platform == 'linux-cuda' && 'cuda' || matrix.platform == 'windows-cuda' && 'cuda' || 'mps' }}
           MULTIAI_MODELS_ROOT: ${{ vars.MULTIAI_MODELS_ROOT }}
           MULTIAI_PYTHON: ${{ vars.MULTIAI_PYTHON }}
           MULTIAI_PYTHON_ENV_PATH: ${{ vars.MULTIAI_PYTHON_ENV_PATH }}
