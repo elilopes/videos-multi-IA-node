@@ -470,7 +470,9 @@ class DiffusersRuntimeManager:
                 raise RuntimeError("O adaptador " + model_id + " não oferece from_single_file(); forneça um diretório Diffusers com model_index.json.")
             self.pipeline = single_file_loader(str(model_target), **load_kwargs)
         else:
-            self.pipeline = pipeline_class.from_pretrained(str(model_target), **load_kwargs)
+            # Preserve the caller's canonical path spelling; Path.resolve() may
+            # rewrite drive/user casing on Windows and break cache identity.
+            self.pipeline = pipeline_class.from_pretrained(model_path, **load_kwargs)
         self.model_id, self.model_path, self.spec, self.options = model_id, str(model_path), spec, options
         self.device = resolved_device
         if options.get("vae_path"):
