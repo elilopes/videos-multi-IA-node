@@ -73,7 +73,7 @@ export function validateWorkflow(workflow,{nodeTypes}={}){
    if(configured[name]!==undefined&&definition.schema)schemaErrors(configured[name],definition.schema,node.id+'.'+name,errors);
   }
   if(spec?.inputSchemas)for(const [name,schema] of Object.entries(spec.inputSchemas))if(configured[name]!==undefined)schemaErrors(configured[name],schema,node.id+'.'+name,errors);
-  if(typeof spec?.validateInputs==='function'){try{const result=spec.validateInputs({node,inputs:configured,phase:'static'});if(Array.isArray(result))errors.push(...result.map(message=>node.id+': '+message));}catch(error){errors.push(node.id+': '+String(error?.message||error));}}
+  if(typeof spec?.validateInputs==='function'){try{const result=spec.validateInputs({node,inputs:configured,edges,phase:'static'});if(Array.isArray(result))errors.push(...result.map(message=>node.id+': '+message));}catch(error){errors.push(node.id+': '+String(error?.message||error));}}
  }
  const edgeIds=new Set(),targetPorts=new Set();
  for(const edge of edges){
@@ -112,7 +112,7 @@ export function createWorkflowEngine({nodeTypes={},onNodeState=()=>{},signal,max
     if(signal?.aborted)throw fail('Execução cancelada.','WORKFLOW_CANCELLED');
     const startedAt=Date.now();emit({nodeId:node.id,status:'running',attempt,attempts,startedAt});
     try{
-     if(typeof spec.validateInputs==='function'){const problems=spec.validateInputs({node,inputs,context,phase:'runtime'});if(Array.isArray(problems)&&problems.length)throw fail(problems.join(' '),'WORKFLOW_ARCHITECTURE_INVALID');}
+     if(typeof spec.validateInputs==='function'){const problems=spec.validateInputs({node,inputs,context,edges,phase:'runtime'});if(Array.isArray(problems)&&problems.length)throw fail(problems.join(' '),'WORKFLOW_ARCHITECTURE_INVALID');}
      for(const [name,definition] of Object.entries(spec.inputs||{})){if(definition.required&&inputs[name]===undefined)throw fail('Entrada obrigatória não resolvida em tempo de execução: '+node.id+'.'+name,'WORKFLOW_INPUT_MISSING');if(inputs[name]!==undefined&&definition.type&&!matchesType(inputs[name],definition.type))throw fail('Tipo inválido em tempo de execução: '+node.id+'.'+name,'WORKFLOW_INPUT_TYPE');if(inputs[name]!==undefined&&definition.schema){const problems=[];schemaErrors(inputs[name],definition.schema,node.id+'.'+name,problems);if(problems.length)throw fail(problems.join(' '),'WORKFLOW_CONTRACT_INVALID');}}if(spec.inputSchemas)for(const [name,schema] of Object.entries(spec.inputSchemas))if(inputs[name]!==undefined){const problems=[];schemaErrors(inputs[name],schema,node.id+'.'+name,problems);if(problems.length)throw fail(problems.join(' '),'WORKFLOW_CONTRACT_INVALID');}
      const value=await spec.execute({node,inputs,context,signal,attempt,edges,results});
      if(signal?.aborted)throw fail('Execução cancelada.','WORKFLOW_CANCELLED');
