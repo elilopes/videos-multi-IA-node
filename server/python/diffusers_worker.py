@@ -52,6 +52,9 @@ def get_cached_pipeline_manager(cache_key, manager_factory):
 
 def encode_weighted_prompt(pipe,segments,negative_prompt,device,do_cfg=True):
  if not hasattr(pipe,'encode_prompt'): raise RuntimeError('Este pipeline não expõe encode_prompt para condicionamento textual ponderado.')
+ call_parameters=set(inspect.signature(pipe.__call__).parameters)
+ if 'prompt_embeds' not in call_parameters: raise RuntimeError('Este pipeline não aceita prompt_embeds; condicionamento ponderado não está disponível para esta arquitetura/versão.')
+ if do_cfg and 'negative_prompt_embeds' not in call_parameters: raise RuntimeError('Este pipeline não aceita negative_prompt_embeds para guidance com condicionamento ponderado.')
  if not isinstance(segments,list) or not segments: raise RuntimeError('Condicionamento ponderado exige ao menos um segmento de texto.')
  signature=inspect.signature(pipe.encode_prompt);accepted=set(signature.parameters);embeddings=[];negative_embeddings=[];weights=[]
  for item in segments:
