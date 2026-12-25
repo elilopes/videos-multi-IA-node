@@ -5,14 +5,14 @@ type WorkflowNode={id:string;type:string;label?:string;inputs:Record<string,unkn
 type WorkflowEdge={id:string;from:{node:string;port:string};to:{node:string;port:string}};
 type CatalogNode={type:string;category:string;title:string;inputs?:Record<string,{type?:string;required?:boolean}>;outputs?:string[];outputTypes?:Record<string,string>};
 type Position={x:number;y:number};
-type DragState={kind:'node';nodeId:string;startX:number;startY:number;origin:Position}|{kind:'pan';startX:number;startY:number;origin:Position}|null;
+type DragState={kind:'node';nodeIds:string[];startX:number;startY:number;origins:Record<string,Position>}|{kind:'pan';startX:number;startY:number;origin:Position}|null;
 const width=248;
 const nodeHeight=(spec?:CatalogNode)=>92+Math.max(Object.keys(spec?.inputs||{}).length,spec?.outputs?.length||1)*20;
 const positionOf=(node:WorkflowNode,index:number):Position=>{
  const value=node.metadata?.position as Partial<Position>|undefined;
  return {x:Number.isFinite(value?.x)?Number(value?.x):72+(index%3)*330,y:Number.isFinite(value?.y)?Number(value?.y):72+Math.floor(index/3)*230};
 };
-export default function NativeWorkflowCanvas({nodes,edges,catalog,selectedNodeId,onSelectNode,onMoveNode,onConnect,onDeleteNode,onRemoveEdge,onAutoLayout}:{nodes:WorkflowNode[];edges:WorkflowEdge[];catalog:CatalogNode[];selectedNodeId:string;onSelectNode:(id:string)=>void;onMoveNode:(id:string,position:Position)=>void;onConnect:(from:WorkflowEdge['from'],to:WorkflowEdge['to'])=>void;onDeleteNode:(id:string)=>void;onRemoveEdge:(id:string)=>void;onAutoLayout:()=>void}){
+export default function NativeWorkflowCanvas({nodes,edges,catalog,selectedNodeId,selectedNodeIds,onSelectNode,onMoveNode,onMoveNodes,onConnect,onDeleteNode,onDeleteNodes,onRemoveEdge,onAutoLayout}:{nodes:WorkflowNode[];edges:WorkflowEdge[];catalog:CatalogNode[];selectedNodeId:string;selectedNodeIds:string[];onSelectNode:(id:string,additive?:boolean)=>void;onMoveNode:(id:string,position:Position)=>void;onMoveNodes:(positions:Record<string,Position>)=>void;onConnect:(from:WorkflowEdge['from'],to:WorkflowEdge['to'])=>void;onDeleteNode:(id:string)=>void;onDeleteNodes:(ids:string[])=>void;onRemoveEdge:(id:string)=>void;onAutoLayout:()=>void}){
  const [zoom,setZoom]=useState(1),[pan,setPan]=useState<Position>({x:0,y:0}),[pending,setPending]=useState<{node:string;port:string}|null>(null),[wireDrag,setWireDrag]=useState<{from:{node:string;port:string};cursor:Position}|null>(null);
  const drag=useRef<DragState>(null),root=useRef<HTMLDivElement>(null);
  const specs=new Map<string,CatalogNode>(catalog.map(item=>[item.type,item] as const));
@@ -33,8 +33,12 @@ export default function NativeWorkflowCanvas({nodes,edges,catalog,selectedNodeId
  };
  const beginNodeDrag=(event:ReactPointerEvent<HTMLElement>,node:WorkflowNode)=>{
   if((event.target as HTMLElement).closest('button'))return;
-  event.stopPropagation();event.preventDefault();onSelectNode(node.id);
-  const origin=positionOf(node,nodeIndex.get(node.id)||0);drag.current={kind:'node',nodeId:node.id,startX:event.clientX,startY:event.clientY,origin};
+  event.stopPropagation();event.preventDefault();
+  const additive=event.shiftKey||event.ctrlKey||event.metaKey;
+  onSelectNode(node.id,additive);
+  const movingIds=selectedNodeIds.includes(node.id)?selectedNodeIds:[node.id];
+  const origins=Object.fromEntries(movingIds.map(id=>{const item=nodeById.get(id)!;return [id,positionOf(item,nodeIndex.get(id)||0)];}));
+  drag.current={kind:'node',nodeIds:movingIds,startX:event.clientX,startY:event.clientY,origins};
   root.current?.setPointerCapture(event.pointerId);
  };
  const beginPan=(event:ReactPointerEvent<HTMLDivElement>)=>{
@@ -47,7 +51,7 @@ export default function NativeWorkflowCanvas({nodes,edges,catalog,selectedNodeId
   const state=drag.current;if(!state)return;
   const dx=event.clientX-state.startX,dy=event.clientY-state.startY;
   if(state.kind==='pan')setPan({x:state.origin.x+dx,y:state.origin.y+dy});
-  else onMoveNode(state.nodeId,{x:Math.max(12,state.origin.x+dx/zoom),y:Math.max(12,state.origin.y+dy/zoom)});
+  else onMoveNodes(Object.fromEntries(state.nodeIds.map(id=>{const origin=state.origins[id];return [id,{x:Math.max(12,origin.x+dx/zoom),y:Math.max(12,origin.y+dy/zoom)}];})));
  };
  const endPointer=(event:ReactPointerEvent<HTMLDivElement>)=>{
   if(wireDrag){const target=(document.elementFromPoint(event.clientX,event.clientY) as HTMLElement|null)?.closest('.native-graph-port.input') as HTMLElement|null;const node=target?.dataset.nodeId,port=target?.dataset.portName;if(node&&port&&node!==wireDrag.from.node)onConnect(wireDrag.from,{node,port});setWireDrag(null);setPending(null);}
@@ -82,7 +86,7 @@ export default function NativeWorkflowCanvas({nodes,edges,catalog,selectedNodeId
    </svg>
    {nodes.map((node,index)=>{
     const spec=specs.get(node.type),pos=positionOf(node,index),inputs=ports(node,'input'),outputs=ports(node,'output'),height=nodeHeight(spec);
-    return <article key={node.id} className={'native-graph-node '+(selectedNodeId===node.id?'selected':'')+(node.executable===false?' unsupported':'')} style={{left:pos.x,top:pos.y,width,height}} onPointerDown={event=>beginNodeDrag(event,node)} onClick={()=>onSelectNode(node.id)}>
+    return <article key={node.id} className={'native-graph-node '+(selectedNodeIds.includes(node.id)||selectedNodeId===node.id?'selected':'')+(node.executable===false?' unsupported':'')} style={{left:pos.x,top:pos.y,width,height}} onPointerDown={event=>beginNodeDrag(event,node)} onClick={event=>onSelectNode(node.id,event.shiftKey||event.ctrlKey||event.metaKey)}>
      <header><span className="native-graph-node-index">{index+1}</span><strong>{node.label||spec?.title||node.type}</strong><button type="button" aria-label="Remover nó" onClick={event=>{event.stopPropagation();onDeleteNode(node.id);}}><Trash2 size={13}/></button></header>
      <small className="native-graph-node-type">{node.type}</small>
      <small className="native-graph-node-status">{node.executable===false?'Importado · adaptador pendente':node.status==='running'?'Executando':'Nó nativo'}</small>
@@ -91,6 +95,6 @@ export default function NativeWorkflowCanvas({nodes,edges,catalog,selectedNodeId
     </article>;
    })}
   </div>
-  <div className="native-graph-help">{pending?'Saída selecionada: '+pending.node.slice(0,8)+'.'+pending.port+' — clique em uma entrada para conectar.':'Arraste os nós para organizar; arraste o fundo para mover o grafo; use a roda do mouse para zoom. Arraste uma saída até uma entrada ou clique em uma saída e depois em uma entrada. Use Organizar para distribuir os nós.'}</div>
+  <div className="native-graph-help">{pending?'Saída selecionada: '+pending.node.slice(0,8)+'.'+pending.port+' — clique em uma entrada para conectar.':'Shift/Ctrl/Cmd + clique seleciona vários nós; arraste qualquer nó selecionado para mover o grupo. Arraste o fundo para mover o grafo; use a roda para zoom. Arraste uma saída até uma entrada. Use Organizar para distribuir os nós.'}</div>
  </div>;
 }
