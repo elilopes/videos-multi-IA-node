@@ -288,9 +288,10 @@ export function createVideoJobService({ jobsPath, callProvider, pollIntervalMs =
   const handle = async (req, res, url, io) => {
     const base = '/api/video-jobs';
     if (url.pathname === base && req.method === 'POST') {
-      const input = await io.readJson(req, 12 * 1024 * 1024);
-      try { return io.send(res, 202, { job: await submit(input) }); }
-      catch (error) { return io.send(res, error.status || 502, { error: error.message || 'Falha ao criar job.' }); }
+      return io.send(res, 410, {
+        error: 'A submissão direta de jobs foi aposentada. Enfileire toda geração local ou online em /api/video-orchestrator/jobs.',
+        code: 'USE_CENTRAL_VIDEO_ORCHESTRATOR',
+      });
     }
     if (url.pathname === base && req.method === 'GET') {
       const projectId = url.searchParams.get('projectId');

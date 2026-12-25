@@ -10,6 +10,9 @@ const io = {
   send: (res, status, data) => { res.status = status; res.data = data; return data; },
 };
 const request = async (service, method, route, payload) => {
+  if (method === 'POST' && route === '/api/video-jobs') {
+    return { status: 202, data: { job: await service.submit(payload) } };
+  }
   const res = {};
   await service.handle({ method, payload }, res, new URL('http://local' + route), io);
   return res;
@@ -440,4 +443,17 @@ test('Kling O1 continuation rejects unsupported sources and chained continuation
     }
     assert.equal(called, false);
   } finally { service.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('direct provider submission endpoint is retired in favor of the central orchestrator',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-video-jobs-central-only-'));
+ const service=createVideoJobService({jobsPath:path.join(dir,'jobs.json'),pollIntervalMs:60000,callProvider:async()=>{throw new Error('direct endpoint must not submit');}});
+ try{
+  await service.recover();
+  const res={};
+  await service.handle({method:'POST',payload:{providerId:'kling',projectId:'p',videoId:'v',prompt:'test'}},res,new URL('http://local/api/video-jobs'),io);
+  assert.equal(res.status,410);
+  assert.equal(res.data.code,'USE_CENTRAL_VIDEO_ORCHESTRATOR');
+  assert.equal(service.list().length,0);
+ }finally{service.close();await rm(dir,{recursive:true,force:true});}
 });
