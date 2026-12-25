@@ -93,7 +93,7 @@ test('the native Diffusers worker is the only inference path and keeps guarded m
  assert.ok(runtime.includes('USE_NATIVE_WORKFLOW_ORCHESTRATOR'));
  assert.ok(!runtime.includes('diffusersClass'));
  assert.ok(!runtime.includes('preflight-diffusers'));
- assert.match(manager,/lora_root = \(root \/ "loras"\)\.resolve\(\)/);
+ assert.match(manager,/lora_root = Path\(self\.options\.get\("lora_root"\) or \(root \/ "loras"\)\)\.resolve\(\)/);
  assert.match(manager,/lora_root not in target\.parents/);
 });
 
