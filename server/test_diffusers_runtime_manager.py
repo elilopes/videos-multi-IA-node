@@ -70,4 +70,33 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "não declara componente ControlNet"):
             manager.attach_controlnet("unused-controlnet")
 
+
+    def test_unregistered_model_uses_the_same_load_entrypoint(self):
+        import sys
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import patch
+        class GenericPipeline:
+            @classmethod
+            def from_pretrained(cls, path, **kwargs):
+                instance = cls()
+                instance.path = path
+                return instance
+            def to(self, device):
+                self.device = device
+                return self
+        fake_diffusers = ModuleType("diffusers")
+        fake_diffusers.DiffusionPipeline = GenericPipeline
+        fake_torch = ModuleType("torch")
+        fake_torch.float32 = "float32"
+        fake_torch.float16 = "float16"
+        fake_torch.bfloat16 = "bfloat16"
+        fake_torch.cuda = SimpleNamespace(is_available=lambda: False)
+        fake_torch.backends = SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False))
+        with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {"torch": fake_torch, "diffusers": fake_diffusers}):
+            manager = DiffusersRuntimeManager()
+            result = manager.load("custom-video", folder, "text-to-video", {"device": "cpu", "dtype": "float32"})
+            self.assertIsInstance(result, GenericPipeline)
+            self.assertEqual(manager.model_id, "custom-video")
+            self.assertFalse(hasattr(manager, "load_generic"))
+
 if __name__=='__main__': unittest.main()

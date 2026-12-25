@@ -65,7 +65,7 @@ function waitForProvision(promise,signal){
  return new Promise((resolve,reject)=>{
   const abort=()=>{signal.removeEventListener('abort',abort);reject(Object.assign(new Error('Execução Python cancelada.'),{status:499,code:'WORKFLOW_CANCELLED'}));};
   signal.addEventListener('abort',abort,{once:true});
-  promise.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));
+  promise.then(value=>{signal.removeEventListener('abort',abort);resolve(value);},error=>{signal.removeEventListener('abort',abort);reject(error);});
  });
 }
 
@@ -124,7 +124,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
  }
 
  async function provision(options={}){
-  const signal=options.signal;
+  const signal=undefined;
   if(provisionPromise)return waitForProvision(provisionPromise,options.signal);
   provisionPromise=(async()=>{
    const current=await detect({refresh:true});
