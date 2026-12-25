@@ -211,6 +211,7 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
                 instance.base_path = path
                 instance.components = kwargs
                 return instance
+            def __call__(self, control_image=None, **kwargs): pass
             def to(self, device): self.device = device; return self
         fake_diffusers = ModuleType("diffusers")
         fake_diffusers.__version__ = "0.35.0"
