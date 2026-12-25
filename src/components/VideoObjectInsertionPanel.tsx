@@ -1,2 +1,1 @@
-import React from 'react';
 export default function VideoObjectInsertionPanel(_props:Record<string,any>){return <section className="panel native-capability-notice"><h3>Inserção de objetos em vídeo</h3><p>A inserção generativa de objetos exige um operador nativo de inpainting temporal e composição que ainda não está disponível.</p><small>O runtime legado foi aposentado; nenhum workflow legado será executado.</small></section>;}
