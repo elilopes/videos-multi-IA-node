@@ -12,19 +12,19 @@ const MODELS=path.resolve(process.env.MULTIAI_MODELS_PATH||path.join(ROOT,'data'
 const PYTHON=process.env.MULTIAI_PYTHON|| (process.platform==='win32'?'python':'python3');
 const SAFE_ID=/^[a-z0-9][a-z0-9-]{0,63}$/;
 const registry={
- wan21:{runtime:['native'],diffusersClass:null,native:true,nativeRequiresCuda:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.1',branch:'main'}},
- 'wan21-14b':{runtime:['native'],diffusersClass:null,native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.1',branch:'main'}},
- wan22:{runtime:['native'],diffusersClass:null,native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.2',branch:'main'}},
- 'wan22-14b':{runtime:['native'],diffusersClass:null,native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.2',branch:'main'}},
+ wan21:{runtime:['native'],native:true,nativeRequiresCuda:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.1',branch:'main'}},
+ 'wan21-14b':{runtime:['native'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.1',branch:'main'}},
+ wan22:{runtime:['native'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.2',branch:'main'}},
+ 'wan22-14b':{runtime:['native'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Wan-Video/Wan2.2',branch:'main'}},
  ltx096:{runtime:['native'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Lightricks/LTX-Video',branch:'main'}},
  ltx098:{runtime:['native'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/Lightricks/LTX-Video',branch:'main'}},
  ltx2:{runtime:['native'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeTorch:['torch==2.7.1','torchvision==0.22.1','torchaudio==2.7.1'],nativeSource:{repo:'https://github.com/Lightricks/LTX-2',branch:'main'}},
  hunyuan13:{runtime:['native'],native:true,nativeRequiresCuda:true,nativeLinuxOnly:true,nativeTorch:['torch==2.7.1','torchvision==0.22.1','torchaudio==2.7.1'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo',branch:'main'}},
  hunyuan15:{runtime:['native'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeLinuxOnly:true,nativeTorch:['torch==2.6.0','torchvision==0.21.0','torchaudio==2.6.0'],nativeSource:{repo:'https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5',branch:'main'}},
  mochi:{runtime:['native'],native:true,nativeRequiresCuda:true,nativeSource:{repo:'https://github.com/genmoai/mochi',branch:'main'}},
- cog2:{runtime:['diffusers'],diffusersClass:'CogVideoXPipeline',native:false},
- cog5:{runtime:['diffusers'],diffusersClass:'CogVideoXPipeline',diffusersImageClass:'CogVideoXImageToVideoPipeline',native:false},
- cog15:{runtime:['diffusers'],diffusersClass:'CogVideoXPipeline',diffusersImageClass:'CogVideoXImageToVideoPipeline',native:false},
+ cog2:{runtime:['diffusers'],native:false},
+ cog5:{runtime:['diffusers'],native:false},
+ cog15:{runtime:['diffusers'],native:false},
  skyv1:{runtime:['native'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-V1',branch:'main'}},
  'minimax-h3':{runtime:['native'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeSource:{repo:'https://github.com/MiniMax-AI/MiniMax-H3',branch:'main'}},
  pyramid:{runtime:['native'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeTorch:['torch==2.1.2','torchvision==0.16.2'],nativePythonVersion:'3.8.10',nativeSource:{repo:'https://github.com/jy0205/Pyramid-Flow',branch:'main'}},
@@ -38,7 +38,7 @@ const registry={
  skya1:{runtime:['native'],native:true,nativeRequiresCuda:true,nativeImageToVideo:true,nativeLinuxOnly:true,nativePythonVersion:'3.10',nativeTorch:['torch==2.2.2','torchvision==0.17.2','torchaudio==2.2.2'],nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-A1',branch:'main'}},
  skya:{runtime:['native'],native:true,nativeRequiresCuda:true,nativeTorch:['torch==2.4.0','torchvision==0.19.0'],nativeSource:{repo:'https://github.com/SkyworkAI/SkyReels-A2',branch:'main'}},
 
- svd:{runtime:['diffusers'],diffusersClass:'StableVideoDiffusionPipeline',native:false},
+ svd:{runtime:['diffusers'],native:false},
 
 };
 const requirements={
@@ -149,10 +149,7 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null}={
       adapterRequirements='official uv sync --locked --active';
     }
     await fs.writeFile(path.join(sourceDir,'multiai-source-lock.json'),JSON.stringify({repository:sourceSpec.repo,branch:sourceSpec.branch,commit:sourceCommit,installedAt:new Date().toISOString()},null,2),{mode:0o600});
-  }else{
-    const adapterDir=path.join(ROOT,'server','local-pipelines',modelId);
-    const reqFile=path.join(adapterDir,'requirements.txt');
-    try{const raw=await fs.readFile(reqFile,'utf8');const lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(x=>x&&!x.startsWith('#'));if(lines.some(x=>!/^([A-Za-z0-9_.-]+)==[^=]+$/.test(x)))throw new Error('requirements.txt deve fixar cada pacote com ==.');if(lines.length){await run(py,['-m','pip','install','-r',reqFile]);adapterRequirements=reqFile;}}catch(error){if(error.code!=='ENOENT')throw error;}
+
   }
   const result=await inspect(runtime,modelId);
   const frozen=await run(py,['-m','pip','freeze']);

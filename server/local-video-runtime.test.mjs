@@ -91,6 +91,8 @@ test('the native Diffusers worker is the only inference path and keeps guarded m
  assert.ok(!legacyWorker.includes('preflight_diffusers'),'Legacy worker must not own a second Diffusers preflight path.');
  assert.ok(runtime.includes('pythonRuntimeManager.provision()'));
  assert.ok(runtime.includes('USE_NATIVE_WORKFLOW_ORCHESTRATOR'));
+ assert.ok(!runtime.includes('diffusersClass'));
+ assert.ok(!runtime.includes('preflight-diffusers'));
  assert.match(manager,/lora_root = \(root \/ "loras"\)\.resolve\(\)/);
  assert.match(manager,/lora_root not in target\.parents/);
 });
