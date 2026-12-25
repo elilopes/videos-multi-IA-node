@@ -11,7 +11,7 @@ const fail = (message, code='WORKFLOW_INVALID') => Object.assign(new Error(messa
 const idPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const matchesType=(value,declared)=>{
   const types=Array.isArray(declared)?declared:[declared];
-  return types.some(type=>type==='any'||(type==='null'?value===null:type==='array'?Array.isArray(value):type==='object'?value!==null&&typeof value==='object'&&!Array.isArray(value):typeof value===type));
+  return types.some(type=>type==='any'||(type==='null'?value===null:type==='array'?Array.isArray(value):type==='object'?value!==null&&typeof value==='object'&&!Array.isArray(value):type==='number'?typeof value==='number'&&Number.isFinite(value):type==='integer'?Number.isInteger(value):typeof value===type));
 };
 
 export function createWorkflow({ id=randomUUID(), name='Untitled workflow', nodes=[], edges=[], outputs=[] }={}) {
@@ -67,8 +67,15 @@ export function validateWorkflow(workflow, { nodeTypes }={}) {
       if (sourceType!=='any' && !accepts.includes('any') && !accepts.includes(sourceType)) errors.push('Tipos incompatíveis na conexão '+sourceNode.id+'.'+edge.from.port+' ('+sourceType+') → '+targetNode.id+'.'+edge.to.port+' ('+accepts.join('|')+').');
     }
   }
+  const outputNames=new Set();
   for (const output of Array.isArray(workflow.outputs)?workflow.outputs:[]) {
-    if (!output || !ids.has(output.node)) errors.push('Saída referencia nó inexistente.');
+    if (!output || typeof output!=='object' || Array.isArray(output)) { errors.push('Descritor de saída inválido.'); continue; }
+    if (typeof output.node!=='string' || !ids.has(output.node)) errors.push('Saída referencia nó inexistente.');
+    if (output.port!==undefined && (typeof output.port!=='string' || !output.port.trim())) errors.push('Porta de saída do workflow inválida.');
+    if (output.name!==undefined && (typeof output.name!=='string' || !output.name.trim())) errors.push('Nome de saída do workflow inválido.');
+    const name=String(output.name||output.node||'');
+    if (outputNames.has(name)) errors.push('Nome de saída duplicado: '+name);
+    outputNames.add(name);
   }
   for (const output of Array.isArray(workflow.outputs)?workflow.outputs:[]) {
     const node=nodes.find(item=>item.id===output?.node);
@@ -124,6 +131,11 @@ export function createWorkflowEngine({ nodeTypes={}, onNodeState=()=>{}, signal 
           const value=await spec.execute({node,inputs,context,signal});
           if(signal?.aborted)throw fail('Execução cancelada.','WORKFLOW_CANCELLED');
           const normalized=value&&typeof value==='object'&&!Array.isArray(value)?value:{value};
+          for (const port of spec.outputs||[]) {
+            if (!Object.prototype.hasOwnProperty.call(normalized,port)) throw fail('O nó '+id+' não produziu a saída declarada '+port+'.','WORKFLOW_OUTPUT_MISSING');
+            const declaredType=spec.outputTypes?.[port];
+            if (declaredType && !matchesType(normalized[port],declaredType)) throw fail('Tipo inválido na saída '+id+'.'+port+'; esperado '+declaredType+'.','WORKFLOW_OUTPUT_TYPE');
+          }
           results.set(id,normalized);
           onNodeState({nodeId:id,status:'succeeded'});
         }catch(error){

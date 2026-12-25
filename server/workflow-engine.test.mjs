@@ -88,3 +88,17 @@ test('runtime does not substitute a missing named output with generic value',asy
  const workflow=createWorkflow({nodes:[{id:'a',type:'test.source'},{id:'b',type:'test.target'}],edges:[{from:{node:'a',port:'other'},to:{node:'b',port:'data'}}]});
  await assert.rejects(()=>createWorkflowEngine({nodeTypes}).execute(workflow),/Porta de saída inexistente/);
 });
+
+test('typed contracts reject non-finite numbers and invalid workflow output descriptors',()=>{
+ const nodeTypes={'test.number':{inputs:{value:{type:'number'}},outputs:['result'],outputTypes:{result:'number'},execute:({inputs})=>({result:inputs.value})}};
+ const nonFinite=createWorkflow({nodes:[{id:'a',type:'test.number',inputs:{value:Number.NaN}}]});
+ assert.equal(validateWorkflow(nonFinite,{nodeTypes}).valid,false);
+ const badOutput=createWorkflow({nodes:[{id:'a',type:'test.number',inputs:{value:2}}],outputs:[{node:'a',port:42,name:'result'}]});
+ assert.equal(validateWorkflow(badOutput,{nodeTypes}).valid,false);
+});
+
+test('runtime rejects nodes that omit a declared output port',async()=>{
+ const nodeTypes={'test.bad':{outputs:['video'],execute:()=>({value:'wrong-port'})}};
+ const workflow=createWorkflow({nodes:[{id:'a',type:'test.bad'}],outputs:[{node:'a',port:'video'}]});
+ await assert.rejects(()=>createWorkflowEngine({nodeTypes}).execute(workflow),error=>error.code==='WORKFLOW_OUTPUT_MISSING');
+});
