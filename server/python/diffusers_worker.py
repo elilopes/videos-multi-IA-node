@@ -55,7 +55,7 @@ def main():
    manager=DiffusersRuntimeManager()
    model_id=str(p.get('modelId') or os.path.basename(model))
    load_options={'device':requested_device,'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'loras':[{'path':lora,'weight':float(p.get('scale',1.0))}]}
-   manager.load(model_id,model,'text-to-video',load_options) if model_id in ('cog2','cog5','cog15','svd') else manager.load_generic(model_id,model,'text-to-video',load_options)
+   manager.load(model_id,model,'text-to-video',load_options)
    pipe=manager.pipeline
    info={'modelPath':model,'loraPath':lora,'scale':float(p.get('scale',1.0)),'pipelineClass':pipe.__class__.__name__}
    del pipe

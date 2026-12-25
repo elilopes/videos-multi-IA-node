@@ -19,6 +19,17 @@ const run=(command,args,timeout=20000,input='',signal,env={})=>new Promise((reso
  if(input)child.stdin.end(input);else child.stdin.end();
 });
 
+
+export function buildPythonInstallPlan({cacheDir='pip-cache',torchIndexUrl='',platform=process.platform,installBitsAndBytes=false,torchPackage='torch',torchvisionPackage='torchvision'}={}){
+ const cache=['--cache-dir',cacheDir,'--disable-pip-version-check'];
+ const torchArgs=['-m','pip','install',...cache,torchPackage,torchvisionPackage];
+ if(torchIndexUrl)torchArgs.push('--index-url',torchIndexUrl);
+ const runtimePackages=['diffusers','transformers','accelerate','safetensors','Pillow','imageio','imageio-ffmpeg','peft'];
+ if(installBitsAndBytes&&platform==='linux')runtimePackages.push('bitsandbytes');
+ const runtimeArgs=['-m','pip','install',...cache,...runtimePackages];
+ return {torchArgs,runtimeArgs,torchIndexUrl:torchIndexUrl||null};
+}
+
 const probeCode=[
 "import json,sys,importlib.util,platform,importlib.metadata",
 "mods={}",
@@ -47,6 +58,16 @@ const versionAtLeast=(value,minimum)=>{
  for(let i=0;i<Math.max(a.length,b.length);i++){const x=a[i]||0,y=b[i]||0;if(x!==y)return x>y;}
  return true;
 };
+
+function waitForProvision(promise,signal){
+ if(!signal)return promise;
+ if(signal.aborted)return Promise.reject(Object.assign(new Error('Execução Python cancelada.'),{status:499,code:'WORKFLOW_CANCELLED'}));
+ return new Promise((resolve,reject)=>{
+  const abort=()=>{signal.removeEventListener('abort',abort);reject(Object.assign(new Error('Execução Python cancelada.'),{status:499,code:'WORKFLOW_CANCELLED'}));};
+  signal.addEventListener('abort',abort,{once:true});
+  promise.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));
+ });
+}
 
 export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot=path.join(projectRoot,'data','models')}={}){
  const cacheRoot=path.resolve(process.env.MULTIAI_MODEL_CACHE_PATH||path.join(projectRoot,'data','cache','diffusers'));
@@ -104,7 +125,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
 
  async function provision(options={}){
   const signal=options.signal;
-  if(provisionPromise)return provisionPromise;
+  if(provisionPromise)return waitForProvision(provisionPromise,options.signal);
   provisionPromise=(async()=>{
    const current=await detect({refresh:true});
    if(current.compatible&&(process.env.MULTIAI_PYTHON_PREFERENCE!=='isolated'||current.selected?.managedEnvironment))return {...current,provisioning:current.selected?.managedEnvironment?'reused-isolated':'reused-existing'};
@@ -118,16 +139,15 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
    await Promise.all(Object.values(runtimeEnv).map(directory=>fs.mkdir(directory,{recursive:true})));
    await run(base,['-m','venv',envPath],600000,'',signal,runtimeEnv);
    await run(envPython,['-m','pip','install','--cache-dir',runtimeEnv.PIP_CACHE_DIR,'--disable-pip-version-check','--upgrade','pip'],1200000,'',signal,runtimeEnv);
-   const installArgs=['-m','pip','install','--cache-dir',runtimeEnv.PIP_CACHE_DIR,'--disable-pip-version-check','torch','torchvision','diffusers','transformers','accelerate','safetensors','Pillow','imageio','imageio-ffmpeg','peft'];
-   if(process.env.MULTIAI_TORCH_INDEX_URL)installArgs.push('--index-url',process.env.MULTIAI_TORCH_INDEX_URL);
-   if(process.env.MULTIAI_INSTALL_BITSANDBYTES==='true'&&process.platform==='linux')installArgs.push('bitsandbytes');
-   await run(envPython,installArgs,7200000,'',signal,runtimeEnv);
+   const plan=buildPythonInstallPlan({cacheDir:runtimeEnv.PIP_CACHE_DIR,torchIndexUrl:process.env.MULTIAI_TORCH_INDEX_URL||'',platform:process.platform,installBitsAndBytes:process.env.MULTIAI_INSTALL_BITSANDBYTES==='true',torchPackage:process.env.MULTIAI_TORCH_PACKAGE||'torch',torchvisionPackage:process.env.MULTIAI_TORCHVISION_PACKAGE||'torchvision'});
+   await run(envPython,plan.torchArgs,7200000,'',signal,runtimeEnv);
+   await run(envPython,plan.runtimeArgs,7200000,'',signal,runtimeEnv);
    cached=null;
    const installed=await detect({refresh:true});
    if(!installed.compatible)throw Object.assign(new Error('O ambiente isolado foi criado, mas a validação final de PyTorch/Diffusers falhou.'),{status:503,code:'DIFFUSERS_PROVISIONING_VALIDATION_FAILED',details:installed});
    return {...installed,provisioning:'installed-isolated'};
   })().finally(()=>{provisionPromise=null;});
-  return provisionPromise;
+  return waitForProvision(provisionPromise,options.signal);
  }
 
  async function invoke(operation,payload={},options={}){

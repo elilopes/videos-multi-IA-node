@@ -37,4 +37,37 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'Peso LoRA deve estar entre 0 e 2'):
             self.manager._apply_loras([{'name':'detail.safetensors','weight':2.5}])
 
+
+    def test_generic_models_use_the_same_public_load_entrypoint(self):
+        import sys
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import patch
+        class FakePipeline:
+            @classmethod
+            def from_pretrained(cls, path, **kwargs):
+                instance = cls(); instance.path = path; return instance
+            def to(self, device): self.device = device; return self
+        fake_diffusers = ModuleType("diffusers")
+        fake_diffusers.DiffusionPipeline = FakePipeline
+        fake_torch = ModuleType("torch")
+        fake_torch.float32 = "float32"; fake_torch.float16 = "float16"; fake_torch.bfloat16 = "bfloat16"
+        fake_torch.cuda = SimpleNamespace(is_available=lambda: False)
+        fake_torch.backends = SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False))
+        with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {"torch": fake_torch, "diffusers": fake_diffusers}):
+            manager = DiffusersRuntimeManager()
+            pipeline = manager.load("custom-video-model", folder, "text-to-video", {"device": "cpu", "dtype": "float32"})
+            self.assertIsInstance(pipeline, FakePipeline)
+            self.assertEqual(manager.model_id, "custom-video-model")
+            self.assertFalse(hasattr(manager, "load_generic"))
+
+    def test_controlnet_requires_an_explicit_video_pipeline_contract(self):
+        manager = DiffusersRuntimeManager()
+        class Pipeline:
+            controlnet = None
+            def __call__(self, prompt, **kwargs): pass
+        manager.pipeline = Pipeline()
+        manager.spec = {"controlnet": True}
+        with self.assertRaisesRegex(RuntimeError, "não declara componente ControlNet"):
+            manager.attach_controlnet("unused-controlnet")
+
 if __name__=='__main__': unittest.main()

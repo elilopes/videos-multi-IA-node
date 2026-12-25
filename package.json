@@ -24,7 +24,7 @@
     "pretest:server": "npm run check:platform",
     "preinstall": "node scripts/check-platform.mjs",
     "test:sdk:typescript": "node --test sdks/typescript/test/*.test.mjs",
-    "test:workflow": "node --test server/workflow-engine.test.mjs server/native-workflow-service.test.mjs server/native-node-library.test.mjs server/native-workflow-storage.test.mjs",
+    "test:workflow": "node --test server/workflow-engine.test.mjs server/native-workflow-service.test.mjs server/native-node-library.test.mjs server/native-workflow-storage.test.mjs server/python-runtime-manager.test.mjs",
     "test:real-inference": "node scripts/test-real-diffusers-inference.mjs"
   },
   "dependencies": {
