@@ -41,20 +41,26 @@ export default function NativeWorkflowCanvas({nodes,edges,catalog,selectedNodeId
   drag.current={kind:'node',nodeIds:movingIds,startX:event.clientX,startY:event.clientY,origins};
   root.current?.setPointerCapture(event.pointerId);
  };
+ const worldPoint=(event:ReactPointerEvent<HTMLDivElement>)=>{const rect=root.current?.getBoundingClientRect();return rect?{x:(event.clientX-rect.left-pan.x)/zoom,y:(event.clientY-rect.top-pan.y)/zoom}:{x:0,y:0};};
  const beginPan=(event:ReactPointerEvent<HTMLDivElement>)=>{
   const target=event.target as HTMLElement;
   if(target.closest('button')||target.closest('.native-graph-node'))return;
-  drag.current={kind:'pan',startX:event.clientX,startY:event.clientY,origin:pan};root.current?.setPointerCapture(event.pointerId);
+  if(event.shiftKey){const point=worldPoint(event);drag.current={kind:'select',start:point,current:point,additive:true};setMarquee({start:point,current:point});}
+  else drag.current={kind:'pan',startX:event.clientX,startY:event.clientY,origin:pan};
+  root.current?.setPointerCapture(event.pointerId);
  };
  const movePointer=(event:ReactPointerEvent<HTMLDivElement>)=>{
-  if(wireDrag&&root.current){const rect=root.current.getBoundingClientRect();setWireDrag(old=>old?{...old,cursor:{x:(event.clientX-rect.left-pan.x)/zoom,y:(event.clientY-rect.top-pan.y)/zoom}}:null);return;}
+  if(wireDrag&&root.current){const point=worldPoint(event);setWireDrag(old=>old?{...old,cursor:point}:null);return;}
   const state=drag.current;if(!state)return;
   const dx=event.clientX-state.startX,dy=event.clientY-state.startY;
   if(state.kind==='pan')setPan({x:state.origin.x+dx,y:state.origin.y+dy});
-  else onMoveNodes(Object.fromEntries(state.nodeIds.map(id=>{const origin=state.origins[id];return [id,{x:Math.max(12,origin.x+dx/zoom),y:Math.max(12,origin.y+dy/zoom)}];})));
+  else if(state.kind==='select'){const current=worldPoint(event);drag.current={...state,current};setMarquee({start:state.start,current});}
+  else if(state.kind==='node')onMoveNodes(Object.fromEntries(state.nodeIds.map(id=>{const origin=state.origins[id];return [id,{x:Math.max(12,origin.x+dx/zoom),y:Math.max(12,origin.y+dy/zoom)}];})));
  };
  const endPointer=(event:ReactPointerEvent<HTMLDivElement>)=>{
   if(wireDrag){const target=(document.elementFromPoint(event.clientX,event.clientY) as HTMLElement|null)?.closest('.native-graph-port.input') as HTMLElement|null;const node=target?.dataset.nodeId,port=target?.dataset.portName;if(node&&port&&node!==wireDrag.from.node)onConnect(wireDrag.from,{node,port});setWireDrag(null);setPending(null);}
+  const state=drag.current;
+  if(state?.kind==='select'){const left=Math.min(state.start.x,state.current.x),top=Math.min(state.start.y,state.current.y),right=Math.max(state.start.x,state.current.x),bottom=Math.max(state.start.y,state.current.y);const ids=nodes.filter((node,index)=>{const pos=positionOf(node,index),height=nodeHeight(specs.get(node.type));return pos.x<=right&&pos.x+width>=left&&pos.y<=bottom&&pos.y+height>=top;}).map(node=>node.id);onSelectNodes(ids,state.additive);setMarquee(null);}
   drag.current=null;
   if(root.current?.hasPointerCapture(event.pointerId))root.current.releasePointerCapture(event.pointerId);
  };
