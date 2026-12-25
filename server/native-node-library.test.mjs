@@ -118,3 +118,42 @@ test('native node library exposes frame, mask and conditioning operators',()=>{
  const types=new Set(createNativeNodeLibrary().catalog().map(item=>item.type));
  for(const type of ['conditioning.weighted','conditioning.bundle','frame.extract','frame.select','frame.transform','frame.sequence.render','mask.load','mask.combine'])assert.ok(types.has(type),type);
 });
+
+test('native extension catalog adds executable component, conditioning, frame, mask and image operators',()=>{
+ const library=createNativeNodeLibrary({modelsRoot:'/tmp/multiai-extension-tests',pythonRuntime:{invoke:async()=>({})}});
+ const types=new Set(library.catalog().map(item=>item.type));
+ for(const type of ['model.vae.apply','model.controlnet.apply','model.motion_adapter.apply','model.lora.remove','conditioning.image','conditioning.video','conditioning.mask','conditioning.merge','sampling.scheduler.validate','frame.reverse','frame.range','mask.invert','mask.threshold','mask.feather','image.inspect','image.transform','image.composite'])assert.ok(types.has(type),type);
+});
+test('architecture scheduler validator rejects unsupported scheduler and accepts matching scheduler',()=>{
+ const nodes=createNativeNodeLibrary().nodeTypes;
+ assert.deepEqual(nodes['sampling.scheduler.validate'].execute({inputs:{modelId:'wan-2.1',scheduler:'flowmatch_euler'}}).sampling,{modelId:'wan-2.1',scheduler:'flowmatch_euler',validated:true});
+ assert.throws(()=>nodes['sampling.scheduler.validate'].execute({inputs:{modelId:'wan-2.1',scheduler:'euler'}}),error=>error.code==='SCHEDULER_INCOMPATIBLE');
+});
+test('frame reverse and range operators preserve deterministic frame ordering',()=>{
+ const nodes=createNativeNodeLibrary().nodeTypes,sequence={framePaths:['a','b','c','d'],count:4};
+ assert.deepEqual(nodes['frame.reverse'].execute({inputs:{sequence}}).sequence.framePaths,['d','c','b','a']);
+ assert.deepEqual(nodes['frame.range'].execute({inputs:{sequence,start:1,end:4,stride:2}}).sequence.framePaths,['b','d']);
+});
+test('LoRA removal only removes the selected adapter',()=>{
+ const node=createNativeNodeLibrary().nodeTypes['model.lora.remove'];
+ const result=node.execute({inputs:{pipeline:{modelPath:'/models/base',loras:[{name:'one',path:'/models/one.safetensors'},{name:'two',path:'/models/two.safetensors'}]},name:'one'}});
+ assert.deepEqual(result.pipeline.loras,[{name:'two',path:'/models/two.safetensors'}]);
+});
+test('image adapter operations call the Python worker with validated transformations',async()=>{
+ const calls=[],library=createNativeNodeLibrary({modelsRoot:'/tmp/multiai-extension-tests',pythonRuntime:{invoke:async(operation,payload)=>{calls.push({operation,payload});return {imagePath:'/tmp/out.png',width:64,height:64};}}});
+ const image={imagePath:'/tmp/source.png'};
+ await library.nodeTypes['image.inspect'].execute({inputs:{image}});
+ await library.nodeTypes['image.transform'].execute({inputs:{image,rotation:90,width:64,height:64}});
+ await library.nodeTypes['image.composite'].execute({inputs:{base:image,layers:[{imagePath:'/tmp/layer.png',x:2,y:3,opacity:.5}]}});
+ assert.deepEqual(calls.map(item=>item.operation),['inspect_image','transform_image','composite_images']);
+ assert.equal(calls[1].payload.transform.rotation,90);
+});
+test('mask operators delegate invert, threshold and feather to the real worker',async()=>{
+ const calls=[],library=createNativeNodeLibrary({pythonRuntime:{invoke:async(operation,payload)=>{calls.push({operation,payload});return {maskPath:'/tmp/mask.png'};}}});
+ const mask={maskPath:'/tmp/source.png'};
+ await library.nodeTypes['mask.invert'].execute({inputs:{mask}});
+ await library.nodeTypes['mask.threshold'].execute({inputs:{mask,threshold:128}});
+ await library.nodeTypes['mask.feather'].execute({inputs:{mask,radius:3}});
+ assert.deepEqual(calls.map(item=>item.payload.operation),['invert','union','union']);
+ assert.equal(calls[1].payload.threshold,128);assert.equal(calls[2].payload.feather,3);
+});

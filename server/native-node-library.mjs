@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
+import { createNativeOperatorExtensions } from './native-operator-extensions.mjs';
 
 const fail=(message,code='NATIVE_NODE_ERROR',status=400)=>Object.assign(new Error(message),{code,status});
 const safeModelPath=(root,value)=>{
@@ -56,5 +57,6 @@ export function createNativeNodeLibrary({pythonRuntime,modelsRoot=path.resolve('
   'mask.combine':{category:'Masks',title:'Combine Masks',inputs:{masks:{type:'array',required:true},operation:{type:'string'},threshold:{type:'number'},feather:{type:'number'}},outputs:['mask'],outputTypes:{mask:'object'},inputSchemas:{masks:{type:'array',minItems:1,maxItems:64,items:{type:'object',required:['maskPath'],properties:{maskPath:{type:'string',minLength:1}}}}},execute:async({node,inputs,signal})=>{const p={...node.inputs,...inputs},masks=p.masks;if(p.operation==='invert'&&masks.length!==1)throw fail('A inversão exige exatamente uma máscara.','NODE_INPUT_INVALID',422);const result=await invoke('combine_masks',{maskPaths:masks.map(item=>item.maskPath),operation:p.operation||'union',threshold:p.threshold,feather:p.feather??0},signal);return {mask:{...result,invert:false,threshold:undefined,feather:0}};}},
   'image.load':{category:'Image',title:'Load Reference Image',inputs:{path:{type:'string',required:true}},outputs:['image'],outputTypes:{image:'object'},execute:async({node,inputs={}})=>{const p={...node.inputs,...inputs};return {image:{imagePath:await ensureExists(safeModelPath(modelsRoot,p.path))}}}},
  };
+ Object.assign(nodes,createNativeOperatorExtensions({modelsRoot,invoke,ensureMaskSource,ensureExists,safeModelPath}));
  return {nodeTypes:nodes,catalog:()=>Object.entries(nodes).map(([type,spec])=>({type,category:spec.category,title:spec.title,inputs:spec.inputs||{},outputs:spec.outputs||['value'],outputTypes:spec.outputTypes||{},execution:'native-adapter'})),capabilities:()=>({nodeCount:Object.keys(nodes).length,modelOperators:Object.keys(nodes).filter(type=>type.startsWith('model.')||type==='sampling.k_sampler'||type==='video.generate'),runtime:'PyTorch + Diffusers adapter'})};
 }

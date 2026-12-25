@@ -112,6 +112,43 @@ def main():
    if not (os.path.commonpath([root,target])==root or os.path.commonpath([output_root,target])==output_root): raise ValueError('Media path escapes MultiAI workspace')
    if not os.path.exists(target): raise FileNotFoundError(target)
    return target
+  if op=='inspect_image':
+   from PIL import Image
+   source=checked_media(p['imagePath'])
+   with Image.open(source) as image: respond(True,{'imagePath':source,'width':image.width,'height':image.height,'mode':image.mode,'format':image.format});return
+  if op=='transform_image':
+   from PIL import Image,ImageOps
+   source=checked_media(p['imagePath']);transform=p.get('transform') or {}
+   with Image.open(source) as original:
+    image=original.convert('RGBA');rotation=int(transform.get('rotation',0))%360
+    if rotation not in (0,90,180,270): raise RuntimeError('Rotação deve ser 0, 90, 180 ou 270 graus.')
+    if rotation: image=image.rotate(-rotation,expand=True)
+    if transform.get('flipHorizontal'): image=ImageOps.mirror(image)
+    if transform.get('flipVertical'): image=ImageOps.flip(image)
+    crop=transform.get('crop') or {}
+    if crop:
+     x=max(0,min(99,float(crop.get('x',0))));y=max(0,min(99,float(crop.get('y',0))));w=max(1,min(100-x,float(crop.get('width',100))));h=max(1,min(100-y,float(crop.get('height',100))))
+     image=image.crop((int(image.width*x/100),int(image.height*y/100),max(1,int(image.width*(x+w)/100)),max(1,int(image.height*(y+h)/100))))
+    width=int(transform.get('width') or image.width);height=int(transform.get('height') or image.height)
+    if not 1<=width<=8192 or not 1<=height<=8192: raise RuntimeError('Resolução de imagem fora dos limites.')
+    if image.size!=(width,height): image=image.resize((width,height),Image.Resampling.LANCZOS)
+    target=os.path.join(output_root,'image-'+uuid.uuid4().hex+'.png');image.save(target,format='PNG')
+   respond(True,{'imagePath':target,'width':width,'height':height,'mode':'RGBA','format':'PNG'});return
+  if op=='composite_images':
+   from PIL import Image
+   base_path=checked_media(p['baseImagePath']);layers=p.get('layers')
+   if not isinstance(layers,list) or not layers or len(layers)>32: raise RuntimeError('Composição exige de 1 a 32 camadas.')
+   with Image.open(base_path) as base_image: canvas=base_image.convert('RGBA')
+   for layer in layers:
+    with Image.open(checked_media(layer['imagePath'])) as source_image: overlay=source_image.convert('RGBA')
+    opacity=float(layer.get('opacity',1))
+    if not 0<=opacity<=1: raise RuntimeError('Opacidade deve ficar entre 0 e 1.')
+    if opacity<1: overlay.putalpha(overlay.getchannel('A').point(lambda value:int(value*opacity)))
+    x=int(layer.get('x',0));y=int(layer.get('y',0))
+    if x<0 or y<0 or x>=canvas.width or y>=canvas.height: raise RuntimeError('Posição da camada fora da imagem base.')
+    canvas.alpha_composite(overlay,(x,y))
+   target=os.path.join(output_root,'composite-'+uuid.uuid4().hex+'.png');canvas.save(target,format='PNG')
+   respond(True,{'imagePath':target,'width':canvas.width,'height':canvas.height,'mode':'RGBA','format':'PNG'});return
   if op=='extract_frames':
    from diffusers.utils import load_video
    frames=load_video(checked(p['videoPath']))
