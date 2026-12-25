@@ -302,6 +302,8 @@ test('local inference shares the central queue but is serialized by the GPU safe
   while(started.length<2&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,10));
   assert.deepEqual(started,['video_a','video_b']);
   assert.equal(maxActive,1);
+  const completionDeadline=Date.now()+2000;
+  while(!orchestrator.list().every(job=>job.status==='succeeded')&&Date.now()<completionDeadline)await new Promise(resolve=>setTimeout(resolve,10));
   assert.ok(orchestrator.list().every(job=>job.status==='succeeded'));
  }finally{await orchestrator?.close();await rm(dir,{recursive:true,force:true});}
 });
