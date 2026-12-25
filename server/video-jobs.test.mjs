@@ -11,7 +11,8 @@ const io = {
 };
 const request = async (service, method, route, payload) => {
   if (method === 'POST' && route === '/api/video-jobs') {
-    return { status: 202, data: { job: await service.submit(payload) } };
+    try { return { status: 202, data: { job: await service.submit(payload) } }; }
+    catch (error) { return { status: error.status || 502, data: { error: error.message || 'Falha ao criar job.' } }; }
   }
   const res = {};
   await service.handle({ method, payload }, res, new URL('http://local' + route), io);
