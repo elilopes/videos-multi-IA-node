@@ -53,7 +53,7 @@ function createWorker(key, executable, workerPath, env) {
         child.kill('SIGTERM');
       }, timeout);
       pending.push(item);
-      child.stdin.write(JSON.stringify(payload) + '\\n', error => {
+      child.stdin.write(JSON.stringify(payload) + '\n', error => {
         if (!error) return;
         const index = pending.indexOf(item);
         if (index >= 0) pending.splice(index, 1);
