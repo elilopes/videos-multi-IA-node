@@ -460,7 +460,8 @@ class DiffusersRuntimeManager:
         target = Path(vae_path).resolve()
         if not target.exists():
             raise FileNotFoundError(str(target))
-        validate_component_compatibility(self.model_id or "", str(target), "VAE", self.spec)
+        compatibility = validate_component_compatibility(self.model_id or "", str(target), "VAE", self.spec)
+        self.compatibility_report.append({"kind": "vae", **compatibility})
         vae_class_path = self.spec.get("vae_class", "diffusers.AutoencoderKL")
         vae_class = _resolve_class(vae_class_path)
         import torch
@@ -528,7 +529,8 @@ class DiffusersRuntimeManager:
             target = (candidate if candidate.is_absolute() else lora_root / candidate).resolve()
             if not target.is_file() or lora_root not in target.parents:
                 raise RuntimeError("LoRA local não encontrada ou fora da biblioteca autorizada: " + filename)
-            validate_component_compatibility(self.model_id, str(target), "LoRA", self.spec)
+            compatibility = validate_component_compatibility(self.model_id, str(target), "LoRA", self.spec)
+            self.compatibility_report.append({"kind": "lora", "name": target.name, **compatibility})
             adapter_name = "multiai_" + str(index)
             if candidate.is_absolute():
                 self.pipeline.load_lora_weights(str(target), adapter_name=adapter_name)
@@ -559,6 +561,7 @@ class DiffusersRuntimeManager:
         old = self.pipeline
         self.pipeline = None
         self.adapter_names = []
+        self.compatibility_report = []
         self.model_id = self.spec = None
         if old is not None:
             try:
