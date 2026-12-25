@@ -28,7 +28,7 @@ def respond(ok,data=None,error=None):
  print(json.dumps({'ok':ok,'data':data,'error':error},ensure_ascii=False,default=str),flush=True)
 def main():
  try:
-  request=json.load(sys.stdin);op=request.get('operation');p=request.get('payload') or {}
+  request=json.loads(sys.stdin.readline());op=request.get('operation');p=request.get('payload') or {}
   import torch,diffusers
   device='cuda' if torch.cuda.is_available() else ('mps' if hasattr(torch.backends,'mps') and torch.backends.mps.is_available() else 'cpu')
   requested_device=str(p.get('device') or 'auto').lower()
@@ -158,4 +158,11 @@ def main():
   raise ValueError('Unsupported operation: '+str(op))
  except Exception as exc:
   respond(False,error=str(exc))
-if __name__=='__main__': main()
+if __name__=='__main__':
+ for line in sys.stdin:
+  if not line.strip(): continue
+  try:
+   sys.stdin=__import__('io').StringIO(line)
+   main()
+  except Exception as exc:
+   respond(False,error=str(exc))
