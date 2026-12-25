@@ -181,7 +181,7 @@ def main():
    cache_key=build_pipeline_cache_key(model_id,model,str(p.get('mode') or 'text-to-video'),load_options)
    manager,cache_hit=get_cached_pipeline_manager(cache_key,DiffusersRuntimeManager)
    pipe=manager.load(model_id,model,str(p.get('mode') or 'text-to-video'),load_options)
-   info={'modelPath':model,'pipelineClass':pipe.__class__.__name__,'device':manager.device,'torch':torch.__version__,'diffusers':diffusers.__version__,'cacheHit':cache_hit}
+   info={'modelPath':model,'pipelineClass':pipe.__class__.__name__,'device':manager.device,'torch':torch.__version__,'diffusers':diffusers.__version__,'cacheHit':cache_hit,'compatibility':manager.compatibility_report}
    respond(True,info);return
   if op=='apply_lora':
    from diffusers_runtime_manager import DiffusersRuntimeManager
@@ -320,7 +320,7 @@ def main():
    filename='multiai-'+uuid.uuid4().hex+'.mp4';outputPath=os.path.join(outroot,filename)
    export_to_video(generated,outputPath,fps=max(1,min(60,int(p.get('fps',24)))))
    pipeline_class=pipe.__class__.__name__
-   respond(True,{'path':outputPath,'filename':filename,'frames':len(generated),'seed':actual_seed,'modelPath':model,'device':execution_device,'pipelineClass':pipeline_class,'cacheHit':cache_hit,'controlAdapter':'wan-vace' if wan_vace_mode else ('cogvideox-fun-control' if cogvideox_control_mode else ('animatediff-controlnet' if animatediff_control_mode else None))});return
+   respond(True,{'path':outputPath,'filename':filename,'frames':len(generated),'seed':actual_seed,'modelPath':model,'device':execution_device,'pipelineClass':pipeline_class,'cacheHit':cache_hit,'compatibility':manager.compatibility_report,'controlAdapter':'wan-vace' if wan_vace_mode else ('cogvideox-fun-control' if cogvideox_control_mode else ('animatediff-controlnet' if animatediff_control_mode else None))});return
   if op=='load_image':
    from PIL import Image
    image=Image.open(checked(p['path'])).convert('RGB')
