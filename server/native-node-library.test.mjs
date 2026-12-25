@@ -8,7 +8,7 @@ import {createNativeNodeLibrary} from './native-node-library.mjs';
 test('native node library registers core, model, sampling and video node families',()=>{
  const library=createNativeNodeLibrary({modelsRoot:path.resolve('data/models')});
  const catalog=library.catalog();const types=new Set(catalog.map(item=>item.type));
- for(const type of ['core.constant','model.checkpoint.load','model.lora.apply','model.vae.load','model.controlnet.load','sampling.k_sampler','video.generate'])assert.ok(types.has(type),type);
+ for(const type of ['core.constant','model.checkpoint.load','model.lora.apply','model.vae.load','model.controlnet.load','model.motion_adapter.load','sampling.k_sampler','video.generate'])assert.ok(types.has(type),type);
  assert.ok(catalog.length>=13);
 });
 test('model loader rejects paths outside model library',async()=>{
@@ -36,5 +36,25 @@ test('control video loader rejects non-video files before Python inference',asyn
   await writeFile(path.join(dir,'not-video.txt'),'x');
   const library=createNativeNodeLibrary({modelsRoot:dir,pythonRuntime:{invoke:async()=>{throw new Error('must not invoke');}}});
   await assert.rejects(()=>library.nodeTypes['video.control.load'].execute({node:{id:'control',inputs:{path:'not-video.txt'}}}),error=>error.code==='CONTROL_VIDEO_INVALID');
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('motion adapter node validates a Diffusers component directory and returns its path',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-motion-adapter-'));
+ try{
+  await writeFile(path.join(dir,'config.json'),JSON.stringify({}));
+  const library=createNativeNodeLibrary({modelsRoot:dir});
+  const result=await library.nodeTypes['model.motion_adapter.load'].execute({node:{id:'motion',inputs:{motionAdapter:'.'}}});
+  assert.equal(result.motionAdapter.motionAdapterPath,dir);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('checkpoint loader preserves explicit architecture adapter id',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-model-adapter-'));
+ try{
+  await writeFile(path.join(dir,'model_index.json'),JSON.stringify({}));
+  const library=createNativeNodeLibrary({modelsRoot:dir});
+  const result=await library.nodeTypes['model.checkpoint.load'].execute({node:{id:'model',inputs:{model:'.',modelId:'wan'}}});
+  assert.equal(result.model.modelId,'wan');
  }finally{await rm(dir,{recursive:true,force:true});}
 });
