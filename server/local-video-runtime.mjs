@@ -78,7 +78,6 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null}={
  const publishGenerated=async(result,input,outputPath)=>typeof onGenerate==='function'&&input.projectId&&!input.validationTest?await onGenerate(result,input,outputPath):result;
  const install=async(runtime,modelId)=>{
   if(runtime==='diffusers'){if(!pythonRuntimeManager)throw Object.assign(new Error('O gerenciador central Python/PyTorch/Diffusers não foi configurado.'),{status:503,code:'DIFFUSERS_RUNTIME_MANAGER_REQUIRED'});return pythonRuntimeManager.provision();}
-  if(runtime==='comfyui')throw Object.assign(new Error('Instalação do runtime ComfyUI foi removida.'),{status:410,code:'COMFYUI_RUNTIME_DEPRECATED'});
   if(runtime!=='native')throw Object.assign(new Error('Somente adaptadores locais nativos possuem ambiente Python específico; Diffusers usa o gerenciador central.'),{status:400});
   if(runtime==='native'&&(!modelId||!registry[modelId]?.native||!registry[modelId]?.nativeSource))throw Object.assign(new Error('Este modelo ainda não possui adaptador nativo oficial integrado.'),{status:409});
   await ensureDirs();
@@ -169,7 +168,6 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null}={
    const environment=await pythonRuntimeManager.detect();
    return {modelId,runtime,ready:Boolean(environment.compatible&&weights.manifestValid&&weights.checksumsValid),available:Boolean(environment.compatible&&weights.manifestValid&&weights.checksumsValid),pythonRuntime:environment,weights,installationCheck:{ok:Boolean(environment.compatible&&weights.manifestValid&&weights.checksumsValid),reason:!environment.compatible?'Ambiente compartilhado PyTorch/Diffusers indisponível.':!(weights.manifestValid&&weights.checksumsValid)?'Pesos locais ausentes ou inválidos.':'Ambiente e pesos validados.'}};
   }
-  if(runtime==='comfyui')throw Object.assign(new Error('O runtime ComfyUI foi aposentado. Use Diffusers ou os provedores online.'),{status:410,code:'COMFYUI_RUNTIME_DEPRECATED'});
   if(!SAFE_ID.test(modelId)||!registry[modelId])throw Object.assign(new Error('Modelo offline desconhecido.'),{status:400});
   if(!registry[modelId].runtime.includes(runtime))throw Object.assign(new Error('Runtime não declarado para este modelo.'),{status:400});
   const [environment,weights]=await Promise.all([inspect(runtime,runtime==='native'?modelId:undefined),verifyWeights(modelId)]);
