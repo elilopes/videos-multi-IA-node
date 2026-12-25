@@ -135,7 +135,7 @@ export function createNativeOperatorExtensions({modelsRoot,invoke,ensureMaskSour
     if(!Array.isArray(paths)||!paths.length)throw fail('Sequência de frames vazia.','FRAME_SEQUENCE_INVALID');
     const start=finite(inputs.start,0,0,paths.length-1,'start'),end=finite(inputs.end,paths.length,1,paths.length,'end'),stride=finite(inputs.stride,1,1,120,'stride');
     if(!Number.isInteger(start)||!Number.isInteger(end)||!Number.isInteger(stride)||end<=start)throw fail('Intervalo de frames inválido.');
-    const selected=paths.slice(start,end,stride);
+    const selected=paths.filter((_,index)=>index>=start&&index<end&&(index-start)%stride===0);
     if(!selected.length)throw fail('Intervalo sem frames.','FRAME_SEQUENCE_INVALID');
     return {sequence:{...inputs.sequence,framePaths:selected,count:selected.length,sourceRange:{start,end,stride}}};
    }
