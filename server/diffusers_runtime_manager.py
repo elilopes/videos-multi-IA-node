@@ -661,15 +661,22 @@ class DiffusersRuntimeManager:
             if loaded_names:
                 self.pipeline.set_adapters(loaded_names, adapter_weights=[item["weight"] for item in prepared])
         except Exception as exc:
-            try:
-                if loaded_names and hasattr(self.pipeline, "delete_adapters"):
-                    self.pipeline.delete_adapters(loaded_names)
-                elif loaded_names and hasattr(self.pipeline, "set_adapters"):
-                    self.pipeline.set_adapters(loaded_names, adapter_weights=[0.0] * len(loaded_names))
-            except Exception:
-                pass
+            rolled_back = False
+            if loaded_names and hasattr(self.pipeline, "delete_adapters"):
+                try:
+                    for adapter_name in reversed(loaded_names):
+                        try:
+                            self.pipeline.delete_adapters(adapter_name)
+                        except Exception:
+                            continue
+                    rolled_back = True
+                except Exception:
+                    rolled_back = False
+            if not rolled_back and loaded_names:
+                # Do not keep a partially active LoRA stack in the persistent worker cache.
+                self.unload()
             self.adapter_names = []
-            raise RuntimeError("Falha ao compor a pilha LoRA; adapters parcialmente aplicados foram revertidos: " + str(exc)) from exc
+            raise RuntimeError("Falha ao compor a pilha LoRA; estado parcial foi revertido ou o pipeline foi descarregado: " + str(exc)) from exc
         for item in prepared:
             self.compatibility_report.append({"kind": "lora", "name": item["target"].name, **item["compatibility"],
                                               "status": "runtime-validated"})
