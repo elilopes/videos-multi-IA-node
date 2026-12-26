@@ -178,21 +178,45 @@ export function createNativeLlmRuntime({
     try { return await loadPromise; } finally { loadPromise = null; }
   }
   async function chat({ messages, temperature = 0.7, maxTokens = 512, model } = {}) {
-    if (!loaded) throw Object.assign(new Error('Nenhum modelo GGUF está carregado. Carregue um modelo antes de conversar.'), { status: 409 });
+    if (!loaded) throw Object.assign(new Error('Nenhum modelo GGUF está carregado.'), { status: 409 });
+    if (loaded.task === 'embeddings') throw Object.assign(new Error('O modelo está carregado no modo embeddings.'), { status: 409 });
     if (model && model !== loaded.id) throw Object.assign(new Error('O modelo solicitado não é o modelo atualmente carregado.'), { status: 409 });
     if (!Array.isArray(messages) || !messages.length || messages.length > 128) throw Object.assign(new Error('Informe uma lista válida de mensagens.'), { status: 400 });
+    let imageCount = 0;
     const normalized = messages.map(item => {
       const role = ['system', 'user', 'assistant'].includes(item?.role) ? item.role : null;
-      if (!role || typeof item.content !== 'string' || item.content.length > 200000) throw Object.assign(new Error('Mensagem inválida para inferência local.'), { status: 400 });
-      return { role, content: item.content };
+      if (!role) throw Object.assign(new Error('Papel de mensagem inválido.'), { status: 400 });
+      let content = item.content;
+      if (typeof content === 'string') { if (content.length > 200000) throw Object.assign(new Error('Mensagem excede o limite.'), { status: 413 }); }
+      else if (Array.isArray(content)) {
+        if (content.length > 12) throw Object.assign(new Error('Partes multimodais demais na mensagem.'), { status: 400 });
+        content = content.map(part => {
+          if (part?.type === 'text' && typeof part.text === 'string' && part.text.length <= 200000) return { type: 'text', text: part.text };
+          if (part?.type === 'image_url' && typeof part.image_url?.url === 'string') {
+            const url = part.image_url.url;
+            if (!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(url) || url.length > 14 * 1024 * 1024) throw Object.assign(new Error('Imagem inválida ou acima de 10 MB.'), { status: 400 });
+            imageCount++; return { type: 'image_url', image_url: { url, detail: part.image_url.detail === 'low' ? 'low' : 'high' } };
+          }
+          throw Object.assign(new Error('Parte multimodal não suportada.'), { status: 400 });
+        });
+      } else throw Object.assign(new Error('Conteúdo de mensagem inválido.'), { status: 400 });
+      return { role, content };
     });
-    const response = await fetchImpl(loaded.baseUrl + '/v1/chat/completions', {
-      method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ model: loaded.id, messages: normalized, temperature: Math.max(0, Math.min(2, Number(temperature) || 0)), max_tokens: Math.max(1, Math.min(8192, Number(maxTokens) || 512)) }),
-      signal: AbortSignal.timeout(10 * 60 * 1000)
-    });
+    if (imageCount && loaded.task !== 'vision') throw Object.assign(new Error('Carregue o modelo com projetor multimodal no modo visão.'), { status: 409 });
+    const response = await fetchImpl(loaded.baseUrl + '/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ model: loaded.id, messages: normalized, temperature: Math.max(0, Math.min(2, Number(temperature) || 0)), max_tokens: Math.max(1, Math.min(8192, Number(maxTokens) || 512)) }), signal: AbortSignal.timeout(10 * 60 * 1000) });
     if (!response.ok) throw Object.assign(new Error('Inferência local falhou (HTTP ' + response.status + ').'), { status: 502 });
     return response.json();
+  }
+  async function embeddings({ input, model } = {}) {
+    if (!loaded || loaded.task !== 'embeddings') throw Object.assign(new Error('Carregue um modelo GGUF compatível em modo embeddings.'), { status: 409 });
+    if (model && model !== loaded.id) throw Object.assign(new Error('O modelo solicitado não está carregado.'), { status: 409 });
+    const values = Array.isArray(input) ? input : [input];
+    if (!values.length || values.length > 128 || values.some(value => typeof value !== 'string' || !value.trim() || value.length > 24000)) throw Object.assign(new Error('Entrada de embeddings inválida (máximo de 128 textos).'), { status: 400 });
+    const response = await fetchImpl(loaded.baseUrl + '/v1/embeddings', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ model: loaded.id, input: values }), signal: AbortSignal.timeout(180000) });
+    if (!response.ok) throw Object.assign(new Error('Geração local de embeddings falhou (HTTP ' + response.status + ').'), { status: 502 });
+    const data = await response.json(), rows = (data.data || []).sort((a, b) => (a.index || 0) - (b.index || 0));
+    if (rows.length !== values.length || rows.some(row => !Array.isArray(row.embedding) || !row.embedding.length || row.embedding.some(value => !Number.isFinite(value)))) throw Object.assign(new Error('O modelo não retornou vetores de embedding válidos.'), { status: 502 });
+    return data;
   }
   async function status() {
     let binary = false;
