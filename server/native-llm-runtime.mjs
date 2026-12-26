@@ -1,0 +1,189 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { createHash, randomUUID } from 'node:crypto';
+import { spawn as nodeSpawn } from 'node:child_process';
+import net from 'node:net';
+
+const DEFAULT_ROOT = path.resolve(process.env.MULTIAI_GGUF_PATH || path.join(process.env.MULTIAI_MODELS_PATH || path.resolve('data/models'), 'gguf'));
+const SAFE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const QUANT_RE = /(?:^|[-_.])(Q[234568]_[KX]?_[SML]|IQ[123456]_[A-Z0-9_]+|Q[234568]_0)(?:[-_.]|$)/i;
+
+function modelId(value) {
+  const id = String(value || '').trim().toLowerCase();
+  if (!SAFE_ID.test(id)) throw Object.assign(new Error('ID do modelo inválido.'), { status: 400 });
+  return id;
+}
+function parseHeader(buffer) {
+  if (buffer.length < 24 || buffer.toString('ascii', 0, 4) !== 'GGUF') throw Object.assign(new Error('Arquivo inválido: assinatura GGUF ausente ou cabeçalho truncado.'), { status: 415 });
+  const formatVersion = buffer.readUInt32LE(4);
+  if (![1, 2, 3].includes(formatVersion)) throw Object.assign(new Error('Versão do formato GGUF não suportada: ' + formatVersion), { status: 415 });
+  const tensorCount = Number(buffer.readBigUInt64LE(8));
+  const metadataCount = Number(buffer.readBigUInt64LE(16));
+  if (!Number.isSafeInteger(tensorCount) || tensorCount < 1 || tensorCount > 10_000_000 || !Number.isSafeInteger(metadataCount) || metadataCount > 1_000_000) throw Object.assign(new Error('Cabeçalho GGUF contém contagens inválidas.'), { status: 415 });
+  return { format: 'GGUF', formatVersion, tensorCount, metadataCount };
+}
+async function sha256(file) {
+  const hash = createHash('sha256');
+  const handle = await fs.open(file, 'r');
+  try { for await (const chunk of handle.createReadStream()) hash.update(chunk); return hash.digest('hex'); }
+  finally { await handle.close(); }
+}
+async function readHeader(file) {
+  const handle = await fs.open(file, 'r');
+  try { const buffer = Buffer.alloc(24); const { bytesRead } = await handle.read(buffer, 0, 24, 0); return parseHeader(buffer.subarray(0, bytesRead)); }
+  finally { await handle.close(); }
+}
+function safeName(value) {
+  return path.basename(String(value || 'model')).replace(/\.gguf$/i, '').normalize('NFKD').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase().slice(0, 64) || 'model';
+}
+async function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => { const port = server.address().port; server.close(error => error ? reject(error) : resolve(port)); });
+  });
+}
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+export function createNativeLlmRuntime({
+  modelsRoot = DEFAULT_ROOT,
+  executable = process.env.MULTIAI_LLAMA_SERVER_PATH || (process.platform === 'win32' ? 'llama-server.exe' : 'llama-server'),
+  spawnImpl = nodeSpawn,
+  fetchImpl = fetch,
+  readinessTimeoutMs = 30000,
+  now = () => new Date().toISOString()
+} = {}) {
+  const root = path.resolve(modelsRoot);
+  const registryPath = path.join(root, 'registry.json');
+  let loaded = null;
+  let loadPromise = null;
+
+  async function registry() {
+    await fs.mkdir(root, { recursive: true, mode: 0o700 });
+    try { const value = JSON.parse(await fs.readFile(registryPath, 'utf8')); return Array.isArray(value.models) ? value : { schemaVersion: 1, models: [] }; }
+    catch (error) { if (error.code === 'ENOENT') return { schemaVersion: 1, models: [] }; throw new Error('Registro GGUF inválido; arquivo preservado.'); }
+  }
+  async function saveRegistry(value) {
+    const temp = registryPath + '.tmp';
+    await fs.writeFile(temp, JSON.stringify(value, null, 2), { mode: 0o600 });
+    await fs.rename(temp, registryPath);
+  }
+  const modelPath = id => path.resolve(root, modelId(id) + '.gguf');
+
+  async function importModel({ sourcePath, id, name, modelVersion = 'imported', quantization } = {}) {
+    if (!sourcePath || !String(sourcePath).toLowerCase().endsWith('.gguf')) throw Object.assign(new Error('Selecione um arquivo .gguf local.'), { status: 400 });
+    const source = path.resolve(String(sourcePath));
+    const stat = await fs.lstat(source);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 24) throw Object.assign(new Error('O arquivo GGUF não é regular ou está incompleto.'), { status: 415 });
+    const header = await readHeader(source);
+    const fileHash = await sha256(source);
+    const key = modelId(id || safeName(name || path.basename(source)));
+    const destination = modelPath(key);
+    await fs.mkdir(root, { recursive: true, mode: 0o700 });
+    const temp = destination + '.' + randomUUID() + '.partial';
+    await fs.copyFile(source, temp);
+    const copiedHash = await sha256(temp);
+    if (copiedHash !== fileHash) { await fs.unlink(temp).catch(() => {}); throw new Error('A cópia do GGUF falhou na verificação SHA-256.'); }
+    await fs.rename(temp, destination);
+    const inferred = String(quantization || path.basename(source).match(QUANT_RE)?.[1] || '').toUpperCase() || null;
+    const record = {
+      id: key, name: String(name || path.basename(source, path.extname(source))).slice(0, 160),
+      modelVersion: String(modelVersion || 'imported').slice(0, 80), file: path.basename(destination),
+      sizeBytes: stat.size, sha256: fileHash, quantization: inferred, format: header.format,
+      formatVersion: header.formatVersion, tensorCount: header.tensorCount, metadataCount: header.metadataCount,
+      registeredAt: now(), updatedAt: now(), status: 'registered'
+    };
+    const data = await registry();
+    const index = data.models.findIndex(item => item.id === key);
+    if (index >= 0) data.models[index] = record; else data.models.push(record);
+    await saveRegistry(data);
+    return record;
+  }
+  async function listModels() {
+    const data = await registry();
+    const result = [];
+    for (const item of data.models) {
+      try { const stat = await fs.stat(modelPath(item.id)); result.push({ ...item, installed: true, actualSizeBytes: stat.size, loaded: loaded?.id === item.id }); }
+      catch { result.push({ ...item, installed: false, loaded: loaded?.id === item.id }); }
+    }
+    return result.sort((a, b) => a.name.localeCompare(b.name));
+  }
+  async function validateModel(id) {
+    const key = modelId(id), data = await registry(), item = data.models.find(entry => entry.id === key);
+    if (!item) throw Object.assign(new Error('Modelo GGUF não registrado.'), { status: 404 });
+    const file = modelPath(key), stat = await fs.stat(file), header = await readHeader(file), digest = await sha256(file);
+    const valid = stat.size === item.sizeBytes && digest === item.sha256 && header.formatVersion === item.formatVersion && header.tensorCount === item.tensorCount;
+    return { id: key, valid, sizeBytes: stat.size, sha256: digest, expectedSha256: item.sha256, header, quantization: item.quantization, checkedAt: now() };
+  }
+  async function getRecord(id) {
+    const key = modelId(id), data = await registry(), item = data.models.find(entry => entry.id === key);
+    if (!item) throw Object.assign(new Error('Modelo GGUF não registrado.'), { status: 404 });
+    const validation = await validateModel(key);
+    if (!validation.valid) throw Object.assign(new Error('Integridade do modelo GGUF inválida. Reimporte o arquivo antes de executar.'), { status: 409 });
+    return { ...item, path: modelPath(key) };
+  }
+  async function unloadModel() {
+    if (!loaded) return { loaded: false };
+    const current = loaded; loaded = null; current.child.kill('SIGTERM');
+    await Promise.race([current.exited, delay(5000)]);
+    if (current.child.exitCode === null && !current.child.killed) current.child.kill('SIGKILL');
+    return { loaded: false, unloadedModelId: current.id };
+  }
+  async function loadModel({ id, contextSize = 4096, gpuLayers = 'auto' } = {}) {
+    if (loadPromise) await loadPromise;
+    loadPromise = (async () => {
+      const item = await getRecord(id);
+      if (loaded?.id === item.id) return { loaded: true, model: item.id, baseUrl: loaded.baseUrl, alreadyLoaded: true };
+      await unloadModel();
+      const port = await freePort();
+      const args = ['--model', item.path, '--host', '127.0.0.1', '--port', String(port), '--ctx-size', String(Math.max(512, Math.min(131072, Number(contextSize) || 4096)))];
+      args.push('--n-gpu-layers', gpuLayers === 'auto' ? 'auto' : String(Math.max(0, Math.min(999, Number(gpuLayers) || 0))));
+      const child = spawnImpl(executable, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+      let stderr = '';
+      child.stderr?.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-4000); });
+      const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
+      const baseUrl = 'http://127.0.0.1:' + port, started = Date.now();
+      let ready = false;
+      while (Date.now() - started < readinessTimeoutMs) {
+        if (child.exitCode !== null || child.signalCode) break;
+        try { const response = await fetchImpl(baseUrl + '/health', { signal: AbortSignal.timeout(1200) }); if (response.ok) { ready = true; break; } } catch {}
+        await delay(250);
+      }
+      if (!ready) { child.kill('SIGTERM'); throw Object.assign(new Error(stderr || 'llama-server não iniciou. Configure MULTIAI_LLAMA_SERVER_PATH com um executável llama-server compatível.'), { status: 503 }); }
+      loaded = { id: item.id, child, exited, baseUrl, startedAt: now() };
+      return { loaded: true, model: item.id, baseUrl, quantization: item.quantization, alreadyLoaded: false };
+    })();
+    try { return await loadPromise; } finally { loadPromise = null; }
+  }
+  async function chat({ messages, temperature = 0.7, maxTokens = 512, model } = {}) {
+    if (!loaded) throw Object.assign(new Error('Nenhum modelo GGUF está carregado. Carregue um modelo antes de conversar.'), { status: 409 });
+    if (model && model !== loaded.id) throw Object.assign(new Error('O modelo solicitado não é o modelo atualmente carregado.'), { status: 409 });
+    if (!Array.isArray(messages) || !messages.length || messages.length > 128) throw Object.assign(new Error('Informe uma lista válida de mensagens.'), { status: 400 });
+    const normalized = messages.map(item => {
+      const role = ['system', 'user', 'assistant'].includes(item?.role) ? item.role : null;
+      if (!role || typeof item.content !== 'string' || item.content.length > 200000) throw Object.assign(new Error('Mensagem inválida para inferência local.'), { status: 400 });
+      return { role, content: item.content };
+    });
+    const response = await fetchImpl(loaded.baseUrl + '/v1/chat/completions', {
+      method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ model: loaded.id, messages: normalized, temperature: Math.max(0, Math.min(2, Number(temperature) || 0)), max_tokens: Math.max(1, Math.min(8192, Number(maxTokens) || 512)) }),
+      signal: AbortSignal.timeout(10 * 60 * 1000)
+    });
+    if (!response.ok) throw Object.assign(new Error('Inferência local falhou (HTTP ' + response.status + ').'), { status: 502 });
+    return response.json();
+  }
+  async function status() {
+    let binary = false;
+    try {
+      const child = spawnImpl(executable, ['--version'], { stdio: 'ignore', windowsHide: true });
+      binary = await new Promise(resolve => {
+        const timer = setTimeout(() => { child.kill(); resolve(false); }, 3000);
+        child.once('error', () => { clearTimeout(timer); resolve(false); });
+        child.once('exit', code => { clearTimeout(timer); resolve(code === 0); });
+      });
+    } catch {}
+    return { engine: 'llama.cpp', executable, executableAvailable: binary, modelsRoot: root, models: await listModels(), loaded: loaded ? { id: loaded.id, baseUrl: loaded.baseUrl, startedAt: loaded.startedAt } : null, ready: Boolean(loaded) };
+  }
+  return { importModel, listModels, validateModel, loadModel, unloadModel, chat, status };
+}
