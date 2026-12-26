@@ -816,7 +816,7 @@ const detectNarrativeChanges = createNarrativeDetectionService({ callProvider: p
 
 const runScriptStudio = createScriptStudioService({ callProvider: providerCall });
 const { createEditDirectorService } = await import('./edit-director.mjs');
-const editDirector = createEditDirectorService({ callProvider: providerCall });
+const editDirector = createEditDirectorService({ callProvider: providerCall, callLocal: multimodalRuntime });
 const attempts = new Map();
 const server = http.createServer(async (req, res) => {
 server.requestTimeout = 30 * 60 * 1000;
