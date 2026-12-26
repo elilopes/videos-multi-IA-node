@@ -14,6 +14,8 @@ const bytes = (value:number) => value >= 1024**3 ? (value/1024**3).toFixed(2)+' 
 export default function NativeLlmPanel({onNotice}:{onNotice:(message:string)=>void}) {
   const [runtime,setRuntime]=useState<Runtime|null>(null);
   const [sourcePath,setSourcePath]=useState('');
+  const [projectorPath,setProjectorPath]=useState('');
+  const [projectorModelId,setProjectorModelId]=useState('');
   const [modelId,setModelId]=useState('');
   const [name,setName]=useState('');
   const [version,setVersion]=useState('1.0');
@@ -49,10 +51,15 @@ export default function NativeLlmPanel({onNotice}:{onNotice:(message:string)=>vo
       <label>Caminho completo do arquivo .gguf<input value={sourcePath} onChange={e=>setSourcePath(e.target.value)} placeholder="C:\\Modelos\\modelo-Q4_K_M.gguf ou /models/model-Q5_K_M.gguf"/></label>
       <div className="modal-actions" style={{justifyContent:'flex-start'}}><label>ID<input value={modelId} onChange={e=>setModelId(e.target.value)} placeholder="modelo-local"/></label><label>Nome<input value={name} onChange={e=>setName(e.target.value)} placeholder="Nome do modelo"/></label><label>Versão<input value={version} onChange={e=>setVersion(e.target.value)} placeholder="1.0"/></label><button className="primary-button" disabled={!!busy||!sourcePath.trim()} onClick={()=>void importModel()}>{busy==='import'?<LoaderCircle size={14} className="spin"/>:<Download size={14}/>} Importar GGUF</button></div>
     </div>
+    <div className="settings-card" style={{marginBottom:14}}>
+      <h3>Projetor multimodal de visão (mmproj)</h3>
+      <p>Importe o arquivo mmproj GGUF correspondente ao modelo para habilitar análise local de imagens. O projetor precisa ser compatível com a arquitetura do modelo.</p>
+      <div className="modal-actions" style={{justifyContent:'flex-start'}}><label>ID do modelo registrado<input value={projectorModelId} onChange={e=>setProjectorModelId(e.target.value)} placeholder="modelo-local"/></label><label>Caminho do projetor .gguf<input value={projectorPath} onChange={e=>setProjectorPath(e.target.value)} placeholder="C:\\Modelos\\mmproj-model-f16.gguf"/></label><button className="secondary-button" disabled={!!busy||!projectorPath.trim()||!projectorModelId.trim()} onClick={()=>void run('projector',async()=>{const result=await json('/api/local-ai/gguf/projector',{method:'POST',body:JSON.stringify({modelId:projectorModelId.trim(),sourcePath:projectorPath.trim()})});onNotice('Projetor multimodal registrado para '+result.modelId+'.');setProjectorPath('');await refresh();})}><Download size={14}/> Importar mmproj</button></div>
+    </div>
     <div className="settings-card">
       <h3>Biblioteca de modelos</h3>
       {!runtime?.models?.length?<p>Nenhum modelo GGUF registrado. Importe um arquivo para começar.</p>:runtime.models.map(model=><div key={model.id} className="provider-row" style={{flexWrap:'wrap'}}>
-        <div className="provider-icon"><Cpu size={18}/></div><div className="provider-info"><strong>{model.name}</strong><small>{model.id} · {model.modelVersion} · {model.quantization||'quantização não identificada'} · {bytes(model.sizeBytes)}</small><small>GGUF v{model.formatVersion} · {model.tensorCount.toLocaleString('pt-BR')} tensores · SHA-256 {model.sha256.slice(0,16)}…</small></div>
+        <div className="provider-icon"><Cpu size={18}/></div><div className="provider-info"><strong>{model.name}</strong><small>{model.id} · {model.modelVersion} · {model.quantization||'quantização não identificada'} · {bytes(model.sizeBytes)}</small><small>GGUF v{model.formatVersion} · {model.tensorCount.toLocaleString('pt-BR')} tensores · SHA-256 {model.sha256.slice(0,16)}…</small>{(model as any).projector&&<small>Projetor mmproj registrado · {(model as any).projector.sizeBytes?bytes((model as any).projector.sizeBytes):''}</small>}</div>
         {model.loaded&&<span className="planned-pill">Carregado</span>}
         <button className="secondary-button" disabled={!!busy||!model.installed} onClick={()=>void validate(model.id)}><ShieldCheck size={14}/> Validar</button>
         <button className="secondary-button" disabled={!!busy||!model.installed||model.loaded||!runtime.executableAvailable} onClick={()=>void load(model.id)}>{busy==='load:'+model.id?<LoaderCircle size={14} className="spin"/>:<Play size={14}/>} Carregar</button>
