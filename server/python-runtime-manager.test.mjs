@@ -46,3 +46,11 @@ test('Python bootstrap plan uses uv directly and has an explicit npx fallback',(
  assert.deepEqual(fallback.installArgs,['--yes','@astral-sh/uv','python','install','3.12']);
  assert.deepEqual(fallback.findArgs,['--yes','@astral-sh/uv','python','find','3.12']);
 });
+
+
+test('Python runtime manager exposes one profile registry and profile execution API for native adapters',async()=>{
+ const {createPythonRuntimeManager}=await import('./python-runtime-manager.mjs');
+ const manager=createPythonRuntimeManager({projectRoot:process.cwd()});
+ for(const method of ['provisionProfile','getProfile','runProfile','refreshProfile','listProfiles','syncUvProfile'])assert.equal(typeof manager[method],'function');
+ assert.ok(manager.profilesRoot.includes('python-runtime'));
+});

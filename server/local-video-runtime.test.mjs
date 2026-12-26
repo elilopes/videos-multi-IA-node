@@ -90,6 +90,10 @@ test('the native Diffusers worker is the only inference path and keeps guarded m
  assert.ok(!legacyWorker.includes('def generate(args):'),'Legacy worker must not contain a second Diffusers generation command.');
  assert.ok(!legacyWorker.includes('preflight_diffusers'),'Legacy worker must not own a second Diffusers preflight path.');
  assert.ok(runtime.includes('pythonRuntimeManager.provision()'));
+ assert.ok(runtime.includes('pythonRuntimeManager.provisionProfile('));
+ assert.ok(runtime.includes('pythonRuntimeManager.runProfile('));
+ assert.ok(!runtime.includes('pythonFor('));
+ assert.ok(!runtime.includes('uv-tools'));
  assert.ok(runtime.includes('USE_NATIVE_WORKFLOW_ORCHESTRATOR'));
  assert.ok(!runtime.includes('diffusersClass'));
  assert.ok(!runtime.includes('preflight-diffusers'));
