@@ -1,0 +1,54 @@
+name: Real Diffusers CUDA validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      matrix_manifest:
+        description: Absolute path to the private model/component manifest on the GPU runner
+        required: true
+        type: string
+        default: /opt/multiai/gpu-test-matrix.json
+
+permissions:
+  contents: read
+
+jobs:
+  cuda-real-inference:
+    name: NVIDIA CUDA real-model generation matrix
+    runs-on: [self-hosted, linux, x64, gpu, nvidia, cuda]
+    timeout-minutes: 1440
+    env:
+      MULTIAI_GPU_TEST_MATRIX_FILE: ${{ inputs.matrix_manifest }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+
+      - name: Verify NVIDIA hardware and CUDA driver
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v nvidia-smi
+          nvidia-smi
+          command -v ffprobe
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate matrix script syntax
+        run: node --check scripts/test-real-diffusers-cuda-matrix.mjs
+
+      - name: Run real checkpoint, LoRA, VAE and architecture control generation
+        run: node scripts/test-real-diffusers-cuda-matrix.mjs
+
+      - name: Publish generation report and sample videos
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: multiai-real-diffusers-cuda-validation
+          path: |
+            artifacts/cuda-validation/cuda-diffusers-matrix-report.json
+            artifacts/cuda-validation/*.mp4
+          if-no-files-found: warn
+          retention-days: 14
