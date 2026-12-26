@@ -16,7 +16,7 @@ type Comparison={id:string;projectId:string;prompt:string;results:Array<{provide
 type Props={project:Project;scenes:Scene[];characters:Character[];onRefresh:()=>Promise<void>;onNotice:(message:string)=>void};
 
 const providers:ProviderId[]=['openai','gemini','claude','openai-compatible'];
-const providerNames:Record<ProviderId,string>={openai:'OpenAI',gemini:'Gemini',claude:'Claude', 'openai-compatible':'OpenAI-compatible / Ollama / LM Studio'};
+const providerNames:Record<ProviderId,string>={openai:'OpenAI',gemini:'Gemini',claude:'Claude', 'openai-compatible':'OpenAI-compatible / endpoint local'};
 const defaults:Record<ProviderId,string>={openai:'gpt-4o-mini',gemini:'gemini-2.0-flash',claude:'claude-3-5-haiku-latest','openai-compatible':'llama3.1'};
 const starterRoles=[
  {name:'Roteirista',role:'roteirista',description:'Desenvolve história, estrutura dramática, diálogos e ritmo.',capabilities:['planejar','roteiro','analisar'],prompt:'Você é roteirista audiovisual. Desenvolva histórias coerentes, personagens tridimensionais, conflitos, cenas e diálogos. Preserve o cânone do projeto.'},
