@@ -153,8 +153,6 @@ A evolução deste módulo deve permitir seleção manual do rosto/pessoa de ori
 - `GET /api/video-restoration-dependencies/catalog`
 - `GET /api/video-restoration-dependencies/status`
 - `POST /api/video-restoration-dependencies/install`
-- `POST /api/video-restoration-dependencies/validate-pipeline`
-- `POST /api/video-restoration-dependencies/validate-workflow`
 - `POST /api/video-restoration-dependencies/verify-weights`
 - `/api/storage/objects/{objectId}`
 
@@ -186,21 +184,26 @@ A evolução deste módulo deve permitir seleção manual do rosto/pessoa de ori
 - `/api/libras/blender/diagnostic-preview`
 - `/api/libras/blender/render`
 
-### IA local e ComfyUI
+### Workflows nativos e runtimes locais
 
-- `GET /api/local/hardware`
-- `GET /api/local-ai/ollama`
-- `GET /api/local-ai/comfyui-detect`
-- `POST /api/local-ai/download-model`
-- `GET /api/comfyui/runtime`
-- `POST /api/comfyui/runtime/install`
-- `POST /api/comfyui/runtime/cancel`
-- `POST /api/comfyui/runtime/start`
-- `POST /api/comfyui/runtime/stop`
-- `/api/comfyui/credential`
-- `/api/comfyui/proxy/{path}`
-- `/api/local-ai/*` — rotas delegadas ao runtime local.
-- `GET /api/local/videos/{filename}` — servir artefato local validado.
+- `GET /api/workflows/native/capabilities`
+- `GET /api/workflows/native/nodes`
+- `POST /api/workflows/native/import` — converte JSON externo para inspeção/migração; não executa o formato de origem.
+- `GET|POST /api/workflows/native` — lista e salva definições nativas.
+- `GET|DELETE /api/workflows/native/{id}`
+- `POST /api/workflows/native/{id}/execute`
+- `GET /api/workflows/native/jobs`
+- `GET /api/workflows/native/jobs/{id}`
+- `POST /api/workflows/native/jobs/{id}/cancel`
+- `GET|PUT /api/workflows/native/storage`
+- `GET|POST /api/workflows/native/storage/workflows`
+- `DELETE /api/workflows/native/storage/workflows/{id}`
+- `GET /api/local/python-runtime`
+- `POST /api/local/python-runtime/provision`
+- `GET /api/video-restoration-dependencies/catalog`
+- `GET /api/video-restoration-dependencies/status`
+- `POST /api/video-restoration-dependencies/install`
+- `POST /api/video-restoration-dependencies/verify-weights`
 
 ## Convenções recomendadas para novos endpoints
 

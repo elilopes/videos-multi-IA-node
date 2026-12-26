@@ -27,7 +27,7 @@ Pyramid-Flow exige Python 3.8.10 separado; defina `MULTIAI_PYTHON_PYRAMID` apont
 
 ## Saída de vídeo e biblioteca do projeto
 
-Após uma geração local bem-sucedida (Diffusers, adaptador nativo ou ComfyUI), o backend transmite o MP4 ao object storage central, cria o registro na coleção `assets` do projeto e devolve a URL interna do objeto. A biblioteca de mídia hidrata os registros do snapshot do projeto ao atualizar, portanto o MP4 aparece sem upload manual adicional. Os arquivos de validação de runtime não são publicados na biblioteca.
+Após uma geração local bem-sucedida (Diffusers, adaptador nativo ou pipeline local nativo), o backend transmite o MP4 ao object storage central, cria o registro na coleção `assets` do projeto e devolve a URL interna do objeto. A biblioteca de mídia hidrata os registros do snapshot do projeto ao atualizar, portanto o MP4 aparece sem upload manual adicional. Os arquivos de validação de runtime não são publicados na biblioteca.
 
 O object storage atual limita cada objeto a 250 MiB. Os MP4s maiores precisam de um limite de armazenamento aumentado antes da publicação.
 

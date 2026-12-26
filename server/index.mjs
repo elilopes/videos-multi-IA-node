@@ -527,7 +527,7 @@ const { createOllamaRuntime } = await import('./ollama-runtime.mjs');
 const localModelManager = createLocalModelManager();
 const { createNativeWorkflowService } = await import('./native-workflow-service.mjs');
 const { createWorkflow } = await import('./workflow-engine.mjs');
-const { convertLegacyWorkflow } = await import('./workflow-import-legacy.mjs');
+const { convertWorkflowForImport } = await import('./workflow-import.mjs');
 const { createPythonRuntimeManager } = await import('./python-runtime-manager.mjs');
 const { createNativeNodeLibrary } = await import('./native-node-library.mjs');
 const pythonRuntimeManager = createPythonRuntimeManager({ projectRoot: ROOT, modelsRoot: path.resolve(process.env.MULTIAI_MODELS_PATH || path.join(ROOT, 'data', 'models')) });
@@ -1099,7 +1099,7 @@ server.headersTimeout = 60 * 1000;
     if (url.pathname === '/api/workflows/native/import' && req.method === 'POST') {
       try {
         const input = await bodyJson(req, 12 * 1024 * 1024);
-        const converted = convertLegacyWorkflow(input.workflow, { name: String(input.name || 'Imported workflow').slice(0, 200) });
+        const converted = convertWorkflowForImport(input.workflow, { name: String(input.name || 'Imported workflow').slice(0, 200) });
         return send(res, 200, converted);
       } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao converter workflow.' }); }
     }
@@ -1509,8 +1509,6 @@ server.headersTimeout = 60 * 1000;
     if(url.pathname==='/api/video-restoration-dependencies/status'&&req.method==='GET')return send(res,200,await videoRestorationDependencies.inspect());
     if(url.pathname==='/api/video-restoration-dependencies/install'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,200,{installation:await videoRestorationDependencies.install(String(input.component||''))});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao preparar dependência de restauração.'});}}
     if(url.pathname==='/api/video-restoration-dependencies/verify-weights'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,200,{manifest:await videoRestorationDependencies.verifyWeights(String(input.component||''))});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao calcular SHA-256 dos pesos.'});}}
-    if(url.pathname==='/api/video-restoration-dependencies/validate-workflow'&&req.method==='POST'){try{const input=await bodyJson(req,1024*1024);return send(res,200,{validation:videoRestorationDependencies.validateWorkflow(input.workflow)});}catch(error){return send(res,error.status||400,{error:error.message||'Falha ao validar workflow de restauração.'});}}
-    if(url.pathname==='/api/video-restoration-dependencies/validate-pipeline'&&req.method==='POST'){try{const input=await bodyJson(req,1024*1024);return send(res,200,{pipeline:videoRestorationDependencies.validatePipelineWorkflow(input.workflow)});}catch(error){return send(res,error.status||400,{error:error.message||'Falha na validação da cadeia de restauração.'});}}
     if (url.pathname === '/api/prompt-quality/review' && req.method === 'POST') return await reviewPrompt(req, res);
     if (url.pathname === '/api/providers/request' && req.method === 'POST') return await providerRequest(req, res);
     if (url.pathname === '/api/video-orchestrator' || url.pathname.startsWith('/api/video-orchestrator/')) { const handled = await videoOrchestrator.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }

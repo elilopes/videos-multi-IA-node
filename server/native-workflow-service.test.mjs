@@ -20,7 +20,7 @@ test('native workflow service persists definitions and executes inline without o
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 test('native service preserves imported workflows but refuses to execute unsupported nodes',async()=>{
- const service=createNativeWorkflowService();await service.save(createWorkflow({id:'unsupported-test',nodes:[{id:'x',type:'legacy.unsupported',status:'unsupported',executable:false}]}));
+ const service=createNativeWorkflowService();await service.save(createWorkflow({id:'unsupported-test',nodes:[{id:'x',type:'import.unsupported',status:'unsupported',executable:false}]}));
  await assert.rejects(()=>service.executeInline('unsupported-test'),/não possui implementação nativa/);
 });
 test('native service recovers workflow definitions from the old and new state formats',async()=>{
@@ -28,9 +28,9 @@ test('native service recovers workflow definitions from the old and new state fo
  try{const statePath=path.join(dir,'state.json');const first=createNativeWorkflowService({statePath});await first.save(createWorkflow({id:'recover-me',nodes:[{id:'a',type:'core.constant',inputs:{value:1}}]}));const second=createNativeWorkflowService({statePath});await second.recover();assert.equal(second.get('recover-me').id,'recover-me');}
  finally{await rm(dir,{recursive:true,force:true});}
 });
-test('native service preserves imported unsupported graphs with legacy port names',async()=>{
- const service=createNativeWorkflowService();const workflow=createWorkflow({id:'legacy-graph',nodes:[{id:'load',type:'image.load',status:'unsupported',executable:false,inputs:{image:'ref.png'}},{id:'custom',type:'legacy.unsupported',status:'unsupported',executable:false,inputs:{}}],edges:[{id:'legacy-link',from:{node:'load',port:'0'},to:{node:'custom',port:'0'}}]});
- const saved=await service.save(workflow);assert.equal(saved.edges.length,1);await assert.rejects(()=>service.executeInline('legacy-graph'),/não possui implementação nativa/);
+test('native service preserves imported unsupported graphs with imported port names',async()=>{
+ const service=createNativeWorkflowService();const workflow=createWorkflow({id:'imported-graph',nodes:[{id:'load',type:'image.load',status:'unsupported',executable:false,inputs:{image:'ref.png'}},{id:'custom',type:'import.unsupported',status:'unsupported',executable:false,inputs:{}}],edges:[{id:'imported-link',from:{node:'load',port:'0'},to:{node:'custom',port:'0'}}]});
+ const saved=await service.save(workflow);assert.equal(saved.edges.length,1);await assert.rejects(()=>service.executeInline('imported-graph'),/não possui implementação nativa/);
 });
 
 

@@ -214,8 +214,8 @@ test('local Diffusers execution shares orchestrator queue and persists native li
  }finally{await orchestrator?.close();await rm(dir,{recursive:true,force:true});}
 });
 
-test('retired ComfyUI local runtime cannot be selected by orchestrator',async()=>{
- const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-no-comfy-'));
+test('unregistered local runtime cannot be selected by orchestrator',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-unregistered-runtime-'));
  try{
   const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>false,runLocalVideo:async()=>({})});
   await orchestrator.recover();

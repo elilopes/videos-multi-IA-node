@@ -1,6 +1,6 @@
 # Adaptadores de pipelines nativos locais
 
-O runtime nativo é um contrato de plugin para executar o pipeline oficial de cada família sem ComfyUI. Um modelo só será considerado pronto quando o adaptador específico estiver instalado, os pesos forem encontrados e a validação do ambiente passar.
+O runtime nativo é um contrato de plugin para executar o pipeline oficial de cada família independente de runtimes externos de workflow. Um modelo só será considerado pronto quando o adaptador específico estiver instalado, os pesos forem encontrados e a validação do ambiente passar.
 
 ## Estrutura
 
@@ -42,7 +42,7 @@ Cada família usa seu próprio ambiente Python (`data/local-ai/venvs/native-<mod
 
 Os adaptadores executam o código oficial como subprocesso e não substituem nem reimplementam os modelos. Os pesos devem estar em `modelos/<model-id>/`, corresponder à variante selecionada e ter revisão/checksums registrados. O adaptador SkyReels-V3 atual cobre somente Reference-to-Video; Talking Avatar requer áudio e ainda não está integrado. HunyuanVideo 13B e 1.5 exigem Linux oficial; no Windows, use o backend em WSL2/Linux.
 
-SkyReels V1/A1/A2, Pyramid-Flow e Open-Sora continuam sem adaptador nativo próprio neste runtime. Pyramid-Flow ainda exige o stack legado Python 3.8.10/PyTorch 2.1.2, fora da matriz de ambientes gerenciados; Open-Sora requer um fluxo distribuído/configuração de inferência que ainda não foi validado como adaptador local individual. SkyReels V1/A1/A2 têm contratos de tarefa distintos dos adaptadores V2/V3. Esses modelos só poderão ser usados via ComfyUI se o usuário tiver nodes e workflow compatíveis instalados; não são anunciados como nativos. CogVideoX 2B, 5B e 1.5 5B usam Diffusers para T2V; os modelos 5B e 1.5 5B também usam CogVideoXImageToVideoPipeline para I2V quando o usuário baixa a variante I2V correspondente. Stable Video Diffusion usa StableVideoDiffusionPipeline e exige imagem inicial.
+SkyReels V1/A1/A2, Pyramid-Flow e Open-Sora continuam sem adaptador nativo próprio neste runtime. Pyramid-Flow ainda exige o stack legado Python 3.8.10/PyTorch 2.1.2, fora da matriz de ambientes gerenciados; Open-Sora requer um fluxo distribuído/configuração de inferência que ainda não foi validado como adaptador local individual. SkyReels V1/A1/A2 têm contratos de tarefa distintos dos adaptadores V2/V3. Esses modelos permanecem indisponíveis até que seus adaptadores nativos específicos sejam implementados e validados; não há fallback para runtimes externos. CogVideoX 2B, 5B e 1.5 5B usam Diffusers para T2V; os modelos 5B e 1.5 5B também usam CogVideoXImageToVideoPipeline para I2V quando o usuário baixa a variante I2V correspondente. Stable Video Diffusion usa StableVideoDiffusionPipeline e exige imagem inicial.
 
 A instalação de dependências oficiais pode exigir bastante espaço e tempo. O checkout usa a branch oficial indicada pelo repositório e registra o SHA resolvido no momento da instalação; não há garantia de que todas as combinações de GPU/driver/plataforma funcionem. O CI valida sintaxe, contratos e build, mas não baixa checkpoints nem executa inferência real em GPU.
 
@@ -56,7 +56,7 @@ A ação **Executar geração real de teste** inicia uma inferência curta com p
 
 ## Adaptadores nativos adicionados
 
-Os seguintes adaptadores chamam diretamente os pipelines oficiais, sem depender de ComfyUI:
+Os seguintes adaptadores chamam diretamente os pipelines oficiais, sem depender de runtimes externos de workflow:
 
 - `skyv1`: `video_generate.py`, T2V/I2V; escolha a variante T2V/I2V e forneça imagem quando I2V.
 - `skya1`: `inference.py`, animação de retrato; exige imagem + vídeo ou áudio de condução. Usa assets FLAME/MediaPipe/SMIRK e baixa DiffPoseTalk para a tarefa audio-driven.

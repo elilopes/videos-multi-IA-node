@@ -1,6 +1,8 @@
+import { archiveLegacyWorkflowStores } from './workflow-import-archive.mjs';
 import Dexie, { type Table } from 'dexie';
 import type { Character, Project, Scene, Conversation, ChatMessage, GeneratedVideo, ProjectProductionSettings } from './types';
 type GeneratedAssetRecord={id:string;projectId:string;runId:string;sourceUrl:string;filename:string;mimeType:string;size?:number;blob?:Blob;videoId?:string;sceneId?:string;parentRunId?:string;assetKind?:'video'|'video-continuation'|'video-extension'|'audio'|'image';durationSeconds?:number;providerId?:'kling'|'veo'|'runway'|'replicate'|'fal'|'local'|'external'|'ai-upscale'|'ai-enhancement';model?:string;localRuntime?:string;status?:'available'|'remote-only';googleDriveFileId?:string;createdAt:string;updatedAt?:string};
+type WorkflowImportArchiveRecord={id:string;sourceStore:'comfyRuns'|'comfySettings'|'comfyWorkflows';sourceId:string;payload:unknown;archivedAt:string};
 type NativeWorkflowRecord={id:string;projectId:string;name:string;format:'api'|'visual';workflowJson:string;workflowSourceJson:string;createdAt:string;updatedAt:string;revision:number};
 type ContextMemoryRecord={id:string;projectId:string;title:string;content:string;category:'personagem'|'cenário'|'continuidade'|'decisão'|'estilo'|'geral';priority:'high'|'normal';updatedAt:string};
 
@@ -13,6 +15,7 @@ class FilmStudioDatabase extends Dexie {
   videos!:Table<GeneratedVideo,string>;
   productionSettings!:Table<ProjectProductionSettings,string>;
   nativeWorkflows!:Table<NativeWorkflowRecord,string>;
+  workflowImportArchive!:Table<WorkflowImportArchiveRecord,string>;
   contextMemories!:Table<ContextMemoryRecord,string>;
   generatedAssets!:Table<GeneratedAssetRecord,string>;
   projectEvents!:Table<{id:string;projectId:string;type:string;title:string;description?:string;entityId?:string;entityType?:string;createdAt:string;metadata?:Record<string,unknown>},string>;
@@ -184,6 +187,41 @@ class FilmStudioDatabase extends Dexie {
       if(legacyWorkflows.length)await tx.table('nativeWorkflows').bulkPut(legacyWorkflows);
     });
     this.version(20).stores({
+      projects:'id, updatedAt', scenes:'id, projectId, status, createdAt, scriptDocumentId', characters:'id, projectId, name',
+      conversations:'id, projectId, updatedAt, createdAt', messages:'id, projectId, conversationId, role, createdAt',
+      videos:'id, projectId, sceneId, status, createdAt', productionSettings:'projectId, mode, updatedAt',
+      nativeWorkflows:'id, projectId, name, updatedAt',
+      comfyRuns:'id, projectId, promptId, status, createdAt', comfySettings:'id', comfyWorkflows:'id, projectId, name, updatedAt',
+      contextMemories:'id, projectId, category, priority, updatedAt', generatedAssets:'id, projectId, runId, videoId, createdAt',
+      projectEvents:'id, projectId, type, createdAt, entityId', productionSequences:'id, projectId, updatedAt',
+      narrativeSuggestions:'id, projectId, conversationId, characterId, status, createdAt', characterVersions:'id, projectId, characterId, version, changeType, createdAt',
+      scriptDocuments:'id, projectId, task, createdAt', projectAssets:'id, projectId, category, name, sourceScriptId, sourceKey, createdAt',
+      personas:'id, projectId, role, enabled, updatedAt', crews:'id, projectId, enabled, updatedAt', splitComparisons:'id, projectId, createdAt', agentRuns:'id, projectId, status, createdAt',
+      timelineVersions:'id, projectId, sequenceId, version, createdAt', librasVideos:'id, projectId, createdAt',
+      librasSigns:'id, projectId, videoId, word, gloss, category, reviewerStatus, createdAt', librasRigs:'id, projectId, updatedAt'
+    });
+
+
+    this.version(21).stores({
+      projects:'id, updatedAt', scenes:'id, projectId, status, createdAt, scriptDocumentId', characters:'id, projectId, name',
+      conversations:'id, projectId, updatedAt, createdAt', messages:'id, projectId, conversationId, role, createdAt',
+      videos:'id, projectId, sceneId, status, createdAt', productionSettings:'projectId, mode, updatedAt',
+      nativeWorkflows:'id, projectId, name, updatedAt',
+      workflowImportArchive:'id, sourceStore, archivedAt',
+      comfyRuns:'id, projectId, promptId, status, createdAt', comfySettings:'id', comfyWorkflows:'id, projectId, name, updatedAt',
+      contextMemories:'id, projectId, category, priority, updatedAt', generatedAssets:'id, projectId, runId, videoId, createdAt',
+      projectEvents:'id, projectId, type, createdAt, entityId', productionSequences:'id, projectId, updatedAt',
+      narrativeSuggestions:'id, projectId, conversationId, characterId, status, createdAt', characterVersions:'id, projectId, characterId, version, changeType, createdAt',
+      scriptDocuments:'id, projectId, task, createdAt', projectAssets:'id, projectId, category, name, sourceScriptId, sourceKey, createdAt',
+      personas:'id, projectId, role, enabled, updatedAt', crews:'id, projectId, enabled, updatedAt', splitComparisons:'id, projectId, createdAt', agentRuns:'id, projectId, status, createdAt',
+      timelineVersions:'id, projectId, sequenceId, version, createdAt', librasVideos:'id, projectId, createdAt',
+      librasSigns:'id, projectId, videoId, word, gloss, category, reviewerStatus, createdAt', librasRigs:'id, projectId, updatedAt'
+    }).upgrade(async tx=>{
+      await archiveLegacyWorkflowStores(tx);
+    });
+
+
+    this.version(22).stores({
       projects:'id, updatedAt', scenes:'id, projectId, status, createdAt, scriptDocumentId', characters:'id, projectId, name',
       conversations:'id, projectId, updatedAt, createdAt', messages:'id, projectId, conversationId, role, createdAt',
       videos:'id, projectId, sceneId, status, createdAt', productionSettings:'projectId, mode, updatedAt',

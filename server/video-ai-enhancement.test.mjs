@@ -6,7 +6,6 @@ test('AI video enhancement reports native adapter as not yet available',async()=
  const service=createVideoAIEnhancementService();
  const status=await service.status();
  assert.equal(status.available,false);
- assert.equal(status.legacyRuntime,false);
  assert.equal(status.runtime,'native-diffusers');
 });
 

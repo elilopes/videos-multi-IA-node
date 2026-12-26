@@ -19,7 +19,7 @@ A estrutura atual é adequada como backend do produto principal, mas ainda não 
 | Contexto e memória | Busca lexical, índice vetorial e detecção narrativa | Reutilizar casos de uso, formalizar limites e contratos |
 | Provedores | Cofre, proxy de chamadas e status de contas | Reutilizar; nunca expor segredos nem permitir hosts arbitrários |
 | Geração de vídeo | Jobs e orquestrador com adapters online e locais | Reutilizar; normalizar estados, idempotência e eventos |
-| ComfyUI / IA local | Runtime, proxy, instalação e execução local | Exposição externa muito restrita; manter operações locais como capacidade privilegiada |
+| Workflows nativos / IA local | Grafo nativo, adaptadores e execução local | Expor apenas operações nativas com validação e limites de recursos |
 | Mídia e armazenamento | Object storage por projeto, upload/download/delete | Reutilizar após reforçar quota, autorização e validação de conteúdo |
 | Pós-produção | Renderização FFmpeg e exportação | Reutilizar com limites de recursos e job assíncrono |
 | Legendas / avatar / LIBRAS | Módulos especializados e jobs próprios | Reutilizar seletivamente; contratos e estados precisam ser uniformizados |
@@ -38,7 +38,6 @@ A estrutura atual é adequada como backend do produto principal, mas ainda não 
 
 ### Provedores, credenciais e contexto
 - `GET|PUT|DELETE /api/provider-credentials/:providerId` (rota dinâmica)
-- `GET|PUT|DELETE /api/comfyui/credential`
 - `POST /api/providers/request`
 - `GET /api/provider-accounts/status`
 - `POST /api/context/count`
@@ -62,18 +61,15 @@ A estrutura atual é adequada como backend do produto principal, mas ainda não 
 - Handler delegado `/api/video-orchestrator`: plano, orçamento, criação/listagem de jobs e retry.
 - Handler delegado `/api/video-jobs`: criação/listagem, consulta, cancelamento, extensão Veo e continuação Kling.
 - `GET /api/local/hardware`
-- `GET /api/local-ai/ollama`, `GET /api/local-ai/comfyui-detect`, `POST /api/local-ai/download-model`
+- `GET /api/local-ai/ollama`, `POST /api/local-ai/download-model`
 - Handler delegado para prefixo `/api/local-ai/*`.
 - `PUT|GET|DELETE /api/storage/objects/:objectId` (upload binário via PUT; leitura via GET; remoção via DELETE).
 
-### ComfyUI, processamento e mídia
-- `GET /api/comfyui/runtime`
-- `POST /api/comfyui/runtime/install|cancel|start|stop`
-- Proxy `/api/comfyui/proxy/*` com validação de destino/caminho
+### Workflows nativos, processamento e mídia
 - `GET /api/local/videos/:filename`
 - `POST /api/video-post-production/render`, `GET /api/video-post-production/exports/:exportId`
 - `GET /api/video-restoration-dependencies/catalog|status`
-- `POST /api/video-restoration-dependencies/install|verify-weights|validate-workflow|validate-pipeline`
+- `POST /api/video-restoration-dependencies/install|verify-weights`
 
 ### FaceFusion, avatar, legendas e LIBRAS
 - FaceFusion: `GET /api/facefusion/status`, `POST /api/facefusion/analyze-frame`, `POST /api/facefusion/jobs`, `GET|DELETE /api/facefusion/jobs/:id`.
@@ -96,7 +92,7 @@ A estrutura atual é adequada como backend do produto principal, mas ainda não 
 | `server/object-storage.mjs` | Upload, leitura e remoção de objetos por projeto | Limite padrão de 250 MiB; hash SHA-256; metadata inclui projectId |
 | `server/video-post-production.mjs` | Renderização e validação de exportação | Operação potencialmente longa; atualmente exposta por chamada de render |
 | `server/provider-account-status.mjs` | Consulta de saldo/cota quando o provedor oferece endpoint | Não há saldo uniforme para todos os provedores |
-| `server/local-video-runtime.mjs`, `local-model-manager.mjs`, `comfyui-runtime.mjs` | Runtime local, modelos e ComfyUI | Recursos dependem da máquina local e configuração |
+| `server/local-video-runtime.mjs`, `local-model-manager.mjs`, `native-workflow-service.mjs` | Execução de modelos locais e workflows nativos | Recursos dependem da máquina local e configuração |
 | `server/facefusion-runtime.mjs`, `avatar-lipsync.mjs`, `subtitle-runtime.mjs` | Processamento de face, avatar e legendas | Ciclos de jobs próprios; devem ser normalizados sem perder capacidades |
 | `server/libras-*.mjs` | Corpus, pipeline neural, Blender/MMS e validação | Alguns recursos dependem de dados, modelos e direitos externos |
 | `server/edit-director.mjs`, `script-studio.mjs` | Planejamento de edição e roteiro assistidos por IA | Serviços recebem dependência de chamada de provedor |
@@ -109,7 +105,6 @@ A estrutura atual é adequada como backend do produto principal, mas ainda não 
 - Login com senha armazenada por hash scrypt e limitação básica de tentativas.
 - Cofre Node criptografado com AES-256-GCM para credenciais.
 - Proxy de provedor com lista de hosts oficiais, restrição de métodos e bloqueio de redirects.
-- Proxy ComfyUI com validação de host/caminho e exceção local controlada.
 - Storage valida identificadores de projeto/objeto e confere o projectId no acesso ao objeto.
 - Testes de segurança verificam sessão, segredo cifrado, rejeição de host arbitrário e configurações de credenciais.
 
@@ -122,7 +117,7 @@ A estrutura atual é adequada como backend do produto principal, mas ainda não 
 6. **Erros:** predomina `{ error: string }`; os módulos variam em códigos/status e envelopes. Padronizar sem quebrar consumidores atuais.
 7. **Idempotência:** não foi identificado suporte transversal a `Idempotency-Key` para criação de jobs e uploads.
 8. **Contratos:** não foi identificado arquivo OpenAPI nem validação sistemática de schemas no roteador; há validações manuais locais.
-9. **Exposição de recursos locais:** hardware, instalação de runtime, downloads, ComfyUI e inferência local exigem scopes privilegiados e, em alguns casos, devem permanecer disponíveis somente para clientes locais confiáveis.
+9. **Exposição de recursos locais:** hardware, instalação de runtime, downloads e inferência local exigem scopes privilegiados e, em alguns casos, devem permanecer disponíveis somente para clientes locais confiáveis.
 
 **Conclusão de segurança:** a sessão atual pode proteger o uso do workspace principal, mas não deve ser reaproveitada como mecanismo de autenticação de terceiros. A etapa 4 precisa criar credenciais de cliente e autorização granular antes de liberar a fachada em ambientes externos.
 
@@ -139,7 +134,7 @@ A estrutura atual é adequada como backend do produto principal, mas ainda não 
 
 ## 6. Testes existentes e limites desta auditoria
 
-Foram identificados testes dedicados para segurança, project-data, storage, jobs, orquestrador, provedores, runtime local, ComfyUI, FaceFusion, pós-produção, legendas, LIBRAS, contexto e outros serviços. O script `npm run test:server` executa `node --test server/*.test.mjs src/lib/*.test.mjs`.
+Foram identificados testes dedicados para segurança, project-data, storage, jobs, orquestrador, provedores, runtime local, workflows nativos, FaceFusion, pós-produção, legendas, LIBRAS, contexto e outros serviços. O script `npm run test:server` executa `node --test server/*.test.mjs src/lib/*.test.mjs`.
 
 Esta etapa foi uma auditoria estática dos arquivos disponíveis no branch `main`. Não foi executada uma cópia local do projeto nem a suíte completa nesta sessão; portanto, este documento não declara que o build ou os testes passaram nesta revisão. A execução integral da suíte e a medição de cobertura devem ser registradas antes de mudanças estruturais.
 

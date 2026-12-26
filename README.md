@@ -48,10 +48,8 @@ npm run build
 
 O histórico e a estrutura local de projetos, cenas, personagens, conversas, mensagens e vídeos estão preparados. A integração com modelos e APIs de geração será habilitada pelos adaptadores reais; a interface não simula respostas nem vídeos gerados.
 
-
 ## Configuração individual de vídeo
 Cada vídeo pode ter uma configuração própria salva no projeto, com resolução (480p, 720p, 1080p, 1440p ou 4K), qualidade (Padrão, Alta ou Ultra) e associação opcional a uma cena. Enquanto os adaptadores reais de geração não estiverem conectados, essas configurações são armazenadas como rascunhos; nenhum job ou vídeo é simulado.
-
 
 ## Referências visuais e continuidade de personagens
 - Cada projeto pode armazenar uma imagem de referência visual geral, reutilizável como guia para todas as cenas e vídeos do projeto.
@@ -60,15 +58,13 @@ Cada vídeo pode ter uma configuração própria salva no projeto, com resoluç�
 - Imagens são validadas como arquivos de imagem e limitadas a 8 MB por arquivo; ficam armazenadas localmente no IndexedDB como referências do projeto/personagem.
 - As imagens e associações são metadados de continuidade. A aplicação ainda precisa enviar essas referências aos adaptadores dos provedores quando a geração real for integrada.
 
-
 ## Geração imagem‑para‑vídeo e variantes
 - Anexe uma imagem de origem (até 8 MB) para servir como referência inicial da futura geração imagem‑para‑vídeo.
 - Qualidade: Baixa, Padrão, Alta ou Ultra.
 - Duração: 5, 10, 15 ou 30 segundos; o adaptador deverá validar os limites do provedor escolhido.
 - Quantidade solicitada: 1, 2 ou 3 variantes com o mesmo prompt e as mesmas referências.
 - Imagem, duração, qualidade e quantidade são persistidas no registro de configuração do vídeo no IndexedDB.
-- A geração real de texto‑para‑vídeo e imagem‑para‑vídeo está disponível por workflows API conectados ao ComfyUI (consulte `docs/COMFYUI.md`). O formulário de configuração de vídeo ainda cria rascunhos; para executar, use **Sistema → ComfyUI → Gerar**, selecione o projeto/cena e importe/mapeie um workflow compatível com o modelo. O histórico ComfyUI acompanha o job e permite baixar/salvar os arquivos reais no projeto. Nenhuma variante fictícia será exibida.
-
+- A geração local de vídeo usa o motor de workflows nativos do MultiAI ou adaptadores Diffusers/pipelines oficiais declarados. Workflows JSON externos podem ser importados para inspeção e migração; nós sem adaptador nativo validado permanecem não executáveis.
 
 ## Avatar superior, legendas automáticas e LIBRAS
 - A seção **Avatar & Lip Sync** orienta a composição do apresentador em plano médio da cintura para cima, com cabeça e mãos visíveis. O recorte dinâmico do modo vídeo foi ampliado para incluir mais tronco.
@@ -85,14 +81,12 @@ Cada vídeo pode ter uma configuração própria salva no projeto, com resoluç�
 - O download local não significa que o runtime de inferência ou os adaptadores de geração estejam instalados. A execução exige integração com os runtimes/workflows correspondentes.
 - Nomes ainda não identificados com segurança ("Obvious", "Ditor", "One 2.2" e "Prime 2.2") não recebem links/downloads inventados; precisam de identificação correta antes de serem adicionados ao catálogo.
 
-
 ## Áudio por vídeo, créditos e recursos adicionais
 - Cada configuração de vídeo permite selecionar **Gerar vídeo com áudio** ou **Gerar vídeo sem áudio**. A opção fica persistida no rascunho; só terá efeito na geração quando o adaptador do provedor suportar essa configuração.
 - A tela de provedores mostra um campo de créditos com saldo manual opcional. O saldo não é consultado automaticamente: a maioria dos provedores não oferece uma API de créditos uniforme, e os adaptadores de consulta ainda não estão integrados. O valor manual fica no navegador/dispositivo e é identificado como manual.
 - Modelos HF adicionados: `batteryphil/Wan2.2-TI2V-5B-PRIME-Quant` (vídeo T2V/I2V quantizado), `ajajali09/whisper_prime_v2.2` (transcrição de áudio), `Klevin/PRIME-3B-v2.2` (linguagem) e `One-2-3-45/code` (reconstrução de imagem para 3D, não vídeo).
 - O bucket `Drtamar/oa-prime-v2.2-flash-10-bucket` e o dataset `mvp-lab/LLaVA-OneVision-2.5-Streaming-Data` aparecem como recursos externos; não são tratados como repositórios de modelos para download pelo comando `hf download`.
 - As mensagens de execução como “Pensando...”, “Analisando...”, “Pesquisando na web...” e “Gerando...” só podem ser exibidas com fidelidade quando um adaptador real reportar a etapa correspondente. Atualmente o envio de conversa salva o prompt localmente; não existe execução de modelo conectada, portanto a interface não deve simular essas etapas.
-
 
 ## Consulta automática de créditos e histórico por projeto
 - A página **Provedores de IA** consulta automaticamente o saldo ao abrir a lista quando a chave está no cofre do desktop. Também há atualização manual por provedor.
@@ -101,8 +95,6 @@ Cada vídeo pode ter uma configuração própria salva no projeto, com resoluç�
 - As chaves são lidas exclusivamente pelo backend Tauri a partir do cofre nativo; não são enviadas ao frontend nem armazenadas no navegador. A consulta exige o aplicativo desktop.
 - O **Histórico de vídeos do projeto** organiza os registros em ordem cronológica e permite filtrar gerados, em andamento, falhas e rascunhos. Rascunhos são configurações, não arquivos gerados.
 - Resoluções disponíveis: 240p, 480p, 720p, 1080p, 1440p e 4K. Qualidades disponíveis: Baixa, Padrão, Alta e Ultra.
-
-
 
 ## Memória narrativa com aprovação e continuidade visual versionada
 
@@ -121,8 +113,6 @@ O endpoint autenticado POST /api/project-data/narrative/detect recebe as mensage
 
 Para configurar o adaptador genérico, abra **Provedores de IA → OpenAI-compatible / Ollama / LM Studio** e informe a Base URL, o modelo e, quando exigida, a API Key. Exemplos de Base URL: `http://127.0.0.1:11434` (Ollama), `http://127.0.0.1:1234/v1` (LM Studio), ou a URL HTTPS de um endpoint compatível (por exemplo, um gateway OpenRouter/Groq/DeepSeek). No desktop Tauri, os serviços locais são acessados diretamente pelo computador. Na versão Web, o Node precisa executar na mesma máquina do serviço local ou ter acesso de rede a ele; `localhost` sempre se refere à máquina que executa o backend, não ao navegador remoto. As credenciais Web ficam criptografadas no cofre Node e as credenciais desktop no cofre do sistema operacional.
 
-
-
 ## Human-approved narrative memory and versioned visual continuity
 
 After each Web chat response, the backend runs conservative event extraction over recent conversation messages. It never changes a character automatically: suggestions are stored as pending IndexedDB records and shown under **Timeline → Narrative memory and visual continuity** for explicit approval or rejection.
@@ -139,7 +129,6 @@ After each Web chat response, the backend runs conservative event extraction ove
 The authenticated POST /api/project-data/narrative/detect endpoint receives recent messages and uses a detector model configured independently from the conversation model. Native adapters are provided for OpenAI, Gemini and Claude, plus a generic OpenAI-compatible adapter for online providers, Ollama, LM Studio and other compatible servers. The primary detector and up to three fallback models can be selected in the chat composer. Requests use the Node/Tauri credential vault; remote HTTPS endpoints are supported, while HTTP is restricted to localhost services. Fallback runs when the provider call or JSON normalization fails. Detection is an additional model call and may consume tokens. No change is applied without explicit user action.
 
 Configure the generic adapter under **AI Providers → OpenAI-compatible / Ollama / LM Studio** with a Base URL, model ID and optional API key. Examples: `http://127.0.0.1:11434` (Ollama), `http://127.0.0.1:1234/v1` (LM Studio), or an HTTPS OpenAI-compatible endpoint (such as an OpenRouter/Groq/DeepSeek gateway). Tauri desktop accesses local services on the same computer. In Web mode, Node must run on the same machine as the local inference service or have network access to it; `localhost` refers to the backend host, not a remote browser. Web credentials are encrypted in the Node vault and desktop credentials remain in the operating-system keychain.
-
 
 ## Backend Node.js seguro para a versão Web
 
@@ -170,18 +159,16 @@ Configure NODE_ENV=production, APP_ORIGIN com a origem HTTPS pública, HOST=127.
 - Endpoints personalizados e modelos informados na interface continuam como metadados locais; o transporte seguro web não usa Base URL personalizada para evitar encaminhar segredos a hosts arbitrários.
 - O transporte fornece autenticação e encaminhamento HTTP, não implementa por si só os adaptadores de geração, payloads específicos, upload de mídia, polling ou execução de jobs.
 
-## Integração ComfyUI
+## Workflows nativos
 
-Consulte [docs/COMFYUI.md](docs/COMFYUI.md) para instalação, CORS, conexão, workflows em API format, execução e limitações conhecidas.
-
+O formato `multiai.workflow` é validado e executado pelo engine nativo Node.js. O importador de JSON externo é isolado no endpoint de importação e não inicia runtimes, processos ou serviços de workflow externos.
 
 ## Memória visual e continuidade opcionais por projeto
 - Em **Produção multi-IA**, memória visual do personagem e continuidade automática entre cenas são controles separados e começam desativados.
-- A memória visual, quando selecionada, inclui ficha visual, imagem de referência e bíblia visual no workflow ComfyUI. Exige mapeamento do nó Load Image do personagem.
+- A memória visual, quando selecionada, inclui ficha visual, imagem de referência e bíblia visual no contexto do workflow nativo, quando os operadores declararem suporte a esses dados.
 - A continuidade entre cenas, quando selecionada, extrai o último frame de cada vídeo concluído e o injeta na cena seguinte por outro nó Load Image. A primeira cena prepara a referência para a segunda.
 - Com os recursos desativados, as imagens de memória/continuidade não são enviadas e frames finais não são capturados para essa finalidade.
 - As escolhas são persistidas separadamente em cada projeto.
-
 
 ## Biblioteca de mídia e exportação manual
 
@@ -246,7 +233,6 @@ Imagens inline PNG/JPEG são limitadas a 8 MiB e transmitidas pelo backend; o br
 
 O endpoint cria uma geração individual por chamada. A quantidade de variantes Veo é configurável via `sampleCount` (1–4); para Kling, variantes paralelas exigem chamadas separadas e controle de custo no orquestrador. A API atual não implementa download automático dos vídeos nem sincronização do job para IndexedDB/UI; a persistência server-side é a fonte de recuperação dos jobs Web.
 
-
 ## Chat inference and project context
 
 The project conversation composer can call OpenAI Chat Completions, Google Gemini
@@ -285,12 +271,11 @@ milestone. The native Tauri adapter does not yet support Veo Vertex AI Service A
 credentials or Kling AK/SK credentials; the desktop UI reports that Veo is not
 available through this native job path rather than claiming a generation was sent.
 
-
 ## Histórico central, linha do tempo e continuidade de personagens
 
 A versão Web agora possui uma camada central de dados do projeto no backend Node.js, protegida pela sessão autenticada do workspace:
 
-- O backend mantém um espelho por projeto de conversas, mensagens, cenas, personagens, vídeos, jobs Kling/Veo, execuções ComfyUI, arquivos da biblioteca e memórias estruturadas.
+- O backend mantém um espelho por projeto de conversas, mensagens, cenas, personagens, vídeos, jobs de provedores, execuções de workflows nativos, arquivos da biblioteca e memórias estruturadas.
 - Ao abrir um projeto, o cliente tenta restaurar os registros centrais para o IndexedDB e depois envia alterações locais. A sincronização é incremental durante a sessão e divide os lotes para respeitar os limites de payload.
 - A linha do tempo do projeto agrega criação de registros e transições de estado de jobs. A seção **Linha do tempo** fica dentro da navegação de cada projeto.
 - O histórico local continua disponível quando o backend não está autenticado ou não está acessível. A interface da linha do tempo identifica quando está exibindo somente os eventos locais.
@@ -316,7 +301,6 @@ O chat consulta o endpoint de busca do projeto antes da inferência. A recupera�
 - Os campos estruturados são a ficha de continuidade inicial. A ficha pode ser editada e cada revisão textual gera uma nova versão, mantendo as versões anteriores como memórias do projeto. A detecção narrativa automática, a aprovação humana e o versionamento de referências estão implementados; a sincronização central das tabelas de sugestões/versões e dos arquivos binários grandes entre dispositivos ainda exige etapas adicionais. A biblioteca central sincroniza metadados e referências/URLs; não substitui um object storage para arquivos grandes.
 
 A sincronização central depende de sessão autenticada no backend Node.js. A versão Tauri/local continua usando o IndexedDB e seus adaptadores nativos; a sincronização Node não deve ser confundida com sincronização automática entre dispositivos quando o backend não está configurado.
-
 
 ## Armazenamento central, referências multimodais e memória narrativa
 
@@ -357,7 +341,6 @@ The production workflow combines script planning, visual continuity, camera dire
 - **Export:** the browser records the edit in real time using MediaRecorder/canvas, producing WebM (VP8/VP9 + Opus depending on browser support). Source video URLs must be reachable and CORS-compatible. Export duration follows clip playback; this is not an accelerated offline render or an MP4/FFmpeg exporter.
 
 **Limitations:** presets cannot force physical camera motion at a provider; continuity validation does not compare frame pixels or embeddings; export depends on browser codecs, CORS and source URL availability. True dissolve/wipe compositing, two-stream transitions, external audio tracks, subtitles, MP4, background render queues and professional FFmpeg export remain future work.
-
 
 ## Orquestrador global de geração de vídeo / Global video generation orchestrator
 
@@ -407,7 +390,6 @@ Authenticated endpoints:
 
 Operational limitations: queue coordination is local to one Node instance; do not run multiple workers against the same state file. Queue metadata and reservations persist in `data/video-orchestrator.json`, while original payloads (including base64 images) remain in memory only. A process restart marks queued/submitting items as `interrupted`; users must reattach/resubmit those scenes. Estimates are not final invoices, and remote-accepted failures may still incur charges, so reservations are conservatively retained.
 
-
 ## Estúdio de roteiros / Script Studio
 
 ### Português
@@ -428,16 +410,14 @@ Every project includes a **Script Studio** with two AI workflows:
 - AI-generated screenplays require editorial review. Extracted assets and inferred estimates must be validated by production staff.
 - Input limits: 12,000 characters for ideas and 60,000 characters for screenplay analysis. Script documents are not yet included in central Node project-data synchronization.
 
-
 ## Roteiro → ativos → storyboard → geração
 
 - O Estúdio de roteiros oferece uma etapa explícita de revisão/aprovação para incorporar os ativos extraídos ao projeto.
 - Personagens novos são criados na biblioteca de personagens existente, com ficha de identidade, versão inicial e memória de continuidade. Personagens já cadastrados são reutilizados por correspondência normalizada de nome; a importação não sobrescreve identidades existentes.
 - Cenários/locações e objetos de cena são registros da biblioteca de ativos do projeto, separados por categoria. Figurinos, veículos, criaturas, VFX, SFX e música podem ser importados opcionalmente.
 - Cenas podem ser criadas no storyboard a partir da análise, com vínculos para personagens e ativos, diálogos, notas de produção, número da cena e referência ao documento de roteiro. A importação é idempotente por documento/número de cena.
-- As cenas entram como rascunhos. O ComfyUI e os fluxos de vídeo podem selecioná-las; o prompt de cena e os personagens vinculados fornecem o contexto inicial. A importação não dispara jobs nem gera mídia automaticamente.
+- As cenas entram como rascunhos. Os fluxos de vídeo e workflows nativos podem selecioná-las; o prompt de cena e os personagens vinculados fornecem o contexto inicial. A importação não dispara jobs nem gera mídia automaticamente.
 - A biblioteca de ativos, o roteiro e as novas relações são persistidos no IndexedDB local (Dexie). Esta etapa não altera a sincronização central Node dos documentos e ativos.
-
 
 ### Validação manual do fluxo de roteiro
 
@@ -445,9 +425,8 @@ Every project includes a **Script Studio** with two AI workflows:
 2. Marque as categorias desejadas, confirme a revisão e selecione **Aprovar e incorporar ao projeto**.
 3. Confira os personagens em **Personagens** e cenários/objetos em **Biblioteca de mídia → Biblioteca de ativos do projeto**.
 4. Abra **Cenas e storyboard** e confira o número, diálogos, personagens e ativos associados a cada cena.
-5. Crie um rascunho de vídeo associado a uma dessas cenas e use a geração por provedor ou o ComfyUI. O prompt deve receber a descrição da cena, a ficha dos personagens e os ativos vinculados.
+5. Crie um rascunho de vídeo associado a uma dessas cenas e use a geração por provedor ou um pipeline local nativo compatível. O prompt deve receber a descrição da cena, a ficha dos personagens e os ativos vinculados.
 6. Repita a importação do mesmo documento: personagens/ativos existentes devem ser reutilizados e as cenas do mesmo documento/número não devem ser duplicadas.
-
 
 ## Sincronização central de roteiros e ativos
 
@@ -481,21 +460,19 @@ O módulo `server/aggregator-adapters.mjs` define operações comuns de submit, 
 
 Os dois adaptadores são habilitados na geração Web/Node. A execução nativa Tauri ainda não possui estes adaptadores. O roteamento manual não exige preços configurados. Para incluí-los na seleção automática, configure taxas reais por modelo em `MULTIAI_VIDEO_PRICING_JSON`; a estimativa atual multiplica a taxa configurada pela duração informada e não deve ser usada quando o provedor cobrar por unidade, crédito ou tempo de computação sem conversão apropriada.
 
-
 ## Optional AI providers and offline video models
 
 All cloud providers and local video-model entries are optional. In **Provedores de IA**, each online provider and each offline video model has an independent **Ativado / Desativado** control. Preferences are stored in the current browser profile and are shared by tabs in that profile; they are not server-side account settings and do not synchronize automatically across devices.
 
-The online provider allowlist is passed to the Node video orchestrator, so automatic routing and fallback only consider providers enabled in the current client. Manual video generation, project chat, and ComfyUI execution also check their corresponding enablement preference.
+The online provider allowlist is passed to the Node video orchestrator, so automatic routing and fallback only consider providers enabled in the current client. Manual video generation, project chat, and native workflow execution also check their corresponding enablement preference.
 
-The offline video catalog includes Wan 2.1/2.2, LTX-Video/LTX-2, HunyuanVideo, Mochi, CogVideoX, SkyReels, Pyramid-Flow, Stable Video Diffusion and Open-Sora, with official model/code links. ComfyUI has its own enable/disable switch. Enabling an entry does not download weights or install dependencies; downloading weights does not mean that the selected workflow is ready to execute. Hardware, VRAM/RAM, storage, model license and compatible ComfyUI nodes/workflows must be checked separately.
+The offline video catalog includes Wan 2.1/2.2, LTX-Video/LTX-2, HunyuanVideo, Mochi, CogVideoX, SkyReels, Pyramid-Flow, Stable Video Diffusion and Open-Sora, with official model/code links. Runtime selection is limited to Diffusers or native pipelines explicitly declared compatible for each model. Enabling a model does not download weights or install dependencies; hardware, VRAM/RAM, storage, model license and adapter compatibility must be checked separately.
 
 Use **Baixar para desktop** only for Hugging Face repositories exposed with a direct repository ID. Other entries provide the official repository link for manual download. GitHub code repositories are not automatically downloaded by the Hugging Face downloader.
 
-
 ### Runtime local por modelo e diagnóstico de hardware
 
-- Cada cartão do catálogo offline abre um modal individual com seletor de runtime: ComfyUI, Diffusers ou pipeline oficial nativo. Opções não declaradas como compatíveis para aquele modelo ficam desabilitadas.
+- Cada cartão do catálogo offline abre um modal individual com seletor de runtime: Diffusers ou pipeline oficial nativo. Opções não declaradas como compatíveis para aquele modelo ficam desabilitadas.
 - A escolha do runtime é salva no perfil local do navegador. Neste estágio, o seletor registra a preferência e documenta a rota pretendida; ele ainda não instala o runtime nem conecta todos os modelos offline ao ciclo de geração de jobs.
 - O modal descreve porte/parâmetros, recursos de geração, limitações e estimativas indicativas de VRAM/RAM. As estimativas não são requisitos garantidos e devem ser confrontadas com a documentação do checkpoint e com o tamanho de resolução/frames.
 - **Detectar hardware** consulta `GET /api/local/hardware` no backend Node autenticado. O endpoint informa SO, arquitetura, CPU, RAM e, quando disponível, GPUs NVIDIA e memória via `nvidia-smi`, além da versão CUDA anunciada pelo driver.
@@ -503,27 +480,24 @@ Use **Baixar para desktop** only for Hugging Face repositories exposed with a di
 - Em implantação remota, os dados correspondem à máquina que executa o backend Node. Para detectar o PC do usuário, o backend deve estar instalado e executando localmente nesse computador.
 - A validação final precisa ser executada no computador que hospedará a inferência, com os pesos corretos e o hardware disponível.
 
-
 ## Runtimes offline, ambientes Python e validação de hardware
 
 - O formulário de geração agora aceita **IA offline**. O runtime salvo no modal do modelo é encaminhado junto ao job do orquestrador Node.
-- **ComfyUI:** o job pode usar o workflow API salvo na página ComfyUI. O backend aplica os mapeamentos de prompt, largura, altura, frames e imagem; acompanha o prompt até a saída de vídeo. Por segurança, a URL deve ser localhost/loopback ou coincidir com `MULTIAI_COMFYUI_BASE_URL`. Workflows sem mapeamentos compatíveis falham com mensagem explícita. A escolha de checkpoint ainda é feita dentro do próprio workflow ComfyUI.
+- **Workflows nativos:** o backend valida o grafo, os tipos de portas e a disponibilidade dos adaptadores registrados antes de executar. A execução não inicia runtimes externos de workflow; nós importados sem implementação nativa permanecem bloqueados.
 - **Diffusers:** ambientes isolados em `data/local-ai/venvs/diffusers`, com versões base fixadas (PyTorch 2.5.1, torchvision 0.20.1, Diffusers 0.32.2, Transformers 4.46.3, Accelerate 1.1.1 e bibliotecas de vídeo). O worker possui adaptadores de inferência explícitos para CogVideoX e Stable Video Diffusion; SVD exige imagem inicial. Outros modelos não são marcados como Diffusers compatíveis sem classe/pipeline declarado.
 - **Pipelines nativos:** ambiente isolado por modelo em `data/local-ai/venvs/native-<model-id>`. Os adaptadores oficiais executam os CLIs dos respectivos projetos e gravam o MP4 em `payload["outputPath"]`. Consulte `server/local-pipelines/README.md` para as versões efetivamente suportadas.
 - **Instalação:** o modal de cada modelo oferece instalar/atualizar o ambiente Python correspondente. A instalação pode consumir vários GB e exige Python 3.10–3.12, espaço em disco e conexão para baixar pacotes.
 - **Pesos e versões:** os pesos devem ficar em `modelos/<model-id>/`. No modal, informe uma tag/versão/commit imutável e use “Registrar versão e calcular hashes SHA-256”. O backend gera `multiai-model.json`, calcula hashes em streaming e, na validação, confere arquivos, revisão, configuração do modelo e checksums. Um modelo sem manifesto/hash válido não é considerado pronto.
 - **Diagnóstico:** o worker verifica versões Python/PyTorch/Diffusers/Transformers, `pip check`, disponibilidade CUDA, execução de uma operação CUDA, GPU e memória. Também verifica importação de xFormers, FlashAttention e Triton; quando CUDA está ativa, executa smoke tests de xFormers/FlashAttention se instalados. O backend consulta versão do driver via `nvidia-smi`.
 - **Limites:** o teste CUDA confirma uma operação pequena, não valida kernels específicos de cada modelo nem garante VRAM suficiente para inferência. A instalação base não instala automaticamente xFormers/FlashAttention, porque as versões precisam corresponder ao build do PyTorch/CUDA. AMD/Intel/Apple ainda não têm diagnóstico completo. A execução Tauri/Rust não está conectada a estes ambientes Python.
-- **ComfyUI e checkpoints:** o workflow importado define o checkpoint e nodes. O identificador de modelo selecionado no catálogo não substitui a seleção/configuração do checkpoint dentro do workflow.
-
-
+- **Modelos e checkpoints:** os operadores nativos declaram explicitamente os formatos e componentes compatíveis. O identificador do modelo não substitui a validação de pesos, VAE, LoRAs, ControlNet e scheduler exigidos pelo adaptador.
 
 ### Validação da instalação e geração real
 
 No modal de cada modelo offline, use os dois comandos em sequência:
 
 1. **Validar instalação, CLI oficial, pesos e CUDA:** confere manifesto e hashes SHA-256, executa pip check, consulta CUDA/PyTorch e inicia o CLI oficial com --help. Esse preflight confirma que o ponto de entrada e seus imports essenciais carregam sem iniciar uma inferência pesada; não substitui a geração real.
-2. **Executar geração real de teste:** inicia uma inferência curta com prompt de validação, resolução de 480p e perfil reduzido de passos quando o pipeline oficial permite. O ComfyUI executa o workflow API salvo e baixa o MP4 para inspeção local; nesse caso, a quantidade de passos depende do workflow. SkyReels-V3 exige uma imagem de referência; Stable Video Diffusion também exige imagem inicial; outros modelos aceitam imagem somente quando o adaptador declara suporte I2V.
+2. **Executar geração real de teste:** inicia uma inferência curta com prompt de validação, resolução de 480p e perfil reduzido de passos quando o pipeline nativo ou Diffusers permite. SkyReels-V3 exige imagem de referência; Stable Video Diffusion também exige imagem inicial; outros modelos aceitam imagem somente quando o adaptador declara suporte I2V.
 3. O arquivo produzido é inspecionado por ffprobe: o teste exige stream de vídeo, codec, dimensões e duração maior que zero. O relatório JSON fica em data/local-ai/outputs/validation-reports/; até três MP4s recentes por modelo são mantidos em data/local-ai/outputs/ e podem ser reproduzidos no próprio modal.
 
 **Pré-requisito adicional:** instale FFmpeg com ffprobe disponível no PATH. O teste de inferência pode consumir VRAM, RAM e vários minutos; ele só começa após ação explícita do usuário. O perfil reduzido não garante que todos os modelos caibam na GPU, e alguns pipelines mantêm um número mínimo de frames ou etapas. Um resultado aprovado comprova uma geração real naquela máquina, com aqueles pesos, dependências e configuração — não garante todas as resoluções, variantes ou modos T2V/I2V.
@@ -532,8 +506,7 @@ No modal de cada modelo offline, use os dois comandos em sequência:
 
 O runtime offline possui adaptadores nativos por modelo para **Wan 2.1 (1.3B/14B), Wan 2.2 (TI2V 5B/A14B), LTX-Video 0.9.6/0.9.8, LTX-2.5, HunyuanVideo 13B/1.5, Mochi 1 e SkyReels-V2/V3**. Cada um instala seu código oficial em `data/local-ai/sources/<model-id>` e usa ambiente Python isolado em `data/local-ai/venvs/native-<model-id>`. O instalador grava o commit do repositório oficial e as versões instaladas de pacotes.
 
-Os pesos são instalados em `modelos/<model-id>/` pelo gerenciador automático quando há uma fonte oficial única mapeada; o manifesto e os hashes SHA-256 são gerados pelo backend. Para modelos ainda não mapeados, a importação manual continua disponível. Depois do download, valide o runtime. O adaptador SkyReels-V3 exige imagem de referência. Os modelos sem adaptador nativo específico continuam limitados a ComfyUI (quando houver workflow compatível) ou ao runtime Diffusers explicitamente declarado. Consulte [server/local-pipelines/README.md](server/local-pipelines/README.md) para a matriz e limitações.
-
+Os pesos são instalados em `modelos/<model-id>/` pelo gerenciador automático quando há uma fonte oficial única mapeada; o manifesto e os hashes SHA-256 são gerados pelo backend. Para modelos ainda não mapeados, a importação manual continua disponível. Depois do download, valide o runtime. Os modelos sem adaptador nativo específico só podem ser executados por Diffusers ou pipeline oficial explicitamente declarado. Consulte `server/local-pipelines/README.md` para a matriz e limitações.
 
 ### Download automático, integridade e manifesto dos pesos
 
@@ -542,15 +515,6 @@ No modal de um modelo offline, **Baixar e instalar pesos oficiais automaticament
 O downloader usa uma allowlist de repositórios oficiais explicitamente mapeados no backend. Modelos com múltiplas variantes, coleções, checkpoints distribuídos ou fontes ainda não verificadas não são baixados automaticamente por tentativa: use o link oficial/importação manual até que a variante exata seja adicionada ao catálogo. Em particular, Wan 2.1 14B e Wan 2.2 A14B usam o checkpoint T2V como padrão do download automático; selecione/import manualmente outra variante I2V quando necessário. A revisão `main` é convertida e registrada como commit SHA no manifesto, evitando que a instalação fique sem identificação.
 
 Para repositórios gated/privados, configure opcionalmente `HF_TOKEN` no ambiente do backend Node e aceite previamente os termos/licenças na Hugging Face. Nunca coloque o token no navegador nem no manifesto. Downloads grandes podem exigir dezenas ou centenas de GiB e bastante tempo; o backend deve permanecer ativo durante a operação. Após baixar, execute a validação de instalação e a geração real de teste. O download e o cálculo de hashes não comprovam, por si só, que o pipeline consegue executar inferência.
-
-Quando o runtime **ComfyUI** está selecionado, o downloader também instala automaticamente os componentes compatíveis no diretório real `ComfyUI/models/` detectado pelo backend Node. A instalação usa hard links quando possível ou cópia com hash verificado, registra `comfyui-install.json` e não sobrescreve arquivos diferentes. A detecção consulta `MULTIAI_COMFYUI_PATH` / `COMFYUI_PATH` e caminhos locais comuns; se necessário, configure `MULTIAI_COMFYUI_PATH` no `.env` do backend. O navegador nunca fornece caminhos arbitrários. O recurso Tauri/Rust ainda não está conectado ao gerenciador Node nesta etapa.
-
-
-### ComfyUI: configuração automática de checkpoints
-
-Na aba **Sistema → ComfyUI → Workflows**, depois de conectar ao ComfyUI e importar um workflow em formato API, selecione a família do modelo e use **Detectar e configurar checkpoints automaticamente**. O estúdio consulta `/models/checkpoints`, `/models/diffusion_models`, `/models/unet`, `/models/vae`, `/models/text_encoders`, `/models/clip` e `/models/loras`; identifica loaders padrão (CheckpointLoaderSimple, UNETLoader, VAELoader, CLIPLoader, DualCLIPLoader e LoraLoader), preenche as entradas com os arquivos instalados que correspondem à família selecionada e salva o JSON atualizado. Entradas que não têm correspondência são reportadas para revisão.
-
-O instalador classifica arquivos `.safetensors`, `.gguf` e `.ckpt` em `checkpoints`, `diffusion_models`, `text_encoders`, `vae`, `loras` e `controlnet`, de acordo com o caminho/nome no snapshot. Arquivos sem formato ou classificação reconhecidos são ignorados e listados no relatório. Hard links evitam duplicação quando os dois diretórios estão no mesmo volume; caso contrário, a cópia é validada por SHA-256. O mapeador de workflow seleciona os arquivos instalados nos loaders padrão e informa componentes pendentes. Isso elimina a movimentação manual de arquivos reconhecidos, mas não substitui custom nodes, conversões, workflows específicos nem garante que todo snapshot Diffusers seja diretamente executável no ComfyUI. A instalação direta exige que o backend Node esteja no mesmo computador/volume do ComfyUI; para instância remota, execute o backend junto ao ComfyUI ou configure um agente remoto autenticado.
 
 ### Catálogo de modelos offline: cobertura de fontes
 
@@ -575,10 +539,9 @@ O gerenciador automático usa uma allowlist de repositórios Hugging Face revisa
 
 O download de MiniMax H3, SkyReels, HunyuanVideo e outros pesos grandes pode exigir aceite de licença, autenticação Hugging Face, armazenamento amplo e GPU/múltiplas GPUs. O download verifica integridade dos arquivos, mas não prova que a combinação de nodes, custom nodes, CUDA e hardware conseguirá executar inferência; valide o workflow e faça um teste real.
 
-
 ## AI Workbench — Personas, Crew Mode, Split Chat e Agent Studio
 
-Cada projeto pode manter personas especializadas, equipes Crew, comparações paralelas de modelos e planos de agentes com aprovação humana. No editor de Personas, o usuário define permissões individuais para consultar o projeto, pesquisar o histórico, analisar/importar roteiros, criar cenas no storyboard, adicionar ativos à biblioteca, enviar geração de vídeo ao orquestrador Kling/Runway e executar workflows API salvos no ComfyUI. Operações que persistem dados ou iniciam jobs exigem aprovação individual antes da execução. Os resultados são registrados no projeto e sincronizados pelo backend Node. O roteador de texto respeita provedores habilitados e usa histórico local de latência/falhas para fallback. Veja [docs/AI-WORKBENCH.md](docs/AI-WORKBENCH.md) para fluxo, permissões, limites e configuração.
+Cada projeto pode manter personas especializadas, equipes Crew, comparações paralelas de modelos e planos de agentes com aprovação humana. No editor de Personas, o usuário define permissões individuais para consultar o projeto, pesquisar o histórico, analisar/importar roteiros, criar cenas no storyboard, adicionar ativos à biblioteca, enviar geração de vídeo ao orquestrador de provedores e executar workflows nativos salvos no MultiAI. Operações que persistem dados ou iniciam jobs exigem aprovação individual antes da execução. Os resultados são registrados no projeto e sincronizados pelo backend Node. O roteador de texto respeita provedores habilitados e usa histórico local de latência/falhas para fallback. Veja [docs/AI-WORKBENCH.md](docs/AI-WORKBENCH.md) para fluxo, permissões, limites e configuração.
 
 ## Central de Treinamento e Biblioteca de Libras — Editor de movimentos do rig 3D
 
@@ -615,7 +578,6 @@ A interface também aceita um manifesto JSON de mapeamento `gloss` → `mmsGloss
 
 Atribuição do corpus: Manuella Lima, Daniel França, Diego Silva, Dilainne Albuquerque, Daniel Lacerda, Rostand Costa, Guido Souza Filho e Tiago Maritan de Araújo (UFPB), DOI [10.17632/ryj88ckjww.1](https://doi.org/10.17632/ryj88ckjww.1). Adaptações do corpus devem respeitar a licença ShareAlike. Referência do MMS-Player: Shailesh Mishra, Fabrizio Nunnari e Patrick Gebhard, GPL-3.0; seu código não foi incorporado ao MultiAI. O repositório do MultiAI está sob GNU GPL-3.0; GNU GPL-4 não existe. Consulte [a documentação de licenças e integração](docs/AVATAR-SUBTITLES-LIBRAS.md).
 
-
 ## Compatibilidade Windows (x64)
 
 O projeto mantém uma única aplicação para Windows 8/8.1, Windows 10 e Windows 11, com níveis de suporte distintos. A matriz completa, os limites dos navegadores e os procedimentos de ativação estão em [docs/WINDOWS-COMPATIBILITY.md](docs/WINDOWS-COMPATIBILITY.md).
@@ -636,38 +598,28 @@ A seção **Substituir personagens** fica disponível dentro de cada projeto. El
 - Escopo de substituição: personagem principal, todos os personagens correspondentes às identidades distintas da foto ou alvo descrito manualmente no prompt. A substituição de vários personagens diferentes exige que o workflow implemente mapeamento de múltiplas identidades.
 - Prompt positivo e negativo editáveis para orientar identidade, aparência, movimento e preservação do cenário.
 
-A execução usa a instância ComfyUI configurada em **Sistema → ComfyUI**. Importe um workflow em formato **API JSON** que implemente de fato detecção/segmentação dos sujeitos, rastreamento temporal, transferência de identidade e composição/inpainting dos quadros. Mapeie os nós de entrada de vídeo, imagem de referência e, opcionalmente, prompt positivo/negativo; valide a estrutura contra `/object_info` antes de executar.
+Os pipelines de substituição só podem ser executados por adaptadores nativos que declarem suporte explícito às entradas e saídas necessárias. A importação de JSON externo é apenas uma fronteira de inspeção/migração: nós sem adaptador implementado não podem ser executados.
 
-O workflow recebe o vídeo e a imagem enviados em `/upload/image`, é enfileirado em `/prompt` e acompanhado pelo histórico ComfyUI. O resultado só é considerado concluído quando o histórico disponibiliza um arquivo de vídeo; imagens isoladas não são aceitas. O arquivo final é salvo no Object Storage Node e registrado no histórico de vídeos, biblioteca de mídia, histórico de jobs e linha do tempo do projeto. O vídeo original não é sobrescrito.
+O motor nativo valida o grafo e as portas antes da execução. Resultados de pipelines compatíveis são publicados no Object Storage Node e registrados na biblioteca/histórico do projeto; o vídeo original permanece intacto.
 
-### Detecção e rastreamento de pessoas no ComfyUI
+### Limites de detecção e rastreamento
 
-O repositório agora inclui o nó **MultiAI Person Detection + Tracking Masks**, no pacote `comfyui/custom_nodes/ComfyUI-MultiAI-MaskSequenceLoader`. Ao usar o instalador do MultiAI Film Studio, execute **Sistema → ComfyUI → Instalar/atualizar**: o estúdio copia o pacote gerenciado para `ComfyUI/custom_nodes` e valida a disponibilidade de `torch` e `torchvision` no ambiente Python detectado. Reinicie a instância após a instalação. Também é possível instalar manualmente. A primeira execução baixa os pesos do TorchVision Mask R-CNN ResNet-50 FPN (COCO).
-
-No workflow API, conecte a saída `IMAGE` do carregador de vídeo (por exemplo, VHS Load Video) à entrada `frames` do nó. Ele gera uma máscara temporal e um manifesto JSON com IDs de rastreamento, caixas e confiança por frame. Use `target_track_id=-1` para a união de todas as pessoas ou um ID específico para isolar uma pessoa. No painel, o modo principal seleciona o ID 1 e o modo manual permite informar outro ID. A união de máscaras não separa identidades: para substituir várias pessoas por referências diferentes, crie ramificações independentes por ID de rastreamento e conecte cada uma à sua própria referência fotográfica.
-
-A máscara é reduzida até o limite configurado (512 px por padrão); o workflow deve redimensioná-la para a resolução do vídeo antes do inpainting. IDs gerados por associação IoU são locais ao clipe e podem mudar em cortes/oclusões. O nó não faz reconhecimento biométrico, face swap nem transferência de identidade: a síntese condicionada pela foto e a reconstrução temporal continuam sendo responsabilidade do modelo/workflow posterior. Consulte `comfyui/custom_nodes/ComfyUI-MultiAI-MaskSequenceLoader/CHARACTER-TRACKING.md`.
-
-**Limitação importante:** o painel é o orquestrador de um workflow real, não um modelo de substituição por si só. Um workflow genérico de image-to-video ou inpainting de objeto não garante troca de identidade humana. O workflow precisa ter nós/modelos compatíveis com vídeo e transferência de identidade. A validação do grafo confirma os nós e inputs mapeados, mas não certifica a qualidade visual, a preservação de identidade, a estabilidade facial ou a consistência temporal. Teste primeiro com um clipe curto e revise o resultado antes de utilizá-lo em uma produção final.
-
-Limites de upload nesta primeira versão: vídeo até 250 MiB e imagem de referência até 30 MiB. A disponibilidade de codecs, nós de vídeo, VRAM e modelos depende da instalação local do ComfyUI.
-
+**Limitação importante:** a existência de um painel ou de um grafo importado não representa um modelo de substituição de personagens. A execução exige operadores nativos efetivamente registrados e validados para vídeo, identidade, segmentação e composição; o engine recusa nós sem adaptador executável.
 
 ## Troca facial e substituição integral de personagens
 
 A seção **Projeto → Substituir personagens** oferece dois modos independentes:
 
 - **Personagem completo:** workflow de vídeo baseado em Wan2.2 Animate ou outro pipeline compatível. Para vídeos com várias pessoas, a segmentação e o rastreamento por pessoa precisam ser executados antes da etapa generativa; o nó MultiAI Person Tracking fornece máscaras/rastreamento, mas não substitui identidades por si só.
-- **Somente rosto:** pode usar ReActor como nó customizado do ComfyUI ou FaceFusion standalone executado diretamente pelo backend Node.js. ReActor exige workflow importado; FaceFusion standalone usa a CLI oficial e não depende do ComfyUI.
+- **Somente rosto:** utiliza FaceFusion standalone executado diretamente pelo backend Node.js; integrações de nós externos não fazem parte do runtime nativo.
 
-A validação consulta `/object_info` para o ReActor e verifica a instalação/ONNX Runtime para o FaceFusion standalone. O workflow ReActor é fornecido/importado pelo usuário, pois os nomes dos sockets e os nós de decodificação/encoding variam entre extensões e versões.
+A validação do FaceFusion verifica a instalação e o ONNX Runtime. A execução de pipelines nativos de vídeo depende dos adaptadores registrados no MultiAI; formatos JSON externos são importados apenas para inspeção/migração.
 
 Em ambos os modos, o arquivo original permanece intacto, o resultado é validado quanto à resolução e duração e é salvo na biblioteca/histórico do projeto. A troca facial altera apenas a identidade facial; não substitui cabelo, corpo, roupa ou pose. Use imagens de referência e vídeos para os quais você tenha autorização de uso.
 
+## FaceFusion standalone — troca facial
 
-## FaceFusion standalone — troca facial sem ComfyUI
-
-O modo **Somente rosto → FaceFusion standalone** executa FaceFusion diretamente pelo backend Node.js, sem exigir nó customizado no ComfyUI. A integração utiliza a CLI oficial em modo `headless-run`, com o processador `face_swapper`, caminho da imagem-fonte, vídeo-alvo e arquivo de saída.
+O modo **Somente rosto → FaceFusion standalone** executa FaceFusion diretamente pelo backend Node.js, usando a CLI oficial em modo `headless-run`, com o processador `face_swapper`, caminho da imagem-fonte, vídeo-alvo e arquivo de saída.
 
 ### Instalação e detecção
 
@@ -702,9 +654,7 @@ A CLI e os argumentos são baseados na documentação oficial de [comandos](http
 
 No painel **Projeto → Substituir personagens → Somente rosto → FaceFusion standalone**, selecione um vídeo para gerar seis quadros de pré-visualização. Clique no quadro em que o rosto-alvo aparece com maior nitidez, informe o FPS real do vídeo, ajuste o índice do rosto (base zero) e escolha a ordenação usada pelo detector. O backend envia ao FaceFusion `--reference-frame-number`, `--reference-face-position` e `--face-selector-order`; o modo `reference` acompanha a identidade escolhida ao longo do vídeo. A prévia é extraída localmente no navegador e não substitui a detecção facial do FaceFusion.
 
-
 A seleção manual também chama `POST /api/facefusion/analyze-frame` para detectar rostos no quadro selecionado usando o analisador instalado do FaceFusion. A resposta inclui caixas normalizadas e a posição de cada rosto na ordenação configurada; a interface desenha as caixas e permite selecionar diretamente a pessoa desejada.
-
 
 #### Substituição de várias identidades no mesmo vídeo
 
@@ -712,13 +662,11 @@ O painel também permite ativar **Substituir várias identidades diferentes no m
 
 **Limites desta abordagem:** a associação é baseada no índice/posição facial do quadro de referência e na ordenação configurada, não em um ID de track persistente. O pipeline não faz reidentificação automática quando pessoas se cruzam, saem e retornam ao quadro, mudam muito de posição ou quando a ordem de detecção muda. O FaceFusion pode alterar a aparência de outro rosto se a seleção deixar de corresponder; revise cada resultado e use clipes curtos de teste. Para múltiplas identidades com tracking robusto por pessoa, ainda é necessário integrar detecção + tracking temporal + máscaras independentes e composição por track. Esta função não substitui pessoas de corpo inteiro.
 
-
 ### Rastreamento temporal por pessoa — evolução
 
 O nó **MultiAI Person Detection + Tracking Masks** foi aprimorado para associar detecções com três sinais: caixa prevista pela velocidade suavizada, IoU da caixa prevista e histograma RGB da região da pessoa. A associação também considera a distância normalizada entre centros e mantém IDs durante pequenas falhas de detecção limitadas por `max_gap`. Os testes unitários dessa associação são executados no CI.
 
 Isso reduz a dependência de IoU entre quadros consecutivos, mas não equivale a reidentificação biométrica nem garante IDs sem trocas em oclusões, cortes de cena ou pessoas visualmente semelhantes. O workflow ainda exige revisão do manifesto e das máscaras; a geração de corpo inteiro por identidade e a composição temporal continuam dependendo do modelo de vídeo conectado.
-
 
 ## SDKs para integrações externas
 

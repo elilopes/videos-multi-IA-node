@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorkflow, createWorkflowEngine, validateWorkflow, topologicalOrder } from './workflow-engine.mjs';
-import { convertLegacyWorkflow } from './workflow-import-legacy.mjs';
+import { convertWorkflowForImport } from './workflow-import.mjs';
 
 test('workflow engine executes native nodes in dependency order',async()=>{
  const seen=[];
@@ -17,8 +17,8 @@ test('workflow validator rejects cycles and duplicate ids',()=>{
  const duplicate=createWorkflow({nodes:[{id:'a',type:'x'},{id:'a',type:'x'}]});
  assert.equal(validateWorkflow(duplicate).valid,false);
 });
-test('workflow legado graph JSON is converted without runtime calls and reports unsupported nodes',()=>{
- const {workflow,report}=convertLegacyWorkflow({nodes:[{id:1,type:'LoadImage',inputs:{image:'input.png'}},{id:2,type:'CustomNodeFoo',inputs:{image:['1',0]}}],links:[[7,1,0,2,0]]});
+test('workflow JSON graph is converted without runtime calls and reports unsupported nodes',()=>{
+ const {workflow,report}=convertWorkflowForImport({nodes:[{id:1,type:'LoadImage',inputs:{image:'input.png'}},{id:2,type:'CustomNodeFoo',inputs:{image:['1',0]}}],links:[[7,1,0,2,0]]});
  assert.equal(workflow.format,'multiai.workflow');
  assert.equal(workflow.edges.length,1);
  assert.equal(workflow.nodes[0].type,'image.load');
@@ -26,14 +26,14 @@ test('workflow legado graph JSON is converted without runtime calls and reports 
  assert.equal(report.canExecute,false);
  assert.ok(report.unsupported.some(node=>node.sourceType==='CustomNodeFoo'));
 });
-test('workflow legado API prompt JSON is converted and connections are reconstructed',()=>{
- const {workflow}=convertLegacyWorkflow({prompt:{'1':{class_type:'LoadImage',inputs:{image:'x.png'}},'2':{class_type:'SaveImage',inputs:{images:['1',0]}}}});
+test('workflow API prompt JSON is converted and connections are reconstructed',()=>{
+ const {workflow}=convertWorkflowForImport({prompt:{'1':{class_type:'LoadImage',inputs:{image:'x.png'}},'2':{class_type:'SaveImage',inputs:{images:['1',0]}}}});
  assert.equal(workflow.edges.length,1);
  assert.equal(workflow.edges[0].from.node,'1');
  assert.equal(workflow.edges[0].to.node,'2');
 });
 test('engine refuses unknown or unsupported nodes instead of silently skipping',async()=>{
- const workflow=createWorkflow({nodes:[{id:'legacy',type:'legacy.unsupported',status:'unsupported',executable:false}]});
+ const workflow=createWorkflow({nodes:[{id:'legacy',type:'import.unsupported',status:'unsupported',executable:false}]});
  const engine=createWorkflowEngine();
  await assert.rejects(()=>engine.execute(workflow),/não possui implementação nativa/);
 });

@@ -8,7 +8,7 @@ O construtor reúne identidade visual, aparência, corpo/proporções, figurino,
 
 ## Ambientes persistentes
 
-A biblioteca é acessível na aba ComfyUI → Gerar → Biblioteca persistente de ambientes. Cada ambiente pode manter:
+A biblioteca é acessível na aba Biblioteca persistente de ambientes do projeto. Cada ambiente pode manter:
 
 - Imagem de referência PNG, JPEG ou WebP (até 8 MiB).
 - Descrição arquitetônica e geográfica.
@@ -18,15 +18,15 @@ A biblioteca é acessível na aba ComfyUI → Gerar → Biblioteca persistente d
 
 A seleção automática compara o texto da cena (título, sinopse, localização e notas) com nome e descrições dos ambientes. Quando houver correspondência fraca ou inexistente, nenhum ambiente é imposto; o usuário pode selecionar um manualmente.
 
-## Condicionamento no ComfyUI
+## Condicionamento em workflows nativos
 
-O contexto textual é acrescentado ao prompt quando a memória visual do projeto está ativada. A imagem de referência do ambiente exige o mapeamento de um nó Load Image dedicado na aba Workflows. Antes de enviar o workflow, o estúdio valida que o nó existe, é um Load Image e tem sua saída conectada a outro nó do grafo. A mesma validação é aplicada às referências de personagem e ao último frame da cena anterior.
+O contexto textual é acrescentado ao prompt quando a memória visual do projeto está ativada. A imagem de referência do ambiente exige o mapeamento de um operador nativo de entrada de imagem no editor de workflows. Antes da execução, o engine nativo valida os tipos e as portas declaradas pelo adaptador; nós sem implementação permanecem não executáveis. A mesma validação é aplicada às referências de personagem e ao último frame da cena anterior.
 
-A validação confirma a conexão no grafo, mas não prova semanticamente que o modelo final respeitará a imagem. O comportamento depende do workflow, do modelo e do nó de condicionamento utilizados.
+A validação estrutural não prova que o modelo respeitará semanticamente a imagem. O comportamento depende do adaptador, do modelo e do mecanismo de condicionamento utilizado.
 
 ## Limites operacionais
 
 - A extração automática do último frame ainda usa a API de mídia do navegador (video element + canvas); codecs ausentes, mídia não decodificável ou restrições do navegador podem impedir a captura.
-- A injeção de contexto e as imagens de ambiente estão integradas ao fluxo ComfyUI. Os provedores online precisam de adaptadores específicos para mapear o mesmo contexto em seus campos de referência; não se deve presumir compatibilidade universal.
-- SAM2, ProPainter e E2FGVI não são instalados/configurados automaticamente por esta entrega. A instalação de nós, pesos, versões, dependências CUDA e workflows continua específica do modelo e da máquina. O carregador de máscaras existente não substitui tracking nem inpainting temporal.
+- A injeção de contexto e as imagens de ambiente dependem de adaptadores nativos ou de provedores específicos. Cada integração precisa mapear explicitamente os campos de referência; não se deve presumir compatibilidade universal.
+- SAM2, ProPainter e E2FGVI não são instalados/configurados automaticamente por esta entrega. A instalação de pesos, versões e dependências CUDA continua específica do modelo e da máquina. O gerenciador de dependências não habilita automaticamente tracking nem inpainting temporal.
 - Atualizações do estado do ambiente são registradas como aprovadas quando o usuário salva explicitamente o novo estado. Não há inferência automática de mudanças ambientais sem revisão humana.

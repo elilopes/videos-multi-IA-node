@@ -1,6 +1,6 @@
 # Central de Treinamento e Biblioteca de Libras
 
-A Central é um recurso global da instalação MultiAI, acessível pela aba **Central Libras**, posicionada entre **ComfyUI** e **Configurações** no menu principal. Ela não pertence a um projeto específico.
+A Central é um recurso global da instalação MultiAI, acessível pela aba **Central Libras**, no menu principal do estúdio, junto às demais ferramentas. Ela não pertence a um projeto específico.
 
 ## Importar e anotar
 1. Importe vídeos MP4/MOV/WebM pelo painel. O original vai para o armazenamento central de objetos (`libras-central`), não para o Git. Não é necessário selecionar projeto.

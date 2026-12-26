@@ -2,9 +2,9 @@
 
 Consulte também [duração máxima por geração](LOCAL-VIDEO-DURATIONS.md) e [gerenciador de restauração/inpainting](VIDEO-RESTORATION-DEPENDENCIES.md).
 
-O estúdio não exige ComfyUI para os modelos que possuem adaptador Diffusers ou adaptador nativo oficial. O runtime selecionado deve estar instalado, os pesos da variante correspondente devem estar presentes e o preflight deve passar antes da geração.
+A execução local usa o runtime Diffusers unificado ou adaptadores nativos oficiais; não há runtime externo de workflow. O runtime selecionado deve estar instalado, os pesos da variante correspondente devem estar presentes e o preflight deve passar antes da geração.
 
-| Família / modelo | Runtime independente do ComfyUI | Tarefas confirmadas pelo adaptador |
+| Família / modelo | Runtime disponível | Tarefas confirmadas pelo adaptador |
 |---|---|---|
 | CogVideoX 2B | Diffusers | T2V |
 | CogVideoX 5B | Diffusers | T2V e I2V (checkpoint/variante I2V) |
@@ -29,7 +29,7 @@ O estúdio não exige ComfyUI para os modelos que possuem adaptador Diffusers ou
 
 ## Modelos especializados e limitações de tarefa
 
-Todas as famílias anteriormente listadas como exclusivas do ComfyUI receberam adaptadores nativos independentes quando o repositório oficial fornece um caminho de execução compatível. Isso não significa que todas ofereçam T2V/I2V genérico:
+A matriz registra somente os runtimes e tarefas declarados pelos adaptadores disponíveis. A presença de um modelo no catálogo não implica compatibilidade genérica com T2V/I2V nem torna executáveis workflows externos importados:
 
 - SkyReels-A1 oferece animação de retrato, com entrada de imagem + vídeo ou áudio de condução.
 - SkyReels-A2 exige três imagens de referência ordenadas (pessoa/elemento, objeto, cenário).

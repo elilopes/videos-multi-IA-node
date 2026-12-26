@@ -4,8 +4,8 @@
 
 O MultiAI Film Studio mantém uma única base React + Node.js e oferece dois modos de implantação:
 
-1. **Local:** frontend e backend Node.js executam no computador do usuário. Os arquivos, jobs locais, ComfyUI e runtimes de IA ficam na máquina local.
-2. **Servidor central:** frontend e backend executam em um servidor atualizado. Os computadores clientes acessam a URL HTTPS; não precisam instalar Node.js, Git, Python ou ComfyUI para usar os recursos remotos.
+1. **Local:** frontend e backend Node.js executam no computador do usuário. Os arquivos, jobs locais, runtimes Python/PyTorch/Diffusers e adaptadores nativos ficam na máquina local.
+2. **Servidor central:** frontend e backend executam em um servidor atualizado. Os computadores clientes acessam a URL HTTPS; não precisam instalar Node.js, Git ou runtimes de IA locais para usar provedores remotos.
 
 O modo servidor não transforma um Windows antigo em uma plataforma segura. O navegador cliente ainda precisa suportar os recursos JavaScript e TLS usados pela aplicação.
 
@@ -82,9 +82,9 @@ Configuração geral:
 4. Execute o backend e o frontend conforme o procedimento de produção do projeto.
 5. Configure o proxy HTTPS para encaminhar a aplicação e as rotas `/api` ao mesmo deployment.
 6. Mantenha `data/`, `.env` e os backups fora do controle de versão; proteja e faça backup da chave mestra junto ao cofre criptografado.
-7. Não exponha serviços locais do servidor (ComfyUI, Ollama, LM Studio ou portas administrativas) diretamente à Internet.
+7. Não exponha serviços locais de inferência do servidor (Ollama, LM Studio ou portas administrativas) diretamente à Internet.
 
-No modo servidor, os caminhos locais, GPUs e serviços de IA referem-se à máquina que hospeda o backend, não ao computador do navegador. Para usar uma GPU ou ComfyUI de um cliente remoto, é necessário um agente local autenticado e uma integração específica; o acesso pelo navegador sozinho não concede acesso ao hardware do cliente.
+No modo servidor, os caminhos locais, GPUs e serviços de IA referem-se à máquina que hospeda o backend, não ao computador do navegador. Para usar uma GPU ou runtime de IA de um cliente remoto, é necessário um agente local autenticado e uma integração específica; o acesso pelo navegador sozinho não concede acesso ao hardware do cliente.
 
 ## Limites dos clientes Windows antigos
 
@@ -112,8 +112,8 @@ O repositório inclui `Dockerfile`, `docker-compose.yml` e uma configuração Ng
 
 O container web entrega o frontend e encaminha `/api/` ao backend. A variável `APP_ORIGIN` deve corresponder ao host e protocolo usados pelo navegador; quando houver porta não padrão, inclua-a na origem. O compose publica HTTP para que o proxy TLS possa terminar HTTPS. Não disponibilize o serviço publicamente em HTTP puro.
 
-O modo servidor executa os recursos locais no servidor. ComfyUI, modelos, GPUs, arquivos e runtimes do servidor pertencem ao host/container; o navegador remoto não ganha acesso automático ao hardware local do cliente.
+O modo servidor executa os recursos locais no servidor. Modelos, GPUs, arquivos e runtimes do servidor pertencem ao host/container; o navegador remoto não ganha acesso automático ao hardware local do cliente.
 
 ### Limitações da imagem Docker
 
-A imagem de servidor inclui o backend Node.js e o frontend web, mas não instala Python, FFmpeg, CUDA, drivers de GPU, ComfyUI nem pesos de modelos. Ela atende o fluxo central de aplicação e provedores remotos; inferência local exige preparar o host/worker com os runtimes correspondentes e conectar esse worker de forma autenticada. Não monte o socket Docker nem exponha portas de inferência diretamente à Internet como atalho de integração.
+A imagem de servidor inclui o backend Node.js e o frontend web, mas não instala Python, FFmpeg, CUDA, drivers de GPU nem pesos de modelos. Ela atende o fluxo central de aplicação e provedores remotos; inferência local exige preparar o host/worker com os runtimes correspondentes e conectar esse worker de forma autenticada. Não monte o socket Docker nem exponha portas de inferência diretamente à Internet como atalho de integração.

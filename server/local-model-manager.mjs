@@ -104,8 +104,7 @@ async function downloadFile(url, destination, expectedSize) {
 }
 
 export function createLocalModelManager() {
-    const download = async ({ modelId, revision = 'main', variant = 'default', installComfyUI = false }) => {
-    if (installComfyUI) throw Object.assign(new Error('Instalação em pastas/runtime ComfyUI foi removida. Os modelos são armazenados na biblioteca nativa MultiAI.'), { status: 410, code: 'COMFYUI_INSTALL_REMOVED' });
+    const download = async ({ modelId, revision = 'main', variant = 'default' }) => {
     if (!SAFE_ID.test(String(modelId || ''))) throw Object.assign(new Error('ID de modelo inválido.'), { status: 400 });
     const source = SOURCES[modelId];
     if (!source) throw Object.assign(new Error('Este modelo ainda não possui um repositório oficial único validado para download automático. Use os links oficiais ou importe os pesos manualmente.'), { status: 409 });

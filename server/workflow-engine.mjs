@@ -1,5 +1,5 @@
 /**
- * MultiAI native workflow engine. Independent from ComfyUI.
+ * MultiAI native workflow engine, independent from external workflow runtimes.
  * Supports typed/structured contracts, architecture validation, bounded DAG concurrency,
  * per-node retry/fallback and observable node lifecycle events.
  */

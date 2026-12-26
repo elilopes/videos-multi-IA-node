@@ -135,15 +135,28 @@ test('Node web vault authenticates sessions and encrypts provider credentials', 
     const retiredCredential = await fetch(origin + '/api/comfyui/credential', {
       method: 'PUT',
       headers: { ...headers, cookie, 'content-type': 'application/json' },
-      body: JSON.stringify({ apiKey: 'comfyui-test-key-never-store' }),
+      body: JSON.stringify({ apiKey: 'retired-workflow-test-key-never-store' }),
     });
-    assert.ok([404, 410].includes(retiredCredential.status), 'legacy ComfyUI credential API must remain unavailable');
+    assert.ok([404, 410].includes(retiredCredential.status), 'retired external credential endpoint must remain unavailable');
     const retiredProxy = await fetch(origin + '/api/comfyui/proxy/upload/image', {
       method: 'POST',
       headers: { ...headers, cookie, 'content-type': 'application/json' },
       body: new FormData(),
     });
-    assert.ok([404, 410].includes(retiredProxy.status), 'legacy ComfyUI proxy must remain unavailable');
+    assert.ok([404, 410].includes(retiredProxy.status), 'retired external proxy endpoint must remain unavailable');
+
+    const retiredWorkflowValidation = await fetch(origin + '/api/video-restoration-dependencies/validate-workflow', {
+      method: 'POST',
+      headers: { ...headers, cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ workflow: { nodes: [] } }),
+    });
+    assert.equal(retiredWorkflowValidation.status, 404, 'retired external workflow validation endpoint must remain unavailable');
+    const retiredPipelineValidation = await fetch(origin + '/api/video-restoration-dependencies/validate-pipeline', {
+      method: 'POST',
+      headers: { ...headers, cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ workflow: { nodes: [] } }),
+    });
+    assert.equal(retiredPipelineValidation.status, 404, 'retired external pipeline validation endpoint must remain unavailable');
 
     const badOrigin = await fetch(origin + '/api/session', {
       method: 'POST',

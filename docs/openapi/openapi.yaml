@@ -2409,7 +2409,7 @@ components:
           type: string
         localRuntime:
           type: string
-          enum: [comfyui, diffusers, native]
+          enum: [diffusers, native]
         offlineModelId:
           type: string
       additionalProperties: true

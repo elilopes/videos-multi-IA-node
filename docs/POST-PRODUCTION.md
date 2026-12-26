@@ -21,9 +21,9 @@ A renderização final é executada pelo serviço Node.js com FFmpeg/ffprobe. O 
 ## Ferramentas avançadas opcionais
 
 - **Máscara arbitrária por pixels:** importe PNG (até 30 MiB) no editor avançado. A imagem precisa ter a mesma proporção do vídeo associado. Branco (luminância ≥128) aplica o efeito e preto preserva. O arquivo é armazenado no projeto e renderizado pelo backend; o recurso não exige tracking.
-- **Rastreamento temporal de objetos:** o painel avançado `VideoMaskTrackingReviewPanel` executa um workflow API configurado no ComfyUI, propaga a máscara-semente, permite revisar/corrigir cada frame e publicar a sequência para inpainting. Requer tracker compatível e nós instalados. A validação do workflow não garante precisão do tracking.
-- **Inpainting generativo:** o painel avançado `VideoObjectRemovalPanel` executa workflow temporal configurado no ComfyUI, aceita a sequência revisada e importa o vídeo reconstruído como novo ativo, preservando o original. Requer modelo/workflow de video inpainting e nó de saída de vídeo. O resultado não é simulado nem substituído por um filtro FFmpeg.
-- **Inserção generativa:** permanece opcional em painel separado; o resultado pode ser adicionado como novo clipe à timeline.
+- **Rastreamento temporal:** a execução generativa de tracking ainda exige um adaptador nativo validado. A revisão manual de máscaras não deve ser apresentada como tracking automático.
+- **Inpainting generativo:** `VideoObjectRemovalPanel` informa que o operador nativo de inpainting temporal/tracking ainda não está disponível. A máscara de pixels e o desfoque do FFmpeg não reconstroem o fundo.
+- **Inserção generativa:** `VideoObjectInsertionPanel` informa que o operador nativo de composição temporal ainda não está disponível.
 - Tracking e inpainting são operações generativas independentes da renderização FFmpeg. Quando concluídos, seus vídeos/ativos podem ser editados e renderizados na timeline final com o pipeline unificado.
 
 ## Validações e limites

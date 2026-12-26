@@ -1,21 +1,24 @@
 # Editor unificado de vídeo e filtros convencionais
 
-O Production Editor oferece três modalidades no modal **Editar vídeo** do clipe selecionado:
+O Production Editor oferece ajustes manuais e filtros convencionais no modal **Editar vídeo** do clipe selecionado.
+
+## Recursos disponíveis
 
 1. **Edição manual** — ajustes de brilho, contraste, saturação e recorte.
-2. **Edição automática com IA** — inferência generativa image-to-image no ComfyUI, separada dos filtros.
-3. **Filtros sem IA** — presets convencionais renderizados pelo FFmpeg, sem modelos, inferência, ComfyUI ou upscaling.
+2. **Filtros sem IA** — presets convencionais pré-visualizados no navegador e aplicados pelo FFmpeg na renderização final.
+
+A restauração automática por IA e a super-resolução neural não estão disponíveis atualmente: os endpoints correspondentes retornam `available: false` e HTTP 501 até que seus adaptadores nativos sejam implementados e validados. Não são substituídos por filtros convencionais.
 
 ## Fluxo do modal
 
 - Abra **Editar vídeo** no clipe da timeline.
-- Alterne entre as três abas.
+- Ajuste os controles manuais ou selecione um preset.
 - A prévia mostra a edição temporária; **Comparar com original** alterna a aparência de referência.
-- **Cancelar** descarta as mudanças temporárias de edição manual e filtros.
+- **Cancelar** descarta as mudanças temporárias.
 - **Aceitar alterações** grava os parâmetros no estado do clipe da timeline. Salve a timeline para persistir o projeto.
 - O arquivo de origem não é sobrescrito. Os filtros são incorporados ao arquivo final quando a timeline é exportada.
 
-A prévia de filtros usa CSS para resposta rápida no navegador. O resultado exportado é processado no backend com filtros FFmpeg convencionais; portanto, a renderização final é a referência de qualidade.
+A prévia de filtros usa CSS para resposta rápida no navegador. O resultado exportado é processado no backend com filtros FFmpeg convencionais; a renderização final é a referência de qualidade.
 
 ## Presets sem IA
 

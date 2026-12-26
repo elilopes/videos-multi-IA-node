@@ -27,7 +27,6 @@ Para os demais modelos do catálogo (Mochi, SkyReels, MiniMax H3, Pyramid-Flow, 
 
 ## Fontes técnicas
 
-- [Wan 2.1 no ComfyUI](https://comfy.org/hub/workflows/wan-2-1-text-to-video-105559626c80/) — 81 frames a 16 FPS.
 - [CogVideoX model cards e código oficial](https://github.com/zai-org/CogVideo) — 2B/5B padrão em 6 segundos; CogVideoX1.5-5B em 5 ou 10 segundos a 16 FPS.
 - [Stable Video Diffusion no Diffusers](https://huggingface.co/docs/diffusers/main/using-diffusers/svd) — 14/25 frames, vídeos de 2–4 segundos.
 - [HunyuanVideo 1.5 technical report](https://openreview.net/pdf/ce1eab30ecce66e8dfe014657c70f2916db22b95.pdf) — 5–10 segundos.

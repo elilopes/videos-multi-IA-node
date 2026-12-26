@@ -6,7 +6,7 @@ const roots=[fileURLToPath(new URL('../server/',import.meta.url)),fileURLToPath(
 const files=[];
 for(const root of roots){
  const names=await readdir(root);
- files.push(...names.filter(name=>name.endsWith('.test.mjs')&&!name.startsWith('comfyui-')).map(name=>path.join(root,name)));
+ files.push(...names.filter(name=>name.endsWith('.test.mjs')).map(name=>path.join(root,name)));
 }
 const result=spawnSync(process.execPath,['--test',...files],{stdio:'inherit',windowsHide:true});
 if(result.error)throw result.error;

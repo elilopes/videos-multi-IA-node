@@ -1,6 +1,6 @@
 # Native MultiAI workflow engine
 
-The workflow format is `multiai.workflow@1`. Execution is performed by the MultiAI Node.js graph engine and native adapters. The ComfyUI runtime, installer, process manager, API proxy and custom-node directory are retired. The legacy JSON converter remains only as an import/migration boundary; imported nodes without an implemented adapter stay non-executable.
+The workflow format is `multiai.workflow@1`. Execution is performed by the MultiAI Node.js graph engine and native adapters. The former external workflow runtime, installer, process manager, API proxy and custom-node directory are retired. The external JSON importer remains only as an import/migration boundary; imported nodes without an implemented adapter stay non-executable.
 
 ## Graph contract
 
@@ -89,7 +89,7 @@ todas as portas e tipos de saída declarados. Estados `running`, `retrying`,
   valida o MP4 e persiste o resultado no armazenamento do projeto.
 
 Os operadores são publicados no catálogo do editor visual e executados pelo mesmo
-orquestrador/histórico dos demais jobs. Nenhum runtime ComfyUI é inicializado.
+orquestrador/histórico dos demais jobs. Nenhum runtime externo de workflow é inicializado.
 
 
 ## Condicionamento avançado, frames, máscaras e compatibilidade
