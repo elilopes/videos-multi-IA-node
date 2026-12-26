@@ -593,7 +593,7 @@ const orchestratorVault = await readVault();
 const configuredVideoProviders = new Set(['kling','veo','runway','replicate','fal'].filter(id=>Boolean(orchestratorVault[id])));
 const projectData = await createProjectDataService({ dataPath: path.resolve(process.env.MULTIAI_PROJECT_DATA_PATH || path.join(ROOT, 'data', 'project-data.json')), encryptData: encrypt, decryptData: decrypt });
 const buildContext = ({projectId,sceneId,characterIds,environmentId,includeContinuity=true,includeReferenceImages=true}) => buildNarrativeContext(projectData.snapshot(projectId),{sceneId,characterIds,environmentId,includeContinuity,includeReferenceImages});
-const vectorIndex = await createVectorIndexService({ indexPath: path.resolve(process.env.MULTIAI_VECTOR_INDEX_PATH || path.join(ROOT, 'data', 'project-vectors.json')), embed: async input => { const result=await providerCall('openai','/v1/embeddings','POST',{model:'text-embedding-3-small',input}); if(!result.ok) throw new Error('Embedding indisponível (HTTP '+result.status+').'); return (result.body?.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } });
+const vectorIndex = await createVectorIndexService({ indexPath: path.resolve(process.env.MULTIAI_VECTOR_INDEX_PATH || path.join(ROOT, 'data', 'project-vectors.json')), embeddingModel: process.env.MULTIAI_GGUF_EMBEDDING_MODEL || 'text-embedding-3-small', embed: async input => { const localModel=String(process.env.MULTIAI_GGUF_EMBEDDING_MODEL||''); if(localModel){ await nativeLlmRuntime.loadModel({id:localModel,task:'embeddings'}); const result=await nativeLlmRuntime.embeddings({model:localModel,input}); return (result.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } const result=await providerCall('openai','/v1/embeddings','POST',{model:'text-embedding-3-small',input}); if(!result.ok) throw new Error('Embedding indisponível (HTTP '+result.status+').'); return (result.body?.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } });
 const objectStorage = createObjectStorageService({ root: path.resolve(process.env.MULTIAI_OBJECT_STORAGE_PATH || path.join(ROOT, 'data', 'object-storage')) });
 const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
 const videoAIUpscaling = createVideoAIUpscalingService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_AI_UPSCALE_PATH || path.join(ROOT, 'data', 'ai-upscales')) });
@@ -790,6 +790,8 @@ await avatarLipSync.recover().catch(error => process.stderr.write('Avatar/Lip Sy
 const { createSubtitleRuntime } = await import('./subtitle-runtime.mjs');
 const subtitleRuntime = createSubtitleRuntime({ runtimeRoot: path.resolve(process.env.MULTIAI_SUBTITLE_RUNTIME_PATH || path.join(ROOT, 'data', 'subtitle-runtime')), outputRoot: path.resolve(process.env.MULTIAI_SUBTITLE_OUTPUT_PATH || path.join(ROOT, 'data', 'subtitle-output')), jobsPath: path.resolve(process.env.MULTIAI_SUBTITLE_JOBS_PATH || path.join(ROOT, 'data', 'subtitle-jobs.json')), objectStorage, projectData });
 await subtitleRuntime.recover().catch(error => process.stderr.write('Subtitle runtime recovery failed: ' + error.message + '\\n'));
+const { createMultimodalRuntime } = await import('./multimodal-runtime.mjs');
+const multimodalRuntime = createMultimodalRuntime({ llm: nativeLlmRuntime, audio: subtitleRuntime, vectorIndex });
 const { createLibrasRuntime } = await import('./libras-runtime.mjs');
 const { createLibrasNeuralRuntime } = await import('./libras-neural-runtime.mjs');
 const { createLibrasBlenderRuntime } = await import('./libras-blender-runtime.mjs');
@@ -1089,7 +1091,13 @@ server.headersTimeout = 60 * 1000;
     if (url.pathname === '/api/local-ai/gguf/import' && req.method === 'POST') { try { const input = await bodyJson(req, 16384); return send(res, 201, { model: await nativeLlmRuntime.importModel({ sourcePath: input.sourcePath, id: input.id, name: input.name, modelVersion: input.modelVersion, quantization: input.quantization }) }); } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao importar modelo GGUF.' }); } }
     if (url.pathname === '/api/local-ai/gguf/models' && req.method === 'GET') { try { return send(res, 200, { models: await nativeLlmRuntime.listModels() }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao listar modelos GGUF.' }); } }
     if (url.pathname === '/api/local-ai/gguf/unload' && req.method === 'POST') { try { return send(res, 200, await nativeLlmRuntime.unloadModel()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao descarregar modelo GGUF.' }); } }
-    if (url.pathname === '/api/local-ai/chat' && req.method === 'POST') { try { const input = await bodyJson(req, 1024 * 1024); return send(res, 200, await nativeLlmRuntime.chat(input)); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha na inferência LLM local.' }); } }
+    if (url.pathname === '/api/local-ai/chat' && req.method === 'POST') { try { const input = await bodyJson(req, 1024 * 1024); return send(res, 200, await multimodalRuntime.chat(input)); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha na inferência LLM local.' }); } }
+    if (url.pathname === '/api/local-ai/vision' && req.method === 'POST') { try { const input = await bodyJson(req, 16 * 1024 * 1024); return send(res, 200, await multimodalRuntime.vision(input)); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha na análise visual local.' }); } }
+    if (url.pathname === '/api/local-ai/embeddings' && req.method === 'POST') { try { const input = await bodyJson(req, 1024 * 1024); return send(res, 200, { data: await multimodalRuntime.embed(input) }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha na geração local de embeddings.' }); } }
+    if (url.pathname === '/api/local-ai/audio/transcriptions' && req.method === 'POST') { try { const input = await bodyJson(req, 32768); return send(res, 202, { job: await multimodalRuntime.transcribe(input) }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha na transcrição local.' }); } }
+    if (url.pathname === '/api/local-ai/agents/plan' && req.method === 'POST') { try { const input = await bodyJson(req, 128 * 1024); return send(res, 200, await multimodalRuntime.agentPlan(input)); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha no planejamento do agente local.' }); } }
+    if (url.pathname === '/api/local-ai/multimodal/status' && req.method === 'GET') { try { return send(res, 200, await multimodalRuntime.status()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar capacidades multimodais.' }); } }
+    if (url.pathname === '/api/local-ai/gguf/projector' && req.method === 'POST') { try { const input = await bodyJson(req, 16384); return send(res, 201, await nativeLlmRuntime.importProjector({ modelId: input.modelId, sourcePath: input.sourcePath })); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao importar projetor multimodal.' }); } }
     const ggufRoute = url.pathname.match(/^\/api\/local-ai\/gguf\/([a-z0-9][a-z0-9-]{0,63})\/(validate|load)$/);
     if (ggufRoute && req.method === 'POST') { try { const input = await bodyJson(req, 16384); const result = ggufRoute[2] === 'validate' ? await nativeLlmRuntime.validateModel(ggufRoute[1]) : await nativeLlmRuntime.loadModel({ id: ggufRoute[1], contextSize: input.contextSize, gpuLayers: input.gpuLayers }); return send(res, 200, result); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha na operação do modelo GGUF.' }); } }
     if (url.pathname === '/api/workflows/native/capabilities' && req.method === 'GET') return send(res, 200, nativeWorkflowService.capabilities());
@@ -1203,7 +1211,7 @@ server.headersTimeout = 60 * 1000;
       const input = await bodyJson(req, 14 * 1024 * 1024);
       const result=await projectData.sync(input);
       const vaultState=await readVault();
-      const indexing=vaultState.openai?await vectorIndex.indexProject(input.projectId,projectData.snapshot(input.projectId)).catch(error=>({indexed:0,unchanged:0,failed:1,error:error.message})):{indexed:0,unchanged:0,failed:0,skipped:true,reason:'Configure a credencial OpenAI para gerar embeddings.'};
+      const indexing=(vaultState.openai||process.env.MULTIAI_GGUF_EMBEDDING_MODEL)?await vectorIndex.indexProject(input.projectId,projectData.snapshot(input.projectId)).catch(error=>({indexed:0,unchanged:0,failed:1,error:error.message})):{indexed:0,unchanged:0,failed:0,skipped:true,reason:'Configure um modelo GGUF de embeddings local ou uma credencial OpenAI.'};
       return send(res,200,{...result,indexing});
     }
     if (url.pathname === '/api/project-data/events' && req.method === 'POST') {
@@ -1225,7 +1233,7 @@ server.headersTimeout = 60 * 1000;
       const input=await bodyJson(req,16384),projectId=String(input.projectId||'');
       if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))return send(res,400,{error:'projectId inválido.'});
       const vaultState=await readVault();
-      if(!vaultState.openai)return send(res,409,{error:'Configure a credencial OpenAI para reindexar embeddings.'});
+      if(!vaultState.openai&&!process.env.MULTIAI_GGUF_EMBEDDING_MODEL)return send(res,409,{error:'Configure MULTIAI_GGUF_EMBEDDING_MODEL ou uma credencial OpenAI para reindexar embeddings.'});
       const result=await vectorIndex.indexProject(projectId,projectData.snapshot(projectId));
       return send(res,200,{...result,stats:vectorIndex.stats(projectId)});
     }
