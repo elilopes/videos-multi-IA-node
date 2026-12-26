@@ -149,7 +149,7 @@ export default function App() {
     try{const referenceImage=await readImageFile(file);await db.projects.update(activeProject,{referenceImage,updatedAt:now()});await refresh();setNotice('Imagem de referência salva neste projeto.');}catch{setNotice('Não foi possível ler a imagem selecionada.');}
   };
   const sendMessage=async()=>{
-    if(!isProviderEnabled(chatProvider)){setNotice('O provedor selecionado para a conversa está desativado em Provedores de IA.');return;}
+    if(chatProvider!=='local-gguf'&&!isProviderEnabled(chatProvider)){setNotice('O provedor selecionado para a conversa está desativado em Provedores de IA.');return;}
     const prompt=draft.trim();
     if(!prompt||!currentConversation||sending)return;
     setSending(true);
