@@ -323,7 +323,9 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
         worker = Path(__file__).with_name("python") / "diffusers_worker.py"
         source = worker.read_text(encoding="utf-8")
         self.assertIn("'vae_path':vae_path", source)
-        self.assertIn("manager.load(model_id,control_path", source)
+        self.assertIn("manager.load(model_id,model", source)
+        self.assertIn("'controlnet_path':control_path", source)
+        self.assertIn("'motion_adapter_path':motion_path", source)
         self.assertNotIn("AutoencoderKL.from_pretrained", source)
         self.assertNotIn("ControlNetModel.from_pretrained", source)
 
@@ -344,7 +346,7 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
         sidecar.write_text(json.dumps({"modelId": "wan-vace", "compatible_models": ["wan"]}), encoding="utf-8")
         self.manager._apply_loras([{"path": str(self.lora), "weight": 1.0}])
         self.assertEqual(self.manager.pipeline.adapters, [("multiai_0", 1.0)])
-        self.assertEqual(self.manager.compatibility_report[0]["status"], "metadata-verified")
+        self.assertEqual(self.manager.compatibility_report[0]["status"], "runtime-validated")
 
     def test_vae_metadata_rejects_a_component_class_from_another_architecture(self):
         import json
