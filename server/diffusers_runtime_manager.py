@@ -663,15 +663,13 @@ class DiffusersRuntimeManager:
         except Exception as exc:
             rolled_back = False
             if loaded_names and hasattr(self.pipeline, "delete_adapters"):
-                try:
-                    for adapter_name in reversed(loaded_names):
-                        try:
-                            self.pipeline.delete_adapters(adapter_name)
-                        except Exception:
-                            continue
-                    rolled_back = True
-                except Exception:
-                    rolled_back = False
+                delete_failed = False
+                for adapter_name in reversed(loaded_names):
+                    try:
+                        self.pipeline.delete_adapters(adapter_name)
+                    except Exception:
+                        delete_failed = True
+                rolled_back = not delete_failed
             if not rolled_back and loaded_names:
                 # Do not keep a partially active LoRA stack in the persistent worker cache.
                 self.unload()
