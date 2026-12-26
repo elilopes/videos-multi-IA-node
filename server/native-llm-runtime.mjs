@@ -145,15 +145,19 @@ export function createNativeLlmRuntime({
     if (current.child.exitCode === null && current.child.signalCode === null) current.child.kill('SIGKILL');
     return { loaded: false, unloadedModelId: current.id };
   }
-  async function loadModel({ id, contextSize = 4096, gpuLayers = 'auto' } = {}) {
+  async function loadModel({ id, contextSize = 4096, gpuLayers = 'auto', task = 'chat' } = {}) {
     if (loadPromise) return loadPromise;
     loadPromise = (async () => {
       const item = await getRecord(id);
-      if (loaded?.id === item.id) return { loaded: true, model: item.id, baseUrl: loaded.baseUrl, alreadyLoaded: true };
+      task = ['chat', 'vision', 'embeddings'].includes(task) ? task : 'chat';
+      if (task === 'vision' && !item.projector) throw Object.assign(new Error('Importe um projetor multimodal GGUF antes de carregar visão.'), { status: 409 });
+      if (loaded?.id === item.id && loaded.task === task) return { loaded: true, model: item.id, task, baseUrl: loaded.baseUrl, alreadyLoaded: true };
       await unloadModel();
       const port = await freePort();
       const args = ['--model', item.path, '--host', '127.0.0.1', '--port', String(port), '--ctx-size', String(Math.max(512, Math.min(131072, Number(contextSize) || 4096)))];
       args.push('--n-gpu-layers', gpuLayers === 'auto' ? 'auto' : String(Math.max(0, Math.min(999, Number(gpuLayers) || 0))));
+      if (task === 'vision') args.push('--mmproj', path.join(root, item.projector.file));
+      if (task === 'embeddings') args.push('--embedding', '--pooling', 'mean');
       const child = spawnImpl(executable, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
       let stderr = '', spawnError = '';
       child.stderr?.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-4000); });
@@ -167,9 +171,9 @@ export function createNativeLlmRuntime({
         await delay(250);
       }
       if (!ready) { child.kill('SIGTERM'); throw Object.assign(new Error(spawnError || stderr || 'llama-server não iniciou. Configure MULTIAI_LLAMA_SERVER_PATH com um executável llama-server compatível.'), { status: 503 }); }
-      loaded = { id: item.id, child, exited, baseUrl, startedAt: now() };
+      loaded = { id: item.id, task, child, exited, baseUrl, startedAt: now() };
       child.once('exit', () => { if (loaded?.child === child) loaded = null; });
-      return { loaded: true, model: item.id, baseUrl, quantization: item.quantization, alreadyLoaded: false };
+      return { loaded: true, model: item.id, task, baseUrl, quantization: item.quantization, alreadyLoaded: false };
     })();
     try { return await loadPromise; } finally { loadPromise = null; }
   }
@@ -200,8 +204,8 @@ export function createNativeLlmRuntime({
         child.once('exit', code => { clearTimeout(timer); resolve(code === 0); });
       });
     } catch {}
-    return { engine: 'llama.cpp', executable, executableAvailable: binary, modelsRoot: root, models: await listModels(), loaded: loaded ? { id: loaded.id, baseUrl: loaded.baseUrl, startedAt: loaded.startedAt } : null, ready: Boolean(loaded) };
+    return { engine: 'llama.cpp', executable, executableAvailable: binary, modelsRoot: root, models: await listModels(), loaded: loaded ? { id: loaded.id, task: loaded.task, baseUrl: loaded.baseUrl, startedAt: loaded.startedAt } : null, ready: Boolean(loaded), capabilities: { chat: true, vision: true, embeddings: true, audio: false } };
   }
   process.once('exit', () => { if (loaded && loaded.child.exitCode === null) loaded.child.kill('SIGTERM'); });
-  return { importModel, listModels, validateModel, loadModel, unloadModel, chat, status };
+  return { importModel, importProjector, listModels, validateModel, loadModel, unloadModel, chat, embeddings, status };
 }
