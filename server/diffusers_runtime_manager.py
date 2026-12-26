@@ -397,6 +397,10 @@ class DiffusersRuntimeManager:
                 raise RuntimeError("A classe registrada não oferece carregamento single-file para ControlNet/MotionAdapter.")
             control = control_loader(str(control_path), **load_kwargs)
             motion = motion_loader(str(motion_path), **load_kwargs)
+            if not isinstance(control, control_class):
+                raise RuntimeError("O loader ControlNet retornou " + control.__class__.__name__ + "; esperado " + control_class.__name__ + ".")
+            if not isinstance(motion, motion_class):
+                raise RuntimeError("O loader MotionAdapter retornou " + motion.__class__.__name__ + "; esperado " + motion_class.__name__ + ".")
             self.unload()
             self.compatibility_report.extend([
                 {"kind": "controlnet", **control_compatibility, "status": "runtime-validated"},
@@ -572,7 +576,8 @@ class DiffusersRuntimeManager:
         transformer = getattr(self.pipeline, "transformer", None) or getattr(self.pipeline, "transformer_2", None)
         transformer_config = getattr(transformer, "config", None)
         vae_channels = getattr(vae_config, "latent_channels", None) if vae_config is not None else None
-        transformer_channels = getattr(transformer_config, "in_channels", None) if transformer_config is not None else None
+        transformer_channels = (getattr(transformer_config, "out_channels", None) or
+                                getattr(transformer_config, "in_channels", None)) if transformer_config is not None else None
         if vae_channels is not None and transformer_channels is not None and int(vae_channels) != int(transformer_channels):
             raise RuntimeError("VAE incompatível: latent_channels=" + str(vae_channels) + " e transformer.in_channels=" + str(transformer_channels) + ".")
         if self.options.get("offload", "none") == "none" and self.device in {"cuda", "mps"}:
