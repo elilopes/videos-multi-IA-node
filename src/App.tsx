@@ -267,7 +267,6 @@ let endpoint='',authMode='bearer',baseUrl='',body:any;
         if(!response.ok||!data.ok)throw new Error(data.error||data.body?.error?.message||data.body?.message||'Falha HTTP '+response.status+' ao consultar o provedor.');
         responseBody=typeof data.body==='string'?JSON.parse(data.body):data.body;
       }
-      let answer='';
       if(chatProvider==='openai')answer=responseBody.choices?.[0]?.message?.content||'';
       else if(chatProvider==='gemini')answer=(responseBody.candidates?.[0]?.content?.parts||[]).map((p:any)=>p.text||'').join('\n');
       else answer=(responseBody.content||[]).map((p:any)=>p.text||'').join('\n');
