@@ -54,4 +54,4 @@ O inicializador Windows usa PowerShell e WinGet para preparar Node.js LTS, Pytho
 5. Para CogVideoX e Stable Video Diffusion, execute o teste real de geração com uma imagem de referência quando estiver testando I2V.
 6. O teste real valida o arquivo produzido com ffprobe; CI não baixa checkpoints nem simula uma inferência GPU real.
 
-A compatibilidade final depende de driver, CUDA, VRAM, versão de PyTorch, licença/acesso do repositório e variante dos pesos. O detector Ollama lista runtimes e modelos de linguagem locais; ele não converte modelos Ollama em geradores de vídeo. A lista de modelos disponíveis no catálogo não implica que todos tenham execução nativa independente.
+A compatibilidade final depende de driver, CUDA, VRAM, versão de PyTorch, licença/acesso do repositório e variante dos pesos. O runtime nativo GGUF é independente dos runtimes de geração de vídeo; pesos de LLM não são convertidos em geradores de vídeo. A lista de modelos disponíveis no catálogo não implica que todos tenham execução nativa independente.
