@@ -240,8 +240,9 @@ export default function App() {
         if(!modelsResponse.ok)throw new Error(modelsData.error||'Não foi possível consultar a biblioteca GGUF.');
         const selected=modelsData.models?.find((item:any)=>item.id===chatModel);
         if(!selected)throw new Error('Selecione um modelo GGUF registrado na página Provedores de IA.');
-        if(!selected.loaded){const loadResponse=await fetch('/api/local-ai/gguf/'+encodeURIComponent(chatModel)+'/load',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({contextSize:4096,gpuLayers:'auto'})});const loadData=await loadResponse.json();if(!loadResponse.ok)throw new Error(loadData.error||'Falha ao carregar o modelo GGUF.');}
-        const response=await fetch('/api/local-ai/chat',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({model:chatModel,messages:[{role:'system',content:systemPrompt},...history],temperature:0.7,maxTokens:2048})});
+        const multimodalMessages=[{role:'system',content:systemPrompt},...history.map((message:any,index:number)=>index===history.length-1&&message.role==='user'&&imageReferences.length?{...message,content:[{type:'text',text:message.content},...imageReferences.map(ref=>({type:'image_url',image_url:{url:ref.dataUrl,detail:'high'}}))]}:message)];
+        const endpoint=imageReferences.length?'/api/local-ai/vision':'/api/local-ai/chat';
+        const response=await fetch(endpoint,{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({model:chatModel,messages:multimodalMessages,temperature:0.7,maxTokens:2048})});
         const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha na inferência local GGUF.');
         answer=data.choices?.[0]?.message?.content||'';
       }else{
