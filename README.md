@@ -682,3 +682,8 @@ Os SDKs usam tokens Bearer de aplicação e os scopes/ACLs concedidos pelo admin
 ## Runtime nativo de LLMs GGUF
 
 O Multi IA inclui um runtime local gerenciado baseado em llama.cpp. Importe arquivos GGUF Q4, Q5 ou Q8, registre versões e hashes SHA-256, valide a integridade, carregue/descarregue o modelo e execute chat local sem instalar nem iniciar Ollama. Consulte [Runtime nativo de LLMs GGUF](docs/NATIVE-LLM-RUNTIME.md) para configuração do executável llama-server, endpoints e limitações.
+
+
+## Runtime multimodal local
+
+Chat, visão com projetor mmproj, embeddings GGUF, transcrição local faster-whisper e agente de edição criativa podem usar os serviços locais do backend. Consulte [Runtime multimodal local](docs/LOCAL-MULTIMODAL-RUNTIME.md) para configuração e limites.
