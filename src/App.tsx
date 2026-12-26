@@ -235,7 +235,6 @@ export default function App() {
             let answer='';
       if(chatProvider==='local-gguf'){
         if(isTauri())throw new Error('A integração do runtime GGUF está disponível no backend Node da versão Web; a ponte desktop será integrada na etapa Tauri.');
-        if(imageReferences.length)throw new Error('O modelo GGUF selecionado aceita texto nesta integração. Remova as referências de imagem ou selecione um provedor multimodal.');
         const modelsResponse=await fetch('/api/local-ai/gguf/models',{credentials:'same-origin'});const modelsData=await modelsResponse.json();
         if(!modelsResponse.ok)throw new Error(modelsData.error||'Não foi possível consultar a biblioteca GGUF.');
         const selected=modelsData.models?.find((item:any)=>item.id===chatModel);
