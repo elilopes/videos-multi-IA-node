@@ -791,7 +791,7 @@ const { createSubtitleRuntime } = await import('./subtitle-runtime.mjs');
 const subtitleRuntime = createSubtitleRuntime({ runtimeRoot: path.resolve(process.env.MULTIAI_SUBTITLE_RUNTIME_PATH || path.join(ROOT, 'data', 'subtitle-runtime')), outputRoot: path.resolve(process.env.MULTIAI_SUBTITLE_OUTPUT_PATH || path.join(ROOT, 'data', 'subtitle-output')), jobsPath: path.resolve(process.env.MULTIAI_SUBTITLE_JOBS_PATH || path.join(ROOT, 'data', 'subtitle-jobs.json')), objectStorage, projectData });
 await subtitleRuntime.recover().catch(error => process.stderr.write('Subtitle runtime recovery failed: ' + error.message + '\\n'));
 const { createMultimodalRuntime } = await import('./multimodal-runtime.mjs');
-const multimodalRuntime = createMultimodalRuntime({ llm: nativeLlmRuntime, audio: subtitleRuntime, vectorIndex });
+const multimodalRuntime = createMultimodalRuntime({ llm: nativeLlmRuntime, audio: subtitleRuntime, objectStorage, vectorIndex });
 const { createLibrasRuntime } = await import('./libras-runtime.mjs');
 const { createLibrasNeuralRuntime } = await import('./libras-neural-runtime.mjs');
 const { createLibrasBlenderRuntime } = await import('./libras-blender-runtime.mjs');
@@ -1099,7 +1099,7 @@ server.headersTimeout = 60 * 1000;
     if (url.pathname === '/api/local-ai/multimodal/status' && req.method === 'GET') { try { return send(res, 200, await multimodalRuntime.status()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar capacidades multimodais.' }); } }
     if (url.pathname === '/api/local-ai/gguf/projector' && req.method === 'POST') { try { const input = await bodyJson(req, 16384); return send(res, 201, await nativeLlmRuntime.importProjector({ modelId: input.modelId, sourcePath: input.sourcePath })); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao importar projetor multimodal.' }); } }
     const ggufRoute = url.pathname.match(/^\/api\/local-ai\/gguf\/([a-z0-9][a-z0-9-]{0,63})\/(validate|load)$/);
-    if (ggufRoute && req.method === 'POST') { try { const input = await bodyJson(req, 16384); const result = ggufRoute[2] === 'validate' ? await nativeLlmRuntime.validateModel(ggufRoute[1]) : await nativeLlmRuntime.loadModel({ id: ggufRoute[1], contextSize: input.contextSize, gpuLayers: input.gpuLayers }); return send(res, 200, result); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha na operação do modelo GGUF.' }); } }
+    if (ggufRoute && req.method === 'POST') { try { const input = await bodyJson(req, 16384); const result = ggufRoute[2] === 'validate' ? await nativeLlmRuntime.validateModel(ggufRoute[1]) : await nativeLlmRuntime.loadModel({ id: ggufRoute[1], contextSize: input.contextSize, gpuLayers: input.gpuLayers, task: input.task }); return send(res, 200, result); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha na operação do modelo GGUF.' }); } }
     if (url.pathname === '/api/workflows/native/capabilities' && req.method === 'GET') return send(res, 200, nativeWorkflowService.capabilities());
     if (url.pathname === '/api/workflows/native/nodes' && req.method === 'GET') return send(res, 200, { nodes: nativeWorkflowService.catalog(), capabilities: { ...nativeNodeLibrary.capabilities(), registeredNodeCount: nativeWorkflowService.catalog().length, execution: 'native-multiai' } });
     if (url.pathname === '/api/local/python-runtime' && req.method === 'GET') {
