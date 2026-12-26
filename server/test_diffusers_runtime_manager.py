@@ -562,14 +562,15 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
                     raise RuntimeError("simulated PEFT failure")
                 super().load_lora_weights(*args, **kwargs)
             def delete_adapters(self, names):
-                self.deleted = list(names)
+                if not hasattr(self, "deleted"): self.deleted = []
+                self.deleted.append(names)
         self.manager.pipeline = RollbackPipeline()
-        with self.assertRaisesRegex(RuntimeError, "foram revertidos"):
+        with self.assertRaisesRegex(RuntimeError, "estado parcial foi revertido"):
             self.manager._apply_loras([
                 {"name": "detail.safetensors", "weight": 0.8},
                 {"name": "second.safetensors", "weight": 1.0},
             ])
-        self.assertEqual(self.manager.pipeline.deleted, ["multiai_0", "multiai_1"])
+        self.assertEqual(self.manager.pipeline.deleted, ["multiai_1", "multiai_0"])
         self.assertEqual(self.manager.adapter_names, [])
         self.assertEqual(self.manager.compatibility_report, [])
 
