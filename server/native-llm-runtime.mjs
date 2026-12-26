@@ -6,7 +6,7 @@ import net from 'node:net';
 
 const DEFAULT_ROOT = path.resolve(process.env.MULTIAI_GGUF_PATH || path.join(process.env.MULTIAI_MODELS_PATH || path.resolve('data/models'), 'gguf'));
 const SAFE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const QUANT_RE = /(?:^|[-_.])(Q[234568]_[KX]?_[SML]|IQ[123456]_[A-Z0-9_]+|Q[234568]_0)(?:[-_.]|$)/i;
+const QUANT_RE = /(?:^|[-_.])(Q[234568]_(?:[KX]_[SML]|[0-9]+(?:_[0-9]+)?)|IQ[123456]_[A-Z0-9_]+|TQ[12]_0)(?:[-_.]|$)/i;
 
 function modelId(value) {
   const id = String(value || '').trim().toLowerCase();
@@ -140,17 +140,18 @@ export function createNativeLlmRuntime({
       const args = ['--model', item.path, '--host', '127.0.0.1', '--port', String(port), '--ctx-size', String(Math.max(512, Math.min(131072, Number(contextSize) || 4096)))];
       args.push('--n-gpu-layers', gpuLayers === 'auto' ? 'auto' : String(Math.max(0, Math.min(999, Number(gpuLayers) || 0))));
       const child = spawnImpl(executable, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
-      let stderr = '';
+      let stderr = '', spawnError = '';
       child.stderr?.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-4000); });
+      child.once('error', error => { spawnError = error.message || String(error); });
       const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
       const baseUrl = 'http://127.0.0.1:' + port, started = Date.now();
       let ready = false;
       while (Date.now() - started < readinessTimeoutMs) {
-        if (child.exitCode !== null || child.signalCode) break;
+        if (spawnError || child.exitCode !== null || child.signalCode) break;
         try { const response = await fetchImpl(baseUrl + '/health', { signal: AbortSignal.timeout(1200) }); if (response.ok) { ready = true; break; } } catch {}
         await delay(250);
       }
-      if (!ready) { child.kill('SIGTERM'); throw Object.assign(new Error(stderr || 'llama-server não iniciou. Configure MULTIAI_LLAMA_SERVER_PATH com um executável llama-server compatível.'), { status: 503 }); }
+      if (!ready) { child.kill('SIGTERM'); throw Object.assign(new Error(spawnError || stderr || 'llama-server não iniciou. Configure MULTIAI_LLAMA_SERVER_PATH com um executável llama-server compatível.'), { status: 503 }); }
       loaded = { id: item.id, child, exited, baseUrl, startedAt: now() };
       child.once('exit', () => { if (loaded?.child === child) loaded = null; });
       return { loaded: true, model: item.id, baseUrl, quantization: item.quantization, alreadyLoaded: false };
