@@ -29,6 +29,17 @@ LoRA project settings are validated and stored by project/model in the backend. 
 - `PUT /api/local-ai/diffusers/config`: save offload, quantization, dtype, device and LoRA list.
 - `POST /api/video-orchestrator/jobs`: all Diffusers generation is scheduled through the shared video queue and history.
 
+## Architecture-aware components and conditioning
+
+- AnimateDiff ControlNet is a true `ControlNetModel` + `MotionAdapter` integration. The base model, ControlNet and MotionAdapter are loaded together and their runtime classes are checked before the pipeline is exposed.
+- CogVideoX uses the dedicated `CogVideoXFunControlPipeline` and its `control_video` input. This is not interchangeable with a `ControlNetModel`.
+- Wan VACE uses `WanVACEPipeline` with aligned `video` and `mask` sequences plus `conditioning_scale`. A still mask may be broadcast to the clip; a video mask must contain exactly one frame or the same number of frames as the control clip. The default black mask preserves the control clip; white regions are synthesized.
+- HunyuanVideo, LTX and Stable Video Diffusion do not advertise generic ControlNet or VACE masking until an upstream pipeline provides a matching component and call contract. Unsupported combinations fail explicitly.
+- VAE replacement is checked against the architecture's declared VAE class and, when available, latent-channel compatibility with the transformer's output channels.
+- LoRA stacks are validated in full before loading, use independent adapter names and weights, and roll back partially loaded adapters if a later load or composition fails. Runtime compatibility is reported only after successful application.
+- Weighted conditioning combines positive and negative embeddings with the same normalized segment weights. It is enabled only when the pipeline exposes `encode_prompt`, `prompt_embeds`, and (for classifier-free guidance) `negative_prompt_embeds`.
+- Scheduler aliases are normalized before lookup; the selected scheduler class must be registered for the model architecture and successfully instantiate from the pipeline's scheduler config.
+
 ## Real inference validation
 
 The normal CI matrix validates Node/TypeScript/Python syntax and mocked adapter behavior on Linux, Windows and macOS. It does not download large model weights. The manual `Real Diffusers Inference` workflow runs actual MP4 inference on configured self-hosted CUDA (Linux/Windows) and MPS (macOS) runners. Runners must have a local model under `MULTIAI_MODELS_ROOT`, a supported Python interpreter, FFmpeg/ffprobe and any required PyTorch wheel index configured.

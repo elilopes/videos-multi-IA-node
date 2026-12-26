@@ -577,6 +577,8 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
         from diffusers_runtime_manager import PIPELINE_REGISTRY
         self.assertEqual(PIPELINE_REGISTRY["animatediff-controlnet"]["control_adapter"], "animatediff-controlnet")
         self.assertEqual(PIPELINE_REGISTRY["cog2"]["control_adapter"], "cogvideox-fun-control")
+        self.assertEqual(PIPELINE_REGISTRY["cog5"]["control_adapter"], "cogvideox-fun-control")
+        self.assertEqual(PIPELINE_REGISTRY["cog15"]["control_adapter"], "cogvideox-fun-control")
         self.assertEqual(PIPELINE_REGISTRY["wan-vace"]["control_adapter"], "wan-vace")
         self.assertNotIn("control_adapter", PIPELINE_REGISTRY["hunyuan"])
         self.assertNotIn("control_adapter", PIPELINE_REGISTRY["ltx"])
