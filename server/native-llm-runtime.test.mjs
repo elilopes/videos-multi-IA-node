@@ -41,3 +41,16 @@ test('requires a loaded local model before chat inference', async () => {
     await assert.rejects(() => runtime.chat({ messages: [{ role: 'user', content: 'hello' }] }), /Nenhum modelo GGUF está carregado/);
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
+
+test('registers a matching GGUF multimodal projector and records its integrity', async () => {
+  const f = await fixture();
+  try {
+    const runtime = createNativeLlmRuntime({ modelsRoot: f.root });
+    await runtime.importModel({ sourcePath: f.source, id: 'vision-test', name: 'Vision test' });
+    const result = await runtime.importProjector({ modelId: 'vision-test', sourcePath: f.source });
+    assert.equal(result.modelId, 'vision-test');
+    assert.equal(result.projector.formatVersion, 3);
+    const listed = await runtime.listModels();
+    assert.equal(listed[0].projector.sha256, result.projector.sha256);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
