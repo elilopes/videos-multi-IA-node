@@ -28,7 +28,7 @@ test('imports, registers, identifies and validates GGUF files with SHA-256', asy
 test('rejects non-GGUF and unsafe model IDs', async () => {
   const f = await fixture();
   try {
-    const bad = path.join(f.dir, 'bad.gguf'); await writeFile(bad, 'not a gguf file');
+    const bad = path.join(f.dir, 'bad.gguf'); const invalidHeader = Buffer.alloc(32); invalidHeader.write('NOPE', 0, 'ascii'); await writeFile(bad, invalidHeader);
     const runtime = createNativeLlmRuntime({ modelsRoot: f.root });
     await assert.rejects(() => runtime.importModel({ sourcePath: bad, id: 'bad' }), /assinatura GGUF/);
     await assert.rejects(() => runtime.importModel({ sourcePath: f.source, id: '../escape' }), /ID do modelo inválido/);
