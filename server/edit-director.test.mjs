@@ -17,3 +17,13 @@ test('calls selected provider and returns validated plan',async()=>{
  const result=await service.plan({providerId:'openai',model:'gpt-test',prompt:'Encurte o clipe',sequence});
  assert.equal(call[0],'openai');assert.equal(result.operations[0].duration,5);
 });
+
+test('routes creative editing agent plans through the native local GGUF runtime',async()=>{
+ let localCalls=0,remoteCalls=0;
+ const service=createEditDirectorService({
+  callProvider:async()=>{remoteCalls++;throw new Error('remote provider must not be called');},
+  callLocal:{chat:async input=>{localCalls++;assert.equal(input.model,'local-editor');return {choices:[{message:{content:JSON.stringify({summary:'Plano local',operations:[{type:'set_clip_duration',clipId:'c1',duration:6}]})}}]};}}
+ });
+ const result=await service.plan({providerId:'local-gguf',model:'local-editor',prompt:'Ajuste a duração',sequence});
+ assert.equal(localCalls,1);assert.equal(remoteCalls,0);assert.equal(result.operations[0].duration,6);
+});
