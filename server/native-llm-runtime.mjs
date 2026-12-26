@@ -100,6 +100,21 @@ export function createNativeLlmRuntime({
     await saveRegistry(data);
     return record;
   }
+  async function importProjector({ modelId: id, sourcePath } = {}) {
+    const key = modelId(id);
+    if (!sourcePath || !String(sourcePath).toLowerCase().endsWith('.gguf')) throw Object.assign(new Error('Selecione um projetor multimodal GGUF.'), { status: 400 });
+    const source = path.resolve(String(sourcePath)), stat = await fs.lstat(source);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 24) throw Object.assign(new Error('Projetor multimodal inválido.'), { status: 415 });
+    const header = await readHeader(source), digest = await sha256(source), destination = path.join(root, key + '.mmproj.gguf');
+    await fs.mkdir(root, { recursive: true, mode: 0o700 });
+    const temp = destination + '.' + randomUUID() + '.partial'; await fs.copyFile(source, temp);
+    if (await sha256(temp) !== digest) { await fs.unlink(temp).catch(() => {}); throw new Error('SHA-256 do projetor não confere.'); }
+    await fs.rename(temp, destination);
+    const data = await registry(), item = data.models.find(entry => entry.id === key);
+    if (!item) { await fs.unlink(destination).catch(() => {}); throw Object.assign(new Error('Registre o modelo LLM antes do projetor.'), { status: 404 }); }
+    item.projector = { file: path.basename(destination), sizeBytes: stat.size, sha256: digest, formatVersion: header.formatVersion, tensorCount: header.tensorCount, updatedAt: now() };
+    item.updatedAt = now(); await saveRegistry(data); return { modelId: key, projector: item.projector };
+  }
   async function listModels() {
     const data = await registry();
     const result = [];
