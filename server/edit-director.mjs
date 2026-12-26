@@ -45,27 +45,29 @@ export function validateEditPlan(raw, sequence) {
   return {summary:String(value.summary||'Plano de edição proposto.').slice(0,600),operations};
 }
 
-export function createEditDirectorService({callProvider}) {
+export function createEditDirectorService({callProvider,callLocal}) {
   return {
     async plan({providerId,model,prompt,sequence,projectTitle=''}) {
-      if(!['openai','openai-compatible'].includes(providerId)) throw fail('Selecione um provedor de linguagem habilitado.');
+      if(!['openai','openai-compatible','local-gguf'].includes(providerId)) throw fail('Selecione um provedor de linguagem habilitado.');
       if(typeof prompt!=='string'||prompt.trim().length<3||prompt.length>6000) throw fail('Descreva a edição em até 6.000 caracteres.');
       if(!isObject(sequence)||!Array.isArray(sequence.clips)||sequence.clips.length>500) throw fail('Sequência inválida ou grande demais.');
       const compact={title:String(sequence.title||'Sequência').slice(0,120),clips:sequence.clips.map((c,i)=>({id:String(c.id),index:i+1,duration:Number(c.duration)||0,transition:c.transition||'cut',brightness:Number(c.brightness)||0,contrast:Number(c.contrast??100),saturation:Number(c.saturation??100),audioGain:Number(c.audioGain??100),sceneId:String(c.sceneId||'')}))};
       const system='Você é um assistente de edição de vídeo. Retorne SOMENTE JSON válido: {"summary":"...","operations":[...]}. Use somente set_clip_duration {clipId,duration,reason}, set_transition {clipId,transition,transitionSeconds,reason}, set_color {clipId,brightness,contrast,saturation,reason}, set_audio_gain {clipId,audioGain,reason}, add_title {text,startAt,duration,x,y,fontSize,color,reason}. Não invente IDs. Durações em segundos. Valores de cor: brightness -100..100, contrast/saturation 0..300; posição x/y em porcentagem. add_title cria elemento de texto na sequência. No máximo 30 operações. O plano será apenas pré-visualizado e exigirá aprovação humana.';
-      const response=await callProvider(providerId,'/v1/chat/completions','POST',{model:String(model||'').slice(0,200),temperature:0.2,response_format:{type:'json_object'},messages:[{role:'system',content:system},{role:'user',content:JSON.stringify({projectTitle:String(projectTitle).slice(0,120),request:prompt,sequence:compact})}]});
-      if(!response.ok) throw fail('Provedor recusou o planejamento (HTTP '+response.status+').',502);
-      const content=response.body?.choices?.[0]?.message?.content??response.body?.content?.[0]?.text??response.body?.candidates?.[0]?.content?.parts?.[0]?.text;
+      const payload={model:String(model||'').slice(0,200),temperature:0.2,maxTokens:4096,messages:[{role:'system',content:system},{role:'user',content:JSON.stringify({projectTitle:String(projectTitle).slice(0,120),request:prompt,sequence:compact})}]};
+      let content;
+      if(providerId==='local-gguf'){if(!callLocal)throw fail('Runtime local multimodal indisponível.',503);const response=await callLocal.chat(payload);content=response.choices?.[0]?.message?.content;}
+      else{const response=await callProvider(providerId,'/v1/chat/completions','POST',{...payload,response_format:{type:'json_object'}});if(!response.ok)throw fail('Provedor recusou o planejamento (HTTP '+response.status+').',502);content=response.body?.choices?.[0]?.message?.content??response.body?.content?.[0]?.text??response.body?.candidates?.[0]?.content?.parts?.[0]?.text;}
       if(!content) throw fail('Resposta do provedor sem conteúdo JSON.',502);
       return validateEditPlan(content,sequence);
     },
     async analyzeShorts({providerId,model,transcript}) {
-      if(!['openai','openai-compatible'].includes(providerId)) throw fail('Selecione OpenAI ou um endpoint OpenAI-compatible.');
+      if(!['openai','openai-compatible','local-gguf'].includes(providerId)) throw fail('Selecione um provedor de linguagem habilitado.');
       if(typeof transcript!=='string'||transcript.trim().length<30||transcript.length>30000) throw fail('Informe uma transcrição com timestamps (30 a 30.000 caracteres).');
       const system='Analise a transcrição com timestamps e retorne SOMENTE JSON válido: {"highlights":[{"title":"...","startSeconds":12,"endSeconds":42,"score":0-100,"hook":"...","reason":"..."}]}. Gere no máximo 12 momentos de 15 a 90 segundos. Use apenas timestamps presentes ou interpolação conservadora entre timestamps próximos. Não invente timestamps fora do intervalo observado. Score mede força narrativa do trecho, não prevê viralização real. Prefira trechos com contexto completo, gancho, conflito, revelação, opinião ou conclusão.';
-      const response=await callProvider(providerId,'/v1/chat/completions','POST',{model:String(model||'').slice(0,200),temperature:0.2,response_format:{type:'json_object'},messages:[{role:'system',content:system},{role:'user',content:transcript}]});
-      if(!response.ok) throw fail('Provedor recusou a análise de Shorts (HTTP '+response.status+').',502);
-      const content=response.body?.choices?.[0]?.message?.content;
+      const payload={model:String(model||'').slice(0,200),temperature:0.2,maxTokens:4096,messages:[{role:'system',content:system},{role:'user',content:transcript}]};
+      let content;
+      if(providerId==='local-gguf'){if(!callLocal)throw fail('Runtime local multimodal indisponível.',503);const response=await callLocal.chat(payload);content=response.choices?.[0]?.message?.content;}
+      else{const response=await callProvider(providerId,'/v1/chat/completions','POST',{...payload,response_format:{type:'json_object'}});if(!response.ok)throw fail('Provedor recusou a análise de Shorts (HTTP '+response.status+').',502);content=response.body?.choices?.[0]?.message?.content;}
       if(!content) throw fail('Resposta do provedor sem conteúdo JSON.',502);
       const parsed=extractJson(content);
       if(!Array.isArray(parsed.highlights)) throw fail('A resposta não contém a lista de momentos.',502);
