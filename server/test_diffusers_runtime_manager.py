@@ -478,5 +478,106 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "não declara compatibilidade"):
             validate_component_compatibility("wan", str(self.lora), "LoRA", {"family": "wan", "lora": True})
 
+
+
+    def test_cogvideox_scheduler_alias_resolves_to_registered_ddim_class(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).with_name("python")))
+        import diffusers_worker
+        from types import SimpleNamespace
+        class Scheduler:
+            @classmethod
+            def from_config(cls, config, **kwargs):
+                return SimpleNamespace(config=config, overrides=kwargs, name=cls.__name__)
+        fake = SimpleNamespace(CogVideoXDDIMScheduler=type("CogDDIM", (Scheduler,), {}))
+        pipe = type("FakePipe", (), {})()
+        pipe.scheduler = SimpleNamespace(config={"beta": "linear"})
+        self.assertEqual(diffusers_worker.configure_scheduler(pipe, fake, "cogvideox_ddim", "cog2"), "ddim")
+        self.assertEqual(pipe.scheduler.name, "CogDDIM")
+
+    def test_weighted_prompt_combines_positive_and_negative_embeddings(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).with_name("python")))
+        import diffusers_worker
+        class Tensor:
+            shape = (1, 1)
+            def __init__(self, value): self.value = float(value)
+            def __mul__(self, weight): return Tensor(self.value * weight)
+            def __add__(self, other): return Tensor(self.value + other.value)
+            def __truediv__(self, divisor): return Tensor(self.value / divisor)
+        class Pipeline:
+            def __call__(self, prompt_embeds=None, negative_prompt_embeds=None): pass
+            def encode_prompt(self, prompt, device=None, num_videos_per_prompt=1,
+                              do_classifier_free_guidance=True, negative_prompt=None):
+                values = {"first": (1, 10), "second": (3, 20)}
+                positive, negative = values[prompt]
+                return Tensor(positive), Tensor(negative)
+        positive, negative = diffusers_worker.encode_weighted_prompt(
+            Pipeline(), [{"text": "first", "weight": 1}, {"text": "second", "weight": 2}],
+            "avoid", "cpu", True)
+        self.assertAlmostEqual(positive.value, 7 / 3)
+        self.assertAlmostEqual(negative.value, 50 / 3)
+
+    def test_weighted_prompt_rejects_missing_negative_embedding_for_guidance(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).with_name("python")))
+        import diffusers_worker
+        class Tensor:
+            shape = (1, 1)
+            def __mul__(self, weight): return self
+            def __add__(self, other): return self
+            def __truediv__(self, divisor): return self
+        class Pipeline:
+            def __call__(self, prompt_embeds=None, negative_prompt_embeds=None): pass
+            def encode_prompt(self, prompt, **kwargs): return Tensor(), None
+        with self.assertRaisesRegex(RuntimeError, "negative_prompt_embeds"):
+            diffusers_worker.encode_weighted_prompt(Pipeline(), [{"text": "x", "weight": 1}], "", "cpu", True)
+
+    def test_vae_runtime_loader_rejects_wrong_returned_component_class(self):
+        import sys
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import patch
+        class ExpectedVAE:
+            @classmethod
+            def from_pretrained(cls, path, **kwargs): return object()
+        fake_torch = ModuleType("torch")
+        fake_torch.float32 = "float32"
+        with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {"torch": fake_torch}), patch("diffusers_runtime_manager._resolve_class", return_value=ExpectedVAE):
+            manager = DiffusersRuntimeManager()
+            manager.pipeline = SimpleNamespace(vae=None)
+            manager.spec = {"vae_class": "diffusers.AutoencoderKL"}
+            manager.options = {"dtype": "float32", "offload": "none"}
+            manager.device = "cpu"
+            with self.assertRaisesRegex(RuntimeError, "retornou object"):
+                manager.load_vae_component(folder)
+
+    def test_lora_stack_rolls_back_when_a_later_adapter_fails(self):
+        second = self.lora_root / "second.safetensors"
+        second.write_bytes(b"fake-weights")
+        class RollbackPipeline(FakePipeline):
+            def load_lora_weights(self, *args, **kwargs):
+                if kwargs.get("adapter_name") == "multiai_1":
+                    raise RuntimeError("simulated PEFT failure")
+                super().load_lora_weights(*args, **kwargs)
+            def delete_adapters(self, names):
+                self.deleted = list(names)
+        self.manager.pipeline = RollbackPipeline()
+        with self.assertRaisesRegex(RuntimeError, "foram revertidos"):
+            self.manager._apply_loras([
+                {"name": "detail.safetensors", "weight": 0.8},
+                {"name": "second.safetensors", "weight": 1.0},
+            ])
+        self.assertEqual(self.manager.pipeline.deleted, ["multiai_0", "multiai_1"])
+        self.assertEqual(self.manager.adapter_names, [])
+        self.assertEqual(self.manager.compatibility_report, [])
+
+    def test_architecture_registry_distinguishes_controlnet_from_control_video(self):
+        from diffusers_runtime_manager import PIPELINE_REGISTRY
+        self.assertEqual(PIPELINE_REGISTRY["animatediff-controlnet"]["control_adapter"], "animatediff-controlnet")
+        self.assertEqual(PIPELINE_REGISTRY["cog2"]["control_adapter"], "cogvideox-fun-control")
+        self.assertEqual(PIPELINE_REGISTRY["wan-vace"]["control_adapter"], "wan-vace")
+        self.assertNotIn("control_adapter", PIPELINE_REGISTRY["hunyuan"])
+        self.assertNotIn("control_adapter", PIPELINE_REGISTRY["ltx"])
+
 if __name__ == '__main__':
     unittest.main()

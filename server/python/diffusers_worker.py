@@ -3,7 +3,7 @@ from collections import OrderedDict
 sys.path.insert(0,os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 def configure_scheduler(pipe,diffusers,name,model_id=None):
  name=str(name or 'default').lower()
- aliases={'dpm++':'dpmpp_2m','dpm++_2m':'dpmpp_2m','dpm++_sde':'dpmpp_sde','euler_ancestral':'euler_a','flow-matching-euler':'flowmatch_euler'}
+ aliases={'dpm++':'dpmpp_2m','dpm++_2m':'dpmpp_2m','dpm++_sde':'dpmpp_sde','euler_ancestral':'euler_a','flow-matching-euler':'flowmatch_euler','cogvideox_ddim':'ddim'}
  name=aliases.get(name,name)
  if name in ('','default'): return 'default'
  specs={
@@ -56,7 +56,7 @@ def encode_weighted_prompt(pipe,segments,negative_prompt,device,do_cfg=True):
  if 'prompt_embeds' not in call_parameters: raise RuntimeError('Este pipeline não aceita prompt_embeds; condicionamento ponderado não está disponível para esta arquitetura/versão.')
  if do_cfg and 'negative_prompt_embeds' not in call_parameters: raise RuntimeError('Este pipeline não aceita negative_prompt_embeds para guidance com condicionamento ponderado.')
  if not isinstance(segments,list) or not segments: raise RuntimeError('Condicionamento ponderado exige ao menos um segmento de texto.')
- signature=inspect.signature(pipe.encode_prompt);accepted=set(signature.parameters);embeddings=[];negative_embeddings=[];weights=[]
+ signature=inspect.signature(pipe.encode_prompt);accepted=set(signature.parameters);positive_items=[];negative_items=[]
  for item in segments:
   if not isinstance(item,dict) or not str(item.get('text') or '').strip(): raise RuntimeError('Segmento de condicionamento inválido.')
   weight=float(item.get('weight',1.0))
@@ -67,12 +67,22 @@ def encode_weighted_prompt(pipe,segments,negative_prompt,device,do_cfg=True):
   elif isinstance(encoded,(tuple,list)): positive=encoded[0] if encoded else None;negative=encoded[1] if len(encoded)>1 else None
   else: positive=encoded;negative=None
   if positive is None: raise RuntimeError('encode_prompt não retornou prompt_embeds.')
-  embeddings.append(positive);weights.append(weight)
-  if negative is not None: negative_embeddings.append(negative)
- total=sum(abs(value) for value in weights)
- if total<=0: raise RuntimeError('A soma dos pesos de condicionamento não pode ser zero.')
- positive=sum((tensor*weight for tensor,weight in zip(embeddings,weights)))/total
- return positive,(negative_embeddings[0] if negative_embeddings else None)
+  positive_items.append((positive,weight))
+  if do_cfg:
+   if negative is None: raise RuntimeError('encode_prompt não retornou negative_prompt_embeds para todos os segmentos ponderados.')
+   negative_items.append((negative,weight))
+ def weighted_average(items,label):
+  total=sum(weight for _,weight in items)
+  if total<=0: raise RuntimeError('A soma dos pesos de '+label+' não pode ser zero.')
+  shape=getattr(items[0][0],'shape',None)
+  if any(getattr(tensor,'shape',None)!=shape for tensor,_ in items):
+   raise RuntimeError('Os embeddings de '+label+' possuem dimensões incompatíveis entre segmentos.')
+  result=items[0][0]*items[0][1]
+  for tensor,weight in items[1:]: result=result+(tensor*weight)
+  return result/total
+ positive=weighted_average(positive_items,'condicionamento positivo')
+ negative=weighted_average(negative_items,'condicionamento negativo') if do_cfg else None
+ return positive,negative
 
 def respond(ok,data=None,error=None):
  print(json.dumps({'ok':ok,'data':data,'error':error},ensure_ascii=False,default=str),flush=True)
@@ -242,12 +252,14 @@ def main():
    vae=manager.pipeline.vae;info={'modelPath':model,'vaePath':vae_path,'class':vae.__class__.__name__,'pipelineClass':manager.pipeline.__class__.__name__}
    manager.unload();respond(True,info);return
   if op=='load_controlnet':
-   from diffusers_runtime_manager import DiffusersRuntimeManager
-   control_path=checked(p['controlnetPath']);manager=DiffusersRuntimeManager()
-   model_id=str(p.get('modelId') or '')
-   if not model_id: raise RuntimeError('O adaptador de controle exige modelId registrado no MultiAI.')
-   manager.load(model_id,control_path,'text-to-video',{'device':requested_device,'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'control_video':True})
-   info={'controlnetPath':control_path,'class':manager.pipeline.__class__.__name__,'adapter':'control_video'}
+   from diffusers_runtime_manager import DiffusersRuntimeManager,canonical_model_id
+   model_id=canonical_model_id(str(p.get('modelId') or ''))
+   if model_id!='animatediff-controlnet':
+    raise RuntimeError('ControlNetModel é suportado somente pelo adaptador AnimateDiff registrado; CogVideoX Fun e Wan VACE usam adaptadores nativos de vídeo controlado.')
+   model=checked(p['modelPath']);control_path=checked(p['controlnetPath']);motion_path=checked(p['motionAdapterPath'])
+   manager=DiffusersRuntimeManager()
+   manager.load(model_id,model,'text-to-video',{'device':requested_device,'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'controlnet_path':control_path,'motion_adapter_path':motion_path,'offload':str(p.get('offload') or 'none'),'quantization':'none','loras':[]})
+   info={'modelPath':model,'controlnetPath':control_path,'motionAdapterPath':motion_path,'controlnetClass':manager.pipeline.controlnet.__class__.__name__,'pipelineClass':manager.pipeline.__class__.__name__,'adapter':'animatediff-controlnet','compatibility':manager.compatibility_report}
    manager.unload();respond(True,info);return
   if op in ('sample','generate_video'):
    model_id_hint=str(p.get('modelId') or '').lower()
@@ -264,6 +276,8 @@ def main():
     raise RuntimeError('Um vídeo de controle exige um pipeline CogVideoX Fun Control conectado.')
    if control_video_mode and p.get('imagePath'):
     raise RuntimeError('Os adaptadores de vídeo controlado exigem um clipe de controle; não combine este fluxo com image-to-video.')
+   if p.get('maskPath') and not wan_vace_mode:
+    raise RuntimeError('Máscaras temporais são suportadas somente pelo adaptador Wan VACE; CogVideoX Fun e AnimateDiff não aceitam esta entrada.')
    if p.get('controlImagePath'):
     raise RuntimeError('Este adaptador de vídeo usa um clipe de controle (video.control.load), não uma imagem control_image.');
    model=checked(p.get('modelPath'))
@@ -313,34 +327,52 @@ def main():
    elif negative_prompt: kwargs['negative_prompt']=negative_prompt
    if not control_video_mode: kwargs['num_frames']=frames
    elif wan_vace_mode:
-    from PIL import Image
+    from PIL import Image,ImageOps,ImageFilter
+    call_parameters=set(inspect.signature(pipe.__call__).parameters)
+    required={'video','mask','conditioning_scale','prompt_embeds'}
+    missing=required-call_parameters
+    if missing: raise RuntimeError('Wan VACE pipeline não implementa o contrato de entrada requerido: '+', '.join(sorted(missing))+'.')
     kwargs['video']=control_frames
     if p.get('maskPath'):
-     from PIL import Image,ImageOps,ImageFilter
      mask_source=checked_media(p['maskPath'])
      if str(mask_source).lower().endswith(('.mp4','.mov','.mkv','.webm','.avi')): mask_frames=load_video(mask_source)
      else:
-      still=Image.open(mask_source).convert('L');mask_frames=[still.copy() for _ in control_frames]
+      still=Image.open(mask_source).convert('L');mask_frames=[still.copy()]
      if not mask_frames: raise RuntimeError('A máscara não contém frames válidos.')
+     if len(mask_frames) not in (1,len(control_frames)):
+      raise RuntimeError('A máscara de vídeo deve conter um frame ou exatamente '+str(len(control_frames))+' frames; não será repetido/truncado silenciosamente.')
+     if len(mask_frames)==1: mask_frames=mask_frames*len(control_frames)
      masks=[]
      for index,frame in enumerate(control_frames):
-      mask=mask_frames[min(index,len(mask_frames)-1)].convert('L').resize(frame.size)
+      mask=mask_frames[index].convert('L').resize(frame.size)
       if p.get('maskInvert'): mask=ImageOps.invert(mask)
       threshold=p.get('maskThreshold')
-      if threshold is not None: mask=mask.point(lambda value:255 if value>=int(threshold) else 0)
+      if threshold is not None:
+       threshold=int(threshold)
+       if not 0<=threshold<=255: raise RuntimeError('Limiar da máscara deve ficar entre 0 e 255.')
+       mask=mask.point(lambda value:255 if value>=threshold else 0)
       feather=float(p.get('maskFeather',0))
       if not 0<=feather<=64: raise RuntimeError('Feather da máscara deve ficar entre 0 e 64 pixels.')
       if feather: mask=mask.filter(ImageFilter.GaussianBlur(feather))
       masks.append(mask)
      kwargs['mask']=masks
-    else: kwargs['mask']=[Image.new('L',frame.size,255) for frame in control_frames]
+    else:
+     # VACE uses black pixels to preserve the conditioning clip and white
+     # pixels to mark regions that should be synthesized.
+     kwargs['mask']=[Image.new('L',frame.size,0) for frame in control_frames]
     kwargs['num_frames']=len(control_frames)
     kwargs['conditioning_scale']=float(p.get('controlnetScale',1.0))
-   else: kwargs['control_video']=control_frames
+   else:
+    call_parameters=set(inspect.signature(pipe.__call__).parameters)
+    if 'control_video' not in call_parameters: raise RuntimeError('CogVideoX Fun pipeline não declara o parâmetro control_video.')
+    kwargs['control_video']=control_frames
    if p.get('imagePath'):
     from PIL import Image
     image=Image.open(checked(p['imagePath'])).convert('RGB')
     if animatediff_control_mode:
+     call_parameters=set(inspect.signature(pipe.__call__).parameters)
+     if not {'control_image','controlnet_conditioning_scale'}.issubset(call_parameters):
+      raise RuntimeError('AnimateDiff ControlNet pipeline não declara control_image e controlnet_conditioning_scale.')
      kwargs['control_image']=image
      kwargs['controlnet_conditioning_scale']=float(p.get('controlnetScale',1.0))
     else: kwargs['image']=image

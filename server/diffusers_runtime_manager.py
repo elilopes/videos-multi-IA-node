@@ -16,7 +16,7 @@ from typing import Any
 
 PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
     "cog2": {
-        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline", "family": "cogvideox", "schedulers": {"ddim": "CogVideoXDDIMScheduler"}, "control_pipeline_class": "diffusers.CogVideoXFunControlPipeline", "control_video_tasks": ["text-to-video"], "vae_class": "diffusers.AutoencoderKLCogVideoX",
+        "version": ">=0.32.2,<1.0", "class": "diffusers.CogVideoXPipeline", "family": "cogvideox", "schedulers": {"ddim": "CogVideoXDDIMScheduler"}, "control_adapter": "cogvideox-fun-control", "control_pipeline_class": "diffusers.CogVideoXFunControlPipeline", "control_video_tasks": ["text-to-video"], "vae_class": "diffusers.AutoencoderKLCogVideoX",
         "mode_classes": {"image-to-video": "diffusers.CogVideoXImageToVideoPipeline"},
         "quantizable_components": ["transformer"], "quantized_component_classes": {"transformer": "diffusers.CogVideoXTransformer3DModel"}, "lora": True,
         "tasks": ["text-to-video", "image-to-video"],
@@ -45,7 +45,7 @@ PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
     },
     "wan-vace": {
         "version": ">=0.34.0,<1.0", "class": "diffusers.WanPipeline", "family": "wan", "schedulers": {"flowmatch_euler": "FlowMatchEulerDiscreteScheduler"},
-        "control_pipeline_class": "diffusers.WanVACEPipeline",
+        "control_adapter": "wan-vace", "control_pipeline_class": "diffusers.WanVACEPipeline",
         "control_video_tasks": ["text-to-video"],
         "vae_class": "diffusers.AutoencoderKLWan",
         "mode_classes": {}, "quantizable_components": [], "lora": True,
@@ -63,7 +63,7 @@ PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
     },
     "animatediff-controlnet": {
         "version": ">=0.30.0,<1.0", "class": "diffusers.AnimateDiffControlNetPipeline", "family": "animatediff", "schedulers": {"euler": "EulerDiscreteScheduler", "euler_a": "EulerAncestralDiscreteScheduler", "heun": "HeunDiscreteScheduler", "ddim": "DDIMScheduler", "dpmpp_2m": "DPMSolverMultistepScheduler", "dpmpp_sde": "DPMSolverMultistepScheduler", "unipc": "UniPCMultistepScheduler"},
-        "controlnet_class": "diffusers.ControlNetModel", "motion_adapter_class": "diffusers.MotionAdapter", "vae_class": "diffusers.AutoencoderKL",
+        "control_adapter": "animatediff-controlnet", "controlnet_class": "diffusers.ControlNetModel", "motion_adapter_class": "diffusers.MotionAdapter", "vae_class": "diffusers.AutoencoderKL",
         "requires_controlnet": True, "mode_classes": {}, "quantizable_components": [],
         "lora": True, "tasks": ["text-to-video"],
     },
@@ -321,7 +321,9 @@ class DiffusersRuntimeManager:
                     result["model"] = {"modelId": model_id, "class": spec["class"],
                         "versionCompatible": _version_ok(diffusers.__version__, spec.get("version", "")),
                         "tasks": spec.get("tasks", []), "quantizableComponents": spec.get("quantizable_components", []),
-                        "lora": bool(spec.get("lora"))}
+                        "lora": bool(spec.get("lora")), "vaeClass": spec.get("vae_class"),
+                        "controlAdapter": spec.get("control_adapter"), "controlVideoTasks": spec.get("control_video_tasks", []),
+                        "schedulers": spec.get("schedulers", {})}
         except Exception as exc:
             result["error"] = str(exc)[:1000]
         return result
@@ -564,6 +566,15 @@ class DiffusersRuntimeManager:
             vae = vae_class.from_single_file(str(target), **kwargs)
         else:
             vae = vae_class.from_pretrained(str(target), **kwargs)
+        if not isinstance(vae, vae_class):
+            raise RuntimeError("O VAE carregado retornou " + vae.__class__.__name__ + "; a arquitetura " + str(self.model_id) + " exige " + vae_class.__name__ + ".")
+        vae_config = getattr(vae, "config", None)
+        transformer = getattr(self.pipeline, "transformer", None) or getattr(self.pipeline, "transformer_2", None)
+        transformer_config = getattr(transformer, "config", None)
+        vae_channels = getattr(vae_config, "latent_channels", None) if vae_config is not None else None
+        transformer_channels = getattr(transformer_config, "in_channels", None) if transformer_config is not None else None
+        if vae_channels is not None and transformer_channels is not None and int(vae_channels) != int(transformer_channels):
+            raise RuntimeError("VAE incompatível: latent_channels=" + str(vae_channels) + " e transformer.in_channels=" + str(transformer_channels) + ".")
         if self.options.get("offload", "none") == "none" and self.device in {"cuda", "mps"}:
             vae.to(self.device)
         if self.compatibility_report and self.compatibility_report[-1].get("kind") == "vae" and self.compatibility_report[-1].get("status") in {"runtime-validation", "family-only"}:
@@ -595,11 +606,13 @@ class DiffusersRuntimeManager:
             component = controlnet_class.from_single_file(str(target), **kwargs)
         else:
             component = controlnet_class.from_pretrained(str(target), **kwargs)
+        if not isinstance(component, controlnet_class):
+            raise RuntimeError("O loader ControlNet retornou " + component.__class__.__name__ + "; esperado " + controlnet_class.__name__ + ".")
         if hasattr(self.pipeline, "register_modules"):
             self.pipeline.register_modules(controlnet=component)
         else:
             self.pipeline.controlnet = component
-        if getattr(self.pipeline, "controlnet", None) is None:
+        if getattr(self.pipeline, "controlnet", None) is not component:
             raise RuntimeError("O ControlNet não foi anexado ao pipeline.")
         self.compatibility_report.append({"kind": "controlnet", **compatibility, "status": "runtime-validated"})
         return self.pipeline.controlnet
@@ -610,15 +623,17 @@ class DiffusersRuntimeManager:
             raise RuntimeError("O pipeline não declara suporte a LoRA.")
         if loras and not (hasattr(self.pipeline, "load_lora_weights") and hasattr(self.pipeline, "set_adapters")):
             raise RuntimeError("A versão/classe do pipeline não oferece API de LoRA compatível.")
-        names, weights = [], []
-        report_start = len(self.compatibility_report)
         root = Path(self.options.get("model_path") or self.model_path or "").resolve()
         lora_root = Path(self.options.get("lora_root") or (root / "loras")).resolve()
+        prepared = []
         for index, item in enumerate(loras):
             if not isinstance(item, dict):
                 raise RuntimeError("Configuração LoRA inválida.")
             filename = str(item.get("path") or item.get("name", ""))
-            weight = float(item.get("weight", 1.0))
+            try:
+                weight = float(item.get("weight", 1.0))
+            except (TypeError, ValueError):
+                raise RuntimeError("Peso LoRA inválido.")
             candidate = Path(filename)
             if not filename or candidate.name in {"", ".", ".."} or (not candidate.is_absolute() and candidate.name != filename):
                 raise RuntimeError("Nome ou caminho de LoRA inválido.")
@@ -628,19 +643,32 @@ class DiffusersRuntimeManager:
             if not target.is_file() or lora_root not in target.parents:
                 raise RuntimeError("LoRA local não encontrada ou fora da biblioteca autorizada: " + filename)
             compatibility = validate_component_compatibility(self.model_id, str(target), "LoRA", self.spec)
-            self.compatibility_report.append({"kind": "lora", "name": target.name, **compatibility})
-            adapter_name = "multiai_" + str(index)
-            if candidate.is_absolute():
-                self.pipeline.load_lora_weights(str(target), adapter_name=adapter_name)
-            else:
-                self.pipeline.load_lora_weights(str(lora_root), weight_name=target.name, adapter_name=adapter_name)
-            names.append(adapter_name)
-            weights.append(weight)
-        if names:
-            self.pipeline.set_adapters(names, adapter_weights=weights)
-            for report in self.compatibility_report[report_start:]:
-                if report.get("kind") == "lora" and report.get("status") in {"runtime-validation", "family-only"}: report["status"] = "runtime-validated"
-        self.adapter_names = names
+            prepared.append({"target": target, "weight": weight, "name": "multiai_" + str(index),
+                             "compatibility": compatibility, "relative": not candidate.is_absolute()})
+        loaded_names = []
+        try:
+            for item in prepared:
+                loaded_names.append(item["name"])
+                if item["relative"]:
+                    self.pipeline.load_lora_weights(str(lora_root), weight_name=item["target"].name, adapter_name=item["name"])
+                else:
+                    self.pipeline.load_lora_weights(str(item["target"]), adapter_name=item["name"])
+            if loaded_names:
+                self.pipeline.set_adapters(loaded_names, adapter_weights=[item["weight"] for item in prepared])
+        except Exception as exc:
+            try:
+                if loaded_names and hasattr(self.pipeline, "delete_adapters"):
+                    self.pipeline.delete_adapters(loaded_names)
+                elif loaded_names and hasattr(self.pipeline, "set_adapters"):
+                    self.pipeline.set_adapters(loaded_names, adapter_weights=[0.0] * len(loaded_names))
+            except Exception:
+                pass
+            self.adapter_names = []
+            raise RuntimeError("Falha ao compor a pilha LoRA; adapters parcialmente aplicados foram revertidos: " + str(exc)) from exc
+        for item in prepared:
+            self.compatibility_report.append({"kind": "lora", "name": item["target"].name, **item["compatibility"],
+                                              "status": "runtime-validated"})
+        self.adapter_names = loaded_names
 
     def set_lora_weights(self, weights: list[float]):
         if self.pipeline is None or not self.adapter_names:
