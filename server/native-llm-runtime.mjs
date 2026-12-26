@@ -119,7 +119,7 @@ export function createNativeLlmRuntime({
     const data = await registry();
     const result = [];
     for (const item of data.models) {
-      try { const stat = await fs.stat(modelPath(item.id)); result.push({ ...item, installed: true, actualSizeBytes: stat.size, loaded: loaded?.id === item.id }); }
+      try { const stat = await fs.stat(modelPath(item.id)); result.push({ ...item, installed: true, actualSizeBytes: stat.size, projectorInstalled: Boolean(item.projector && await fs.access(path.join(root, item.projector.file)).then(() => true).catch(() => false)), loaded: loaded?.id === item.id, loadedTask: loaded?.id === item.id ? loaded.task : null }); }
       catch { result.push({ ...item, installed: false, loaded: loaded?.id === item.id }); }
     }
     return result.sort((a, b) => a.name.localeCompare(b.name));
@@ -151,6 +151,7 @@ export function createNativeLlmRuntime({
       const item = await getRecord(id);
       task = ['chat', 'vision', 'embeddings'].includes(task) ? task : 'chat';
       if (task === 'vision' && !item.projector) throw Object.assign(new Error('Importe um projetor multimodal GGUF antes de carregar visão.'), { status: 409 });
+      if (task === 'vision' && await sha256(path.join(root, item.projector.file)) !== item.projector.sha256) throw Object.assign(new Error('Integridade SHA-256 do projetor multimodal inválida.'), { status: 409 });
       if (loaded?.id === item.id && loaded.task === task) return { loaded: true, model: item.id, task, baseUrl: loaded.baseUrl, alreadyLoaded: true };
       await unloadModel();
       const port = await freePort();
