@@ -1,6 +1,5 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn as nodeSpawn } from 'node:child_process';
 import net from 'node:net';
@@ -87,14 +86,15 @@ export function createNativeLlmRuntime({
     if (copiedHash !== fileHash) { await fs.unlink(temp).catch(() => {}); throw new Error('A cópia do GGUF falhou na verificação SHA-256.'); }
     await fs.rename(temp, destination);
     const inferred = String(quantization || path.basename(source).match(QUANT_RE)?.[1] || '').toUpperCase() || null;
+    const data = await registry();
+    const previous = data.models.find(item => item.id === key);
     const record = {
       id: key, name: String(name || path.basename(source, path.extname(source))).slice(0, 160),
       modelVersion: String(modelVersion || 'imported').slice(0, 80), file: path.basename(destination),
       sizeBytes: stat.size, sha256: fileHash, quantization: inferred, format: header.format,
       formatVersion: header.formatVersion, tensorCount: header.tensorCount, metadataCount: header.metadataCount,
-      registeredAt: now(), updatedAt: now(), status: 'registered'
+      revision: Number(previous?.revision || 0) + 1, registeredAt: previous?.registeredAt || now(), updatedAt: now(), status: 'registered'
     };
-    const data = await registry();
     const index = data.models.findIndex(item => item.id === key);
     if (index >= 0) data.models[index] = record; else data.models.push(record);
     await saveRegistry(data);
@@ -127,11 +127,11 @@ export function createNativeLlmRuntime({
     if (!loaded) return { loaded: false };
     const current = loaded; loaded = null; current.child.kill('SIGTERM');
     await Promise.race([current.exited, delay(5000)]);
-    if (current.child.exitCode === null && !current.child.killed) current.child.kill('SIGKILL');
+    if (current.child.exitCode === null && current.child.signalCode === null) current.child.kill('SIGKILL');
     return { loaded: false, unloadedModelId: current.id };
   }
   async function loadModel({ id, contextSize = 4096, gpuLayers = 'auto' } = {}) {
-    if (loadPromise) await loadPromise;
+    if (loadPromise) return loadPromise;
     loadPromise = (async () => {
       const item = await getRecord(id);
       if (loaded?.id === item.id) return { loaded: true, model: item.id, baseUrl: loaded.baseUrl, alreadyLoaded: true };
@@ -152,6 +152,7 @@ export function createNativeLlmRuntime({
       }
       if (!ready) { child.kill('SIGTERM'); throw Object.assign(new Error(stderr || 'llama-server não iniciou. Configure MULTIAI_LLAMA_SERVER_PATH com um executável llama-server compatível.'), { status: 503 }); }
       loaded = { id: item.id, child, exited, baseUrl, startedAt: now() };
+      child.once('exit', () => { if (loaded?.child === child) loaded = null; });
       return { loaded: true, model: item.id, baseUrl, quantization: item.quantization, alreadyLoaded: false };
     })();
     try { return await loadPromise; } finally { loadPromise = null; }
@@ -185,5 +186,6 @@ export function createNativeLlmRuntime({
     } catch {}
     return { engine: 'llama.cpp', executable, executableAvailable: binary, modelsRoot: root, models: await listModels(), loaded: loaded ? { id: loaded.id, baseUrl: loaded.baseUrl, startedAt: loaded.startedAt } : null, ready: Boolean(loaded) };
   }
+  process.once('exit', () => { if (loaded && loaded.child.exitCode === null) loaded.child.kill('SIGTERM'); });
   return { importModel, listModels, validateModel, loadModel, unloadModel, chat, status };
 }
