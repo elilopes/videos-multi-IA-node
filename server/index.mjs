@@ -360,7 +360,7 @@ async function providerCall(id, endpointValue, method, body, credentialOverride 
     try { base = new URL(credential.baseUrl); } catch { throw Object.assign(new Error('Base URL OpenAI-compatible inválida.'), { status: 400 }); }
     const localHost = ['localhost','127.0.0.1','::1','[::1]'].includes(base.hostname);
     const basePath = base.pathname.endsWith('/') ? base.pathname.slice(0, -1) : base.pathname;
-    if ((base.protocol !== 'https:' && !(base.protocol === 'http:' && localHost)) || !base.hostname || base.username || base.password || base.search || base.hash || basePath.includes('\\\\') || basePath.split('/').some(part => part === '..' || part === '.')) throw Object.assign(new Error('Base URL deve usar HTTPS ou HTTP somente para Ollama/serviços locais em localhost, sem credenciais ou parâmetros.'), { status: 400 });
+    if ((base.protocol !== 'https:' && !(base.protocol === 'http:' && localHost)) || !base.hostname || base.username || base.password || base.search || base.hash || basePath.includes('\\\\') || basePath.split('/').some(part => part === '..' || part === '.')) throw Object.assign(new Error('Base URL deve usar HTTPS ou HTTP somente para serviços locais em localhost, sem credenciais ou parâmetros.'), { status: 400 });
     origin = base.origin;
     finalPath = basePath.endsWith('/v1') ? basePath + (endpoint.pathname.startsWith('/v1/') ? endpoint.pathname.slice(3) : endpoint.pathname) : basePath + endpoint.pathname;
   }
@@ -523,7 +523,7 @@ async function providerRequest(req, res) {
 const { createVideoJobService } = await import('./video-jobs.mjs');
 const { createLocalVideoRuntime } = await import('./local-video-runtime.mjs');
 const { createLocalModelManager } = await import('./local-model-manager.mjs');
-const { createOllamaRuntime } = await import('./ollama-runtime.mjs');
+const { createNativeLlmRuntime } = await import('./native-llm-runtime.mjs');
 const localModelManager = createLocalModelManager();
 const { createNativeWorkflowService } = await import('./native-workflow-service.mjs');
 const { createWorkflow } = await import('./workflow-engine.mjs');
@@ -563,7 +563,7 @@ const nativeWorkflowStorage = createNativeWorkflowStorage({
   configPath: path.resolve(process.env.MULTIAI_NATIVE_WORKFLOW_SETTINGS_PATH || path.join(ROOT, 'data', 'native-workflow-storage.json')),
   defaultDirectory: process.env.MULTIAI_NATIVE_WORKFLOWS_DIRECTORY || ''
 });
-const ollamaRuntime = createOllamaRuntime();
+const nativeLlmRuntime = createNativeLlmRuntime();
 const { createVideoOrchestrator } = await import('./video-orchestrator.mjs');
 const { createProjectDataService } = await import('./project-data.mjs');
 const { createVectorIndexService } = await import('./vector-index.mjs');
@@ -1085,7 +1085,13 @@ server.headersTimeout = 60 * 1000;
       catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao baixar modelo para a biblioteca nativa.', code: error.code || 'MODEL_DOWNLOAD_FAILED' }); }
     }
     if (url.pathname === '/api/local/models' && req.method === 'GET') { try { return send(res, 200, { models: await localModelManager.list() }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao listar modelos locais.' }); } }
-    if (url.pathname === '/api/local-ai/ollama' && req.method === 'GET') return send(res, 200, { result: await ollamaRuntime.detect() });
+    if (url.pathname === '/api/local-ai/runtime' && req.method === 'GET') { try { return send(res, 200, await nativeLlmRuntime.status()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar runtime LLM local.' }); } }
+    if (url.pathname === '/api/local-ai/gguf/import' && req.method === 'POST') { try { const input = await bodyJson(req, 16384); return send(res, 201, { model: await nativeLlmRuntime.importModel({ sourcePath: input.sourcePath, id: input.id, name: input.name, modelVersion: input.modelVersion, quantization: input.quantization }) }); } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao importar modelo GGUF.' }); } }
+    if (url.pathname === '/api/local-ai/gguf/models' && req.method === 'GET') { try { return send(res, 200, { models: await nativeLlmRuntime.listModels() }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao listar modelos GGUF.' }); } }
+    if (url.pathname === '/api/local-ai/gguf/unload' && req.method === 'POST') { try { return send(res, 200, await nativeLlmRuntime.unloadModel()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao descarregar modelo GGUF.' }); } }
+    if (url.pathname === '/api/local-ai/chat' && req.method === 'POST') { try { const input = await bodyJson(req, 1024 * 1024); return send(res, 200, await nativeLlmRuntime.chat(input)); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha na inferência LLM local.' }); } }
+    const ggufRoute = url.pathname.match(/^\\/api\\/local-ai\\/gguf\\/([a-z0-9][a-z0-9-]{0,63})\\/(validate|load)$/);
+    if (ggufRoute && req.method === 'POST') { try { const input = await bodyJson(req, 16384); const result = ggufRoute[2] === 'validate' ? await nativeLlmRuntime.validateModel(ggufRoute[1]) : await nativeLlmRuntime.loadModel({ id: ggufRoute[1], contextSize: input.contextSize, gpuLayers: input.gpuLayers }); return send(res, 200, result); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha na operação do modelo GGUF.' }); } }
     if (url.pathname === '/api/workflows/native/capabilities' && req.method === 'GET') return send(res, 200, nativeWorkflowService.capabilities());
     if (url.pathname === '/api/workflows/native/nodes' && req.method === 'GET') return send(res, 200, { nodes: nativeWorkflowService.catalog(), capabilities: { ...nativeNodeLibrary.capabilities(), registeredNodeCount: nativeWorkflowService.catalog().length, execution: 'native-multiai' } });
     if (url.pathname === '/api/local/python-runtime' && req.method === 'GET') {
