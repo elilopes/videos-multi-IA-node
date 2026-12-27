@@ -76,7 +76,7 @@ O runtime Transformers é separado do servidor GGUF, mas compartilha o gerenciam
 - Registrar pastas de modelos já existentes sem duplicar centenas de GB.
 - Inventariar pesos, arquitetura, tipo de modelo, formato e tamanho; validar a presença de configuração e pesos.
 - Inferência de texto com `AutoTokenizer` e `AutoModelForCausalLM`.
-- Embeddings com `AutoModel`, mean pooling mascarado e normalização L2.
+- Embeddings com `SentenceTransformer` quando o checkpoint contém `modules.json`; fallback para `AutoModel`, mean pooling mascarado e normalização L2.
 - Visão com `AutoProcessor` e `AutoModelForImageTextToText`, com fallback para `AutoModelForVision2Seq`.
 - `trust_remote_code=False`: repositórios que exigem executar código Python remoto não são habilitados implicitamente.
 - Perfil isolado `transformers-llm` (configurável por `MULTIAI_TRANSFORMERS_PYTHON_PROFILE`) e cache Hugging Face sob a biblioteca local de modelos.
