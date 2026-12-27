@@ -85,7 +85,7 @@ Variáveis principais:
 
 - `MULTIAI_TRANSFORMERS_PYTHON_VERSION=3.12`
 - `MULTIAI_TRANSFORMERS_TORCH_PACKAGES=torch,torchvision`
-- `MULTIAI_TRANSFORMERS_PACKAGES=transformers>=4.46,accelerate>=0.34,safetensors,huggingface_hub,Pillow`
+- `MULTIAI_TRANSFORMERS_PACKAGES=transformers>=4.46,accelerate>=0.34,safetensors,huggingface_hub,sentence-transformers,Pillow`
 - `MULTIAI_TORCH_INDEX_URL` para escolher o índice oficial da build PyTorch/CPU/CUDA compatível com o equipamento.
 - `MULTIAI_TRANSFORMERS_MAX_RESIDENT=2` para limitar os modelos Transformers mantidos na memória.
 
@@ -97,4 +97,4 @@ Rotas adicionadas:
 - `POST /api/local-ai/transformers/generate`, `/embeddings` e `/vision`.
 - As rotas multimodais unificadas `/api/local-ai/chat`, `/vision` e `/embeddings` aceitam `engine: "transformers"` e ID de modelo registrado; sem esse seletor, preservam o caminho GGUF já existente.
 
-O worker Python é persistente e mantém um cache de modelos por caminho e tarefa. O limite de modelos residentes é configurável; a primeira operação provisiona o perfil Python isolado e pode baixar dependências. A disponibilidade real de CUDA, dtype e arquitetura depende da versão de PyTorch/Transformers e do hardware local. A suíte automatizada valida o registro e inventário de checkpoints com fixtures; a inferência real requer pesos e execução no equipamento de destino.
+O worker Python é persistente e mantém um cache de modelos por caminho e tarefa. A opção \`MULTIAI_TRANSFORMERS_EMBEDDING_MODEL\` conecta um checkpoint Transformers ao índice vetorial/RAG dos projetos; reindexe o projeto ao trocar o modelo de embeddings. O limite de modelos residentes é configurável; a primeira operação provisiona o perfil Python isolado e pode baixar dependências. A disponibilidade real de CUDA, dtype e arquitetura depende da versão de PyTorch/Transformers e do hardware local. A suíte automatizada valida o registro e inventário de checkpoints com fixtures; a inferência real requer pesos e execução no equipamento de destino.
