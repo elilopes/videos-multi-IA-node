@@ -211,7 +211,7 @@ export function createNativeLlmRuntime({
       return { role, content };
     });
     const loaded = findInstance(model, imageCount ? ['vision'] : ['chat', 'vision']);
-    if (!loaded) throw Object.assign(new Error(imageCount ? 'Nenhum runtime GGUF de visão está carregado para este modelo.' : 'Nenhum runtime GGUF compatível está carregado para este modelo.'), { status: 409 });
+    if (!loaded) throw Object.assign(new Error(imageCount ? 'Nenhum runtime GGUF de visão está carregado para este modelo.' : 'Nenhum modelo GGUF está carregado para a tarefa solicitada.'), { status: 409 });
     loaded.inFlight++; loaded.lastUsedAt = now();
     try {
     const response = await fetchImpl(loaded.baseUrl + '/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ model: loaded.id, messages: normalized, temperature: Math.max(0, Math.min(2, Number(temperature) || 0)), max_tokens: Math.max(1, Math.min(8192, Number(maxTokens) || 512)) }), signal: AbortSignal.timeout(10 * 60 * 1000) });
