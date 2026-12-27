@@ -254,7 +254,7 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
   else if(updatedContinuation.providerId==='gemini')geminiContents.push({role:'user',parts:responses});
   else claudeMessages.push({role:'user',content:responses});
   const resumed=await callTextWithTools(updatedContinuation.providerId,updatedContinuation.model,updatedContinuation.system,'',persona.toolPermissions||[],{
-   executeReadTool:async(toolId,input)=>executeAgentTool({toolId,input,projectId:project.id,providerId:updatedContinuation.providerId,model:updatedContinuation.model,personaId:persona.id}),
+   maxIterations:4,maxToolCalls:6,executeReadTool:async(toolId,input)=>executeAgentTool({toolId,input,projectId:project.id,providerId:updatedContinuation.providerId,model:updatedContinuation.model,personaId:persona.id}),
    resume:{...updatedContinuation,messages,geminiContents,claudeMessages,pendingCalls:[],pendingResponses:[],toolResults:{}}
   });
   const nextTasks=resumed.toolCalls.map(call=>({id:makeId(),personaId:persona.id,objective:String(call.input.objective||agentStudioTools.find(t=>t.id===call.toolId)?.name||'Continuar execução do agente'),status:'pending' as const,toolId:call.toolId,toolInput:call.input,toolTraceId:call.traceId,toolCallId:call.callId}));
