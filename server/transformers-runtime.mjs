@@ -9,6 +9,22 @@ const DEFAULT_MODELS_ROOT = path.resolve(process.env.MULTIAI_TRANSFORMERS_MODELS
 const SAFE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const PROFILE_ID = process.env.MULTIAI_TRANSFORMERS_PYTHON_PROFILE || 'transformers-llm';
 const parseList = (value, fallback) => String(value || fallback).split(',').map(item => item.trim()).filter(Boolean);
+async function inspectWeights(directory) {
+  const files = []; let totalBytes = 0;
+  const walk = async (base, depth = 0) => {
+    if (depth > 8 || files.length > 20000) return;
+    for (const entry of await fs.readdir(base, { withFileTypes: true })) {
+      const full = path.join(base, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) await walk(full, depth + 1);
+      else if (entry.isFile() && /\\.(safetensors|bin|pt|pth)$/i.test(entry.name)) {
+        const stat = await fs.stat(full); totalBytes += stat.size;
+        files.push({ path: path.relative(directory, full).split(path.sep).join('/'), sizeBytes: stat.size });
+      }
+    }
+  };
+  await walk(directory); return { files, totalBytes };
+}
 
 export function createTransformersRuntime({ pythonRuntimeManager, modelsRoot = DEFAULT_MODELS_ROOT, workerPath = path.join(ROOT, 'server', 'python', 'transformers_llm_worker.py') } = {}) {
   if (!pythonRuntimeManager) throw new Error('O gerenciador central de perfis Python é obrigatório para Transformers.');
@@ -65,8 +81,8 @@ export function createTransformersRuntime({ pythonRuntimeManager, modelsRoot = D
   }
   async function recordModel({ id, name, modelPath, repoId = null, revision = null, source = 'local' }) {
     const key = idOf(id), resolved = path.resolve(modelPath);
-    const stat = await fs.stat(resolved);
-    if (!stat.isDirectory()) throw Object.assign(new Error('Modelos Transformers precisam estar em uma pasta com config.json e pesos.'), { status: 415 });
+    const stat = await fs.lstat(resolved);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw Object.assign(new Error('Modelos Transformers precisam estar em uma pasta com config.json e pesos.'), { status: 415 });
     const configPath = path.join(resolved, 'config.json');
     let config;
     try { config = JSON.parse(await fs.readFile(configPath, 'utf8')); }
@@ -82,7 +98,7 @@ export function createTransformersRuntime({ pythonRuntimeManager, modelsRoot = D
       quantization: config.quantization_config || null,
       dtype: config.torch_dtype || config.dtype || null,
       weightFormat: entries.some(entry => entry.name.endsWith('.safetensors')) ? 'safetensors' : 'pytorch',
-      sizeBytes: (await fs.readdir(resolved)).length,
+      sizeBytes: weightInventory.totalBytes, weightFiles: weightInventory.files,
       revisionNumber: Number(previous?.revisionNumber || 0) + 1,
       registeredAt: previous?.registeredAt || new Date().toISOString(), updatedAt: new Date().toISOString(), status: 'registered'
     };
