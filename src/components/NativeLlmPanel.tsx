@@ -69,6 +69,6 @@ export default function NativeLlmPanel({onNotice}:{onNotice:(message:string)=>vo
       <h3><MessageSquare size={16}/> Testar inferência local</h3><textarea rows={3} value={prompt} onChange={e=>setPrompt(e.target.value)}/><button className="primary-button" disabled={!!busy||!runtime?.ready} onClick={()=>void chat()}>{busy==='chat'?<LoaderCircle size={14} className="spin"/>:<Play size={14}/>} Executar prompt</button>{answer&&<pre className="model-result" style={{whiteSpace:'pre-wrap'}}>{answer}</pre>}
     </div>
     {error&&<p className="chat-disclaimer" role="alert">{error}</p>}
-    <p className="chat-disclaimer">O runtime gerencia um modelo por vez e limita o servidor filho a localhost. A instalação do llama-server é específica para CPU/GPU e driver; o Multi IA não instala um binário incompatível automaticamente.</p>
+    <p className="chat-disclaimer">O runtime mantém múltiplas instâncias residentes de llama.cpp, limitadas por MULTIAI_LLAMA_MAX_INSTANCES, e expõe todas no status. Os servidores filhos escutam somente em localhost. A instalação do llama-server é específica para CPU/GPU e driver; o Multi IA não instala um binário incompatível automaticamente.</p>
   </section>;
 }
