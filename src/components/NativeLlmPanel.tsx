@@ -45,7 +45,7 @@ export default function NativeLlmPanel({onNotice}:{onNotice:(message:string)=>vo
     if(task==='embeddings'){
       const result=await json('/api/local-ai/embeddings',{method:'POST',body:JSON.stringify({model:selectedModel,input:[prompt]})});
       const vector=result.data?.[0];
-      setAnswer('Embedding: '+(vector?.length||0)+' dimensões\\n'+JSON.stringify(vector?.slice(0,12)||[]));
+      setAnswer('Embedding: '+(vector?.length||0)+' dimensões\n'+JSON.stringify(vector?.slice(0,12)||[]));
       return;
     }
     if(task!=='chat')throw new Error('Para testar visão, envie uma imagem pela conversa multimodal.');
