@@ -51,12 +51,14 @@ export function createNativeLlmRuntime({
   spawnImpl = nodeSpawn,
   fetchImpl = fetch,
   readinessTimeoutMs = 30000,
+  maxInstances = Number(process.env.MULTIAI_LLAMA_MAX_INSTANCES || 3),
   now = () => new Date().toISOString()
 } = {}) {
   const root = path.resolve(modelsRoot);
   const registryPath = path.join(root, 'registry.json');
   const instances = new Map();
   const loadPromises = new Map();
+  const startingInstances = new Set();
   const instanceKey = (id, task) => id + ':' + task;
   const findInstance = (id, tasks) => [...instances.values()].find(item => (!id || item.id === id) && tasks.includes(item.task));
 
@@ -162,7 +164,8 @@ export function createNativeLlmRuntime({
       if (task === 'vision' && !item.projector) throw Object.assign(new Error('Importe um projetor multimodal GGUF antes de carregar visão.'), { status: 409 });
       if (task === 'vision' && await sha256(path.join(root, item.projector.file)) !== item.projector.sha256) throw Object.assign(new Error('Integridade SHA-256 do projetor multimodal inválida.'), { status: 409 });
       const limit = Math.max(1, Math.min(8, Number(maxInstances) || 3));
-      if (instances.size >= limit) throw Object.assign(new Error('Limite de runtimes residentes atingido (' + limit + '). Descarregue uma instância ou aumente MULTIAI_LLAMA_MAX_INSTANCES após verificar a memória disponível.'), { status: 429 });
+      if (instances.size + startingInstances.size >= limit) throw Object.assign(new Error('Limite de runtimes residentes atingido (' + limit + '). Descarregue uma instância ou aumente MULTIAI_LLAMA_MAX_INSTANCES após verificar a memória disponível.'), { status: 429 });
+      startingInstances.add(key);
       const port = await freePort(), args = ['--model', item.path, '--host', '127.0.0.1', '--port', String(port), '--ctx-size', String(Math.max(512, Math.min(131072, Number(contextSize) || 4096)))];
       args.push('--n-gpu-layers', gpuLayers === 'auto' ? 'auto' : String(Math.max(0, Math.min(999, Number(gpuLayers) || 0))));
       if (task === 'vision') args.push('--mmproj', path.join(root, item.projector.file));
@@ -179,15 +182,13 @@ export function createNativeLlmRuntime({
       }
       if (!ready) { child.kill('SIGTERM'); throw Object.assign(new Error(spawnError || stderr || 'llama-server não iniciou. Configure MULTIAI_LLAMA_SERVER_PATH com um executável llama-server compatível.'), { status: 503 }); }
       const instance = { id: item.id, task, child, exited, baseUrl, startedAt: now(), lastUsedAt: now(), inFlight: 0 };
-      instances.set(key, instance); child.once('exit', () => { if (instances.get(key)?.child === child) instances.delete(key); });
+      startingInstances.delete(key); instances.set(key, instance); child.once('exit', () => { if (instances.get(key)?.child === child) instances.delete(key); });
       return { loaded: true, model: item.id, task, baseUrl, quantization: item.quantization, alreadyLoaded: false };
     })();
     loadPromises.set(key, pending);
-    try { return await pending; } finally { if (loadPromises.get(key) === pending) loadPromises.delete(key); }
+    try { return await pending; } finally { startingInstances.delete(key); if (loadPromises.get(key) === pending) loadPromises.delete(key); }
   }
   async function chat({ messages, temperature = 0.7, maxTokens = 512, model } = {}) {
-    const loaded = findInstance(model, ['chat', 'vision']);
-    if (!loaded) throw Object.assign(new Error('Nenhum runtime GGUF compatível está carregado para este modelo.'), { status: 409 });
     if (!Array.isArray(messages) || !messages.length || messages.length > 128) throw Object.assign(new Error('Informe uma lista válida de mensagens.'), { status: 400 });
     let imageCount = 0;
     const normalized = messages.map(item => {
@@ -209,7 +210,8 @@ export function createNativeLlmRuntime({
       } else throw Object.assign(new Error('Conteúdo de mensagem inválido.'), { status: 400 });
       return { role, content };
     });
-    if (imageCount && loaded.task !== 'vision') throw Object.assign(new Error('Carregue o modelo com projetor multimodal no modo visão.'), { status: 409 });
+    const loaded = findInstance(model, imageCount ? ['vision'] : ['chat', 'vision']);
+    if (!loaded) throw Object.assign(new Error(imageCount ? 'Nenhum runtime GGUF de visão está carregado para este modelo.' : 'Nenhum runtime GGUF compatível está carregado para este modelo.'), { status: 409 });
     loaded.inFlight++; loaded.lastUsedAt = now();
     try {
     const response = await fetchImpl(loaded.baseUrl + '/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ model: loaded.id, messages: normalized, temperature: Math.max(0, Math.min(2, Number(temperature) || 0)), max_tokens: Math.max(1, Math.min(8192, Number(maxTokens) || 512)) }), signal: AbortSignal.timeout(10 * 60 * 1000) });
