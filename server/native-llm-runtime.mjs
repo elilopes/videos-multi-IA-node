@@ -244,7 +244,7 @@ export function createNativeLlmRuntime({
       });
     } catch {}
     const resident = [...instances.values()].map(item => ({ id: item.id, task: item.task, baseUrl: item.baseUrl, startedAt: item.startedAt, lastUsedAt: item.lastUsedAt, inFlight: item.inFlight }));
-    return { engine: 'llama.cpp', executable, executableAvailable: binary, modelsRoot: root, maxInstances: Math.max(1, Math.min(8, Number(maxInstances) || 3)), instances: resident, loaded: resident, ready: resident.length > 0, capabilities: { chat: true, vision: true, embeddings: true, audio: false } };
+    return { engine: 'llama.cpp', executable, executableAvailable: binary, modelsRoot: root, maxInstances: Math.max(1, Math.min(8, Number(maxInstances) || 3)), instances: resident, loaded: resident[0] || null, ready: resident.length > 0, capabilities: { chat: true, vision: true, embeddings: true, audio: false } };
   }
   process.once('exit', () => { for (const item of instances.values()) if (item.child.exitCode === null) item.child.kill('SIGTERM'); });
   return { importModel, importProjector, listModels, validateModel, loadModel, unloadModel, chat, embeddings, status };
