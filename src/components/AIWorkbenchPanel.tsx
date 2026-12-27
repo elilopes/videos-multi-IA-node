@@ -236,13 +236,52 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
    const timelineContext=await db.productionSequences.where('projectId').equals(project.id).toArray();
    const timelineSummary=timelineContext.map(sequence=>({sequenceId:sequence.id,title:sequence.title,clips:sequence.clips.map((clip:any)=>({id:clip.id,sceneId:clip.sceneId,videoId:clip.videoId,duration:clip.duration,transition:clip.transition,transitionSeconds:clip.transitionSeconds,brightness:clip.brightness,contrast:clip.contrast,saturation:clip.saturation,audioGain:clip.audioGain})),audioTracks:sequence.audioTracks||[],visualEdits:sequence.visualEdits||[]}));
    const coordinatorProvider=coordinatorPersona.providerId&&available.includes(coordinatorPersona.providerId)?coordinatorPersona.providerId:(available.includes(preferredProvider)?preferredProvider:available[0]);if(!coordinatorProvider)throw new Error('Nenhum provedor habilitado para Function Calling.');const coordinatorModel=coordinatorPersona.providerId===coordinatorProvider&&coordinatorPersona.model?coordinatorPersona.model:modelFor(coordinatorProvider);const coordinatorPermissions=(coordinatorPersona.toolPermissions||['project.inspect','project.search']).filter(id=>agentStudioTools.some(tool=>tool.id===id));const planText=await callTextWithTools(coordinatorProvider,coordinatorModel,'Você é o coordenador de produção do Multi IA. Use Function Calling nativo quando uma ferramenta for útil. Uma chamada apenas propõe uma operação: nunca a execute nem afirme que foi executada. Respeite o catálogo de funções fornecido.','Planeje a produção para: '+task+'\nEstado atual da timeline: '+JSON.stringify(timelineSummary).slice(0,18000)+'. Equipe: '+members.map(p=>p.name+' ('+p.role+'); permissões: '+JSON.stringify(p.toolPermissions||['project.inspect','project.search'])).join('; ')+'. Selecione 2 a 6 tarefas. Se precisar de ferramenta, emita function calls; para tarefas sem ferramenta, retorne JSON no texto com formato {"title":"...","tasks":[{"personaRole":"nome exato","objective":"...","toolId":null,"toolInput":{}}],"videoPrompt":""}. Não execute alterações.',{executeReadTool:async(toolId,input)=>executeAgentTool({toolId,input,projectId:project.id,providerId:coordinatorProvider,model:coordinatorModel,personaId:coordinatorPersona.id})});
-   let parsed:any={title:'Plano de produção audiovisual',tasks:[],videoPrompt:''};if(planText.content.trim()){try{parsed=extractJson(planText.content);}catch(error){if(!planText.toolCalls.length)throw error;}}const functionTasks=planText.toolCalls.slice(0,6).map(call=>({personaRole:coordinatorPersona.name,objective:String(call.input.objective||agentStudioTools.find(t=>t.id===call.toolId)?.name||'Executar ferramenta'),toolId:call.toolId,toolInput:call.input,toolTraceId:call.traceId}));const combinedTasks=[...(Array.isArray(parsed.tasks)?parsed.tasks:[]),...functionTasks].slice(0,6);const tasks=combinedTasks.map((t:any)=>{const persona=members.find(p=>p.name.toLowerCase()===String(t.personaRole||'').toLowerCase()||p.role.toLowerCase()===String(t.personaRole||'').toLowerCase())||members[0];const toolId=agentStudioTools.some(tool=>tool.id===t.toolId)?t.toolId as AgentToolId:undefined;const permissions=persona.toolPermissions||['project.inspect','project.search'];const denied=Boolean(t.toolId&&(!toolId||!permissions.includes(toolId)));return {id:makeId(),personaId:persona.id,objective:String(t.objective||'Contribuir para a tarefa'),status:'pending' as const,toolId:toolId&&permissions.includes(toolId)?toolId:undefined,toolInput:(t.toolInput&&typeof t.toolInput==='object'?t.toolInput:{}) as AgentToolInput,toolTraceId:typeof t.toolTraceId==='string'?t.toolTraceId:undefined,error:denied?'Ferramenta solicitada não registrada ou não autorizada para esta persona.':undefined};});
+   let parsed:any={title:'Plano de produção audiovisual',tasks:[],videoPrompt:''};if(planText.content.trim()){try{parsed=extractJson(planText.content);}catch(error){if(!planText.toolCalls.length)throw error;}}const functionTasks=planText.toolCalls.slice(0,6).map(call=>({personaRole:coordinatorPersona.name,objective:String(call.input.objective||agentStudioTools.find(t=>t.id===call.toolId)?.name||'Executar ferramenta'),toolId:call.toolId,toolInput:call.input,toolTraceId:call.traceId,toolCallId:call.callId}));const combinedTasks=[...(Array.isArray(parsed.tasks)?parsed.tasks:[]),...functionTasks].slice(0,6);const tasks=combinedTasks.map((t:any)=>{const persona=members.find(p=>p.name.toLowerCase()===String(t.personaRole||'').toLowerCase()||p.role.toLowerCase()===String(t.personaRole||'').toLowerCase())||members[0];const toolId=agentStudioTools.some(tool=>tool.id===t.toolId)?t.toolId as AgentToolId:undefined;const permissions=persona.toolPermissions||['project.inspect','project.search'];const denied=Boolean(t.toolId&&(!toolId||!permissions.includes(toolId)));return {id:makeId(),personaId:persona.id,objective:String(t.objective||'Contribuir para a tarefa'),status:'pending' as const,toolId:toolId&&permissions.includes(toolId)?toolId:undefined,toolInput:(t.toolInput&&typeof t.toolInput==='object'?t.toolInput:{}) as AgentToolInput,toolTraceId:typeof t.toolTraceId==='string'?t.toolTraceId:undefined,error:denied?'Ferramenta solicitada não registrada ou não autorizada para esta persona.':undefined};});
    if(!tasks.length)throw new Error('O plano retornado não contém tarefas executáveis.');
-   const record:AgentRun={id:makeId(),projectId:project.id,title:String(parsed.title||'Plano de produção'),request:task,status:'draft',plan:tasks,outputs:[],toolTrace:planText.toolTrace,createdAt:now(),updatedAt:now()};
+   const record:AgentRun={id:makeId(),projectId:project.id,title:String(parsed.title||'Plano de produção'),request:task,status:'draft',plan:tasks,outputs:[],toolTrace:planText.toolTrace,continuation:planText.continuation,createdAt:now(),updatedAt:now()};
    await db.agentRuns.add(record);for(const trace of planText.toolTrace){await event('agent.tool.'+trace.status,'Ferramenta solicitada: '+trace.toolId,JSON.stringify({providerId:trace.providerId,model:trace.model,summary:trace.summary,input:trace.input}).slice(0,4000),record.id,'agent-run');}setVideoPrompt(String(parsed.videoPrompt||''));await event('agent.plan.created','Plano criado: '+record.title,task,record.id,'agent-run');setTask('');setActiveRun(record.id);await load();await saveRecords();
   }catch(e){onNotice('Não foi possível criar o plano: '+String(e));}finally{setRunBusy(false);}
  };
- const decideAgentTask=async(run:AgentRun,item:AgentTask,decision:'approved'|'rejected')=>{const objective=(taskObjectiveDrafts[item.id]??item.objective).trim();if(!objective){onNotice('A tarefa precisa ter um objetivo antes da decisão.');return;}const plan=run.plan.map(t=>t.id===item.id?{...t,objective,status:decision}:t);const toolTrace=(run.toolTrace||[]).map(trace=>trace.id===item.toolTraceId?{...trace,status:decision==='rejected'?'rejected' as const:trace.status,updatedAt:now()}:trace);await db.agentRuns.update(run.id,{plan,toolTrace,updatedAt:now()});if(item.toolTraceId)await event(decision==='rejected'?'agent.tool.rejected':'agent.tool.approval_granted','Decisão sobre ferramenta: '+(item.toolId||''),decision,run.id,'agent-run');setTaskObjectiveDrafts(d=>({...d,[item.id]:objective}));await load();await saveRecords();onNotice(decision==='approved'?'Tarefa aprovada para execução.':'Tarefa rejeitada; ela será ignorada na execução.');};
+ const continueNativeRun=async(run:AgentRun,persona:Persona,continuation:AgentContinuation,toolResults:AgentContinuation['toolResults'],plan:AgentTask[],toolTrace:AgentToolTrace[])=>{
+  const updatedContinuation={...continuation,toolResults};
+  if(!updatedContinuation.pendingCalls.every(call=>Boolean(toolResults[call.id]))){
+   await db.agentRuns.update(run.id,{plan,toolTrace,continuation:updatedContinuation,status:'running',updatedAt:now()});
+   await load();await saveRecords();return false;
+  }
+  const responses=[...updatedContinuation.pendingResponses,...updatedContinuation.pendingCalls.map(call=>providerToolResult(updatedContinuation,call,toolResults[call.id].content))];
+  const messages=[...updatedContinuation.messages],geminiContents=[...updatedContinuation.geminiContents],claudeMessages=[...updatedContinuation.claudeMessages];
+  if(updatedContinuation.providerId==='openai'||updatedContinuation.providerId==='openai-compatible')messages.push(...responses);
+  else if(updatedContinuation.providerId==='gemini')geminiContents.push({role:'user',parts:responses});
+  else claudeMessages.push({role:'user',content:responses});
+  const resumed=await callTextWithTools(updatedContinuation.providerId,updatedContinuation.model,updatedContinuation.system,'',persona.toolPermissions||[],{
+   executeReadTool:async(toolId,input)=>executeAgentTool({toolId,input,projectId:project.id,providerId:updatedContinuation.providerId,model:updatedContinuation.model,personaId:persona.id}),
+   resume:{...updatedContinuation,messages,geminiContents,claudeMessages,pendingCalls:[],pendingResponses:[],toolResults:{}}
+  });
+  const nextTasks=resumed.toolCalls.map(call=>({id:makeId(),personaId:persona.id,objective:String(call.input.objective||agentStudioTools.find(t=>t.id===call.toolId)?.name||'Continuar execução do agente'),status:'pending' as const,toolId:call.toolId,toolInput:call.input,toolTraceId:call.traceId,toolCallId:call.callId}));
+  const nextPlan=plan.concat(nextTasks);
+  const nextTrace=toolTrace.concat(resumed.toolTrace);
+  const outputs=resumed.content.trim()?[...run.outputs,{personaId:persona.id,personaName:persona.name,providerId:updatedContinuation.providerId,model:updatedContinuation.model,content:resumed.content}]:run.outputs;
+  const hasOpenTasks=nextPlan.some(t=>['pending','approved','awaiting_approval','running'].includes(t.status));
+  await db.agentRuns.update(run.id,{plan:nextPlan,outputs,toolTrace:nextTrace,continuation:resumed.continuation,status:hasOpenTasks?'running':'completed',updatedAt:now()});
+  for(const trace of resumed.toolTrace)await event('agent.tool.'+trace.status,'Ferramenta na continuação: '+trace.toolId,JSON.stringify({providerId:trace.providerId,model:trace.model,summary:trace.summary,input:trace.input}).slice(0,4000),run.id,'agent-run');
+  await event('agent.continuation.resumed','Histórico nativo do provedor restaurado',JSON.stringify({providerId:updatedContinuation.providerId,model:updatedContinuation.model,followUpTools:nextTasks.map(t=>t.toolId)}).slice(0,4000),run.id,'agent-run');
+  await load();await saveRecords();return true;
+ };
+ const decideAgentTask=async(run:AgentRun,item:AgentTask,decision:'approved'|'rejected')=>{
+  const objective=(taskObjectiveDrafts[item.id]??item.objective).trim();if(!objective){onNotice('A tarefa precisa ter um objetivo antes da decisão.');return;}
+  const plan=run.plan.map(t=>t.id===item.id?{...t,objective,status:decision}:t);
+  const toolTrace=(run.toolTrace||[]).map(trace=>trace.id===item.toolTraceId?{...trace,status:decision==='rejected'?'rejected' as const:trace.status,updatedAt:now()}:trace);
+  try{
+   if(decision==='rejected'&&run.continuation&&item.toolCallId){
+    const persona=personas.find(p=>p.id===item.personaId);if(!persona)throw new Error('Persona da chamada não encontrada.');
+    const continuation=run.continuation;const call=continuation.pendingCalls.find(x=>x.id===item.toolCallId);if(!call)throw new Error('Chamada nativa pendente não encontrada.');
+    const results={...continuation.toolResults,[call.id]:{content:JSON.stringify({ok:false,rejected:true,error:'A operação foi explicitamente rejeitada pelo usuário.'}),status:'rejected' as const}};
+    await continueNativeRun(run,persona,continuation,results,plan,toolTrace);
+   }else{await db.agentRuns.update(run.id,{plan,toolTrace,updatedAt:now()});await load();await saveRecords();}
+   if(item.toolTraceId)await event(decision==='rejected'?'agent.tool.rejected':'agent.tool.approval_granted','Decisão sobre ferramenta: '+(item.toolId||''),decision,run.id,'agent-run');
+   setTaskObjectiveDrafts(d=>({...d,[item.id]:objective}));onNotice(decision==='approved'?'Tarefa aprovada para execução.':'Tarefa rejeitada; o agente receberá essa decisão.');
+  }catch(error){onNotice('Não foi possível registrar a decisão: '+String(error));}
+ };
   const approveAndExecute=async(run:AgentRun)=>{
   if(run.plan.some(t=>t.status==='pending')){onNotice('Revise cada tarefa e aprove ou rejeite individualmente antes de executar.');return;}if(!run.plan.some(t=>t.status==='approved')){onNotice('Não há tarefas aprovadas para executar.');return;}
   const approved={...run,status:'approved' as const,updatedAt:now()};await db.agentRuns.put(approved);await event('agent.plan.approved','Plano aprovado: '+run.title,'A execução foi autorizada pelo usuário.',run.id,'agent-run');setRunBusy(true);
@@ -264,43 +303,26 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
   }finally{setRunBusy(false);}
  };
  const approveToolTask=async(run:AgentRun,item:AgentTask)=>{
-  const persona=personas.find(p=>p.id===item.personaId),tool=agentStudioTools.find(t=>t.id===item.toolId);
-  const granted=persona?.toolPermissions||[];
+  const persona=personas.find(p=>p.id===item.personaId),tool=agentStudioTools.find(t=>t.id===item.toolId),granted=persona?.toolPermissions||[];
   if(!persona||!tool||!tool.approval||!granted.includes(tool.id)){onNotice('Permissão ou ferramenta inválida.');return;}
+  if(!run.continuation||!item.toolCallId){onNotice('O histórico nativo da chamada não está disponível; a execução foi bloqueada para evitar uma retomada inconsistente.');return;}
   setRunBusy(true);
-  let executionSucceeded=false;
   try{
+   const continuation=run.continuation,call=continuation.pendingCalls.find(x=>x.id===item.toolCallId);
+   if(!call||call.toolId!==tool.id)throw new Error('A chamada pendente não corresponde à ferramenta aprovada.');
    const toolProvider=persona.providerId&&available.includes(persona.providerId)?persona.providerId:(available.includes(preferredProvider)?preferredProvider:available[0]);
-   if(!toolProvider)throw new Error('Nenhum provedor de texto habilitado para continuar a execução.');
-   const toolModel=persona.providerId===toolProvider&&persona.model?persona.model:modelFor(toolProvider);
-   const result=await executeAgentTool({toolId:tool.id,input:item.toolInput||{},projectId:project.id,providerId:toolProvider,model:toolModel,personaId:persona.id});
-   executionSucceeded=true;
-   const prior=run.outputs.map(o=>o.personaName+' ('+o.providerId+'/'+o.model+'):\n'+o.content).join('\n\n');
-   const continuationPrompt=[
-    'CONTINUAÇÃO DE UMA EXECUÇÃO DE AGENTE APÓS APROVAÇÃO HUMANA.',
-    'Solicitação original: '+run.request,
-    'Objetivo desta etapa: '+item.objective,
-    'A ferramenta '+tool.id+' foi executada com aprovação explícita do usuário.',
-    'Resultado confirmado da ferramenta: '+JSON.stringify(result).slice(0,16000),
-    'Continue a tarefa usando somente as ferramentas autorizadas para esta persona. Se outra operação modificadora for necessária, solicite-a como chamada de ferramenta; não afirme que ela foi executada.',
-    'Se a tarefa estiver concluída, apresente a conclusão e próximos passos sem inventar resultados.'
-   ].join('\n\n');
-   const continuation=await callTextWithTools(toolProvider,toolModel,persona.systemPrompt,continuationPrompt,granted,{executeReadTool:async(toolId,input)=>executeAgentTool({toolId,input,projectId:project.id,providerId:toolProvider,model:toolModel,personaId:persona.id})});
-   const followUpTasks=continuation.toolCalls.map(call=>({id:makeId(),personaId:persona.id,objective:String(call.input.objective||agentStudioTools.find(t=>t.id===call.toolId)?.name||'Continuar execução do agente'),status:'pending' as const,toolId:call.toolId,toolInput:call.input,toolTraceId:call.traceId}));
-   const output=item.objective+'\n\nFerramenta executada após aprovação: '+tool.id+'\n'+result.summary+'\n\nContinuação do modelo:\n'+(continuation.content||'O modelo solicitou etapas adicionais que aguardam aprovação.');
-   const plan=run.plan.map(t=>t.id===item.id?{...t,status:'completed' as const,output,toolResult:result,providerId:toolProvider,model:toolModel}:t).concat(followUpTasks);
-   const toolTrace=(run.toolTrace||[]).map(trace=>trace.id===item.toolTraceId?{...trace,status:'executed' as const,summary:result.summary,resultPreview:JSON.stringify(result).slice(0,16000),updatedAt:now()}:trace).concat(continuation.toolTrace);
-   const outputs=[...run.outputs,{personaId:persona.id,personaName:persona.name,providerId:toolProvider,model:toolModel,content:continuation.content||output}];
-   const hasRemainingTasks=plan.some(t=>['pending','approved','awaiting_approval','running'].includes(t.status));const status=hasRemainingTasks?'running' as const:'completed' as const;
-   await db.agentRuns.update(run.id,{plan,outputs,toolTrace,status,updatedAt:now()});
+   if(!toolProvider)throw new Error('Nenhum provedor habilitado para executar a ferramenta.');
+   const result=await executeAgentTool({toolId:tool.id,input:item.toolInput||{},projectId:project.id,providerId:toolProvider,model:persona.providerId===toolProvider&&persona.model?persona.model:modelFor(toolProvider),personaId:persona.id});
+   const results={...continuation.toolResults,[call.id]:{content:JSON.stringify({ok:true,result}).slice(0,16000),status:'executed' as const}};
+   const plan=run.plan.map(t=>t.id===item.id?{...t,status:'completed' as const,output:'Ferramenta executada após aprovação: '+tool.id+'\n'+result.summary,toolResult:result}:t);
+   const toolTrace=(run.toolTrace||[]).map(trace=>trace.id===item.toolTraceId?{...trace,status:'executed' as const,summary:result.summary,resultPreview:JSON.stringify(result).slice(0,16000),updatedAt:now()}:trace);
    await event('agent.tool.executed','Ferramenta aprovada e executada: '+tool.id,result.summary,run.id,'agent-run');
-   await event('agent.continuation.completed','Agente retomou após aprovação',JSON.stringify({providerId:toolProvider,model:toolModel,followUpTools:followUpTasks.map(t=>t.toolId)}).slice(0,4000),run.id,'agent-run');
-   for(const trace of continuation.toolTrace)await event('agent.tool.'+trace.status,'Ferramenta na continuação: '+trace.toolId,JSON.stringify({providerId:trace.providerId,model:trace.model,summary:trace.summary,input:trace.input}).slice(0,4000),run.id,'agent-run');
-   await load();await saveRecords();onNotice(followUpTasks.length?'Ferramenta executada. O agente continuou e solicitou novas aprovações.': 'Ferramenta executada e agente retomado com o resultado real.');
+   await continueNativeRun(run,persona,continuation,results,plan,toolTrace);
+   onNotice('Resultado registrado no protocolo nativo. O agente continuará quando todas as chamadas paralelas pendentes forem resolvidas.');
   }catch(error){
-   const plan=run.plan.map(t=>t.id===item.id?{...t,status:executionSucceeded?'completed' as const:'failed' as const,error:executionSucceeded?'A ferramenta foi executada, mas a continuação falhou: '+String(error):String(error)}:t);
-   const toolTrace=(run.toolTrace||[]).map(trace=>trace.id===item.toolTraceId?{...trace,status:executionSucceeded?'executed' as const:'failed' as const,error:String(error),updatedAt:now()}:trace);
-   await db.agentRuns.update(run.id,{plan,toolTrace,status:'failed',updatedAt:now()});await event(executionSucceeded?'agent.continuation.failed':'agent.tool.failed',executionSucceeded?'Falha ao retomar agente após execução':'Falha na execução da ferramenta',String(error),run.id,'agent-run');await load();await saveRecords();onNotice(executionSucceeded?'A ferramenta foi executada, mas a continuação falhou: '+String(error):'Falha na ferramenta: '+String(error));
+   const plan=run.plan.map(t=>t.id===item.id?{...t,status:'failed' as const,error:String(error)}:t);
+   const toolTrace=(run.toolTrace||[]).map(trace=>trace.id===item.toolTraceId?{...trace,status:'failed' as const,error:String(error),updatedAt:now()}:trace);
+   await db.agentRuns.update(run.id,{plan,toolTrace,status:'failed',updatedAt:now()});await load();await saveRecords();onNotice('Falha na ferramenta: '+String(error));
   }finally{setRunBusy(false);}
  };
  const submitVideo=async()=>{
