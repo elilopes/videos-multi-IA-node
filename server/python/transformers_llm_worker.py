@@ -1,0 +1,135 @@
+import base64, io, json, os, sys, traceback
+from pathlib import Path
+
+CACHE = {}
+MAX_RESIDENT = max(1, min(4, int(os.environ.get("MULTIAI_TRANSFORMERS_MAX_RESIDENT", "2"))))
+
+def emit(ok, data=None, error=None):
+    print(json.dumps({"ok": ok, "data": data, "error": error}, ensure_ascii=False), flush=True)
+
+def model_key(path, task):
+    return str(Path(path).resolve()) + "::" + task
+
+def unload(key=None):
+    import torch
+    keys = [key] if key else list(CACHE.keys())
+    removed = []
+    for item in keys:
+        record = CACHE.pop(item, None)
+        if record:
+            del record
+            removed.append(item)
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    return {"unloaded": len(removed), "resident": len(CACHE)}
+
+def load_model(payload):
+    import torch
+    from transformers import AutoTokenizer, AutoModel, AutoModelForCausalLM
+    model_path = str(Path(payload["modelPath"]).resolve())
+    task = payload.get("task", "text-generation")
+    key = model_key(model_path, task)
+    if key in CACHE:
+        CACHE[key]["lastUsed"] = __import__("time").time()
+        return {"loaded": True, "alreadyLoaded": True, "modelPath": model_path, "task": task, "resident": len(CACHE)}
+    if len(CACHE) >= MAX_RESIDENT:
+        raise RuntimeError("Limite de modelos Transformers residentes atingido; descarregue um modelo antes de carregar outro.")
+    device = payload.get("device", "auto")
+    dtype_name = payload.get("dtype", "auto")
+    dtype = torch.float16 if dtype_name == "float16" else torch.bfloat16 if dtype_name == "bfloat16" else torch.float32
+    kwargs = {"local_files_only": True, "trust_remote_code": False, "low_cpu_mem_usage": True}
+    if device == "auto":
+        kwargs["device_map"] = "auto"
+    elif device in ("cuda", "mps"):
+        kwargs["device_map"] = {"": device}
+    else:
+        kwargs["device_map"] = {"": "cpu"}
+    if dtype_name != "auto":
+        kwargs["torch_dtype"] = dtype
+    tokenizer = AutoTokenizer.from_pretrained(model_path, local_files_only=True, trust_remote_code=False)
+    if task == "text-generation":
+        model = AutoModelForCausalLM.from_pretrained(model_path, **kwargs)
+    elif task == "embeddings":
+        model = AutoModel.from_pretrained(model_path, **kwargs)
+    elif task == "vision":
+        from transformers import AutoProcessor
+        processor = AutoProcessor.from_pretrained(model_path, local_files_only=True, trust_remote_code=False)
+        try:
+            from transformers import AutoModelForImageTextToText
+            model = AutoModelForImageTextToText.from_pretrained(model_path, **kwargs)
+        except (ImportError, ValueError):
+            from transformers import AutoModelForVision2Seq
+            model = AutoModelForVision2Seq.from_pretrained(model_path, **kwargs)
+        CACHE[key] = {"model": model, "tokenizer": tokenizer, "processor": processor, "task": task, "lastUsed": __import__("time").time()}
+        return {"loaded": True, "alreadyLoaded": False, "modelPath": model_path, "task": task, "device": str(model.device), "resident": len(CACHE)}
+    else:
+        raise ValueError("Tarefa Transformers não suportada: " + str(task))
+    CACHE[key] = {"model": model, "tokenizer": tokenizer, "task": task, "lastUsed": __import__("time").time()}
+    return {"loaded": True, "alreadyLoaded": False, "modelPath": model_path, "task": task, "device": str(model.device), "resident": len(CACHE)}
+
+def run(payload):
+    op = payload.get("operation")
+    p = payload.get("payload") or {}
+    if op == "inspect":
+        import torch, transformers
+        return {"torch": torch.__version__, "transformers": transformers.__version__, "cudaAvailable": torch.cuda.is_available(), "cudaDevices": [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())], "mpsAvailable": bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available()), "maxResident": MAX_RESIDENT, "resident": len(CACHE)}
+    if op == "load":
+        return load_model(p)
+    if op == "unload":
+        key = model_key(p["modelPath"], p.get("task", "text-generation")) if p.get("modelPath") else None
+        return unload(key)
+    if op == "generate":
+        import torch
+        key = model_key(p["modelPath"], "text-generation")
+        if key not in CACHE: load_model({**p, "task": "text-generation"})
+        item = CACHE[key]
+        encoded = item["tokenizer"](p.get("prompt", ""), return_tensors="pt")
+        device = item["model"].get_input_embeddings().weight.device
+        encoded = {k: v.to(device) for k, v in encoded.items()}
+        with torch.inference_mode():
+            output = item["model"].generate(**encoded, max_new_tokens=max(1, min(4096, int(p.get("maxTokens", 512)))), do_sample=float(p.get("temperature", 0.7)) > 0, temperature=max(0.01, float(p.get("temperature", 0.7))) if float(p.get("temperature", 0.7)) > 0 else 1.0)
+        text = item["tokenizer"].decode(output[0][encoded["input_ids"].shape[1]:], skip_special_tokens=True)
+        return {"text": text, "modelPath": p["modelPath"], "task": "text-generation"}
+    if op == "embeddings":
+        import torch
+        key = model_key(p["modelPath"], "embeddings")
+        if key not in CACHE: load_model({**p, "task": "embeddings"})
+        item = CACHE[key]
+        texts = p.get("input") or []
+        if isinstance(texts, str): texts = [texts]
+        if not texts or len(texts) > 128: raise ValueError("Informe entre 1 e 128 textos para embeddings.")
+        vectors = []
+        for start in range(0, len(texts), 16):
+            encoded = item["tokenizer"](texts[start:start+16], padding=True, truncation=True, max_length=8192, return_tensors="pt")
+            device = item["model"].get_input_embeddings().weight.device
+            encoded = {k: v.to(device) for k, v in encoded.items()}
+            with torch.inference_mode(): hidden = item["model"](**encoded).last_hidden_state
+            mask = encoded["attention_mask"].unsqueeze(-1).to(hidden.dtype)
+            pooled = (hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1)
+            pooled = torch.nn.functional.normalize(pooled, p=2, dim=1)
+            vectors.extend(pooled.float().cpu().tolist())
+        return {"data": vectors, "dimensions": len(vectors[0])}
+    if op == "vision":
+        import torch
+        from PIL import Image
+        key = model_key(p["modelPath"], "vision")
+        if key not in CACHE: load_model({**p, "task": "vision"})
+        item = CACHE[key]
+        image = Image.open(io.BytesIO(base64.b64decode(p["imageBase64"]))).convert("RGB")
+        prompt = p.get("prompt", "Descreva a imagem.")
+        messages = [{"role": "user", "content": [{"type": "image", "image": image}, {"type": "text", "text": prompt}]}]
+        try: text = item["processor"].apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+        except Exception: text = prompt
+        inputs = item["processor"](text=[text], images=[image], return_tensors="pt")
+        device = item["model"].get_input_embeddings().weight.device
+        inputs = {k: v.to(device) if hasattr(v, "to") else v for k, v in inputs.items()}
+        with torch.inference_mode(): output = item["model"].generate(**inputs, max_new_tokens=max(1, min(1024, int(p.get("maxTokens", 256)))))
+        return {"text": item["processor"].batch_decode(output, skip_special_tokens=True)[0], "task": "vision"}
+    raise ValueError("Operação Transformers desconhecida: " + str(op))
+
+for line in sys.stdin:
+    try:
+        request = json.loads(line)
+        emit(True, run(request))
+    except Exception as exc:
+        emit(False, error=str(exc) + "\\n" + traceback.format_exc(limit=4))
