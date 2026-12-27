@@ -41,12 +41,8 @@ def load_model(payload):
     dtype_name = payload.get("dtype", "auto")
     dtype = torch.float16 if dtype_name == "float16" else torch.bfloat16 if dtype_name == "bfloat16" else torch.float32
     kwargs = {"local_files_only": True, "trust_remote_code": False, "low_cpu_mem_usage": True}
-    if device == "auto":
+    if device in ("auto", "cuda"):
         kwargs["device_map"] = "auto"
-    elif device in ("cuda", "mps"):
-        kwargs["device_map"] = {"": device}
-    else:
-        kwargs["device_map"] = {"": "cpu"}
     if dtype_name != "auto":
         kwargs["torch_dtype"] = dtype
     tokenizer = None if task == "vision" else AutoTokenizer.from_pretrained(model_path, local_files_only=True, trust_remote_code=False)
@@ -63,10 +59,12 @@ def load_model(payload):
         except (ImportError, ValueError):
             from transformers import AutoModelForVision2Seq
             model = AutoModelForVision2Seq.from_pretrained(model_path, **kwargs)
+        if device in ("cpu", "mps"): model.to(device)
         CACHE[key] = {"model": model, "tokenizer": tokenizer, "processor": processor, "task": task, "lastUsed": __import__("time").time()}
         return {"loaded": True, "alreadyLoaded": False, "modelPath": model_path, "task": task, "device": str(model.device), "resident": len(CACHE)}
     else:
         raise ValueError("Tarefa Transformers não suportada: " + str(task))
+    if device in ("cpu", "mps"): model.to(device)
     CACHE[key] = {"model": model, "tokenizer": tokenizer, "task": task, "lastUsed": __import__("time").time()}
     return {"loaded": True, "alreadyLoaded": False, "modelPath": model_path, "task": task, "device": str(model.device), "resident": len(CACHE)}
 
