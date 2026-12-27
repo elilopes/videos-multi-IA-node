@@ -68,7 +68,7 @@ test('keeps chat, vision and embeddings runtimes resident concurrently and reuse
   try {
     const runtime = createNativeLlmRuntime({
       modelsRoot: f.root, maxInstances: 3, readinessTimeoutMs: 1000,
-      spawnImpl: () => { const child = fakeProcess(); spawned.push(child); return child; },
+      spawnImpl: (_exe, args) => { const child = fakeProcess(); spawned.push(child); if (args[0] === '--version') queueMicrotask(() => child.emit('exit', 0, null)); return child; },
       fetchImpl: async url => url.endsWith('/health')
         ? { ok: true, status: 200 }
         : { ok: true, status: 200, json: async () => url.endsWith('/v1/embeddings')
@@ -101,7 +101,7 @@ test('enforces the resident runtime limit without evicting active models', async
   try {
     const runtime = createNativeLlmRuntime({
       modelsRoot: f.root, maxInstances: 1, readinessTimeoutMs: 1000,
-      spawnImpl: () => fakeProcess(), fetchImpl: async () => ({ ok: true, status: 200 })
+      spawnImpl: (_exe, args) => { const child = fakeProcess(); if (args[0] === '--version') queueMicrotask(() => child.emit('exit', 0, null)); return child; }, fetchImpl: async () => ({ ok: true, status: 200 })
     });
     await runtime.importModel({ sourcePath: f.source, id: 'limit-test' });
     await runtime.loadModel({ id: 'limit-test', task: 'chat' });
