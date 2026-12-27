@@ -96,13 +96,13 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
   let next:Job[]=[];
   if(desktop){
    try{
-    const listed=await invoke<Job[]>('tauri_video_jobs_list',{projectId});
+    const listed=await invokeDesktop<Job[]>('tauri_video_jobs_list',{projectId});
     for(const job of listed){
      if(['queued','running','cancel_requested','submission_unknown'].includes(job.status)){
-      try{await invoke<Job>('tauri_video_job_poll',{jobId:job.id});}catch(error){onNotice(error instanceof Error?error.message:'Falha ao consultar job desktop.');}
+      try{await invokeDesktop<Job>('tauri_video_job_poll',{jobId:job.id});}catch(error){onNotice(error instanceof Error?error.message:'Falha ao consultar job desktop.');}
      }
     }
-    next=await invoke<Job[]>('tauri_video_jobs_list',{projectId});
+    next=await invokeDesktop<Job[]>('tauri_video_jobs_list',{projectId});
    }catch(error){onNotice(error instanceof Error?error.message:'Não foi possível listar jobs desktop.');return;}
   }else{
    let orchestrationList:any[]=[];
@@ -213,7 +213,7 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
    }
    if(!transitionMode&&(providerId==='veo'||providerId==='automatic'))body.outputGcsUri=outputGcsUri.trim();
    if(desktop){
-    await invoke<Job>('tauri_video_job_submit',{input:body});
+    await invokeDesktop<Job>('tauri_video_job_submit',{input:body});
    }else{
     const response=await fetch('/api/video-orchestrator/jobs',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
     const data=await response.json();
@@ -229,7 +229,7 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
  const cancel=async(id:string)=>{
   try{
    let job:Job;
-   if(desktop)job=await invoke<Job>('tauri_video_job_cancel',{jobId:id});
+   if(desktop)job=await invokeDesktop<Job>('tauri_video_job_cancel',{jobId:id});
    else{const response=await fetch('/api/video-jobs/'+id+'/cancel',{method:'POST',credentials:'same-origin'});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha ao cancelar.');job=data.job;}
    onNotice(job.cancellationNote||'Solicitação de cancelamento enviada.');await refresh();await onRefresh();
   }
