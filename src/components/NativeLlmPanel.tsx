@@ -39,7 +39,19 @@ export default function NativeLlmPanel({onNotice}:{onNotice:(message:string)=>vo
   const validate=(id:string)=>run('validate:'+id,async()=>{const result=await json('/api/local-ai/gguf/'+encodeURIComponent(id)+'/validate',{method:'POST',body:'{}'});onNotice(result.valid?'Integridade SHA-256 e cabeçalho GGUF confirmados.':'A validação do modelo falhou.');await refresh();});
   const load=(id:string)=>run('load:'+id,async()=>{await json('/api/local-ai/gguf/'+encodeURIComponent(id)+'/load',{method:'POST',body:JSON.stringify({contextSize,gpuLayers,task})});setSelectedModel(id);onNotice('Modelo '+id+' carregado no runtime nativo para '+task+'.');await refresh();});
   const unload=()=>run('unload',async()=>{await json('/api/local-ai/gguf/unload',{method:'POST',body:'{}'});onNotice('Modelo descarregado da memória.');await refresh();});
-  const chat=()=>run('chat',async()=>{if(!prompt.trim())throw new Error('Digite uma mensagem para testar o modelo.');if(!selectedModel)throw new Error('Selecione o modelo GGUF carregado.');const result=await json('/api/local-ai/chat',{method:'POST',body:JSON.stringify({model:selectedModel,messages:[{role:'user',content:prompt}],maxTokens:512})});setAnswer(result.choices?.[0]?.message?.content||JSON.stringify(result));});
+  const chat=()=>run('chat',async()=>{
+    if(!prompt.trim())throw new Error('Digite uma mensagem para testar o modelo.');
+    if(!selectedModel)throw new Error('Selecione o modelo GGUF carregado.');
+    if(task==='embeddings'){
+      const result=await json('/api/local-ai/embeddings',{method:'POST',body:JSON.stringify({model:selectedModel,input:[prompt]})});
+      const vector=result.data?.[0];
+      setAnswer('Embedding: '+(vector?.length||0)+' dimensões\\n'+JSON.stringify(vector?.slice(0,12)||[]));
+      return;
+    }
+    if(task!=='chat')throw new Error('Para testar visão, envie uma imagem pela conversa multimodal.');
+    const result=await json('/api/local-ai/chat',{method:'POST',body:JSON.stringify({model:selectedModel,messages:[{role:'user',content:prompt}],maxTokens:512})});
+    setAnswer(result.choices?.[0]?.message?.content||JSON.stringify(result));
+  });
   return <section className="section-block local-model-section">
     <div className="section-heading"><div><h2><Cpu size={17}/> Runtime nativo de LLM · GGUF</h2><p>Inferência local gerenciada pelo Multi IA com llama.cpp. Não requer Ollama nem conexão com API externa.</p></div><button className="secondary-button" onClick={()=>void refresh()} disabled={!!busy}><RefreshCw size={14}/> Atualizar</button></div>
     <div className="settings-card" style={{marginBottom:14}}>
@@ -69,7 +81,7 @@ export default function NativeLlmPanel({onNotice}:{onNotice:(message:string)=>vo
       </div>)}
     </div>
     <div className="settings-card" style={{marginTop:14}}>
-      <h3><MessageSquare size={16}/> Testar inferência local</h3><textarea rows={3} value={prompt} onChange={e=>setPrompt(e.target.value)}/><button className="primary-button" disabled={!!busy||!runtime?.ready||!selectedModel||(task!=='chat'&&task!=='vision')} onClick={()=>void chat()}>{busy==='chat'?<LoaderCircle size={14} className="spin"/>:<Play size={14}/>} Executar prompt</button>{answer&&<pre className="model-result" style={{whiteSpace:'pre-wrap'}}>{answer}</pre>}
+      <h3><MessageSquare size={16}/> Testar inferência local</h3><textarea rows={3} value={prompt} onChange={e=>setPrompt(e.target.value)}/><button className="primary-button" disabled={!!busy||!runtime?.ready||!selectedModel||task==='vision'} onClick={()=>void chat()}>{busy==='chat'?<LoaderCircle size={14} className="spin"/>:<Play size={14}/>} {task==='embeddings'?'Gerar embedding':'Executar prompt'}</button>{answer&&<pre className="model-result" style={{whiteSpace:'pre-wrap'}}>{answer}</pre>}
     </div>
     {error&&<p className="chat-disclaimer" role="alert">{error}</p>}
     <p className="chat-disclaimer">O runtime mantém múltiplas instâncias residentes de llama.cpp, limitadas por MULTIAI_LLAMA_MAX_INSTANCES, e expõe todas no status. Os servidores filhos escutam somente em localhost. A instalação do llama-server é específica para CPU/GPU e driver; o Multi IA não instala um binário incompatível automaticamente.</p>
