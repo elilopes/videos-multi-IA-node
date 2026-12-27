@@ -97,7 +97,7 @@ export function createTransformersRuntime({ pythonRuntimeManager, modelsRoot = D
       architectures: Array.isArray(config.architectures) ? config.architectures : [],
       quantization: config.quantization_config || null,
       dtype: config.torch_dtype || config.dtype || null,
-      weightFormat: entries.some(entry => entry.name.endsWith('.safetensors')) ? 'safetensors' : 'pytorch',
+      weightFormat: weightInventory.files.some(file => file.path.toLowerCase().endsWith('.safetensors')) ? 'safetensors' : 'pytorch',
       sizeBytes: weightInventory.totalBytes, weightFiles: weightInventory.files,
       revisionNumber: Number(previous?.revisionNumber || 0) + 1,
       registeredAt: previous?.registeredAt || new Date().toISOString(), updatedAt: new Date().toISOString(), status: 'registered'
@@ -144,6 +144,8 @@ export function createTransformersRuntime({ pythonRuntimeManager, modelsRoot = D
     return invoke('load', { modelPath: item.modelPath, task, device, dtype });
   }
   async function unload({ id, task } = {}) {
+    const profile = await pythonRuntimeManager.getProfile(PROFILE_ID);
+    if (!profile) return { unloaded: 0, resident: 0 };
     let modelPath = null;
     if (id) modelPath = (await readRegistry()).models.find(item => item.id === idOf(id))?.modelPath || null;
     return invoke('unload', { modelPath, task });
