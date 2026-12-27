@@ -41,7 +41,12 @@ export default function TransformersRuntimePanel({onNotice}:{onNotice:(message:s
   const validate=(modelId:string)=>run('validate:'+modelId,async()=>{const result=await request('/api/local-ai/transformers/'+encodeURIComponent(modelId)+'/validate',{method:'POST',body:'{}'});if(!result.valid)throw new Error('O modelo não contém pesos reconhecidos.');onNotice('Configuração e pesos Transformers validados.');});
   const load=(modelId:string)=>run('load:'+modelId,async()=>{await request('/api/local-ai/transformers/'+encodeURIComponent(modelId)+'/load',{method:'POST',body:JSON.stringify({task,device:'auto',dtype:'auto'})});setSelected(modelId);onNotice('Modelo Transformers carregado para '+task+'.');await refresh();});
   const unload=()=>run('unload',async()=>{await request('/api/local-ai/transformers/unload',{method:'POST',body:JSON.stringify({})});onNotice('Modelos Transformers descarregados da memória.');await refresh();});
-  const generate=()=>run('generate',async()=>{if(!selected||!prompt.trim())throw new Error('Selecione um modelo e informe o prompt.');const result=await request('/api/local-ai/transformers/generate',{method:'POST',body:JSON.stringify({id:selected,prompt,maxTokens:512,temperature:0.7})});setAnswer(result.text||'');});
+  const generate=()=>run('generate',async()=>{
+    if(!selected||!prompt.trim())throw new Error('Selecione um modelo e informe o prompt.');
+    if(task==='embeddings'){const result=await request('/api/local-ai/transformers/embeddings',{method:'POST',body:JSON.stringify({id:selected,input:[prompt]})});const vector=result.data?.[0]||[];setAnswer('Embedding: '+vector.length+' dimensões\\n'+JSON.stringify(vector.slice(0,12)));return;}
+    if(task==='vision')throw new Error('A inferência de visão Transformers é acionada ao enviar uma imagem em uma conversa do projeto.');
+    const result=await request('/api/local-ai/transformers/generate',{method:'POST',body:JSON.stringify({id:selected,prompt,maxTokens:512,temperature:0.7})});setAnswer(result.text||'');
+  });
   return <section className="section-block local-model-section">
     <div className="section-heading"><div><h2><Database size={17}/> Runtime Hugging Face · Transformers</h2><p>Execute checkpoints Transformers diretamente com PyTorch, sem Ollama e sem enviar prompts a APIs externas.</p></div><button className="secondary-button" onClick={()=>void refresh()} disabled={!!busy}><RefreshCw size={14}/> Atualizar</button></div>
     <div className="settings-card" style={{marginBottom:14}}>
@@ -73,7 +78,7 @@ export default function TransformersRuntimePanel({onNotice}:{onNotice:(message:s
       </div>)}
     </div>
     <div className="settings-card" style={{marginTop:14}}>
-      <h3><Play size={16}/> Testar geração Transformers</h3><label>Prompt<textarea rows={3} value={prompt} onChange={e=>setPrompt(e.target.value)}/></label><button className="primary-button" disabled={!!busy||!selected} onClick={()=>void generate()}>{busy==='generate'?<LoaderCircle size={14} className="spin"/>:<Play size={14}/>} Gerar texto</button>{answer&&<pre className="model-result" style={{whiteSpace:'pre-wrap'}}>{answer}</pre>}
+      <h3><Play size={16}/> Testar geração Transformers</h3><label>Prompt<textarea rows={3} value={prompt} onChange={e=>setPrompt(e.target.value)}/></label><button className="primary-button" disabled={!!busy||!selected||task==='vision'} onClick={()=>void generate()}>{busy==='generate'?<LoaderCircle size={14} className="spin"/>:<Play size={14}/>} {task==='embeddings'?'Gerar embedding':'Gerar texto'}</button>{answer&&<pre className="model-result" style={{whiteSpace:'pre-wrap'}}>{answer}</pre>}
     </div>
     {error&&<p className="chat-disclaimer" role="alert">{error}</p>}
     <p className="chat-disclaimer">Suporte inicial: AutoTokenizer, AutoModelForCausalLM, AutoModel para embeddings e AutoProcessor com AutoModelForImageTextToText/AutoModelForVision2Seq para visão. Compatibilidade efetiva depende da arquitetura e da versão de Transformers. trust_remote_code permanece desativado.</p>
