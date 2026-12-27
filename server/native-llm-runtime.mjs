@@ -55,8 +55,10 @@ export function createNativeLlmRuntime({
 } = {}) {
   const root = path.resolve(modelsRoot);
   const registryPath = path.join(root, 'registry.json');
-  let loaded = null;
-  let loadPromise = null;
+  const instances = new Map();
+  const loadPromises = new Map();
+  const instanceKey = (id, task) => id + ':' + task;
+  const findInstance = (id, tasks) => [...instances.values()].find(item => (!id || item.id === id) && tasks.includes(item.task));
 
   async function registry() {
     await fs.mkdir(root, { recursive: true, mode: 0o700 });
@@ -119,8 +121,8 @@ export function createNativeLlmRuntime({
     const data = await registry();
     const result = [];
     for (const item of data.models) {
-      try { const stat = await fs.stat(modelPath(item.id)); result.push({ ...item, installed: true, actualSizeBytes: stat.size, projectorInstalled: Boolean(item.projector && await fs.access(path.join(root, item.projector.file)).then(() => true).catch(() => false)), loaded: loaded?.id === item.id, loadedTask: loaded?.id === item.id ? loaded.task : null }); }
-      catch { result.push({ ...item, installed: false, loaded: loaded?.id === item.id }); }
+      try { const stat = await fs.stat(modelPath(item.id)); result.push({ ...item, installed: true, actualSizeBytes: stat.size, projectorInstalled: Boolean(item.projector && await fs.access(path.join(root, item.projector.file)).then(() => true).catch(() => false)), loaded: [...instances.values()].some(runtime => runtime.id === item.id), loadedTask: [...instances.values()].filter(runtime => runtime.id === item.id).map(runtime => runtime.task) }); }
+      catch { result.push({ ...item, installed: false, loaded: [...instances.values()].some(runtime => runtime.id === item.id), loadedTask: [...instances.values()].filter(runtime => runtime.id === item.id).map(runtime => runtime.task) }); }
     }
     return result.sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -138,50 +140,54 @@ export function createNativeLlmRuntime({
     if (!validation.valid) throw Object.assign(new Error('Integridade do modelo GGUF inválida. Reimporte o arquivo antes de executar.'), { status: 409 });
     return { ...item, path: modelPath(key) };
   }
-  async function unloadModel() {
-    if (!loaded) return { loaded: false };
-    const current = loaded; loaded = null; current.child.kill('SIGTERM');
-    await Promise.race([current.exited, delay(5000)]);
+  async function stopInstance(key) {
+    const current = instances.get(key); if (!current) return { unloaded: false };
+    if (current.inFlight) throw Object.assign(new Error('A instância está atendendo solicitações; aguarde a conclusão antes de descarregar.'), { status: 409 });
+    instances.delete(key); current.child.kill('SIGTERM'); await Promise.race([current.exited, delay(5000)]);
     if (current.child.exitCode === null && current.child.signalCode === null) current.child.kill('SIGKILL');
-    return { loaded: false, unloadedModelId: current.id };
+    return { unloaded: true, unloadedModelId: current.id, task: current.task };
+  }
+  async function unloadModel({ id, task } = {}) {
+    const targets = [...instances.entries()].filter(([, item]) => (!id || item.id === id) && (!task || item.task === task)), results = [];
+    for (const [key] of targets) results.push(await stopInstance(key));
+    return { loaded: instances.size > 0, unloaded: results.filter(item => item.unloaded).length, instances: [...instances.values()].map(item => ({ id: item.id, task: item.task })) };
   }
   async function loadModel({ id, contextSize = 4096, gpuLayers = 'auto', task = 'chat' } = {}) {
-    if (loadPromise) return loadPromise;
-    loadPromise = (async () => {
+    task = ['chat', 'vision', 'embeddings'].includes(task) ? task : 'chat';
+    const key = instanceKey(modelId(id), task), existing = instances.get(key);
+    if (existing) { existing.lastUsedAt = now(); return { loaded: true, model: existing.id, task, baseUrl: existing.baseUrl, alreadyLoaded: true }; }
+    if (loadPromises.has(key)) return loadPromises.get(key);
+    const pending = (async () => {
       const item = await getRecord(id);
-      task = ['chat', 'vision', 'embeddings'].includes(task) ? task : 'chat';
       if (task === 'vision' && !item.projector) throw Object.assign(new Error('Importe um projetor multimodal GGUF antes de carregar visão.'), { status: 409 });
       if (task === 'vision' && await sha256(path.join(root, item.projector.file)) !== item.projector.sha256) throw Object.assign(new Error('Integridade SHA-256 do projetor multimodal inválida.'), { status: 409 });
-      if (loaded?.id === item.id && loaded.task === task) return { loaded: true, model: item.id, task, baseUrl: loaded.baseUrl, alreadyLoaded: true };
-      await unloadModel();
-      const port = await freePort();
-      const args = ['--model', item.path, '--host', '127.0.0.1', '--port', String(port), '--ctx-size', String(Math.max(512, Math.min(131072, Number(contextSize) || 4096)))];
+      const limit = Math.max(1, Math.min(8, Number(maxInstances) || 3));
+      if (instances.size >= limit) throw Object.assign(new Error('Limite de runtimes residentes atingido (' + limit + '). Descarregue uma instância ou aumente MULTIAI_LLAMA_MAX_INSTANCES após verificar a memória disponível.'), { status: 429 });
+      const port = await freePort(), args = ['--model', item.path, '--host', '127.0.0.1', '--port', String(port), '--ctx-size', String(Math.max(512, Math.min(131072, Number(contextSize) || 4096)))];
       args.push('--n-gpu-layers', gpuLayers === 'auto' ? 'auto' : String(Math.max(0, Math.min(999, Number(gpuLayers) || 0))));
       if (task === 'vision') args.push('--mmproj', path.join(root, item.projector.file));
       if (task === 'embeddings') args.push('--embedding', '--pooling', 'mean');
       const child = spawnImpl(executable, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
-      let stderr = '', spawnError = '';
-      child.stderr?.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-4000); });
+      let stderr = '', spawnError = ''; child.stderr?.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-4000); });
       child.once('error', error => { spawnError = error.message || String(error); });
       const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
-      const baseUrl = 'http://127.0.0.1:' + port, started = Date.now();
-      let ready = false;
+      const baseUrl = 'http://127.0.0.1:' + port, started = Date.now(); let ready = false;
       while (Date.now() - started < readinessTimeoutMs) {
         if (spawnError || child.exitCode !== null || child.signalCode) break;
         try { const response = await fetchImpl(baseUrl + '/health', { signal: AbortSignal.timeout(1200) }); if (response.ok) { ready = true; break; } } catch {}
-        await delay(250);
+        await delay(100);
       }
       if (!ready) { child.kill('SIGTERM'); throw Object.assign(new Error(spawnError || stderr || 'llama-server não iniciou. Configure MULTIAI_LLAMA_SERVER_PATH com um executável llama-server compatível.'), { status: 503 }); }
-      loaded = { id: item.id, task, child, exited, baseUrl, startedAt: now() };
-      child.once('exit', () => { if (loaded?.child === child) loaded = null; });
+      const instance = { id: item.id, task, child, exited, baseUrl, startedAt: now(), lastUsedAt: now(), inFlight: 0 };
+      instances.set(key, instance); child.once('exit', () => { if (instances.get(key)?.child === child) instances.delete(key); });
       return { loaded: true, model: item.id, task, baseUrl, quantization: item.quantization, alreadyLoaded: false };
     })();
-    try { return await loadPromise; } finally { loadPromise = null; }
+    loadPromises.set(key, pending);
+    try { return await pending; } finally { if (loadPromises.get(key) === pending) loadPromises.delete(key); }
   }
   async function chat({ messages, temperature = 0.7, maxTokens = 512, model } = {}) {
-    if (!loaded) throw Object.assign(new Error('Nenhum modelo GGUF está carregado.'), { status: 409 });
-    if (loaded.task === 'embeddings') throw Object.assign(new Error('O modelo está carregado no modo embeddings.'), { status: 409 });
-    if (model && model !== loaded.id) throw Object.assign(new Error('O modelo solicitado não é o modelo atualmente carregado.'), { status: 409 });
+    const loaded = findInstance(model, ['chat', 'vision']);
+    if (!loaded) throw Object.assign(new Error('Nenhum runtime GGUF compatível está carregado para este modelo.'), { status: 409 });
     if (!Array.isArray(messages) || !messages.length || messages.length > 128) throw Object.assign(new Error('Informe uma lista válida de mensagens.'), { status: 400 });
     let imageCount = 0;
     const normalized = messages.map(item => {
@@ -204,20 +210,26 @@ export function createNativeLlmRuntime({
       return { role, content };
     });
     if (imageCount && loaded.task !== 'vision') throw Object.assign(new Error('Carregue o modelo com projetor multimodal no modo visão.'), { status: 409 });
+    loaded.inFlight++; loaded.lastUsedAt = now();
+    try {
     const response = await fetchImpl(loaded.baseUrl + '/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ model: loaded.id, messages: normalized, temperature: Math.max(0, Math.min(2, Number(temperature) || 0)), max_tokens: Math.max(1, Math.min(8192, Number(maxTokens) || 512)) }), signal: AbortSignal.timeout(10 * 60 * 1000) });
     if (!response.ok) throw Object.assign(new Error('Inferência local falhou (HTTP ' + response.status + ').'), { status: 502 });
-    return response.json();
+    return await response.json();
+    } finally { loaded.inFlight = Math.max(0, loaded.inFlight - 1); }
   }
   async function embeddings({ input, model } = {}) {
-    if (!loaded || loaded.task !== 'embeddings') throw Object.assign(new Error('Carregue um modelo GGUF compatível em modo embeddings.'), { status: 409 });
-    if (model && model !== loaded.id) throw Object.assign(new Error('O modelo solicitado não está carregado.'), { status: 409 });
+    const loaded = findInstance(model, ['embeddings']);
+    if (!loaded) throw Object.assign(new Error('Carregue um modelo GGUF compatível em modo embeddings.'), { status: 409 });
     const values = Array.isArray(input) ? input : [input];
     if (!values.length || values.length > 128 || values.some(value => typeof value !== 'string' || !value.trim() || value.length > 24000)) throw Object.assign(new Error('Entrada de embeddings inválida (máximo de 128 textos).'), { status: 400 });
+    loaded.inFlight++; loaded.lastUsedAt = now();
+    try {
     const response = await fetchImpl(loaded.baseUrl + '/v1/embeddings', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ model: loaded.id, input: values }), signal: AbortSignal.timeout(180000) });
     if (!response.ok) throw Object.assign(new Error('Geração local de embeddings falhou (HTTP ' + response.status + ').'), { status: 502 });
     const data = await response.json(), rows = (data.data || []).sort((a, b) => (a.index || 0) - (b.index || 0));
     if (rows.length !== values.length || rows.some(row => !Array.isArray(row.embedding) || !row.embedding.length || row.embedding.some(value => !Number.isFinite(value)))) throw Object.assign(new Error('O modelo não retornou vetores de embedding válidos.'), { status: 502 });
     return data;
+    } finally { loaded.inFlight = Math.max(0, loaded.inFlight - 1); }
   }
   async function status() {
     let binary = false;
@@ -229,8 +241,9 @@ export function createNativeLlmRuntime({
         child.once('exit', code => { clearTimeout(timer); resolve(code === 0); });
       });
     } catch {}
-    return { engine: 'llama.cpp', executable, executableAvailable: binary, modelsRoot: root, models: await listModels(), loaded: loaded ? { id: loaded.id, task: loaded.task, baseUrl: loaded.baseUrl, startedAt: loaded.startedAt } : null, ready: Boolean(loaded), capabilities: { chat: true, vision: true, embeddings: true, audio: false } };
+    const resident = [...instances.values()].map(item => ({ id: item.id, task: item.task, baseUrl: item.baseUrl, startedAt: item.startedAt, lastUsedAt: item.lastUsedAt, inFlight: item.inFlight }));
+    return { engine: 'llama.cpp', executable, executableAvailable: binary, modelsRoot: root, maxInstances: Math.max(1, Math.min(8, Number(maxInstances) || 3)), instances: resident, loaded: resident, ready: resident.length > 0, capabilities: { chat: true, vision: true, embeddings: true, audio: false } };
   }
-  process.once('exit', () => { if (loaded && loaded.child.exitCode === null) loaded.child.kill('SIGTERM'); });
+  process.once('exit', () => { for (const item of instances.values()) if (item.child.exitCode === null) item.child.kill('SIGTERM'); });
   return { importModel, importProjector, listModels, validateModel, loadModel, unloadModel, chat, embeddings, status };
 }
