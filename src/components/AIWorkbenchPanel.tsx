@@ -257,7 +257,46 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
    await db.agentRuns.update(run.id,{plan:tasks,outputs,status:'failed',updatedAt:now()});await event('agent.run.failed','Execução da equipe falhou',String(e),run.id,'agent-run');await load();await saveRecords();onNotice('A execução foi interrompida: '+String(e));
   }finally{setRunBusy(false);}
  };
- const approveToolTask=async(run:AgentRun,item:AgentTask)=>{const persona=personas.find(p=>p.id===item.personaId);const tool=agentStudioTools.find(t=>t.id===item.toolId);if(!persona||!tool||!tool.approval||!(persona.toolPermissions||[]).includes(tool.id)){onNotice('Permissão ou ferramenta inválida.');return;}setRunBusy(true);try{const toolProvider=persona.providerId&&available.includes(persona.providerId)?persona.providerId:(available.includes(preferredProvider)?preferredProvider:available[0]);if(!toolProvider)throw new Error('Nenhum provedor de texto habilitado para interpretar o resultado.');const result=await executeAgentTool({toolId:tool.id,input:item.toolInput||{},projectId:project.id,providerId:toolProvider,model:persona.providerId===toolProvider&&persona.model?persona.model:modelFor(toolProvider),personaId:persona.id});const interpretation=await executePersona(persona,item.objective+'\n\nA ferramenta real '+tool.id+' foi executada após aprovação. Resultado: '+result.summary+'\nDados: '+JSON.stringify(result.data||{}).slice(0,12000),'').catch(error=>({content:'A ferramenta foi executada com sucesso; não foi possível obter a análise complementar da persona: '+String(error)}));const output=item.objective+'\n\nFerramenta executada: '+tool.id+'\n'+result.summary+'\n\nAnálise da persona:\n'+interpretation.content;const plan=run.plan.map(t=>t.id===item.id?{...t,status:'completed' as const,output,toolResult:result}:t);const toolTrace=(run.toolTrace||[]).map(trace=>trace.id===item.toolTraceId?{...trace,status:'executed' as const,summary:result.summary,resultPreview:JSON.stringify(result).slice(0,16000),updatedAt:now()}:trace);await db.agentRuns.update(run.id,{plan,toolTrace,updatedAt:now()});await event('agent.tool.executed','Ferramenta aprovada: '+tool.id,result.summary,run.id,'agent-run');await load();await saveRecords();onNotice(result.summary);}catch(error){const plan=run.plan.map(t=>t.id===item.id?{...t,status:'failed' as const,error:String(error)}:t);const toolTrace=(run.toolTrace||[]).map(trace=>trace.id===item.toolTraceId?{...trace,status:'failed' as const,error:String(error),updatedAt:now()}:trace);await db.agentRuns.update(run.id,{plan,toolTrace,updatedAt:now()});await load();onNotice('Falha na ferramenta: '+String(error));}finally{setRunBusy(false);}};
+ const approveToolTask=async(run:AgentRun,item:AgentTask)=>{
+  const persona=personas.find(p=>p.id===item.personaId),tool=agentStudioTools.find(t=>t.id===item.toolId);
+  const granted=persona?.toolPermissions||[];
+  if(!persona||!tool||!tool.approval||!granted.includes(tool.id)){onNotice('Permissão ou ferramenta inválida.');return;}
+  setRunBusy(true);
+  let executionSucceeded=false;
+  try{
+   const toolProvider=persona.providerId&&available.includes(persona.providerId)?persona.providerId:(available.includes(preferredProvider)?preferredProvider:available[0]);
+   if(!toolProvider)throw new Error('Nenhum provedor de texto habilitado para continuar a execução.');
+   const toolModel=persona.providerId===toolProvider&&persona.model?persona.model:modelFor(toolProvider);
+   const result=await executeAgentTool({toolId:tool.id,input:item.toolInput||{},projectId:project.id,providerId:toolProvider,model:toolModel,personaId:persona.id});
+   executionSucceeded=true;
+   const prior=run.outputs.map(o=>o.personaName+' ('+o.providerId+'/'+o.model+'):\n'+o.content).join('\n\n');
+   const continuationPrompt=[
+    'CONTINUAÇÃO DE UMA EXECUÇÃO DE AGENTE APÓS APROVAÇÃO HUMANA.',
+    'Solicitação original: '+run.request,
+    'Objetivo desta etapa: '+item.objective,
+    'A ferramenta '+tool.id+' foi executada com aprovação explícita do usuário.',
+    'Resultado confirmado da ferramenta: '+JSON.stringify(result).slice(0,16000),
+    'Continue a tarefa usando somente as ferramentas autorizadas para esta persona. Se outra operação modificadora for necessária, solicite-a como chamada de ferramenta; não afirme que ela foi executada.',
+    'Se a tarefa estiver concluída, apresente a conclusão e próximos passos sem inventar resultados.'
+   ].join('\n\n');
+   const continuation=await callTextWithTools(toolProvider,toolModel,persona.systemPrompt,continuationPrompt,granted,{executeReadTool:async(toolId,input)=>executeAgentTool({toolId,input,projectId:project.id,providerId:toolProvider,model:toolModel,personaId:persona.id})});
+   const followUpTasks=continuation.toolCalls.map(call=>({id:makeId(),personaId:persona.id,objective:String(call.input.objective||agentStudioTools.find(t=>t.id===call.toolId)?.name||'Continuar execução do agente'),status:'pending' as const,toolId:call.toolId,toolInput:call.input,toolTraceId:call.traceId}));
+   const output=item.objective+'\n\nFerramenta executada após aprovação: '+tool.id+'\n'+result.summary+'\n\nContinuação do modelo:\n'+(continuation.content||'O modelo solicitou etapas adicionais que aguardam aprovação.');
+   const plan=run.plan.map(t=>t.id===item.id?{...t,status:'completed' as const,output,toolResult:result,providerId:toolProvider,model:toolModel}:t).concat(followUpTasks);
+   const toolTrace=(run.toolTrace||[]).map(trace=>trace.id===item.toolTraceId?{...trace,status:'executed' as const,summary:result.summary,resultPreview:JSON.stringify(result).slice(0,16000),updatedAt:now()}:trace).concat(continuation.toolTrace);
+   const outputs=[...run.outputs,{personaId:persona.id,personaName:persona.name,providerId:toolProvider,model:toolModel,content:continuation.content||output}];
+   const status=followUpTasks.length?'running' as const:'completed' as const;
+   await db.agentRuns.update(run.id,{plan,outputs,toolTrace,status,updatedAt:now()});
+   await event('agent.tool.executed','Ferramenta aprovada e executada: '+tool.id,result.summary,run.id,'agent-run');
+   await event('agent.continuation.completed','Agente retomou após aprovação',JSON.stringify({providerId:toolProvider,model:toolModel,followUpTools:followUpTasks.map(t=>t.toolId)}).slice(0,4000),run.id,'agent-run');
+   for(const trace of continuation.toolTrace)await event('agent.tool.'+trace.status,'Ferramenta na continuação: '+trace.toolId,JSON.stringify({providerId:trace.providerId,model:trace.model,summary:trace.summary,input:trace.input}).slice(0,4000),run.id,'agent-run');
+   await load();await saveRecords();onNotice(followUpTasks.length?'Ferramenta executada. O agente continuou e solicitou novas aprovações.': 'Ferramenta executada e agente retomado com o resultado real.');
+  }catch(error){
+   const plan=run.plan.map(t=>t.id===item.id?{...t,status:executionSucceeded?'completed' as const:'failed' as const,error:executionSucceeded?'A ferramenta foi executada, mas a continuação falhou: '+String(error):String(error)}:t);
+   const toolTrace=(run.toolTrace||[]).map(trace=>trace.id===item.toolTraceId?{...trace,status:executionSucceeded?'executed' as const:'failed' as const,error:String(error),updatedAt:now()}:trace);
+   await db.agentRuns.update(run.id,{plan,toolTrace,status:'failed',updatedAt:now()});await event(executionSucceeded?'agent.continuation.failed':'agent.tool.failed',executionSucceeded?'Falha ao retomar agente após execução':'Falha na execução da ferramenta',String(error),run.id,'agent-run');await load();await saveRecords();onNotice(executionSucceeded?'A ferramenta foi executada, mas a continuação falhou: '+String(error):'Falha na ferramenta: '+String(error));
+  }finally{setRunBusy(false);}
+ };
  const submitVideo=async()=>{
   const finalVideoPrompt=videoPrompt.trim()||activeRunRecord?.videoPrompt?.trim()||'';
   if(!activeRunRecord||!finalVideoPrompt){onNotice('Crie um plano com prompt de vídeo antes de enviar.');return;}
