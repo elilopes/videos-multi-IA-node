@@ -70,9 +70,9 @@ jobs:
       - name: Check real CUDA matrix runner script syntax
         run: node --check scripts/test-real-diffusers-cuda-matrix.mjs
       - name: Check native Python worker syntax
-        run: python -m py_compile server/python/diffusers_worker.py server/diffusers_runtime_manager.py server/local_runtime_worker.py
+        run: python -m py_compile server/python/diffusers_worker.py server/python/transformers_llm_worker.py server/diffusers_runtime_manager.py server/local_runtime_worker.py
       - name: Check native runtime JavaScript syntax
-        run: node --check server/workflow-engine.mjs; node --check server/native-workflow-service.mjs; node --check server/native-node-library.mjs; node --check server/python-runtime-manager.mjs; node --check server/native-workflow-storage.mjs; node --check server/video-orchestrator.mjs; node --check server/index.mjs; node --check scripts/test-real-diffusers-inference.mjs
+        run: node --check server/workflow-engine.mjs; node --check server/native-workflow-service.mjs; node --check server/native-node-library.mjs; node --check server/python-runtime-manager.mjs; node --check server/transformers-runtime.mjs; node --check server/native-workflow-storage.mjs; node --check server/video-orchestrator.mjs; node --check server/index.mjs; node --check scripts/test-real-diffusers-inference.mjs
       - name: Check Tauri desktop backend
         run: cargo check --manifest-path src-tauri/Cargo.toml
 
@@ -92,9 +92,11 @@ jobs:
           node --check server/workflow-engine.mjs
           node --check server/native-workflow-service.mjs
           node --check server/native-node-library.mjs
+          node --check server/transformers-runtime.mjs
           node --check server/python-runtime-manager.mjs
           node --check server/native-workflow-storage.mjs
           node --check server/video-orchestrator.mjs
           node --check server/index.mjs
+          python -m py_compile server/python/transformers_llm_worker.py
           node --check scripts/test-real-diffusers-inference.mjs
           node --check scripts/test-real-diffusers-cuda-matrix.mjs
