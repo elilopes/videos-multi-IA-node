@@ -687,3 +687,8 @@ O Multi IA inclui um runtime local gerenciado baseado em llama.cpp. Importe arqu
 ## Runtime multimodal local
 
 Chat, visão com projetor mmproj, embeddings GGUF, transcrição local faster-whisper e agente de edição criativa podem usar os serviços locais do backend. Consulte [Runtime multimodal local](docs/LOCAL-MULTIMODAL-RUNTIME.md) para configuração e limites.
+
+
+## Fronteira Web/Desktop
+
+Este repositório é exclusivamente React + Node.js. O runtime Tauri, o crate Rust e as dependências @tauri-apps foram removidos daqui. A ponte do frontend é web-only; segredos continuam no vault Node. O adaptador IPC nativo está isolado em elilopes/gerar-videos-multi-IA-rust/tauri-adapter. Contratos de IA v1: contracts/ai/v1 e src/contracts/ai.ts.
