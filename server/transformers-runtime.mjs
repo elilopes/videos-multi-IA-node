@@ -168,8 +168,8 @@ export function createTransformersRuntime({ pythonRuntimeManager, modelsRoot = D
     try {
       const profile = await pythonRuntimeManager.getProfile(PROFILE_ID);
       if (!profile) return { engine: 'Hugging Face Transformers', profileId: PROFILE_ID, ready: false, provisioned: false, models };
-      const result = await pythonRuntimeManager.runProfile(PROFILE_ID, [workerPath], { timeout: 60000, input: JSON.stringify({ operation: 'inspect', payload: {} }) + '\\n' });
-      const line = result.stdout.trim().split(/\\r?\\n/).at(-1);
+      const result = await pythonRuntimeManager.runProfile(PROFILE_ID, [workerPath], { timeout: 60000, input: JSON.stringify({ operation: 'inspect', payload: {} }) + '\n' });
+      const line = result.stdout.trim().split(/\r?\n/).at(-1);
       const envelope = JSON.parse(line);
       if (!envelope.ok) throw new Error(envelope.error || 'Falha ao inspecionar o ambiente Transformers.');
       return { engine: 'Hugging Face Transformers', profileId: PROFILE_ID, ready: true, provisioned: true, models, ...envelope.data };
