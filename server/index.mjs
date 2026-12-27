@@ -595,7 +595,7 @@ const orchestratorVault = await readVault();
 const configuredVideoProviders = new Set(['kling','veo','runway','replicate','fal'].filter(id=>Boolean(orchestratorVault[id])));
 const projectData = await createProjectDataService({ dataPath: path.resolve(process.env.MULTIAI_PROJECT_DATA_PATH || path.join(ROOT, 'data', 'project-data.json')), encryptData: encrypt, decryptData: decrypt });
 const buildContext = ({projectId,sceneId,characterIds,environmentId,includeContinuity=true,includeReferenceImages=true}) => buildNarrativeContext(projectData.snapshot(projectId),{sceneId,characterIds,environmentId,includeContinuity,includeReferenceImages});
-const vectorIndex = await createVectorIndexService({ indexPath: path.resolve(process.env.MULTIAI_VECTOR_INDEX_PATH || path.join(ROOT, 'data', 'project-vectors.json')), embeddingModel: process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL || process.env.MULTIAI_GGUF_EMBEDDING_MODEL || 'text-embedding-3-small', embed: async input => { const transformerModel=String(process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL||''); if(transformerModel){ const result=await transformersRuntime.embeddings({id:transformerModel,input}); return result.data; } const localModel=String(process.env.MULTIAI_GGUF_EMBEDDING_MODEL||''); if(localModel){ await nativeLlmRuntime.loadModel({id:localModel,task:'embeddings'}); const result=await nativeLlmRuntime.embeddings({model:localModel,input}); return (result.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } const result=await providerCall('openai','/v1/embeddings','POST',{model:'text-embedding-3-small',input}); if(!result.ok) throw new Error('Embedding indisponível (HTTP '+result.status+').'); return (result.body?.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } });
+const vectorIndex = await createVectorIndexService({ indexPath: path.resolve(process.env.MULTIAI_VECTOR_INDEX_PATH || path.join(ROOT, 'data', 'project-vectors.json')), embeddingModel: process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL || process.env.MULTIAI_GGUF_EMBEDDING_MODEL || 'text-embedding-3-small', embed: async input => { const transformerModel=String(process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL||''); if(transformerModel){ const result=await transformersRuntime.embeddings({id:transformerModel,input}); return result.data; } const localModel=String(process.env.MULTIAI_GGUF_EMBEDDING_MODEL||''); if(localModel){ await nativeLlmRuntime.loadModel({id:localModel,task:'embeddings'}); const result=await nativeLlmRuntime.embeddings({model:localModel,input}); return (result.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } if(process.env.MULTIAI_ALLOW_REMOTE_EMBEDDINGS!=='true')throw new Error('Nenhum modelo local de embeddings está configurado. Defina MULTIAI_TRANSFORMERS_EMBEDDING_MODEL ou MULTIAI_GGUF_EMBEDDING_MODEL. Embeddings remotos estão desativados por padrão.'); const result=await providerCall('openai','/v1/embeddings','POST',{model:'text-embedding-3-small',input}); if(!result.ok) throw new Error('Embedding indisponível (HTTP '+result.status+').'); return (result.body?.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } });
 const objectStorage = createObjectStorageService({ root: path.resolve(process.env.MULTIAI_OBJECT_STORAGE_PATH || path.join(ROOT, 'data', 'object-storage')) });
 const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
 const videoAIUpscaling = createVideoAIUpscalingService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_AI_UPSCALE_PATH || path.join(ROOT, 'data', 'ai-upscales')) });
@@ -807,7 +807,7 @@ await librasRuntime.initialize().catch(error=>process.stderr.write('LIBRAS corpu
 const librasNeuralRuntime=createLibrasNeuralRuntime({root:path.resolve(process.env.MULTIAI_LIBRAS_NEURAL_PATH||path.join(ROOT,'models','libras-neural'))});
 const librasBlenderRuntime=createLibrasBlenderRuntime({workRoot:path.resolve(process.env.MULTIAI_LIBRAS_BLENDER_PATH||path.join(ROOT,'data','libras','blender'))});
 const vectorVaultState=await readVault().catch(()=>({}));
-if(vectorVaultState.openai){
+if(vectorVaultState.openai||process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL||process.env.MULTIAI_GGUF_EMBEDDING_MODEL){
   for(const projectId of projectData.projectIds()){
     const result=await vectorIndex.indexProject(projectId,projectData.snapshot(projectId)).catch(error=>({failed:1,error:error.message}));
     if(result.recovered||result.indexed||result.removed)process.stdout.write('Vector index recovery '+projectId+': '+JSON.stringify(result)+'\\n');
@@ -1224,7 +1224,7 @@ server.headersTimeout = 60 * 1000;
       const input = await bodyJson(req, 14 * 1024 * 1024);
       const result=await projectData.sync(input);
       const vaultState=await readVault();
-      const indexing=(vaultState.openai||process.env.MULTIAI_GGUF_EMBEDDING_MODEL)?await vectorIndex.indexProject(input.projectId,projectData.snapshot(input.projectId)).catch(error=>({indexed:0,unchanged:0,failed:1,error:error.message})):{indexed:0,unchanged:0,failed:0,skipped:true,reason:'Configure um modelo GGUF de embeddings local ou uma credencial OpenAI.'};
+      const indexing=(vaultState.openai||process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL||process.env.MULTIAI_GGUF_EMBEDDING_MODEL)?await vectorIndex.indexProject(input.projectId,projectData.snapshot(input.projectId)).catch(error=>({indexed:0,unchanged:0,failed:1,error:error.message})):{indexed:0,unchanged:0,failed:0,skipped:true,reason:'Configure um modelo local Transformers/GGUF de embeddings.'};
       return send(res,200,{...result,indexing});
     }
     if (url.pathname === '/api/project-data/events' && req.method === 'POST') {
@@ -1246,7 +1246,7 @@ server.headersTimeout = 60 * 1000;
       const input=await bodyJson(req,16384),projectId=String(input.projectId||'');
       if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))return send(res,400,{error:'projectId inválido.'});
       const vaultState=await readVault();
-      if(!vaultState.openai&&!process.env.MULTIAI_GGUF_EMBEDDING_MODEL)return send(res,409,{error:'Configure MULTIAI_GGUF_EMBEDDING_MODEL ou uma credencial OpenAI para reindexar embeddings.'});
+      if(!vaultState.openai&&!process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL&&!process.env.MULTIAI_GGUF_EMBEDDING_MODEL)return send(res,409,{error:'Configure MULTIAI_TRANSFORMERS_EMBEDDING_MODEL ou MULTIAI_GGUF_EMBEDDING_MODEL para gerar embeddings localmente. A API OpenAI só será usada quando explicitamente habilitada.'});
       const result=await vectorIndex.indexProject(projectId,projectData.snapshot(projectId));
       return send(res,200,{...result,stats:vectorIndex.stats(projectId)});
     }
