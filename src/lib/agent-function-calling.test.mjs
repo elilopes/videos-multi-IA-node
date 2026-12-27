@@ -18,9 +18,9 @@ test('Gemini builds functionDeclarations with native JSON schema types and parse
  const tools=buildProviderToolDefinitions('gemini',definitions);
  const properties=tools[0].functionDeclarations[0].parameters.properties;
  assert.deepEqual(Object.fromEntries(Object.entries(properties).map(([k,v])=>[k,v.type])),{query:'STRING',limit:'NUMBER',enabled:'BOOLEAN',filters:'ARRAY',options:'OBJECT'});
- const candidate={role:'model',parts:[{text:'Checking'},{functionCall:{name:'project_search',args:{query:'scene'}}}]};
+ const candidate={role:'model',parts:[{text:'Checking'},{text:'Still checking'},{functionCall:{name:'project_search',args:{query:'scene'}}}]};
  const parsed=parseProviderToolResponse('gemini',{candidates:[{content:candidate}]});
- assert.equal(parsed.content,'Checking');assert.deepEqual(parsed.calls,[{id:'gemini-call-0',name:'project_search',args:{query:'scene'}}]);assert.equal(parsed.assistantMessage,candidate);
+ assert.equal(parsed.content,'Checking\nStill checking');assert.deepEqual(parsed.calls,[{id:'gemini-call-0',name:'project_search',args:{query:'scene'}}]);assert.equal(parsed.assistantMessage,candidate);
  assert.deepEqual(createProviderToolResult('gemini',parsed.calls[0],'{"ok":true}'),{functionResponse:{name:'project_search',response:{result:'{"ok":true}'}}});
 });
 test('Claude builds input_schema, parses mixed text/tool_use and preserves assistant blocks',()=>{

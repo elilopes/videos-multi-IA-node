@@ -27,11 +27,11 @@ export function parseProviderToolResponse(providerId,raw){
  if(providerId==='gemini'){
   const assistantMessage=raw?.candidates?.[0]?.content||{role:'model',parts:[]};
   const parts=assistantMessage.parts||[];
-  return {content:parts.map(part=>part.text||'').filter(Boolean).join('\\n'),calls:parts.filter(part=>part.functionCall).map((part,index)=>({id:String(part.functionCall.id||('gemini-call-'+index)),name:String(part.functionCall.name||''),args:parseArguments(part.functionCall.args)})),assistantMessage};
+  return {content:parts.map(part=>part.text||'').filter(Boolean).join('\n'),calls:parts.filter(part=>part.functionCall).map((part,index)=>({id:String(part.functionCall.id||('gemini-call-'+index)),name:String(part.functionCall.name||''),args:parseArguments(part.functionCall.args)})),assistantMessage};
  }
  if(providerId==='claude'){
   const assistantMessage=raw?.content||[];
-  return {content:assistantMessage.filter(block=>block.type==='text').map(block=>block.text||'').join('\\n'),calls:assistantMessage.filter(block=>block.type==='tool_use').map(block=>({id:String(block.id||''),name:String(block.name||''),args:parseArguments(block.input)})),assistantMessage:{role:'assistant',content:assistantMessage}};
+  return {content:assistantMessage.filter(block=>block.type==='text').map(block=>block.text||'').join('\n'),calls:assistantMessage.filter(block=>block.type==='tool_use').map(block=>({id:String(block.id||''),name:String(block.name||''),args:parseArguments(block.input)})),assistantMessage:{role:'assistant',content:assistantMessage}};
  }
  throw new Error('Unsupported Function Calling provider: '+providerId);
 }
