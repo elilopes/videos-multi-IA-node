@@ -49,7 +49,7 @@ export function createTransformersRuntime({ pythonRuntimeManager, modelsRoot = D
   async function ensureProfile() {
     if (!profilePromise) profilePromise = (async () => {
       const torchPackages = parseList(process.env.MULTIAI_TRANSFORMERS_TORCH_PACKAGES, 'torch,torchvision');
-      const packages = parseList(process.env.MULTIAI_TRANSFORMERS_PACKAGES, 'transformers>=4.46,accelerate>=0.34,safetensors,huggingface_hub,Pillow');
+      const packages = parseList(process.env.MULTIAI_TRANSFORMERS_PACKAGES, 'transformers>=4.46,accelerate>=0.34,safetensors,huggingface_hub,sentence-transformers,Pillow');
       const profile = await pythonRuntimeManager.provisionProfile({
         profileId: PROFILE_ID,
         pythonVersion: process.env.MULTIAI_TRANSFORMERS_PYTHON_VERSION || '3.12',
