@@ -285,7 +285,7 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
    const plan=run.plan.map(t=>t.id===item.id?{...t,status:'completed' as const,output,toolResult:result,providerId:toolProvider,model:toolModel}:t).concat(followUpTasks);
    const toolTrace=(run.toolTrace||[]).map(trace=>trace.id===item.toolTraceId?{...trace,status:'executed' as const,summary:result.summary,resultPreview:JSON.stringify(result).slice(0,16000),updatedAt:now()}:trace).concat(continuation.toolTrace);
    const outputs=[...run.outputs,{personaId:persona.id,personaName:persona.name,providerId:toolProvider,model:toolModel,content:continuation.content||output}];
-   const status=followUpTasks.length?'running' as const:'completed' as const;
+   const hasRemainingTasks=plan.some(t=>['pending','approved','awaiting_approval','running'].includes(t.status));const status=hasRemainingTasks?'running' as const:'completed' as const;
    await db.agentRuns.update(run.id,{plan,outputs,toolTrace,status,updatedAt:now()});
    await event('agent.tool.executed','Ferramenta aprovada e executada: '+tool.id,result.summary,run.id,'agent-run');
    await event('agent.continuation.completed','Agente retomou após aprovação',JSON.stringify({providerId:toolProvider,model:toolModel,followUpTools:followUpTasks.map(t=>t.toolId)}).slice(0,4000),run.id,'agent-run');
