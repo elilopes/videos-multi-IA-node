@@ -1,6 +1,6 @@
 import { db } from './db';
 
-export type ProjectSearchHit = { collection:string; record:Record<string,unknown>; relevance:number };
+export type ProjectSearchHit = { collection:string; record:Record<string,unknown>; relevance:number; semantic?:number; lexical?:number; matchedContent?:string; matchedChunks?:number; sources?:string[]; rerank?:{semantic:number;lexical:number;termOverlap:number;exactPhrase:boolean} };
 const syncedSignatures=new Map<string,string>();
 const signature=(value:unknown)=>{const source=JSON.stringify(value);let hash=2166136261;for(let i=0;i<source.length;i++){hash^=source.charCodeAt(i);hash=Math.imul(hash,16777619);}return (hash>>>0).toString(16);};
 
