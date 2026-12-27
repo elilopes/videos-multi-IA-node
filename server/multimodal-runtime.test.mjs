@@ -34,8 +34,10 @@ test('audio transcription validates media and uses local Whisper queue',async()=
  assert.equal(job.id,'job-1'); assert.equal(jobs[0].model,'small');
  await assert.rejects(()=>runtime.transcribe({projectId:'../bad',mediaId:'media-1'}),/Projeto ou mídia inválidos/);
 });
-test('local agent planning returns proposals but never executes tools',async()=>{
+test('local agent planning validates explicit permissions and never executes tools',async()=>{
  const llm=fakeLlm(), runtime=createMultimodalRuntime({llm});
- const plan=await runtime.agentPlan({model:'agent-model',prompt:'inspect project',tools:[{id:'project.inspect'}]});
- assert.equal(plan.requiresHumanApproval,true); assert.equal(plan.executed,false); assert.deepEqual(plan.toolCalls,[]);
+ const plan=await runtime.agentPlan({model:'agent-model',prompt:'inspect project',permissions:['project:read']});
+ assert.equal(plan.requiresHumanApproval,false); assert.equal(plan.executed,false); assert.deepEqual(plan.toolCalls,[]);
+ assert.deepEqual(plan.permissionsGranted,['project:read']);
+ await assert.rejects(()=>runtime.agentPlan({model:'agent-model',prompt:'inspect project'}),/Nenhuma permissão de ferramenta/);
 });
