@@ -42,3 +42,27 @@ O backend mantém um modelo carregado por vez no processo llama-server. Trocar e
 - A rota de transcrição aceita somente IDs de projeto/mídia existentes e verifica o MIME do objeto.
 - O planejador de agentes não executa ferramentas. Alterações de projeto, timeline e geração de mídia continuam sujeitas à aprovação humana.
 - A capacidade real depende da arquitetura do modelo, do projetor, da versão do llama.cpp, da memória disponível e do suporte de GPU/driver. A integração de API não substitui testes de inferência com checkpoints reais.
+
+
+## Gerenciador de runtimes residentes
+
+O llama.cpp agora mantém instâncias independentes identificadas por `modelo + tarefa`. Chat, visão e embeddings podem permanecer carregados simultaneamente; chamadas seguintes reutilizam a instância correspondente. A seleção de visão é feita pelo conteúdo da mensagem (presença de imagem), evitando que uma instância de chat seja escolhida quando visão e chat do mesmo modelo estão residentes.
+
+- Limite padrão: 3 instâncias residentes, configurável por `MULTIAI_LLAMA_MAX_INSTANCES` (1–8).
+- O limite considera instâncias em inicialização e já prontas. Ao atingir o teto, a nova carga falha com HTTP 429; o gerenciador não descarrega silenciosamente modelos que possam estar em uso.
+- Cada instância informa tarefas, URL local, horário da última utilização e solicitações em andamento.
+- `unloadModel()` descarrega todas as instâncias; `unloadModel({id, task})` permite descarregar seletivamente. Uma instância com inferência ativa não pode ser descarregada.
+- Falha inesperada do processo remove a instância do registro residente. A inicialização simultânea da mesma combinação modelo/tarefa é deduplicada.
+
+## Homologação de modelos GGUF reais
+
+Os testes unitários simulam o processo e verificam pool, deduplicação, roteamento por modalidade e limite de instâncias. Para homologar checkpoints reais no computador de destino, configure:
+
+- `MULTIAI_GGUF_CHAT_MODEL`: ID de GGUF de geração de texto.
+- `MULTIAI_GGUF_VISION_MODEL`: ID de GGUF multimodal com mmproj compatível registrado.
+- `MULTIAI_GGUF_EMBEDDING_MODEL`: ID de GGUF treinado para embeddings.
+- `MULTIAI_GGUF_TEST_IMAGE`: caminho local de uma imagem de teste PNG/JPEG/WebP.
+- `MULTIAI_LLAMA_SERVER_PATH`: executável `llama-server` correspondente à build instalada.
+- `MULTIAI_LLAMA_MAX_INSTANCES`: número máximo de instâncias que a memória do equipamento comporta.
+
+Execute `npm run test:real-multimodal`. A suíte faz inferência de texto, descrição de imagem e embeddings de duas entradas; valida resposta textual, vetores finitos e dimensão consistente. O processo retorna código diferente de zero se alguma modalidade falhar. A aprovação depende de executar essa suíte no hardware e com os modelos reais do usuário; o CI sem esses pesos e sem a GPU-alvo não constitui homologação física.
