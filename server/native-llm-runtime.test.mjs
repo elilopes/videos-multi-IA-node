@@ -54,3 +54,58 @@ test('registers a matching GGUF multimodal projector and records its integrity',
     assert.equal(listed[0].projector.sha256, result.projector.sha256);
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
+
+import { EventEmitter } from 'node:events';
+
+function fakeProcess() {
+  const child = new EventEmitter();
+  child.stderr = new EventEmitter(); child.exitCode = null; child.signalCode = null;
+  child.kill = signal => { child.signalCode = signal; child.exitCode = 0; queueMicrotask(() => child.emit('exit', 0, signal)); return true; };
+  return child;
+}
+test('keeps chat, vision and embeddings runtimes resident concurrently and reuses matching instances', async () => {
+  const f = await fixture(), spawned = [];
+  try {
+    const runtime = createNativeLlmRuntime({
+      modelsRoot: f.root, maxInstances: 3, readinessTimeoutMs: 1000,
+      spawnImpl: () => { const child = fakeProcess(); spawned.push(child); return child; },
+      fetchImpl: async url => url.endsWith('/health')
+        ? { ok: true, status: 200 }
+        : { ok: true, status: 200, json: async () => url.endsWith('/v1/embeddings')
+          ? { data: [{ index: 0, embedding: [0.2, 0.3] }] }
+          : { choices: [{ message: { content: 'ok' } }] } }
+    });
+    await runtime.importModel({ sourcePath: f.source, id: 'pool-test', name: 'Pool test' });
+    await runtime.importProjector({ modelId: 'pool-test', sourcePath: f.source });
+    const chat = await runtime.loadModel({ id: 'pool-test', task: 'chat' });
+    const chatAgain = await runtime.loadModel({ id: 'pool-test', task: 'chat' });
+    const vision = await runtime.loadModel({ id: 'pool-test', task: 'vision' });
+    const embeddings = await runtime.loadModel({ id: 'pool-test', task: 'embeddings' });
+    assert.equal(chat.alreadyLoaded, false);
+    assert.equal(chatAgain.alreadyLoaded, true);
+    assert.equal(vision.loaded, true); assert.equal(embeddings.loaded, true);
+    assert.equal(spawned.length, 3, 'same task must not spawn a second server');
+    const status = await runtime.status();
+    assert.equal(status.instances.length, 3);
+    assert.deepEqual(new Set(status.instances.map(item => item.task)), new Set(['chat', 'vision', 'embeddings']));
+    await runtime.chat({ model: 'pool-test', messages: [{ role: 'user', content: 'hello' }] });
+    await runtime.chat({ model: 'pool-test', messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,aGVsbG8=' } }] }] });
+    await runtime.embeddings({ model: 'pool-test', input: ['hello'] });
+    assert.equal((await runtime.status()).instances.length, 3);
+    await runtime.unloadModel();
+    assert.equal((await runtime.status()).instances.length, 0);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+test('enforces the resident runtime limit without evicting active models', async () => {
+  const f = await fixture();
+  try {
+    const runtime = createNativeLlmRuntime({
+      modelsRoot: f.root, maxInstances: 1, readinessTimeoutMs: 1000,
+      spawnImpl: () => fakeProcess(), fetchImpl: async () => ({ ok: true, status: 200 })
+    });
+    await runtime.importModel({ sourcePath: f.source, id: 'limit-test' });
+    await runtime.loadModel({ id: 'limit-test', task: 'chat' });
+    await assert.rejects(() => runtime.loadModel({ id: 'limit-test', task: 'embeddings' }), error => error.status === 429);
+    assert.equal((await runtime.status()).instances.length, 1);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
