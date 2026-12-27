@@ -22,7 +22,7 @@ A síntese de voz (TTS) local não é fornecida por este runtime. Recursos de ge
 4. Para embeddings locais, configure `MULTIAI_GGUF_EMBEDDING_MODEL=<id-do-modelo>` no ambiente do backend. O modelo precisa ter sido treinado para embeddings; um modelo de chat comum não se torna um modelo de embeddings por ativar a flag.
 5. Para transcrição, instale o runtime faster-whisper e FFmpeg no Studio de legendas.
 
-O backend mantém um modelo carregado por vez no processo llama-server. Trocar entre chat, visão e embeddings descarrega o processo anterior e inicia o novo modo. Se o mesmo GGUF for usado em mais de uma tarefa, haverá recarga ao alternar. O índice vetorial mantém o identificador do modelo de embedding; ao trocar o modelo, execute a reindexação do projeto para evitar misturar dimensões ou espaços vetoriais.
+O gerenciador llama.cpp mantém instâncias separadas por combinação de modelo e tarefa, reutilizando processos residentes até o limite configurado. O índice vetorial mantém o identificador do modelo de embedding; ao trocar o modelo, execute a reindexação do projeto para evitar misturar dimensões ou espaços vetoriais.
 
 ## API local
 
@@ -66,3 +66,35 @@ Os testes unitários simulam o processo e verificam pool, deduplicação, roteam
 - `MULTIAI_LLAMA_MAX_INSTANCES`: número máximo de instâncias que a memória do equipamento comporta.
 
 Execute `npm run test:real-multimodal`. A suíte faz inferência de texto, descrição de imagem e embeddings de duas entradas; valida resposta textual, vetores finitos e dimensão consistente. O processo retorna código diferente de zero se alguma modalidade falhar. A aprovação depende de executar essa suíte no hardware e com os modelos reais do usuário; o CI sem esses pesos e sem a GPU-alvo não constitui homologação física.
+
+
+## Runtime Hugging Face Transformers
+
+O runtime Transformers é separado do servidor GGUF, mas compartilha o gerenciamento central de perfis Python/PyTorch do Multi IA. Ele executa checkpoints de diretórios Hugging Face com `config.json` e pesos `.safetensors`, `.bin`, `.pt` ou `.pth`.
+
+- Baixar repositórios Hugging Face por ID `organização/modelo`, revisão e token do backend (`HF_TOKEN` ou `HUGGING_FACE_HUB_TOKEN`).
+- Registrar pastas de modelos já existentes sem duplicar centenas de GB.
+- Inventariar pesos, arquitetura, tipo de modelo, formato e tamanho; validar a presença de configuração e pesos.
+- Inferência de texto com `AutoTokenizer` e `AutoModelForCausalLM`.
+- Embeddings com `AutoModel`, mean pooling mascarado e normalização L2.
+- Visão com `AutoProcessor` e `AutoModelForImageTextToText`, com fallback para `AutoModelForVision2Seq`.
+- `trust_remote_code=False`: repositórios que exigem executar código Python remoto não são habilitados implicitamente.
+- Perfil isolado `transformers-llm` (configurável por `MULTIAI_TRANSFORMERS_PYTHON_PROFILE`) e cache Hugging Face sob a biblioteca local de modelos.
+
+Variáveis principais:
+
+- `MULTIAI_TRANSFORMERS_PYTHON_VERSION=3.12`
+- `MULTIAI_TRANSFORMERS_TORCH_PACKAGES=torch,torchvision`
+- `MULTIAI_TRANSFORMERS_PACKAGES=transformers>=4.46,accelerate>=0.34,safetensors,huggingface_hub,Pillow`
+- `MULTIAI_TORCH_INDEX_URL` para escolher o índice oficial da build PyTorch/CPU/CUDA compatível com o equipamento.
+- `MULTIAI_TRANSFORMERS_MAX_RESIDENT=2` para limitar os modelos Transformers mantidos na memória.
+
+Rotas adicionadas:
+
+- `GET /api/local-ai/transformers/status` e `GET /api/local-ai/transformers/models`.
+- `POST /api/local-ai/transformers/download` e `POST /api/local-ai/transformers/register`.
+- `POST /api/local-ai/transformers/:id/validate`, `/load` e `/unload`.
+- `POST /api/local-ai/transformers/generate`, `/embeddings` e `/vision`.
+- As rotas multimodais unificadas `/api/local-ai/chat`, `/vision` e `/embeddings` aceitam `engine: "transformers"` e ID de modelo registrado; sem esse seletor, preservam o caminho GGUF já existente.
+
+O worker Python é persistente e mantém um cache de modelos por caminho e tarefa. O limite de modelos residentes é configurável; a primeira operação provisiona o perfil Python isolado e pode baixar dependências. A disponibilidade real de CUDA, dtype e arquitetura depende da versão de PyTorch/Transformers e do hardware local. A suíte automatizada valida o registro e inventário de checkpoints com fixtures; a inferência real requer pesos e execução no equipamento de destino.
