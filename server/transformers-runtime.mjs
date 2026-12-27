@@ -164,8 +164,18 @@ export function createTransformersRuntime({ pythonRuntimeManager, modelsRoot = D
     return invoke('vision', { modelPath: item.modelPath, imageBase64, prompt, maxTokens, device, dtype }, { timeout: 600000 });
   }
   async function status() {
-    try { const runtime = await invoke('inspect', {}, { timeout: 60000 }); return { engine: 'Hugging Face Transformers', profileId: PROFILE_ID, ready: true, ...runtime }; }
-    catch (error) { return { engine: 'Hugging Face Transformers', profileId: PROFILE_ID, ready: false, error: error.message, models: await listModels() }; }
+    const models = await listModels();
+    try {
+      const profile = await pythonRuntimeManager.getProfile(PROFILE_ID);
+      if (!profile) return { engine: 'Hugging Face Transformers', profileId: PROFILE_ID, ready: false, provisioned: false, models };
+      const result = await pythonRuntimeManager.runProfile(PROFILE_ID, [workerPath], { timeout: 60000, input: JSON.stringify({ operation: 'inspect', payload: {} }) + '\\n' });
+      const line = result.stdout.trim().split(/\\r?\\n/).at(-1);
+      const envelope = JSON.parse(line);
+      if (!envelope.ok) throw new Error(envelope.error || 'Falha ao inspecionar o ambiente Transformers.');
+      return { engine: 'Hugging Face Transformers', profileId: PROFILE_ID, ready: true, provisioned: true, models, ...envelope.data };
+    } catch (error) {
+      return { engine: 'Hugging Face Transformers', profileId: PROFILE_ID, ready: false, provisioned: true, error: error.message, models };
+    }
   }
   return { listModels, registerLocal, downloadModel, validateModel, load, unload, generate, embeddings, vision, status };
 }
