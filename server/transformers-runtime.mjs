@@ -87,7 +87,7 @@ export function createTransformersRuntime({ pythonRuntimeManager, modelsRoot = D
     let config;
     try { config = JSON.parse(await fs.readFile(configPath, 'utf8')); }
     catch { throw Object.assign(new Error('config.json ausente ou inválido no diretório do modelo.'), { status: 415 }); }
-    const entries = await fs.readdir(resolved, { withFileTypes: true });
+    const weightInventory = await inspectWeights(resolved);
     const hasWeights = weightInventory.files.length > 0;
     if (!hasWeights) throw Object.assign(new Error('Nenhum peso .safetensors/.bin/.pt foi encontrado na pasta do modelo.'), { status: 415 });
     const data = await readRegistry(), previous = data.models.find(item => item.id === key);
