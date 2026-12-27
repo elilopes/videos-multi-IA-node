@@ -31,6 +31,7 @@ def load_model(payload):
     from transformers import AutoTokenizer, AutoModel, AutoModelForCausalLM
     model_path = str(Path(payload["modelPath"]).resolve())
     task = payload.get("task", "text-generation")
+    sentence_transformer = task == "embeddings" and (Path(model_path) / "modules.json").is_file()
     key = model_key(model_path, task)
     if key in CACHE:
         CACHE[key]["lastUsed"] = __import__("time").time()
@@ -45,9 +46,14 @@ def load_model(payload):
         kwargs["device_map"] = "auto"
     if dtype_name != "auto":
         kwargs["torch_dtype"] = dtype
-    tokenizer = None if task == "vision" else AutoTokenizer.from_pretrained(model_path, local_files_only=True, trust_remote_code=False)
+    tokenizer = None if task == "vision" or sentence_transformer else AutoTokenizer.from_pretrained(model_path, local_files_only=True, trust_remote_code=False)
     if task == "text-generation":
         model = AutoModelForCausalLM.from_pretrained(model_path, **kwargs)
+    elif task == "embeddings" and sentence_transformer:
+        from sentence_transformers import SentenceTransformer
+        model = SentenceTransformer(model_path, device=None if device == "auto" else ("cuda" if device == "cuda" else device), trust_remote_code=False)
+        CACHE[key] = {"model": model, "tokenizer": None, "task": task, "sentenceTransformer": True, "lastUsed": __import__("time").time()}
+        return {"loaded": True, "alreadyLoaded": False, "modelPath": model_path, "task": task, "device": str(model.device), "sentenceTransformer": True, "resident": len(CACHE)}
     elif task == "embeddings":
         model = AutoModel.from_pretrained(model_path, **kwargs)
     elif task == "vision":
@@ -106,6 +112,9 @@ def run(payload):
         texts = p.get("input") or []
         if isinstance(texts, str): texts = [texts]
         if not texts or len(texts) > 128: raise ValueError("Informe entre 1 e 128 textos para embeddings.")
+        if item.get("sentenceTransformer"):
+            vectors = item["model"].encode(texts, batch_size=16, convert_to_numpy=True, normalize_embeddings=True).tolist()
+            return {"data": vectors, "dimensions": len(vectors[0])}
         vectors = []
         for start in range(0, len(texts), 16):
             encoded = item["tokenizer"](texts[start:start+16], padding=True, truncation=True, max_length=8192, return_tensors="pt")
