@@ -1,6 +1,7 @@
 import { db, makeId, now } from './db';
 import { searchProjectHistory, syncProjectSnapshot, recordProjectEvent } from './project-sync';
 import { importScriptAssets } from './script-asset-import';
+import { assertToolExecutionAllowed } from './agent-execution-control.mjs';
 import { isProviderEnabled } from './provider-preferences';
 import type { Project, Scene, Character } from './types';
 
@@ -22,8 +23,11 @@ export const agentStudioTools = [
 const clean=(v:unknown)=>typeof v==='string'?v.trim():v==null?'':String(v).trim();
 async function projectExists(id:string):Promise<Project>{const p=await db.projects.get(id);if(!p)throw new Error('Projeto não encontrado.');return p;}
 
-export async function executeAgentTool(args:{toolId:AgentToolId;input:AgentToolInput;projectId:string;providerId:string;model:string;personaId?:string}):Promise<{summary:string;data?:unknown;createdIds?:string[]}>{
- const {toolId,input,projectId,providerId,model,personaId}=args;const project=await projectExists(projectId);
+export async function executeAgentTool(args:{toolId:AgentToolId;input:AgentToolInput;projectId:string;providerId:string;model:string;personaId?:string;allowedToolIds:AgentToolId[];approvalGranted?:boolean}):Promise<{summary:string;data?:unknown;createdIds?:string[]}>{
+ const {toolId,input,projectId,providerId,model,personaId,allowedToolIds,approvalGranted}=args;
+ const definition=agentStudioTools.find(tool=>tool.id===toolId);if(!definition)throw new Error('Ferramenta não registrada: '+toolId);
+ assertToolExecutionAllowed({toolId,allowedToolIds,requiresApproval:definition.approval,approvalGranted:Boolean(approvalGranted)});
+ const project=await projectExists(projectId);
  if(toolId==='project.inspect'){
   const remoteJobs=await fetch('/api/video-orchestrator/jobs?projectId='+encodeURIComponent(projectId),{credentials:'same-origin'}).then(async response=>{const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Falha ao consultar histórico do orquestrador.');return Array.isArray(data.jobs)?data.jobs:[];}).catch(()=>[]);
   const [scenes,characters,scripts,assets,media,videos,workflows,production,sequences,events]=await Promise.all([
