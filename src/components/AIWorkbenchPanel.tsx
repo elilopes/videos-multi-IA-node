@@ -11,8 +11,9 @@ type ProviderId='openai'|'gemini'|'claude'|'openai-compatible';
 type Persona={id:string;projectId:string;name:string;role:string;description:string;systemPrompt:string;providerId?:ProviderId;model?:string;capabilities:string[];toolPermissions?:AgentToolId[];enabled:boolean;updatedAt:string};
 type Crew={id:string;projectId:string;name:string;personaIds:string[];coordinatorPersonaId?:string;enabled:boolean;updatedAt:string};
 type AgentToolTrace={id:string;toolId:AgentToolId;status:'requested'|'executed'|'awaiting_approval'|'rejected'|'failed';providerId:ProviderId;model:string;input:AgentToolInput;summary?:string;resultPreview?:string;error?:string;createdAt:string;updatedAt:string};
-type AgentTask={id:string;personaId:string;objective:string;status:'pending'|'approved'|'rejected'|'running'|'awaiting_approval'|'completed'|'failed';output?:string;providerId?:string;model?:string;error?:string;toolId?:AgentToolId;toolInput?:AgentToolInput;toolResult?:unknown;toolTraceId?:string};
-type AgentRun={id:string;projectId:string;title:string;request:string;videoPrompt?:string;status:'draft'|'approved'|'running'|'completed'|'failed';plan:AgentTask[];outputs:Array<{personaId:string;personaName:string;providerId:string;model:string;content:string}>;toolTrace?:AgentToolTrace[];createdAt:string;updatedAt:string};
+type AgentContinuation={providerId:ProviderId;model:string;system:string;messages:any[];geminiContents:any[];claudeMessages:any[];pendingCalls:Array<{id:string;name:string;toolId:AgentToolId;traceId:string}>;pendingResponses:any[];toolResults:Record<string,{content:string;status:'executed'|'rejected'}>;totalCalls:number;iterationsUsed:number};
+type AgentTask={id:string;personaId:string;objective:string;status:'pending'|'approved'|'rejected'|'running'|'awaiting_approval'|'completed'|'failed';output?:string;providerId?:string;model?:string;error?:string;toolId?:AgentToolId;toolInput?:AgentToolInput;toolResult?:unknown;toolTraceId?:string;toolCallId?:string};
+type AgentRun={id:string;projectId:string;title:string;request:string;videoPrompt?:string;status:'draft'|'approved'|'running'|'completed'|'failed';plan:AgentTask[];outputs:Array<{personaId:string;personaName:string;providerId:string;model:string;content:string}>;toolTrace?:AgentToolTrace[];continuation?:AgentContinuation;createdAt:string;updatedAt:string};
 type Comparison={id:string;projectId:string;prompt:string;results:Array<{providerId:string;model:string;content?:string;error?:string;durationMs:number}>;createdAt:string};
 type Props={project:Project;scenes:Scene[];characters:Character[];onRefresh:()=>Promise<void>;onNotice:(message:string)=>void};
 
@@ -46,16 +47,16 @@ async function callText(providerId:ProviderId,model:string,system:string,user:st
 }
 
 const functionName=(id:AgentToolId)=>id.replace(/[^a-zA-Z0-9_]/g,'_');
-async function callTextWithTools(providerId:ProviderId,model:string,system:string,user:string,allowedTools:AgentToolId[],options:{executeReadTool?:(toolId:AgentToolId,input:AgentToolInput)=>Promise<unknown>;maxIterations?:number;maxToolCalls?:number}={}){
+async function callTextWithTools(providerId:ProviderId,model:string,system:string,user:string,allowedTools:AgentToolId[],options:{executeReadTool?:(toolId:AgentToolId,input:AgentToolInput)=>Promise<unknown>;maxIterations?:number;maxToolCalls?:number;resume?:AgentContinuation}={}){
  const definitions=agentStudioTools.filter(tool=>allowedTools.includes(tool.id as AgentToolId)).map(tool=>({id:tool.id as AgentToolId,name:functionName(tool.id as AgentToolId),description:tool.description,approval:Boolean(tool.approval),parameters:{type:'object',properties:{objective:{type:'string'},query:{type:'string'},script:{type:'string'},scenes:{type:'array',items:{type:'object'}},assets:{type:'array',items:{type:'object'}},prompt:{type:'string'},workflowId:{type:'string'},sceneId:{type:'string'},documentId:{type:'string'},sequenceId:{type:'string'},sequenceTitle:{type:'string'},clips:{type:'array',items:{type:'object'}},audioTracks:{type:'array',items:{type:'object'}},visualEdits:{type:'array',items:{type:'object'}},versionId:{type:'string'},changeReason:{type:'string'},durationSeconds:{type:'number'},resolution:{type:'string'},quality:{type:'string'},strategy:{type:'string'},providerId:{type:'string'},genre:{type:'string'},format:{type:'string'},targetDuration:{type:'string'}},additionalProperties:true}}));
  const toolTrace:AgentToolTrace[]=[];
  if(!definitions.length)return {...await callText(providerId,model,system,user),toolCalls:[] as Array<{toolId:AgentToolId;input:AgentToolInput;traceId:string}>,toolTrace};
- const byName=new Map(definitions.map(t=>[t.name,t]));const maxIterations=Math.max(1,Math.min(4,options.maxIterations??4));const maxToolCalls=Math.max(1,Math.min(8,options.maxToolCalls??8));const pending:Array<{toolId:AgentToolId;input:AgentToolInput;traceId:string}>=[];let totalCalls=0,content='';
+ const byName=new Map(definitions.map(t=>[t.name,t]));const maxIterations=Math.max(1,Math.min(4,options.maxIterations??4));const maxToolCalls=Math.max(1,Math.min(8,options.maxToolCalls??8));const pending:Array<{toolId:AgentToolId;input:AgentToolInput;traceId:string;callId:string;callName:string}>=[];let totalCalls=options.resume?.totalCalls||0,content='';
  const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),45000);
- const messages:any[]=[{role:'system',content:system},{role:'user',content:user}],geminiContents:any[]=[{role:'user',parts:[{text:user}]}],claudeMessages:any[]=[{role:'user',content:user}];
+ const messages:any[]=options.resume?.messages||[{role:'system',content:system},{role:'user',content:user}],geminiContents:any[]=options.resume?.geminiContents||[{role:'user',parts:[{text:user}]}],claudeMessages:any[]=options.resume?.claudeMessages||[{role:'user',content:user}];
  const request=async(body:any,endpoint:string)=>{const response=await fetch('/api/providers/request',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({providerId,endpoint,method:'POST',body}),signal:controller.signal});const data=await response.json().catch(()=>({}));if(!response.ok||!data.ok)throw new Error(data.error||data.body?.error?.message||'Falha no Function Calling de '+providerNames[providerId]);return typeof data.body==='string'?JSON.parse(data.body):data.body;};
  try{
-  for(let iteration=0;iteration<maxIterations;iteration++){
+  for(let iteration=options.resume?.iterationsUsed||0;iteration<maxIterations;iteration++){
    let raw:any,calls:any[]=[];
    if(providerId==='openai'||providerId==='openai-compatible'){
     raw=await request({model,messages,tools:definitions.map(t=>({type:'function',function:{name:t.name,description:t.description,parameters:t.parameters}})),tool_choice:'auto',parallel_tool_calls:true,temperature:0.2},'/v1/chat/completions');
@@ -63,7 +64,7 @@ async function callTextWithTools(providerId:ProviderId,model:string,system:strin
     if(!calls.length){updateRouteHealth(providerId,true,0);return {content,toolCalls:pending,toolTrace};}messages.push(message);
    }else if(providerId==='gemini'){
     raw=await request({systemInstruction:{parts:[{text:system}]},contents:geminiContents,tools:[{functionDeclarations:definitions.map(t=>({name:t.name,description:t.description,parameters:{type:'OBJECT',properties:Object.fromEntries(Object.entries(t.parameters.properties).map(([k,v]:any)=>[k,{type:['scenes','assets','clips','audioTracks','visualEdits'].includes(k)?'ARRAY':k==='durationSeconds'?'NUMBER':'STRING',description:v.description||k}]))}}))}],toolConfig:{functionCallingConfig:{mode:'AUTO'}},generationConfig:{temperature:0.2}},'/v1beta/models/'+encodeURIComponent(model)+':generateContent');
-    const candidate=raw.candidates?.[0]?.content,parts=candidate?.parts||[];content=parts.map((x:any)=>x.text||'').filter(Boolean).join('\n');calls=parts.filter((x:any)=>x.functionCall).map((x:any)=>({name:x.functionCall.name,args:x.functionCall.args||{}}));
+    const candidate=raw.candidates?.[0]?.content,parts=candidate?.parts||[];content=parts.map((x:any)=>x.text||'').filter(Boolean).join('\n');calls=parts.filter((x:any)=>x.functionCall).map((x:any)=>({id:makeId(),name:x.functionCall.name,args:x.functionCall.args||{}}));
     if(!calls.length){updateRouteHealth(providerId,true,0);return {content,toolCalls:pending,toolTrace};}geminiContents.push(candidate);
    }else{
     raw=await request({model,max_tokens:3500,system,messages:claudeMessages,tools:definitions.map(t=>({name:t.name,description:t.description,input_schema:t.parameters})),tool_choice:{type:'auto'}},'/v1/messages');
@@ -76,13 +77,13 @@ async function callTextWithTools(providerId:ProviderId,model:string,system:strin
     const definition=byName.get(call.name);if(!definition)throw new Error('O provedor solicitou uma ferramenta fora do catálogo autorizado.');
     const input=call.args;if(!input||typeof input!=='object'||Array.isArray(input)||JSON.stringify(input).length>128*1024)throw new Error('Argumentos inválidos ou maiores que 128 KiB para '+definition.id+'.');
     totalCalls++;const trace:AgentToolTrace={id:makeId(),toolId:definition.id,status:'requested',providerId,model,input:input as AgentToolInput,createdAt:now(),updatedAt:now()};toolTrace.push(trace);
-    if(definition.approval){trace.status='awaiting_approval';trace.updatedAt=now();pending.push({toolId:definition.id,input:input as AgentToolInput,traceId:trace.id});continue;}
+    if(definition.approval){trace.status='awaiting_approval';trace.updatedAt=now();pending.push({toolId:definition.id,input:input as AgentToolInput,traceId:trace.id,callId:call.id,callName:call.name});continue;}
     if(!options.executeReadTool)throw new Error('Executor de leitura não foi fornecido para '+definition.id+'.');
     try{const result=await options.executeReadTool(definition.id,input as AgentToolInput);const serialized=JSON.stringify(result??null);const bounded=serialized.length>16000?serialized.slice(0,16000)+' [resultado truncado]':serialized;trace.status='executed';trace.summary=typeof (result as any)?.summary==='string'?(result as any).summary:'Ferramenta de leitura executada.';trace.resultPreview=bounded;trace.updatedAt=now();
      if(providerId==='openai'||providerId==='openai-compatible')responses.push({role:'tool',tool_call_id:call.id,content:bounded});else if(providerId==='gemini')responses.push({functionResponse:{name:call.name,response:{result:bounded}}});else responses.push({type:'tool_result',tool_use_id:call.id,content:bounded});
     }catch(error){trace.status='failed';trace.error=String(error);trace.updatedAt=now();throw error;}
    }
-   if(pending.length){updateRouteHealth(providerId,true,0);return {content,toolCalls:pending,toolTrace};}
+   if(pending.length){updateRouteHealth(providerId,true,0);const continuation:AgentContinuation={providerId,model,system,messages,geminiContents,claudeMessages,pendingCalls:pending.map(({callId,callName,toolId,traceId})=>({id:callId,name:callName,toolId,traceId})),pendingResponses:responses,toolResults:{},totalCalls,iterationsUsed:iteration+1};return {content,toolCalls:pending,toolTrace,continuation};}
    if(!responses.length)throw new Error('O provedor não produziu resultados de ferramentas utilizáveis.');
    if(providerId==='openai'||providerId==='openai-compatible')messages.push(...responses);else if(providerId==='gemini')geminiContents.push({role:'user',parts:responses});else claudeMessages.push({role:'user',content:responses});
   }
@@ -90,6 +91,11 @@ async function callTextWithTools(providerId:ProviderId,model:string,system:strin
  }catch(error){updateRouteHealth(providerId,false,0);if(controller.signal.aborted)throw new Error('Function Calling excedeu o tempo limite de 45 segundos.');throw error;}finally{clearTimeout(timeout);}
 }
 
+function providerToolResult(continuation:AgentContinuation,call:{id:string;name:string;toolId:AgentToolId;traceId:string},content:string){
+ if(continuation.providerId==='openai'||continuation.providerId==='openai-compatible')return {role:'tool',tool_call_id:call.id,content};
+ if(continuation.providerId==='gemini')return {functionResponse:{name:call.name,response:{result:content}}};
+ return {type:'tool_result',tool_use_id:call.id,content};
+}
 function enabledProviders(){return providers.filter(id=>isProviderEnabled(id));}
 function modelFor(id:ProviderId){if(id!=='openai-compatible')return defaults[id];try{return JSON.parse(localStorage.getItem('multiai-provider-openai-compatible')||'{}').model||defaults[id];}catch{return defaults[id];}}
 function routeHealth(){try{return JSON.parse(localStorage.getItem('multiai-ai-route-health')||'{}') as Record<string,{latency:number;failures:number;lastFailure?:number}>;}catch{return {};}}
