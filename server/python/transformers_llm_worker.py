@@ -12,7 +12,10 @@ def model_key(path, task):
 
 def unload(key=None):
     import torch
-    keys = [key] if key else list(CACHE.keys())
+    if key and isinstance(key, tuple):
+        keys = [item for item in CACHE if item.startswith(key[0] + "::") and (key[1] is None or item.endswith("::" + key[1]))]
+    else:
+        keys = [key] if key else list(CACHE.keys())
     removed = []
     for item in keys:
         record = CACHE.pop(item, None)
@@ -83,7 +86,7 @@ def run(payload):
     if op == "load":
         return load_model(p)
     if op == "unload":
-        key = model_key(p["modelPath"], p.get("task", "text-generation")) if p.get("modelPath") else None
+        key = (str(Path(p["modelPath"]).resolve()), p.get("task")) if p.get("modelPath") else None
         return unload(key)
     if op == "generate":
         import torch
