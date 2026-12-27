@@ -5,6 +5,7 @@ import { hydrateProjectSnapshot, recordProjectEvent, searchProjectHistory, syncP
 import { isProviderEnabled } from '../lib/provider-preferences';
 import type { Character, Project, Scene } from '../lib/types';
 import { agentStudioTools, executeAgentTool, type AgentToolId, type AgentToolInput } from '../lib/agent-tools';
+import { buildProviderToolDefinitions, createProviderToolResult, parseProviderToolResponse } from '../lib/agent-function-calling.mjs';
 import PromptQualityPanel from './PromptQualityPanel';
 
 type ProviderId='openai'|'gemini'|'claude'|'openai-compatible';
@@ -59,17 +60,17 @@ async function callTextWithTools(providerId:ProviderId,model:string,system:strin
   for(let iteration=options.resume?.iterationsUsed||0;iteration<maxIterations;iteration++){
    let raw:any,calls:any[]=[];
    if(providerId==='openai'||providerId==='openai-compatible'){
-    raw=await request({model,messages,tools:definitions.map(t=>({type:'function',function:{name:t.name,description:t.description,parameters:t.parameters}})),tool_choice:'auto',parallel_tool_calls:true,temperature:0.2},'/v1/chat/completions');
-    const message=raw.choices?.[0]?.message||{};content=typeof message.content==='string'?message.content:'';calls=(message.tool_calls||[]).map((x:any)=>({id:x.id,name:x.function?.name,args:typeof x.function?.arguments==='string'?JSON.parse(x.function.arguments):x.function?.arguments||{}}));
-    if(!calls.length){updateRouteHealth(providerId,true,0);return {content,toolCalls:pending,toolTrace};}messages.push(message);
+    raw=await request({model,messages,tools:buildProviderToolDefinitions(providerId,definitions),tool_choice:'auto',parallel_tool_calls:true,temperature:0.2},'/v1/chat/completions');
+    const parsed=parseProviderToolResponse(providerId,raw);content=parsed.content;calls=parsed.calls;
+    if(!calls.length){updateRouteHealth(providerId,true,0);return {content,toolCalls:pending,toolTrace};}messages.push(parsed.assistantMessage);
    }else if(providerId==='gemini'){
-    raw=await request({systemInstruction:{parts:[{text:system}]},contents:geminiContents,tools:[{functionDeclarations:definitions.map(t=>({name:t.name,description:t.description,parameters:{type:'OBJECT',properties:Object.fromEntries(Object.entries(t.parameters.properties).map(([k,v]:any)=>[k,{type:['scenes','assets','clips','audioTracks','visualEdits'].includes(k)?'ARRAY':k==='durationSeconds'?'NUMBER':'STRING',description:v.description||k}]))}}))}],toolConfig:{functionCallingConfig:{mode:'AUTO'}},generationConfig:{temperature:0.2}},'/v1beta/models/'+encodeURIComponent(model)+':generateContent');
-    const candidate=raw.candidates?.[0]?.content,parts=candidate?.parts||[];content=parts.map((x:any)=>x.text||'').filter(Boolean).join('\n');calls=parts.filter((x:any)=>x.functionCall).map((x:any)=>({id:makeId(),name:x.functionCall.name,args:x.functionCall.args||{}}));
-    if(!calls.length){updateRouteHealth(providerId,true,0);return {content,toolCalls:pending,toolTrace};}geminiContents.push(candidate);
+    raw=await request({systemInstruction:{parts:[{text:system}]},contents:geminiContents,tools:buildProviderToolDefinitions(providerId,definitions),toolConfig:{functionCallingConfig:{mode:'AUTO'}},generationConfig:{temperature:0.2}},'/v1beta/models/'+encodeURIComponent(model)+':generateContent');
+    const parsed=parseProviderToolResponse(providerId,raw);content=parsed.content;calls=parsed.calls;
+    if(!calls.length){updateRouteHealth(providerId,true,0);return {content,toolCalls:pending,toolTrace};}geminiContents.push(parsed.assistantMessage);
    }else{
-    raw=await request({model,max_tokens:3500,system,messages:claudeMessages,tools:definitions.map(t=>({name:t.name,description:t.description,input_schema:t.parameters})),tool_choice:{type:'auto'}},'/v1/messages');
-    const blocks=raw.content||[];content=blocks.filter((x:any)=>x.type==='text').map((x:any)=>x.text).join('\n');calls=blocks.filter((x:any)=>x.type==='tool_use').map((x:any)=>({id:x.id,name:x.name,args:x.input||{}}));
-    if(!calls.length){updateRouteHealth(providerId,true,0);return {content,toolCalls:pending,toolTrace};}claudeMessages.push({role:'assistant',content:blocks});
+    raw=await request({model,max_tokens:3500,system,messages:claudeMessages,tools:buildProviderToolDefinitions(providerId,definitions),tool_choice:{type:'auto'}},'/v1/messages');
+    const parsed=parseProviderToolResponse(providerId,raw);content=parsed.content;calls=parsed.calls;
+    if(!calls.length){updateRouteHealth(providerId,true,0);return {content,toolCalls:pending,toolTrace};}claudeMessages.push(parsed.assistantMessage);
    }
    if(totalCalls+calls.length>maxToolCalls)throw new Error('O agente excedeu o limite de '+maxToolCalls+' chamadas de ferramentas por execução.');
    const responses:any[]=[];
@@ -80,7 +81,7 @@ async function callTextWithTools(providerId:ProviderId,model:string,system:strin
     if(definition.approval){trace.status='awaiting_approval';trace.updatedAt=now();pending.push({toolId:definition.id,input:input as AgentToolInput,traceId:trace.id,callId:call.id,callName:call.name});continue;}
     if(!options.executeReadTool)throw new Error('Executor de leitura não foi fornecido para '+definition.id+'.');
     try{const result=await options.executeReadTool(definition.id,input as AgentToolInput);const serialized=JSON.stringify(result??null);const bounded=serialized.length>16000?serialized.slice(0,16000)+' [resultado truncado]':serialized;trace.status='executed';trace.summary=typeof (result as any)?.summary==='string'?(result as any).summary:'Ferramenta de leitura executada.';trace.resultPreview=bounded;trace.updatedAt=now();
-     if(providerId==='openai'||providerId==='openai-compatible')responses.push({role:'tool',tool_call_id:call.id,content:bounded});else if(providerId==='gemini')responses.push({functionResponse:{name:call.name,response:{result:bounded}}});else responses.push({type:'tool_result',tool_use_id:call.id,content:bounded});
+     responses.push(createProviderToolResult(providerId,call,bounded));
     }catch(error){trace.status='failed';trace.error=String(error);trace.updatedAt=now();throw error;}
    }
    if(pending.length){updateRouteHealth(providerId,true,0);const continuation:AgentContinuation={providerId,model,system,messages,geminiContents,claudeMessages,pendingCalls:pending.map(({callId,callName,toolId,traceId})=>({id:callId,name:callName,toolId,traceId})),pendingResponses:responses,toolResults:{},totalCalls,iterationsUsed:iteration+1};if(JSON.stringify(continuation).length>512*1024)throw new Error('O histórico nativo excedeu o limite seguro de 512 KiB e não pode ser persistido.');return {content,toolCalls:pending,toolTrace,continuation};}
@@ -91,11 +92,7 @@ async function callTextWithTools(providerId:ProviderId,model:string,system:strin
  }catch(error){updateRouteHealth(providerId,false,0);if(controller.signal.aborted)throw new Error('Function Calling excedeu o tempo limite de 45 segundos.');throw error;}finally{clearTimeout(timeout);}
 }
 
-function providerToolResult(continuation:AgentContinuation,call:{id:string;name:string;toolId:AgentToolId;traceId:string},content:string){
- if(continuation.providerId==='openai'||continuation.providerId==='openai-compatible')return {role:'tool',tool_call_id:call.id,content};
- if(continuation.providerId==='gemini')return {functionResponse:{name:call.name,response:{result:content}}};
- return {type:'tool_result',tool_use_id:call.id,content};
-}
+function providerToolResult(continuation:AgentContinuation,call:{id:string;name:string;toolId:AgentToolId;traceId:string},content:string){return createProviderToolResult(continuation.providerId,call,content);}
 function enabledProviders(){return providers.filter(id=>isProviderEnabled(id));}
 function modelFor(id:ProviderId){if(id!=='openai-compatible')return defaults[id];try{return JSON.parse(localStorage.getItem('multiai-provider-openai-compatible')||'{}').model||defaults[id];}catch{return defaults[id];}}
 function routeHealth(){try{return JSON.parse(localStorage.getItem('multiai-ai-route-health')||'{}') as Record<string,{latency:number;failures:number;lastFailure?:number}>;}catch{return {};}}
