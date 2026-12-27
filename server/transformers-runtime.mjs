@@ -17,7 +17,7 @@ async function inspectWeights(directory) {
       const full = path.join(base, entry.name);
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) await walk(full, depth + 1);
-      else if (entry.isFile() && /\\.(safetensors|bin|pt|pth)$/i.test(entry.name)) {
+      else if (entry.isFile() && /\.(safetensors|bin|pt|pth)$/i.test(entry.name)) {
         const stat = await fs.stat(full); totalBytes += stat.size;
         files.push({ path: path.relative(directory, full).split(path.sep).join('/'), sizeBytes: stat.size });
       }
