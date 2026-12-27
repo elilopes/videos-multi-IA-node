@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invokeDesktop } from './platformBridge';
 type ProviderId='openai'|'gemini'|'claude'|'openai-compatible';
 type Selection={providerId:ProviderId;model:string};
 type SourceMessage={id:string;role:'user'|'assistant';content:string;createdAt?:string};

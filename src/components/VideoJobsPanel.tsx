@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { invokeDesktop, isDesktopNative } from '../lib/platformBridge';
 import { db } from '../lib/db';
 import type { GeneratedVideo } from '../lib/types';
 import { isProviderEnabled, subscribeProviderPreferences } from '../lib/provider-preferences';
@@ -22,7 +22,7 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
  const [preferenceVersion,setPreferenceVersion]=useState(0);
  const [orchestrationJobs,setOrchestrationJobs]=useState<Array<{id:string;projectId:string;status:string;videoId:string;videoJobId?:string;sceneId?:string;variant:number;variantsCount:number;providerId?:string;fallbackFrom?:string;error?:string;providerProgress?:number;reservedCost?:number|null;resultUrl?:string|null;resultStorageUri?:string|null;localRuntime?:string;durationSeconds?:number;resolution?:string;prompt?:string}>>([]);
  const [videoId,setVideoId]=useState(videos[0]?.id||'');
- const [providerId,setProviderId]=useState<'automatic'|'kling'|'veo'|'runway'|'replicate'|'fal'|'local'>(isTauri()?'kling':'automatic');
+ const [providerId,setProviderId]=useState<'automatic'|'kling'|'veo'|'runway'|'replicate'|'fal'|'local'>(isDesktopNative()?'kling':'automatic');
  const [offlineModelId,setOfflineModelId]=useState('wan21');
  const [localRuntime,setLocalRuntime]=useState<'diffusers'|'native'>(()=>readOfflineRuntime('wan21'));
  const [diffusersOffload,setDiffusersOffload]=useState<'none'|'model'|'sequential'>('model');
@@ -89,8 +89,8 @@ export default function VideoJobsPanel({projectId,videos,onNotice,onRefresh}:{pr
  const extendVeoJob=async(job:Job)=>{const extensionPrompt=(extensionPrompts[job.id]||'').trim();if(!extensionPrompt){onNotice('Descreva como a cena deve continuar.');return;}setExtensionBusy(job.id);try{const response=await fetch('/api/video-jobs/'+((job as any).videoJobId||job.id)+'/extend',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({prompt:extensionPrompt})});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha ao solicitar extensão Veo.');setExtensionPrompts(current=>({...current,[job.id]:''}));onNotice('Extensão Veo enviada. O trecho adicional será salvo como um novo recurso, sem substituir o vídeo original.');await refresh();}catch(error){onNotice(error instanceof Error?error.message:'Falha ao estender vídeo.');}finally{setExtensionBusy(null);}};
  const continueKlingJob=async(job:Job)=>{const continuationPrompt=(extensionPrompts[job.id]||'').trim();if(!continuationPrompt){onNotice('Descreva como a ação deve continuar no próximo trecho.');return;}setExtensionBusy(job.id);try{const response=await fetch('/api/video-jobs/'+((job as any).videoJobId||job.id)+'/continue',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({prompt:continuationPrompt,durationSeconds:Number(continuationDurations[job.id]||5),resolution:job.resolution||'720p',keepOriginalAudio:true})});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha ao solicitar continuação Kling.');setExtensionPrompts(current=>({...current,[job.id]:''}));onNotice('Novo trecho Kling O1 enviado. Ele será salvo separadamente; use a timeline para unir os segmentos.');await refresh();}catch(error){onNotice(error instanceof Error?error.message:'Falha ao continuar vídeo Kling.');}finally{setExtensionBusy(null);}};
  const refreshProviderAccountStatus=async()=>{setProviderAccountBusy(true);setProviderAccountError('');try{const response=await fetch('/api/provider-accounts/status',{credentials:'same-origin'});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha ao consultar saldos.');setProviderAccountStatus(data.providers||[]);}catch(error){setProviderAccountError(error instanceof Error?error.message:'Falha ao consultar saldos dos provedores.');}finally{setProviderAccountBusy(false);}};
- useEffect(()=>{if(!isTauri())void refreshProviderAccountStatus();},[preferenceVersion]);
- const desktop=isTauri();
+ useEffect(()=>{if(!isDesktopNative())void refreshProviderAccountStatus();},[preferenceVersion]);
+ const desktop=isDesktopNative();
  const transitionPromptExample='A pessoa começa parada na posição da primeira imagem, caminha naturalmente em direção à direita, gira o corpo e termina exatamente na pose e posição da segunda imagem. Preservando rosto, roupas, proporções corporais e cenário. Movimento contínuo, natural e cinematográfico, sem cortes.';
  const refresh=async()=>{
   let next:Job[]=[];

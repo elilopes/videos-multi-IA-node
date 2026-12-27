@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invokeDesktop } from './platformBridge';
 type Provider='openai'|'gemini'|'claude'|'openai-compatible';
 function parse(text:string){const a=text.indexOf('{'),b=text.lastIndexOf('}');if(a<0||b<a)throw new Error('O modelo não retornou JSON válido.');return JSON.parse(text.slice(a,b+1));}
 export async function runScriptStudioNative(input:{task:'generate'|'analyze';providerId:Provider;model:string;idea?:string;script?:string;genre?:string;format?:string;targetDuration?:string;audience?:string;tone?:string;language?:string}){
@@ -11,7 +11,7 @@ export async function runScriptStudioNative(input:{task:'generate'|'analyze';pro
  else if(providerId==='claude'){endpoint='/v1/messages';authMode='x-api-key';body={model,max_tokens:7000,temperature:0.35,system,messages:[{role:'user',content:payload}]};extract=r=>(r.content||[]).map((x:any)=>x.text||'').join('\n');}
  else{endpoint='/v1beta/models/'+encodeURIComponent(model)+':generateContent';authMode='x-goog-api-key';body={systemInstruction:{parts:[{text:system}]},contents:[{role:'user',parts:[{text:payload}]}],generationConfig:{temperature:0.35,maxOutputTokens:7000,responseMimeType:'application/json'}};extract=r=>(r.candidates?.[0]?.content?.parts||[]).map((x:any)=>x.text||'').join('\n');}
  let response=await invoke<{status:number;ok:boolean;body:string}>('secure_provider_request',{providerId,baseUrl,endpoint,method:'POST',authMode,body});
- if(providerId==='openai-compatible'&&!response.ok&&[400,422].includes(response.status)){const retry={...body};delete retry.response_format;response=await invoke('secure_provider_request',{providerId,baseUrl,endpoint,method:'POST',authMode,body:retry}) as typeof response;}
+ if(providerId==='openai-compatible'&&!response.ok&&[400,422].includes(response.status)){const retry={...body};delete retry.response_format;response=await invokeDesktop('secure_provider_request',{providerId,baseUrl,endpoint,method:'POST',authMode,body:retry}) as typeof response;}
  const raw=JSON.parse(response.body||'{}');if(!response.ok)throw new Error(raw.error?.message||raw.message||'Falha no provedor (HTTP '+response.status+').');
  const result=parse(extract(raw));
  if(input.task==='generate'&&(typeof result.fullScript!=='string'||!result.fullScript.trim()))throw new Error('O modelo não retornou o roteiro integral.');

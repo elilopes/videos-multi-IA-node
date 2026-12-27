@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { isTauri } from '@tauri-apps/api/core';
+import { isDesktopNative } from '../lib/platformBridge';
 import { runScriptStudioNative } from '../lib/script-studio-native';
 import { db, makeId, now } from '../lib/db';
 import { importScriptAssets } from '../lib/script-asset-import';
@@ -46,7 +46,7 @@ export default function ScriptStudioPanel({projectId,projectTitle,onNotice}:{pro
   try{
    const payload={task,projectId,providerId,model,idea:task==='generate'?source:undefined,script:task==='analyze'?source:undefined,genre,format,targetDuration,audience,tone,language};
    let generated:any;
-   if(isTauri())generated=await runScriptStudioNative(payload as any);
+   if(isDesktopNative())generated=await runScriptStudioNative(payload as any);
    else{const response=await fetch('/api/script-studio',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha ao executar a tarefa.');generated=data.result;}
    setResult(generated);setSourceText(source);setSavedDocumentId('');setApprovedForImport(false);onNotice(task==='generate'?'Roteiro gerado. Revise o conteúdo e salve no projeto.':'Análise concluída. Revise os ativos extraídos e salve no projeto.');
   }catch(error){onNotice(error instanceof Error?error.message:'Falha ao consultar o provedor.');}
