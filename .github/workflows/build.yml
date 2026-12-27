@@ -46,7 +46,7 @@ jobs:
           node-version: 22
       - name: Install Node dependencies
         run: npm install
-      - name: Build frontend assets required by Tauri
+      - name: Build Web frontend on Windows
         run: npm run build
       - name: Run native workflow and persistent-worker tests
         run: npm run test:workflow
@@ -73,8 +73,6 @@ jobs:
         run: python -m py_compile server/python/diffusers_worker.py server/python/transformers_llm_worker.py server/diffusers_runtime_manager.py server/local_runtime_worker.py
       - name: Check native runtime JavaScript syntax
         run: node --check server/workflow-engine.mjs; node --check server/native-workflow-service.mjs; node --check server/native-node-library.mjs; node --check server/python-runtime-manager.mjs; node --check server/transformers-runtime.mjs; node --check server/native-workflow-storage.mjs; node --check server/video-orchestrator.mjs; node --check server/index.mjs; node --check scripts/test-real-diffusers-inference.mjs
-      - name: Check Tauri desktop backend
-        run: cargo check --manifest-path src-tauri/Cargo.toml
 
 
   macos-check:
