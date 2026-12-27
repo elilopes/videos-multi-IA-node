@@ -46,7 +46,7 @@ def load_model(payload):
         kwargs["device_map"] = {"": "cpu"}
     if dtype_name != "auto":
         kwargs["torch_dtype"] = dtype
-    tokenizer = AutoTokenizer.from_pretrained(model_path, local_files_only=True, trust_remote_code=False)
+    tokenizer = None if task == "vision" else AutoTokenizer.from_pretrained(model_path, local_files_only=True, trust_remote_code=False)
     if task == "text-generation":
         model = AutoModelForCausalLM.from_pretrained(model_path, **kwargs)
     elif task == "embeddings":
@@ -73,6 +73,13 @@ def run(payload):
     if op == "inspect":
         import torch, transformers
         return {"torch": torch.__version__, "transformers": transformers.__version__, "cudaAvailable": torch.cuda.is_available(), "cudaDevices": [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())], "mpsAvailable": bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available()), "maxResident": MAX_RESIDENT, "resident": len(CACHE)}
+    if op == "download":
+        from huggingface_hub import snapshot_download
+        repo_id = str(p.get("repoId", ""))
+        if "/" not in repo_id or len(repo_id) > 200: raise ValueError("Repositório Hugging Face inválido.")
+        destination = str(Path(p["destination"]).resolve())
+        snapshot = snapshot_download(repo_id=repo_id, revision=p.get("revision") or "main", local_dir=destination, token=os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or None, local_files_only=False)
+        return {"downloaded": True, "repoId": repo_id, "revision": p.get("revision") or "main", "path": snapshot}
     if op == "load":
         return load_model(p)
     if op == "unload":
