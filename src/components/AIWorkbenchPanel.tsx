@@ -286,7 +286,7 @@ export default function AIWorkbenchPanel({project,scenes,characters,onRefresh,on
    }else{await db.agentRuns.update(run.id,{plan,toolTrace,updatedAt:now()});await load();await saveRecords();}
    if(item.toolTraceId)await event(decision==='rejected'?'agent.tool.rejected':'agent.tool.approval_granted','Decisão sobre ferramenta: '+(item.toolId||''),decision,run.id,'agent-run');
    setTaskObjectiveDrafts(d=>({...d,[item.id]:objective}));onNotice(decision==='approved'?'Tarefa aprovada para execução.':'Tarefa rejeitada; o agente receberá essa decisão.');
-  }catch(error){onNotice('Não foi possível registrar a decisão: '+String(error));}finally{setRunBusy(false);}
+  }catch(error){const current=await db.agentRuns.get(run.id);if(current?.continuation&&current.continuation.pendingCalls.length&&current.continuation.pendingCalls.every(call=>Boolean(current.continuation?.toolResults[call.id])))await db.agentRuns.update(run.id,{status:'failed',updatedAt:now()});await load();onNotice('Não foi possível concluir a continuação: '+String(error));}finally{setRunBusy(false);}
  };
   const approveAndExecute=async(run:AgentRun)=>{
   if(run.plan.some(t=>t.status==='pending')){onNotice('Revise cada tarefa e aprove ou rejeite individualmente antes de executar.');return;}if(!run.plan.some(t=>t.status==='approved')){onNotice('Não há tarefas aprovadas para executar.');return;}
