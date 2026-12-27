@@ -807,7 +807,7 @@ await librasRuntime.initialize().catch(error=>process.stderr.write('LIBRAS corpu
 const librasNeuralRuntime=createLibrasNeuralRuntime({root:path.resolve(process.env.MULTIAI_LIBRAS_NEURAL_PATH||path.join(ROOT,'models','libras-neural'))});
 const librasBlenderRuntime=createLibrasBlenderRuntime({workRoot:path.resolve(process.env.MULTIAI_LIBRAS_BLENDER_PATH||path.join(ROOT,'data','libras','blender'))});
 const vectorVaultState=await readVault().catch(()=>({}));
-if(vectorVaultState.openai||process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL||process.env.MULTIAI_GGUF_EMBEDDING_MODEL){
+if(process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL||process.env.MULTIAI_GGUF_EMBEDDING_MODEL||(process.env.MULTIAI_ALLOW_REMOTE_EMBEDDINGS==='true'&&vectorVaultState.openai)){
   for(const projectId of projectData.projectIds()){
     const result=await vectorIndex.indexProject(projectId,projectData.snapshot(projectId)).catch(error=>({failed:1,error:error.message}));
     if(result.recovered||result.indexed||result.removed)process.stdout.write('Vector index recovery '+projectId+': '+JSON.stringify(result)+'\\n');
@@ -1224,7 +1224,7 @@ server.headersTimeout = 60 * 1000;
       const input = await bodyJson(req, 14 * 1024 * 1024);
       const result=await projectData.sync(input);
       const vaultState=await readVault();
-      const indexing=(vaultState.openai||process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL||process.env.MULTIAI_GGUF_EMBEDDING_MODEL)?await vectorIndex.indexProject(input.projectId,projectData.snapshot(input.projectId)).catch(error=>({indexed:0,unchanged:0,failed:1,error:error.message})):{indexed:0,unchanged:0,failed:0,skipped:true,reason:'Configure um modelo local Transformers/GGUF de embeddings.'};
+      const indexing=(process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL||process.env.MULTIAI_GGUF_EMBEDDING_MODEL||(process.env.MULTIAI_ALLOW_REMOTE_EMBEDDINGS==='true'&&vaultState.openai))?await vectorIndex.indexProject(input.projectId,projectData.snapshot(input.projectId)).catch(error=>({indexed:0,unchanged:0,failed:1,error:error.message})):{indexed:0,unchanged:0,failed:0,skipped:true,reason:'Configure um modelo local Transformers/GGUF de embeddings.'};
       return send(res,200,{...result,indexing});
     }
     if (url.pathname === '/api/project-data/events' && req.method === 'POST') {
@@ -1246,7 +1246,7 @@ server.headersTimeout = 60 * 1000;
       const input=await bodyJson(req,16384),projectId=String(input.projectId||'');
       if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))return send(res,400,{error:'projectId inválido.'});
       const vaultState=await readVault();
-      if(!vaultState.openai&&!process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL&&!process.env.MULTIAI_GGUF_EMBEDDING_MODEL)return send(res,409,{error:'Configure MULTIAI_TRANSFORMERS_EMBEDDING_MODEL ou MULTIAI_GGUF_EMBEDDING_MODEL para gerar embeddings localmente. A API OpenAI só será usada quando explicitamente habilitada.'});
+      if(!process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL&&!process.env.MULTIAI_GGUF_EMBEDDING_MODEL&&!(process.env.MULTIAI_ALLOW_REMOTE_EMBEDDINGS==='true'&&vaultState.openai))return send(res,409,{error:'Configure MULTIAI_TRANSFORMERS_EMBEDDING_MODEL ou MULTIAI_GGUF_EMBEDDING_MODEL para gerar embeddings localmente. A API OpenAI só será usada quando explicitamente habilitada.'});
       const result=await vectorIndex.indexProject(projectId,projectData.snapshot(projectId));
       return send(res,200,{...result,stats:vectorIndex.stats(projectId)});
     }
