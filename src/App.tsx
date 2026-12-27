@@ -250,7 +250,7 @@ export default function App() {
           if(!selected)throw new Error('Selecione um checkpoint Transformers instalado na página Provedores de IA.');
           const multimodalMessages=[{role:'system',content:systemPrompt},...history];
           const endpoint=imageReferences.length?'/api/local-ai/vision':'/api/local-ai/chat';
-          const body=imageReferences.length?{engine:'transformers',model:chatModel,prompt:multimodalMessages.map(item=>item.role.toUpperCase()+': '+item.content).join('\\n\\n'),image:imageReferences[0].dataUrl,maxTokens:2048}:{engine:'transformers',model:chatModel,messages:multimodalMessages,temperature:0.7,maxTokens:2048};
+          const body=imageReferences.length?{engine:'transformers',model:chatModel,prompt:multimodalMessages.map(item=>item.role.toUpperCase()+': '+item.content).join('\n\n'),image:imageReferences[0].dataUrl,maxTokens:2048}:{engine:'transformers',model:chatModel,messages:multimodalMessages,temperature:0.7,maxTokens:2048};
           const response=await fetch(endpoint,{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
           const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha na inferência local Transformers.');
           answer=data.choices?.[0]?.message?.content||data.text||'';
