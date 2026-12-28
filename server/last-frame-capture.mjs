@@ -32,7 +32,7 @@ async function runFfmpeg(binary,input,output,timeoutMs){
  });
 }
 
-export function createLastFrameCaptureService({objectStorage,projectData,ffmpegPath=process.env.MULTIAI_FFMPEG_PATH||'ffmpeg',timeoutMs=60000}={}){
+export function createLastFrameCaptureService({objectStorage,projectData,fetchVideo=null,ffmpegPath=process.env.MULTIAI_FFMPEG_PATH||'ffmpeg',timeoutMs=60000}={}){
  if(!objectStorage||!projectData)throw new TypeError('Last-frame capture requires objectStorage and projectData.');
  const capture=async({job,remote={}}={})=>{
   const projectId=String(job?.projectId||''),sceneId=String(job?.sceneId||'');
@@ -53,6 +53,10 @@ export function createLastFrameCaptureService({objectStorage,projectData,ffmpegP
     await fs.copyFile(stored.path,input);
    }else if(source.startsWith('file://')){
     const filePath=new URL(source);await fs.copyFile(filePath,input);
+   }else if(source.startsWith('gs://')){
+    if(typeof fetchVideo!=='function')return {status:'skipped',reason:'gcs-download-not-configured'};
+    const response=await fetchVideo(source,{projectId,jobId:job.id});
+    await writeResponse(response,input);
    }else{
     const url=new URL(source);
     if(url.protocol!=='https:')return {status:'skipped',reason:'unsupported-video-uri'};
