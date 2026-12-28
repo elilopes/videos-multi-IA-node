@@ -35,7 +35,7 @@ test('captures and persists the last frame, then remains idempotent for the same
   const service=createLastFrameCaptureService({objectStorage,projectData,ffmpegPath:ffmpeg});
   const job={id:'job_a',projectId:'project_a',sceneId:'scene_a',videoId:'video_a',providerId:'local',model:'fixture',resultUrl:'/api/storage/objects/video_asset?projectId=project_a'};
   const result=await service.capture({job});
-  assert.equal(result.status,'captured');assert.equal(storedScene.lastFrameJobId,'job_a');assert.match(storedScene.lastFrameImage,/^data:image\\/jpeg;base64,/);assert.equal(objects.get('frame_asset_1').subarray(0,2).toString('hex'),'ffd8');
+  assert.equal(result.status,'captured');assert.equal(storedScene.lastFrameJobId,'job_a');assert.match(storedScene.lastFrameImage,/^data:image\/jpeg;base64,/);assert.equal(objects.get('frame_asset_1').subarray(0,2).toString('hex'),'ffd8');
   assert.deepEqual(await service.capture({job}),{status:'already-captured',sceneId:'scene_a',jobId:'job_a'});
  }finally{await rm(root,{recursive:true,force:true});}
 });
