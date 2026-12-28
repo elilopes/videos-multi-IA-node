@@ -62,8 +62,8 @@ export async function buildSemanticProjectContext({ projectData, vectorIndex, pr
 }
 export async function fitContextWithinTokenBudget({ baseText = '', additionalText = '', maxTokens = 700 } = {}) {
   const budget = clamp(Number(maxTokens) || 700, 64, 8000);
-  const base = safeText(baseText);
-  const additional = safeText(additionalText);
+  const base = String(baseText || '').replace(/[ \\t]+/g, ' ').trim();
+  const additional = String(additionalText || '').replace(/[ \\t]+/g, ' ').trim();
   const measure = async value => countTokens(value);
   const baseMeasure = await measure(base);
   let selectedBase = base, used = baseMeasure.count, truncated = false;
