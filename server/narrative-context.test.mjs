@@ -49,3 +49,11 @@ test('uses only an explicitly linked previous-scene last frame for visual contin
  const without=buildNarrativeContext(snapshot,{sceneId:'current',includeReferenceImages:false});
  assert.equal(without.referenceImages.sceneContinuity.length,0);
 });
+
+test('includes approved temporary visual changes without rewriting permanent identity',()=>{
+ const result=buildNarrativeContext({projectId:'p',collections:{characters:[{id:'c',name:'Lia',appearance:'Cabelo curto',wardrobe:'Casaco azul',temporaryVisualChanges:'Molhada pela chuva'}]}},{characterIds:['c']});
+ assert.equal(result.characters[0].temporaryVisualChanges,'Molhada pela chuva');
+ assert.match(result.promptAppendix,/Alterações visuais temporárias aprovadas: Molhada pela chuva/);
+ assert.equal(result.characters[0].appearance,'Cabelo curto');
+ assert.equal(result.characters[0].wardrobe,'Casaco azul');
+});
