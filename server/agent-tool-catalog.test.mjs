@@ -19,7 +19,7 @@ test('project search is scoped to the project supplied by the server execution c
  const projectData={projectIds:()=>['p1'],snapshot:()=>({collections:{},events:[]}),retrieve:(projectId,query,options)=>{searched={projectId,query,options};return {results:[]};}};
  const catalog=createAgentToolCatalog({projectData,videoOrchestrator:{list:()=>[],enqueue:async()=>({})},nativeWorkflowService:{list:()=>[],get:()=>null},runScriptStudio:async()=>({result:{}})});
  const result=await catalog.tools.find(item=>item.id==='project.search').execute({projectId:'p1',actorId:'admin',input:{query:'character'},idempotencyKey:'x'});
- assert.deepEqual(searched,{projectId:'p1',query:'character',options:{limit:20}});
+ assert.deepEqual(searched,{projectId:'p1',query:'character',options:{limit:30}});
  assert.deepEqual(result,{results:[]});
 });
 
