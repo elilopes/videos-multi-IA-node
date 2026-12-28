@@ -858,7 +858,7 @@ const { createAgentProviderAdapter } = await import('./agent-provider-adapters.m
 const { createAgentToolCatalog } = await import('./agent-tool-catalog.mjs');
 const { createAgentExecutionService } = await import('./agent-execution-service.mjs');
 const { createAgentProfileStore, restrictAgentToolAllowlist } = await import('./agent-profile-store.mjs');
-const agentCatalog = createAgentToolCatalog({ projectData, videoOrchestrator, nativeWorkflowService, runScriptStudio });
+const agentCatalog = createAgentToolCatalog({ projectData, vectorIndex, videoOrchestrator, nativeWorkflowService, runScriptStudio });
 const agentProfileStore = createAgentProfileStore({filePath:path.resolve(process.env.MULTIAI_AGENT_PROFILES_PATH||path.join(ROOT,'data','agent-profiles.json')),tools:agentCatalog.tools,projectIds:()=>projectData.projectIds()});
 await agentProfileStore.initialize();
 const agentAdapter = createAgentProviderAdapter({ providerCall, nativeLlmRuntime });
