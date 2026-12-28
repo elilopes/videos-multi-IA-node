@@ -76,8 +76,7 @@ export default function CharacterMemoryPanel({projectId,characters,onNotice,onRe
   const character=getCharacter(s.characterId);if(!character){onNotice('Personagem não encontrado.');return;}
   setBusy(s.id);
   try{
-   const additions=[...s.narrativeEvents,...s.temporaryVisualChanges.map(x=>'Estado visual temporário (não altera identidade): '+x)];
-   const after={...character,evolution:append(character.evolution||'',additions,'• '),continuityNotes:append(character.continuityNotes||'',s.summary?[s.summary]:[],'Síntese narrativa: '),updatedAt:now()};
+   const after={...character,evolution:append(character.evolution||'',s.narrativeEvents,'• '),temporaryVisualChanges:append(character.temporaryVisualChanges||'',s.temporaryVisualChanges,'• '),continuityNotes:append(character.continuityNotes||'',s.summary?[s.summary]:[],'Síntese narrativa: '),updatedAt:now()};
    await makeVersion(character,after,'narrative','Evolução narrativa aprovada: '+character.name,s.evidenceMessageIds,s.evidence,s.id);
    await onRefresh();onNotice('Evolução narrativa aprovada. A identidade visual permanente não foi alterada.');
   }catch(e){onNotice(e instanceof Error?e.message:'Falha ao aprovar evolução narrativa.');}finally{setBusy('');}
@@ -146,7 +145,7 @@ export default function CharacterMemoryPanel({projectId,characters,onNotice,onRe
    return <article className="conversation-row" key={'history-'+character.id}><div className="memory-suggestion"><strong>{character.name} · {history.length} versões</strong><select value={chosen.id} onChange={e=>setSelectedCompare(x=>({...x,[character.id]:e.target.value}))}>{history.map(v=><option key={v.id} value={v.id}>v{v.version} · {v.changeType} · {new Date(v.createdAt).toLocaleString('pt-BR')}</option>)}</select>
     <div className="version-compare"><div><b>Antes</b>{chosen.before.referenceImage?<img src={chosen.before.referenceImage} alt="Imagem anterior" style={{width:'100%',maxWidth:220,maxHeight:220,objectFit:'contain'}}/>:<p>Sem imagem</p>}<small>{chosen.before.appearance||chosen.before.visualIdentity||'Identidade não registrada'}</small></div><div><b>Depois</b>{chosen.after.referenceImage?<img src={chosen.after.referenceImage} alt="Imagem posterior" style={{width:'100%',maxWidth:220,maxHeight:220,objectFit:'contain'}}/>:<p>Sem imagem</p>}<small>{chosen.after.appearance||chosen.after.visualIdentity||'Identidade não registrada'}</small></div></div>
     <p>{chosen.title}</p>{chosen.evidenceMessageIds.length>0&&<small>Mensagens de origem: {chosen.evidenceMessageIds.join(', ')}</small>}
-    <button className="secondary-button" disabled={busy===chosen.id||!chosen.before.id} onClick={()=>void revert(chosen)}>{chosen.before.id?'Reverter para estado anterior a esta versão':'Versão inicial · sem estado anterior'}</button>
+    <button className="secondary-button" disabled={busy===chosen.id||!chosen.before.id||history.some(item=>item.revertsVersionId===chosen.id)} onClick={()=>void revert(chosen)}>{!chosen.before.id?'Versão inicial · sem estado anterior':history.some(item=>item.revertsVersionId===chosen.id)?'Versão já revertida':'Reverter para estado anterior a esta versão'}</button>
    </div></article>;
   })}
  </section>;
