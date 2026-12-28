@@ -22,7 +22,7 @@ async function writeResponse(response,target){
 }
 async function runFfmpeg(binary,input,output,timeoutMs){
  await new Promise((resolve,reject)=>{
-  const child=spawn(binary,['-hide_banner','-loglevel','error','-y','-sseof','-0.5','-i',input,'-frames:v','1','-vf','scale=min(640\,iw):-2','-q:v','5',output],{stdio:['ignore','ignore','pipe'],windowsHide:true});
+  const child=spawn(binary,['-hide_banner','-loglevel','error','-y','-sseof','-0.5','-i',input,'-frames:v','1','-vf','scale=min(640\\,iw):-2','-q:v','5',output],{stdio:['ignore','ignore','pipe'],windowsHide:true});
   let stderr='';let settled=false;
   const timer=setTimeout(()=>{child.kill('SIGKILL');finish(fail('Tempo limite excedido ao extrair o último frame.','LAST_FRAME_TIMEOUT'));},timeoutMs);
   const finish=error=>{if(settled)return;settled=true;clearTimeout(timer);error?reject(error):resolve();};
