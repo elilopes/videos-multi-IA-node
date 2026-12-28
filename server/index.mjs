@@ -609,12 +609,14 @@ const projectData = await createProjectDataService({
   }
 });
 const buildContext = ({projectId,sceneId,characterIds,environmentId,includeContinuity=true,includeReferenceImages=true}) => buildNarrativeContext(projectData.snapshot(projectId),{sceneId,characterIds,environmentId,includeContinuity,includeReferenceImages});
-const { buildSemanticProjectContext } = await import('./semantic-context.mjs');
+const { buildSemanticProjectContext, fitContextWithinTokenBudget } = await import('./semantic-context.mjs');
 const buildContextWithSemantic = async ({ projectId, sceneId, characterIds, environmentId, includeContinuity = true, includeReferenceImages = true, query = '', maxContextTokens = 700 }) => {
   const context = buildContext({ projectId, sceneId, characterIds, environmentId, includeContinuity, includeReferenceImages });
   const semantic = await buildSemanticProjectContext({ projectData, vectorIndex, projectId, query, maxTokens: maxContextTokens });
+  const fitted = await fitContextWithinTokenBudget({ baseText: context.promptAppendix, additionalText: semantic.text, maxTokens: maxContextTokens });
+  context.promptAppendix = fitted.text;
   context.semanticRetrieval = semantic;
-  if (semantic.text) context.promptAppendix = [context.promptAppendix, semantic.text].filter(Boolean).join('\n\n');
+  context.contextBudget = fitted;
   return context;
 };
 const configuredTransformerEmbeddingModel=String(process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL||'');
