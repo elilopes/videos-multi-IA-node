@@ -38,9 +38,10 @@ test('approval persists evidence-backed character changes and version snapshot',
   await assert.rejects(service.approve({ projectId: 'p1', suggestionId: 'a'.repeat(24) }), /Somente sugestões pendentes/);
 });
 
-test('approval rejects suggestions whose source evidence is no longer in project history', async () => {
+test('approval rejects suggestions without detector-verified evidence excerpts', async () => {
   const { state, service } = fixture();
   state.collections.messages = [];
+  state.collections.narrativeSuggestions[0].evidence = [];
   await assert.rejects(service.approve({ projectId: 'p1', suggestionId: 'a'.repeat(24) }), /evidências verificáveis/);
   assert.equal(state.collections.characters[0].wardrobe, 'Casaco azul');
 });
@@ -67,4 +68,12 @@ test('revert restores prior identity and narrative state and cannot be repeated'
 test('memory operations are isolated by project', async () => {
   const { service } = fixture();
   await assert.rejects(service.approve({ projectId: 'other-project', suggestionId: 'a'.repeat(24) }), /não encontrada/);
+});
+
+test('approval accepts detector-verified evidence while message sync is still pending', async () => {
+  const { state, service } = fixture();
+  state.collections.messages = [];
+  const result = await service.approve({ projectId: 'p1', suggestionId: 'a'.repeat(24) });
+  assert.equal(result.suggestion.status, 'approved');
+  assert.deepEqual(result.version.evidenceMessageIds, ['m1']);
 });
