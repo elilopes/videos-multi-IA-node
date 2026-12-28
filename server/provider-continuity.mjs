@@ -54,6 +54,15 @@ export function prepareProviderContinuity(input,context){
   if(candidates.length&&!imageFields.length)warnings.push('Replicate/fal.ai: o schema do modelo não expõe campos de imagem conhecidos; contexto textual aplicado. Configure continuityMapping para nomes de campo não convencionais.');
   else if(candidates.length>selected.length)warnings.push('O modelo expõe menos campos de imagem do que as referências disponíveis; algumas referências foram omitidas.');
  }
- output.continuityReport={applied:true,providerId,model,characterCount:context.characters?.length||0,environmentId:context.environment?.id||null,referenceImagesApplied:selected.length,referenceImagesAvailable:candidates.length,warnings,scope:'provider-adapter'};
+ let referenceSupport={kind:'none',maxImages:0,notes:'Este adaptador não declara condicionamento visual para este provedor/modelo.'};
+ if(providerId==='kling'){
+  if(model==='kling-4.5-preview')referenceSupport={kind:'start-end-frames',maxImages:2,notes:'Aceita quadro inicial e opcionalmente quadro final; não equivale a identidade persistente.'};
+  else if(['kling-4.0','kling-4.0-flash'].includes(model))referenceSupport={kind:'multi-image',maxImages:10,notes:'Aceita imagens de referência; o provedor não garante identidade frame a frame.'};
+  else if(mode==='image-to-video')referenceSupport={kind:'first-frame',maxImages:1,notes:'O primeiro quadro condiciona a geração; referências adicionais não são garantidas.'};
+  else referenceSupport={kind:'text-only',maxImages:0,notes:'Este modelo não recebe referências visuais adicionais neste fluxo.'};
+ }else if(providerId==='veo')referenceSupport={kind:'asset-reference-images',maxImages:3,notes:'Até três imagens de referência; não há garantia de preservação exata de identidade.'};
+ else if(providerId==='runway')referenceSupport=mode==='image-to-video'?{kind:'source-image',maxImages:1,notes:'A imagem inicial é condicionamento visual; referências adicionais não são aceitas neste endpoint.'}:{kind:'text-only',maxImages:0,notes:'Runway text-to-video não recebe imagens de referência neste endpoint.'};
+ else if(providerId==='replicate'||providerId==='fal')referenceSupport={kind:selected.length?'model-schema-mapped':'model-schema-dependent',maxImages:selected.length,notes:'Somente campos de imagem efetivamente mapeados no schema modelInput recebem referências.'};
+ output.continuityReport={applied:true,providerId,model,characterCount:context.characters?.length||0,environmentId:context.environment?.id||null,referenceImagesApplied:selected.length,referenceImagesAvailable:candidates.length,warnings,referenceSupport,identityGuarantee:false,identityConsistency:'not-guaranteed-by-provider',scope:'provider-adapter'};
  return output;
 }
