@@ -198,14 +198,14 @@ export default function App() {
       const mentionedCharacters=characters.filter(ch=>prompt.toLocaleLowerCase().includes(ch.name.toLocaleLowerCase()));
       for(const ch of mentionedCharacters.slice(0,2))addReference(ch.referenceImage,'referência visual de '+ch.name);
       const continuityCandidates=[...scenes].filter(s=>s.lastFrameImage).sort((a,b)=>(b.lastFrameCapturedAt||b.createdAt||'').localeCompare(a.lastFrameCapturedAt||a.createdAt||''));
-      const relatedFrame=continuityCandidates.find(scene=>mentionedCharacters.some(character=>scene.characterIds?.includes(character.id)));
+      const relatedFrame=continuityCandidates.find(scene=>scene.title&&prompt.toLocaleLowerCase().includes(scene.title.toLocaleLowerCase()))||continuityCandidates.find(scene=>mentionedCharacters.some(character=>scene.characterIds?.includes(character.id)));
       const previousFrame=relatedFrame||continuityCandidates[0];
       const continuityRequested=/\b(continue|continuação|continuar|último frame|ultimo frame|último quadro|ultimo quadro|quadro anterior|cena anterior|sequência|sequencia|de onde parou|mesma tomada|mesmo plano)\b/i.test(prompt);
       if(continuityRequested&&previousFrame)addReference(previousFrame.lastFrameImage,'último quadro da cena '+previousFrame.title);
       const budget=project?.contextBudgetTokens||8000;
       let centralizedNarrativeContext='';
       if(!isDesktopNative())try{
-        const response=await fetch('/api/project-data/context/build',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId:activeProject,characterIds:characters.slice(0,20).map(character=>character.id),query:prompt,maxContextTokens:Math.min(900,Math.max(128,Math.floor(budget*0.18))),includeContinuity:true,includeReferenceImages:false})});
+        const response=await fetch('/api/project-data/context/build',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId:activeProject,characterIds:mentionedCharacters.slice(0,20).map(character=>character.id),query:prompt,maxContextTokens:Math.min(900,Math.max(128,Math.floor(budget*0.18))),includeContinuity:true,includeReferenceImages:false})});
         const data=await response.json();if(response.ok)centralizedNarrativeContext=String(data.context?.promptAppendix||'');
       }catch(error){console.warn('Central narrative context unavailable; using project-local memory.',error);}
       const memoryText=memories.sort((a,b)=>(a.priority==='high'?-1:0)-(b.priority==='high'?-1:0))
@@ -219,8 +219,8 @@ export default function App() {
         project?.description?'Descrição: '+project.description:'',
         project?.contextSummary?'Memória compartilhada do projeto: '+project.contextSummary:'',
         memoryText?'Memórias estruturadas compartilhadas entre conversas:\n'+memoryText:'',
-        narrativeText?'Referências narrativas do projeto:\n'+narrativeText:'',
         centralizedNarrativeContext?'Memória narrativa centralizada e versões aprovadas do projeto:\n'+centralizedNarrativeContext:'',
+        narrativeText?'Referências narrativas do projeto:\n'+narrativeText:'',
         currentConversation.contextSummary?'Resumo desta conversa: '+currentConversation.contextSummary:'',
         imageReferences.length?'Referências visuais anexadas: '+imageReferences.map(ref=>ref.label).join(', '):'',
         retrievedContext?'Recuperação de histórico de todas as conversas e registros do projeto (trechos relevantes):\n'+retrievedContext:''
