@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp,rm,mkdir,writeFile,readFile } from 'node:fs/promises';
+import { mkdtemp,rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createLastFrameCaptureService } from './last-frame-capture.mjs';
@@ -23,12 +23,9 @@ test('captures and persists the last frame, then remains idempotent for the same
  if(probe.error||probe.status!==0){t.skip('FFmpeg is not installed in this test environment.');return;}
  const root=await mkdtemp(path.join(os.tmpdir(),'multiai-frame-test-'));
  try{
-  const video=path.join(root,'fixture.mp4'),bin=path.join(root,'bin'),ffmpeg=path.join(bin,process.platform==='win32'?'ffmpeg.cmd':'ffmpeg');
-  await mkdir(bin,{recursive:true});
+  const video=path.join(root,'fixture.mp4'),ffmpeg=process.env.MULTIAI_FFMPEG_PATH||'ffmpeg';
   const generated=spawnSync(process.env.MULTIAI_FFMPEG_PATH||'ffmpeg',['-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=blue:s=64x64:d=1:r=2','-pix_fmt','yuv420p','-y',video],{encoding:'utf8'});
   if(generated.status!==0){t.skip('Could not generate FFmpeg fixture: '+generated.stderr);return;}
-  const script=process.platform==='win32'?'@echo off\\r\\n"'+(process.env.MULTIAI_FFMPEG_PATH||'ffmpeg')+'" %*\\r\\n':'#!/bin/sh\\nexec "'+(process.env.MULTIAI_FFMPEG_PATH||'ffmpeg')+'" "$@"\\n';
-  await writeFile(ffmpeg,script,{mode:0o700});
   const objects=new Map();const objectStorage={
    put:async(stream,meta)=>{const chunks=[];for await(const c of stream)chunks.push(c);const id='frame_asset_1';objects.set(id,Buffer.concat(chunks));return {id,projectId:meta.projectId,filename:meta.filename,mimeType:meta.mimeType,size:objects.get(id).length,createdAt:new Date().toISOString()};},
    get:async(projectId,id)=>({metadata:{id,projectId},path:video})
