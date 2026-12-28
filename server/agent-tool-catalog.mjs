@@ -20,14 +20,14 @@ const clean=value=>typeof value==='string'?value.trim():value==null?'':String(va
 const timestamp=()=>new Date().toISOString(),id=()=>randomUUID(),stableVideoId=key=>'agent-'+createHash('sha256').update(String(key)).digest('hex').slice(0,40);
 const collection=(snapshot,name)=>Array.isArray(snapshot.collections?.[name])?snapshot.collections[name]:[];
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
-export function createAgentToolCatalog({projectData,videoOrchestrator,nativeWorkflowService,runScriptStudio}={}){
+export function createAgentToolCatalog({projectData,videoOrchestrator,nativeWorkflowService,runScriptStudio,vectorIndex=null}={}){
  if(!projectData||!videoOrchestrator||!nativeWorkflowService||typeof runScriptStudio!=='function')throw new TypeError('Agent catalog requires project data, video orchestrator, native workflows and Script Studio.');
  const tools=definitions.map(definition=>({...definition,execute:async({input,projectId,idempotencyKey,actorId,signal,providerId,model})=>{
   if(!projectData.projectIds().includes(projectId))throw fail('Project not found or not accessible.',404);
   if(signal?.aborted)throw fail('Execution cancelled.',499);
   const snapshot=projectData.snapshot(projectId);
   if(definition.id==='project.inspect')return {projectId,collections:Object.fromEntries(Object.entries(snapshot.collections||{}).map(([key,value])=>[key,{count:Array.isArray(value)?value.length:0}])),events:(snapshot.events||[]).slice(-30),videoJobs:videoOrchestrator.list().filter(job=>job.projectId===projectId),workflows:nativeWorkflowService.list({projectId}).map(item=>({id:item.id,name:item.name,updatedAt:item.updatedAt}))};
-  if(definition.id==='project.search')return projectData.retrieve(projectId,input.query,{limit:20});
+  if(definition.id==='project.search'){const lexical=projectData.retrieve(projectId,input.query,{limit:30});return vectorIndex?await vectorIndex.search(projectId,input.query,lexical.results,20):lexical;}
   if(definition.id==='script.analyze'){
    if(!['openai','openai-compatible','gemini','claude'].includes(providerId))throw fail('Script Studio requires a supported cloud provider.');
    const result=await runScriptStudio({task:'analyze',projectId,providerId,model,script:input.script,genre:input.genre,format:input.format,targetDuration:input.targetDuration});
