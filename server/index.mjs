@@ -846,6 +846,8 @@ if(process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL||process.env.MULTIAI_GGUF_EM
 }
 const suggestCharacterMemory = createCharacterMemoryService({ callProvider: providerCall, projectData, vectorIndex });
 const detectNarrativeChanges = createNarrativeDetectionService({ callProvider: providerCall, projectData });
+const { createCharacterMemoryLifecycleService } = await import('./character-memory-lifecycle.mjs');
+const characterMemoryLifecycle = createCharacterMemoryLifecycleService({ projectData });
 
 const runScriptStudio = createScriptStudioService({ callProvider: providerCall });
 const { createEditDirectorService } = await import('./edit-director.mjs');
@@ -1407,7 +1409,43 @@ server.headersTimeout = 60 * 1000;
       catch(error){return send(res,error.status||500,{error:error.message||'Falha na análise de Shorts.'});}
     }
     if(url.pathname==='/api/script-studio'&&req.method==='POST'){const input=await bodyJson(req,512*1024);const query=String(input.task==='generate'?input.idea||'':input.script||'');const semantic=await buildSemanticProjectContext({projectData,vectorIndex,projectId:String(input.projectId||''),query,maxTokens:700,limit:8});const result=await runScriptStudio({...input,projectContext:semantic.text});return send(res,200,result);}
-    if(url.pathname==='/api/project-data/narrative/detect'&&req.method==='POST'){const input=await bodyJson(req,1024*1024);const result=await detectNarrativeChanges({projectId:String(input.projectId||''),conversationId:String(input.conversationId||''),providerId:input.providerId,model:input.model,fallbacks:Array.isArray(input.fallbacks)?input.fallbacks.slice(0,3):[],messages:Array.isArray(input.messages)?input.messages.slice(-16):[]});return send(res,200,result);}
+    if(url.pathname==='/api/project-data/narrative/detect'&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,1024*1024),projectId=String(input.projectId||'');
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('projectId inválido.'),{status:400});
+        const result=await detectNarrativeChanges({projectId,conversationId:String(input.conversationId||''),providerId:input.providerId,model:input.model,fallbacks:Array.isArray(input.fallbacks)?input.fallbacks.slice(0,3):[],messages:Array.isArray(input.messages)?input.messages.slice(-16):[]});
+        const snapshot=projectData.snapshot(projectId),existing=snapshot.collections.narrativeSuggestions||[];
+        const suggestions=result.suggestions.map(item=>{
+          const evidenceKey=[item.characterId,...item.evidenceMessageIds].join(':');
+          const duplicate=existing.find(saved=>saved.status==='pending'&&[saved.characterId,...(saved.evidenceMessageIds||[])].join(':')===evidenceKey);
+          return duplicate||{...item,id:randomBytes(12).toString('hex'),projectId,conversationId:String(input.conversationId||''),status:'pending',createdAt:result.createdAt,updatedAt:result.createdAt};
+        });
+        const fresh=suggestions.filter(item=>!existing.some(saved=>saved.id===item.id));
+        if(fresh.length)await projectData.sync({projectId,collections:{narrativeSuggestions:fresh}});
+        return send(res,200,{...result,suggestions,persisted:fresh.length});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao detectar acontecimentos narrativos.'});}
+    }
+    if(url.pathname==='/api/project-data/narrative/suggestions'&&req.method==='GET'){
+      const projectId=String(url.searchParams.get('projectId')||'');
+      if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))return send(res,400,{error:'projectId inválido.'});
+      const status=String(url.searchParams.get('status')||'pending');
+      const suggestions=projectData.snapshot(projectId).collections.narrativeSuggestions||[];
+      return send(res,200,{suggestions:suggestions.filter(item=>status==='all'||item.status===status).sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')))});
+    }
+    const narrativeDecision=url.pathname.match(/^\/api\/project-data\/narrative\/suggestions\/([a-f0-9]{24})\/(approve|reject)$/);
+    if(narrativeDecision&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,16384),projectId=String(input.projectId||'');
+        const args={projectId,suggestionId:narrativeDecision[1],reviewerId:String(input.reviewerId||'user')};
+        const result=narrativeDecision[2]==='approve'?await characterMemoryLifecycle.approve(args):await characterMemoryLifecycle.reject({...args,reason:String(input.reason||'')});
+        return send(res,200,result);
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao revisar sugestão de memória.'});}
+    }
+    const narrativeRevert=url.pathname.match(/^\/api\/project-data\/narrative\/versions\/([a-f0-9-]{36})\/revert$/);
+    if(narrativeRevert&&req.method==='POST'){
+      try{const input=await bodyJson(req,16384);return send(res,200,await characterMemoryLifecycle.revert({projectId:String(input.projectId||''),versionId:narrativeRevert[1],reviewerId:String(input.reviewerId||'user')}));}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha ao reverter memória.'});}
+    }
     const memoryMatch=url.pathname.match(/^\/api\/project-data\/characters\/([a-zA-Z0-9_-]{1,128})\/memory-suggestions$/);
     if(memoryMatch&&req.method==='POST'){const input=await bodyJson(req,256*1024);return send(res,200,{suggestion:await suggestCharacterMemory({projectId:String(input.projectId||''),characterId:memoryMatch[1],providerId:input.providerId,model:input.model})});}
     const objectMatch=url.pathname.match(/^\/api\/storage\/objects\/([a-zA-Z0-9_-]{1,128})$/);
