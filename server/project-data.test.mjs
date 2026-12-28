@@ -49,3 +49,37 @@ test('project creation persists owner metadata and rollback removes an ungranted
   assert.equal(restored.projectIds().includes(created.projectId),false);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('persists narrative approvals and reversible character versions without exposing pending suggestions to search',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-narrative-memory-'));
+ const dataPath=path.join(dir,'project-data.json');
+ try{
+  const store=await createProjectDataService({dataPath});
+  await store.sync({projectId:'project-memory',collections:{
+   narrativeSuggestions:[{id:'suggestion-pending',characterId:'c1',status:'pending',summary:'Lia talvez mude de cidade',narrativeEvents:['Hipótese não aprovada'],createdAt:'2026-12-27T10:00:00.000Z',updatedAt:'2026-12-27T10:00:00.000Z'}],
+   characterVersions:[{id:'version-2',characterId:'c1',version:2,changeType:'narrative',title:'Mudança aprovada: Lia',before:{evolution:'Mora em Belém'},after:{evolution:'Mudou para Recife'},evidenceMessageIds:['m1'],evidence:[{messageId:'m1',excerpt:'Vou me mudar para Recife.'}],createdAt:'2026-12-27T10:02:00.000Z'}]
+  }});
+  const snapshot=store.snapshot('project-memory');
+  assert.equal(snapshot.collections.narrativeSuggestions[0].status,'pending');
+  assert.equal(snapshot.collections.characterVersions[0].version,2);
+  assert.equal(store.retrieve('project-memory','Hipótese não aprovada',20).results.some(x=>x.collection==='narrativeSuggestions'),false);
+  assert.ok(store.retrieve('project-memory','Mudou para Recife',20).results.some(x=>x.collection==='characterVersions'));
+  assert.equal(store.retrieve('project-memory','Mora em Belém',20).results.some(x=>x.collection==='characterVersions'),false);
+  const restored=await createProjectDataService({dataPath});
+  assert.equal(restored.snapshot('project-memory').collections.characterVersions[0].evidenceMessageIds[0],'m1');
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('deletes persistent memory records from the central project snapshot',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-project-memory-delete-'));
+ const dataPath=path.join(dir,'project-data.json');
+ try{
+  const store=await createProjectDataService({dataPath});
+  await store.sync({projectId:'project-delete',collections:{memories:[{id:'memory-1',title:'Regra persistente',content:'Não alterar a identidade da personagem.',createdAt:'2026-12-27T10:00:00.000Z',updatedAt:'2026-12-27T10:00:00.000Z'}]}});
+  assert.equal(store.snapshot('project-delete').collections.memories.length,1);
+  await store.sync({projectId:'project-delete',deletions:[{collection:'memories',id:'memory-1'}]});
+  assert.equal(store.snapshot('project-delete').collections.memories.length,0);
+  const restored=await createProjectDataService({dataPath});
+  assert.equal(restored.snapshot('project-delete').collections.memories.length,0);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});

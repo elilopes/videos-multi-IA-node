@@ -30,7 +30,7 @@ const scalarText = value => {
   if (Array.isArray(value)) return value.map(scalarText).filter(Boolean).join(' ');
   if (value && typeof value === 'object') {
     return Object.entries(value).map(([key, item]) => {
-      if (/^(blob|data|imagebase64|sourceurl|url|embedding|vector|apikey|token|secret|credential)$/i.test(key)) return '';
+      if (/^(blob|data|dataurl|image|imagebase64|referenceimage|referenceimages|lastframeimage|sourceurl|url|embedding|vector|apikey|token|secret|credential)$/i.test(key)) return '';
       return scalarText(item);
     }).filter(Boolean).join(' ');
   }
@@ -43,7 +43,7 @@ const CONTENT_FIELDS = [
   'genre','category','role','capabilities','sceneNames','productionNotes','dialogue','events',
   'structuredPrompt','cameraPrompt','locationDescription','wardrobeNotes','lightingNotes','shotType','cameraAngle',
   'cameraMovement','environment','worldDescription','tags','keywords','language','speaker','transcript','transcription',
-  'notes','contentSummary','keyPoints','lastFrameNotes','result','outputs','metadata'
+  'notes','contentSummary','keyPoints','lastFrameNotes','changeType','version','narrativeEvents','temporaryVisualChanges','permanentIdentityChanges','proposedIdentity','evidence','evidenceMessageIds','after','result','outputs','metadata'
 ];
 function contentOf(record) {
   const parts = [];
@@ -196,6 +196,7 @@ export async function createVectorIndexService({
     const activeRecords = new Set();
     let recordMetadataChanged = false;
     for (const [collection, records] of Object.entries(snapshot?.collections || {})) {
+      if (collection === 'narrativeSuggestions') continue;
       for (const record of records || []) {
         if (!record || typeof record.id !== 'string' || !record.id) continue;
         const content = contentOf(record);

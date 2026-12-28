@@ -1,19 +1,32 @@
 import { useEffect, useState } from 'react';
 import { db, makeId, now } from '../lib/db';
 import type { Character } from '../lib/types';
-import { recordProjectEvent, syncProjectSnapshot } from '../lib/project-sync';
+import { hydrateProjectSnapshot, recordProjectEvent, syncProjectSnapshot } from '../lib/project-sync';
 
 type ApprovalState='pending'|'approved'|'rejected'|'not-applicable';
 type Suggestion={id:string;projectId:string;conversationId:string;characterId:string;characterName:string;status:'pending'|'approved'|'rejected';narrativeStatus?:ApprovalState;visualStatus?:ApprovalState;summary:string;narrativeEvents:string[];temporaryVisualChanges:string[];permanentIdentityChanges:string[];proposedIdentity:Record<string,string>;confidence:number;evidenceMessageIds:string[];evidence:{messageId:string;role:string;excerpt:string}[];createdAt:string};
 type Version={id:string;projectId:string;characterId:string;version:number;changeType:'narrative'|'visual-identity'|'reference-image'|'revert';title:string;before:Record<string,any>;after:Record<string,any>;evidenceMessageIds:string[];evidence:{messageId:string;role:string;excerpt:string}[];sourceSuggestionId?:string;revertsVersionId?:string;createdAt:string};
 const append=(base:string,items:string[],prefix='')=>[base,...items.map(x=>prefix+x)].filter(Boolean).join('\n');
 const readImage=(file:File)=>new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>typeof reader.result==='string'?resolve(reader.result):reject(new Error('Imagem inválida.'));reader.onerror=()=>reject(new Error('Falha ao ler imagem.'));reader.readAsDataURL(file);});
+const previewImage=(source:string)=>new Promise<string|undefined>(resolve=>{
+ const image=new Image();
+ image.onload=()=>{try{const max=640,scale=Math.min(1,max/Math.max(image.naturalWidth||image.width,image.naturalHeight||image.height));const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round((image.naturalWidth||image.width)*scale));canvas.height=Math.max(1,Math.round((image.naturalHeight||image.height)*scale));const context=canvas.getContext('2d');if(!context)return resolve(undefined);context.drawImage(image,0,0,canvas.width,canvas.height);resolve(canvas.toDataURL('image/jpeg',0.78));}catch{resolve(undefined);}};
+ image.onerror=()=>resolve(undefined);
+ image.src=source;
+});
+const versionSnapshot=async(character:Character)=>{
+ const snapshot={...character};
+ if(snapshot.referenceImage)snapshot.referenceImage=await previewImage(snapshot.referenceImage);
+ if(Array.isArray(snapshot.referenceImages))snapshot.referenceImages=(await Promise.all(snapshot.referenceImages.map(previewImage))).filter((value):value is string=>Boolean(value));
+ return snapshot;
+};
 export default function CharacterMemoryPanel({projectId,characters,onNotice,onRefresh}:{projectId:string;characters:Character[];onNotice:(message:string)=>void;onRefresh:()=>Promise<void>}){
  const [suggestions,setSuggestions]=useState<Suggestion[]>([]);
  const [versions,setVersions]=useState<Version[]>([]);
  const [busy,setBusy]=useState('');
  const [selectedCompare,setSelectedCompare]=useState<Record<string,string>>({});
  const refreshHistory=async()=>{
+  await hydrateProjectSnapshot(projectId).catch(()=>{});
   const [pending,history]=await Promise.all([db.narrativeSuggestions.where('projectId').equals(projectId).toArray(),db.characterVersions.where('projectId').equals(projectId).toArray()]);
   setSuggestions(pending.filter(s=>s.status==='pending').sort((a,b)=>b.createdAt.localeCompare(a.createdAt)));
   setVersions(history.sort((a,b)=>b.createdAt.localeCompare(a.createdAt)));
@@ -21,19 +34,43 @@ export default function CharacterMemoryPanel({projectId,characters,onNotice,onRe
  useEffect(()=>{void refreshHistory();},[projectId]);
  const getCharacter=(id:string)=>characters.find(c=>c.id===id);
  const makeVersion=async(character:Character,after:Character,changeType:Version['changeType'],title:string,evidenceMessageIds:string[]=[],evidence:Version['evidence']=[],sourceSuggestionId?:string,revertsVersionId?:string)=>{
-  const history=await db.characterVersions.where('characterId').equals(character.id).toArray();
-  const version=(history.reduce((n,v)=>Math.max(n,v.version),0)||0)+1;
-  await db.characters.put(after);
-  await db.characterVersions.add({id:makeId(),projectId,characterId:character.id,version,changeType,title,before:{...character},after:{...after},evidenceMessageIds,evidence,sourceSuggestionId,revertsVersionId,createdAt:now()});
-  void syncProjectSnapshot(projectId).catch(()=>{});
-  await recordProjectEvent({id:makeId(),projectId,type:'character.version.created',title,description:'Versão '+version+' · '+changeType,entityId:character.id,entityType:'character',createdAt:now(),metadata:{version,changeType,evidenceMessageIds,sourceSuggestionId,revertsVersionId}});
+  const beforeSnapshot=await versionSnapshot(character),afterSnapshot=await versionSnapshot(after);
+  let versionRecord:Version|undefined;
+  await db.transaction('rw',db.characters,db.characterVersions,db.narrativeSuggestions,async()=>{
+   const current=await db.characters.get(character.id);
+   if(!current||current.projectId!==projectId)throw new Error('O personagem não existe mais neste projeto.');
+   const history=await db.characterVersions.where('characterId').equals(character.id).toArray();
+   const existing=sourceSuggestionId?history.find(v=>v.sourceSuggestionId===sourceSuggestionId&&v.changeType===changeType):undefined;
+   if(existing)versionRecord=existing;
+   else{
+    if(current.updatedAt!==character.updatedAt)throw new Error('O personagem foi alterado em outra operação. Atualize o histórico antes de aprovar novamente.');
+    const version=(history.reduce((n,v)=>Math.max(n,v.version),0)||0)+1;
+    versionRecord={id:makeId(),projectId,characterId:character.id,version,changeType,title,before:beforeSnapshot,after:afterSnapshot,evidenceMessageIds,evidence,sourceSuggestionId,revertsVersionId,createdAt:now()};
+    await db.characters.put(after);
+    await db.characterVersions.add(versionRecord);
+   }
+   if(sourceSuggestionId){
+    const suggestion=await db.narrativeSuggestions.get(sourceSuggestionId);
+    if(suggestion){
+     const next={...suggestion,...(changeType==='narrative'?{narrativeStatus:'approved' as const}:{visualStatus:'approved' as const}),updatedAt:now()};
+     const narrativeStatus=next.narrativeStatus||((next.narrativeEvents.length||next.temporaryVisualChanges.length)?'pending':'not-applicable');
+     const visualStatus=next.visualStatus||(next.permanentIdentityChanges.length?'pending':'not-applicable');
+     next.status=(narrativeStatus==='pending'||visualStatus==='pending')?'pending':(narrativeStatus==='rejected'&&visualStatus==='rejected'?'rejected':'approved');
+     await db.narrativeSuggestions.put(next);
+    }
+   }
+  });
+  await syncProjectSnapshot(projectId);
+  await recordProjectEvent({id:makeId(),projectId,type:'character.version.created',title,description:'Versão '+versionRecord!.version+' · '+changeType,entityId:character.id,entityType:'character',createdAt:now(),metadata:{version:versionRecord!.version,changeType,evidenceMessageIds,sourceSuggestionId,revertsVersionId}});
+  await refreshHistory();
  };
  const updateSuggestion=async(s:Suggestion,patch:Partial<Suggestion>)=>{
-  const next={...s,...patch,updatedAt:now()};
+  const current=await db.narrativeSuggestions.get(s.id)||s;
+  const next={...current,...patch,updatedAt:now()};
   const n=next.narrativeStatus||((next.narrativeEvents.length||next.temporaryVisualChanges.length)?'pending':'not-applicable');
   const v=next.visualStatus||((next.permanentIdentityChanges.length)?'pending':'not-applicable');
   next.status=(n==='pending'||v==='pending')?'pending':(n==='rejected'&&v==='rejected'?'rejected':'approved');
-  await db.narrativeSuggestions.put(next);await refreshHistory();
+  await db.narrativeSuggestions.put(next);await syncProjectSnapshot(projectId);await refreshHistory();
  };
  const approveNarrative=async(s:Suggestion)=>{
   const character=getCharacter(s.characterId);if(!character){onNotice('Personagem não encontrado.');return;}
@@ -42,7 +79,6 @@ export default function CharacterMemoryPanel({projectId,characters,onNotice,onRe
    const additions=[...s.narrativeEvents,...s.temporaryVisualChanges.map(x=>'Estado visual temporário (não altera identidade): '+x)];
    const after={...character,evolution:append(character.evolution||'',additions,'• '),continuityNotes:append(character.continuityNotes||'',s.summary?[s.summary]:[],'Síntese narrativa: '),updatedAt:now()};
    await makeVersion(character,after,'narrative','Evolução narrativa aprovada: '+character.name,s.evidenceMessageIds,s.evidence,s.id);
-   await updateSuggestion(s,{narrativeStatus:'approved'});
    await onRefresh();onNotice('Evolução narrativa aprovada. A identidade visual permanente não foi alterada.');
   }catch(e){onNotice(e instanceof Error?e.message:'Falha ao aprovar evolução narrativa.');}finally{setBusy('');}
  };
@@ -54,7 +90,6 @@ export default function CharacterMemoryPanel({projectId,characters,onNotice,onRe
   try{
    const after={...character,...s.proposedIdentity,visualVersion:(character.visualVersion||1)+1,updatedAt:now()};
    await makeVersion(character,after,'visual-identity','Identidade visual aprovada: '+character.name,s.evidenceMessageIds,s.evidence,s.id);
-   await updateSuggestion(s,{visualStatus:'approved'});
    await onRefresh();onNotice('Nova versão da identidade visual aprovada e registrada.');
   }catch(e){onNotice(e instanceof Error?e.message:'Falha ao aprovar identidade visual.');}finally{setBusy('');}
  };
@@ -68,7 +103,8 @@ export default function CharacterMemoryPanel({projectId,characters,onNotice,onRe
   setBusy(character.id);
   try{
    const referenceImage=await readImage(file);
-   const after={...character,referenceImage,referenceImageUpdatedAt:now(),referenceImages:[...(character.referenceImages||[]),referenceImage].slice(-12),visualVersion:(character.visualVersion||1)+1,updatedAt:now()};
+   const referencePreviews=await Promise.all([...(character.referenceImages||[]).slice(-2),referenceImage].map(previewImage));
+   const after={...character,referenceImage,referenceImageUpdatedAt:now(),referenceImages:referencePreviews.filter((value):value is string=>Boolean(value)).slice(-3),visualVersion:(character.visualVersion||1)+1,updatedAt:now()};
    await makeVersion(character,after,'reference-image','Imagem de referência atualizada: '+character.name);
    await onRefresh();await refreshHistory();onNotice('Imagem de referência versionada. A imagem anterior permanece no histórico.');
   }catch(e){onNotice(e instanceof Error?e.message:'Falha ao versionar imagem.');}finally{setBusy('');}

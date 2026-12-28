@@ -28,3 +28,24 @@ test('internal context callers retain continuity and image defaults',()=>{
  assert.equal(result.characters[0].approvedNarrativeEvolution,'Evolução interna');
  assert.equal(result.characters[0].referenceImage,'data:image/png;base64,AAAA');
 });
+
+test('uses only an explicitly linked previous-scene last frame for visual continuity',()=>{
+ const frame='data:image/png;base64,AAAA';
+ const snapshot={projectId:'p',collections:{
+  scenes:[
+   {id:'previous',title:'Cena anterior',lastFrameImage:frame,lastFrameCapturedAt:'2026-12-27T10:00:00.000Z'},
+   {id:'current',title:'Cena atual',continuitySourceSceneId:'previous',characterIds:['c']},
+   {id:'unrelated',title:'Cena sem vínculo',lastFrameImage:'data:image/png;base64,BBBB',lastFrameCapturedAt:'2026-12-27T12:00:00.000Z'}
+  ],
+  characters:[{id:'c',name:'Lia'}],
+  characterVersions:[{id:'v1',characterId:'c',version:2,changeType:'narrative',title:'Lia confiou em Rui',createdAt:'2026-12-27T11:00:00.000Z'}]
+ }};
+ const result=buildNarrativeContext(snapshot,{sceneId:'current'});
+ assert.equal(result.referenceImages.sceneContinuity[0].dataUrl,frame);
+ assert.equal(result.referenceImages.sceneContinuity[0].sourceSceneId,'previous');
+ assert.equal(result.characters[0].versionHistory[0].title,'Lia confiou em Rui');
+ assert.match(result.promptAppendix,/Histórico de alterações aprovadas: v2 Lia confiou em Rui/);
+ assert.equal(result.capabilities.temporalImageConditioningAvailable,true);
+ const without=buildNarrativeContext(snapshot,{sceneId:'current',includeReferenceImages:false});
+ assert.equal(without.referenceImages.sceneContinuity.length,0);
+});

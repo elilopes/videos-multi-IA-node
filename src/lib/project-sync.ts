@@ -14,12 +14,14 @@ async function request<T>(path:string, init?:RequestInit):Promise<T>{
 }
 
 export async function syncProjectSnapshot(projectId:string){
-  const [projects,conversations,messages,scenes,characters,videos,assets,memories,scripts,projectAssets,personas,crews,splitComparisons,agentRuns,productionSequences,timelineVersions]=await Promise.all([
+  const [projects,conversations,messages,scenes,characters,narrativeSuggestions,characterVersions,videos,assets,memories,scripts,projectAssets,personas,crews,splitComparisons,agentRuns,productionSequences,timelineVersions]=await Promise.all([
     db.projects.where('id').equals(projectId).toArray(),
     db.conversations.where('projectId').equals(projectId).toArray(),
     db.messages.where('projectId').equals(projectId).toArray(),
     db.scenes.where('projectId').equals(projectId).toArray(),
     db.characters.where('projectId').equals(projectId).toArray(),
+    db.narrativeSuggestions.where('projectId').equals(projectId).toArray(),
+    db.characterVersions.where('projectId').equals(projectId).toArray(),
     db.videos.where('projectId').equals(projectId).toArray(),
     db.generatedAssets.where('projectId').equals(projectId).toArray(),
     db.contextMemories.where('projectId').equals(projectId).toArray(),
@@ -32,7 +34,7 @@ export async function syncProjectSnapshot(projectId:string){
     db.productionSequences.where('projectId').equals(projectId).toArray(),
     db.timelineVersions.where('projectId').equals(projectId).toArray()
   ]);
-  const collections:Record<string,Array<any>>={projects,conversations,messages,scenes,characters,videos,assets:assets.map(asset=>{const metadata={...asset};delete metadata.blob;return metadata;}),memories,scripts,projectAssets,personas,crews,comparisons:splitComparisons,agentRuns,productionSequences,timelineVersions};
+  const collections:Record<string,Array<any>>={projects,conversations,messages,scenes,characters,narrativeSuggestions,characterVersions,videos,assets:assets.map(asset=>{const metadata={...asset};delete metadata.blob;return metadata;}),memories,scripts,projectAssets,personas,crews,comparisons:splitComparisons,agentRuns,productionSequences,timelineVersions};
   let accepted=0;
   for(const [name,allRecords] of Object.entries(collections)){
     const currentIds=new Set(allRecords.map(record=>String(record.id)));
@@ -59,18 +61,26 @@ export async function syncProjectSnapshot(projectId:string){
   return {projectId,accepted};
 }
 
+export async function deleteProjectRecord(projectId:string,collection:string,id:string){
+  if(!projectId||!collection||!id)throw new Error('Identificadores de exclusão inválidos.');
+  const result=await request<{accepted:number}>('/api/project-data/sync',{method:'POST',body:JSON.stringify({projectId,deletions:[{collection,id}]})});
+  syncedSignatures.delete(projectId+':'+collection+':'+id);
+  return result;
+}
+
 export async function hydrateProjectSnapshot(projectId:string){
   const params=new URLSearchParams({projectId});
   const snapshot=await request<{collections:Record<string,Array<Record<string,unknown>>>;events?:ProjectTimelineEvent[]}>('/api/project-data/snapshot?'+params.toString());
   const mappings:Array<[string,any]>=[
     ['projects',db.projects],['conversations',db.conversations],['messages',db.messages],['scenes',db.scenes],
-    ['characters',db.characters],['videos',db.videos],['assets',db.generatedAssets],['memories',db.contextMemories],['scripts',db.scriptDocuments],['projectAssets',db.projectAssets],['personas',db.personas],['crews',db.crews],['comparisons',db.splitComparisons],['agentRuns',db.agentRuns],['productionSequences',db.productionSequences],['timelineVersions',db.timelineVersions]
+    ['characters',db.characters],['narrativeSuggestions',db.narrativeSuggestions],['characterVersions',db.characterVersions],['videos',db.videos],['assets',db.generatedAssets],['memories',db.contextMemories],['scripts',db.scriptDocuments],['projectAssets',db.projectAssets],['personas',db.personas],['crews',db.crews],['comparisons',db.splitComparisons],['agentRuns',db.agentRuns],['productionSequences',db.productionSequences],['timelineVersions',db.timelineVersions]
   ];
   let restored=0;
   for(const [name,table] of mappings){
     const records=snapshot.collections?.[name]||[];
     for(const remote of records){
       if(typeof remote.id!=='string')continue;
+      syncedSignatures.set(projectId+':'+name+':'+remote.id,signature(remote));
       if(name==='jobs'&&typeof remote.promptId!=='string')continue;
       const local=await table.get(remote.id);
       const remoteDate=Date.parse(String(remote.updatedAt||remote.createdAt||''))||0;

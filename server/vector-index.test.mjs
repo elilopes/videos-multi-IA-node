@@ -228,3 +228,16 @@ test('indexes conversations, character memories, scripts, project documents and 
     assert.deepEqual(new Set(search.results.map(item => item.collection)), new Set(['messages', 'memories', 'scripts', 'projectAssets', 'characters']));
   } finally { await f.close(); }
 });
+
+test('indexes approved character version history but excludes pending narrative suggestions', async () => {
+  const f = await fixture(deterministicEmbed);
+  try {
+    await f.service.indexProject('project-1', { collections: {
+      narrativeSuggestions: [{ id: 'pending-1', status: 'pending', summary: 'Lia talvez abandone a cidade.' }],
+      characterVersions: [{ id: 'version-2', characterId: 'lia', version: 2, changeType: 'narrative', title: 'Mudança aprovada de Lia', after: { evolution: 'Lia mudou para Recife e iniciou uma nova vida.' }, evidence: [{ excerpt: 'Vou me mudar para Recife.' }] }]
+    } });
+    const result = await f.service.search('project-1', 'Lia mudou para Recife', [], 10);
+    assert.equal(result.results.some(item => item.collection === 'characterVersions'), true);
+    assert.equal(result.results.some(item => item.collection === 'narrativeSuggestions'), false);
+  } finally { await f.close(); }
+});

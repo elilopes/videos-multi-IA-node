@@ -12,3 +12,19 @@ test('keeps an explicitly supplied first frame alongside Veo continuity referenc
 test('does not attach extra character images to legacy Kling or Runway text-to-video',()=>{const kling=prepareProviderContinuity({providerId:'kling',model:'kling-2.1',prompt:'Cena',mode:'text-to-video'},context);const runway=prepareProviderContinuity({providerId:'runway',model:'Gen-4.5',prompt:'Cena',mode:'text-to-video'},context);assert.equal(kling.referenceImages?.length||0,0);assert.equal(runway.referenceImages?.length||0,0);});
 
 test('automatically maps common Replicate image fields when the model input schema exposes them',()=>{const out=prepareProviderContinuity({providerId:'fal',model:'owner/model',prompt:'Cena',modelInput:{prompt:'Cena',image:null}},context);assert.equal(out.modelInput.image,image);assert.match(out.modelInput.prompt,/CONTINUIDADE/);});
+
+test('prioritizes an explicitly linked previous-scene last frame as the next image-to-video first frame',()=>{
+ const previous='data:image/png;base64,CCCC';
+ const out=prepareProviderContinuity({providerId:'kling',model:'kling-4.0',prompt:'Continuação',mode:'image-to-video'},{...context,referenceImages:{sceneContinuity:[{sceneId:'s2',sourceSceneId:'s1',dataUrl:previous}],characters:context.referenceImages.characters,environment:[]}});
+ assert.equal(out.referenceImages[0].role,'first_frame');
+ assert.equal(out.referenceImages[0].dataUrl,previous);
+ assert.equal(out.continuityReport.referenceImagesApplied,2);
+});
+
+test('an explicit image-to-video source frame takes precedence over project continuity frame',()=>{
+ const explicit='data:image/png;base64,DDDD',previous='data:image/png;base64,EEEE';
+ const out=prepareProviderContinuity({providerId:'kling',model:'kling-4.0',prompt:'Cena',mode:'image-to-video',sourceImage:explicit},{...context,referenceImages:{sceneContinuity:[{sceneId:'s2',sourceSceneId:'s1',dataUrl:previous}],characters:[],environment:[]}});
+ assert.equal(out.referenceImages[0].role,'first_frame');
+ assert.equal(out.referenceImages[0].dataUrl,explicit);
+ assert.equal(out.referenceImages.some(item=>item.dataUrl===previous),false);
+});

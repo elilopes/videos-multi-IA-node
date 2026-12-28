@@ -9,7 +9,9 @@ export function prepareProviderContinuity(input,context){
  if(!context||!text(context.promptAppendix))return {...input,continuityReport:{applied:false,reason:'no-context'}};
  const limits={runway:1000,kling:2500,veo:2500,replicate:2500,fal:2500};
  const output={...input,prompt:appendPrompt(input.prompt,context.promptAppendix,limits[providerId]||2500)};
+ const sceneContinuity=(mode==='image-to-video'&&validImage(input.sourceImage)?[]:(context.referenceImages?.sceneContinuity||[]).map(x=>({...x,role:mode==='image-to-video'?'first_frame':'refer_image'})));
  const candidates=unique([
+  ...sceneContinuity,
   ...(context.referenceImages?.characters||[]).map(x=>({...x,role:'refer_image'})),
   ...(context.referenceImages?.environment||[]).map(x=>({...x,role:'refer_image'})),
  ]);

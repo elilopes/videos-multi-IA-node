@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-const COLLECTIONS = new Set(['projects','conversations','messages','scenes','characters','videos','assets','jobs','memories','scripts','projectAssets','personas','crews','comparisons','agentRuns','productionSequences','timelineVersions','environments']);
+const COLLECTIONS = new Set(['projects','conversations','messages','scenes','characters','videos','assets','jobs','memories','scripts','projectAssets','personas','crews','comparisons','agentRuns','productionSequences','timelineVersions','environments','narrativeSuggestions','characterVersions']);
 const MAX_RECORDS = 10000;
 const MAX_RECORD_BYTES = 12 * 1024 * 1024;
 const STOP = new Set(['a','o','os','as','um','uma','de','do','da','dos','das','e','em','no','na','nos','nas','para','por','com','que','the','and','of','to','in','is','it']);
@@ -11,10 +11,11 @@ function tokens(value) {
   return String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
     .match(/[a-z0-9_]{2,}/g)?.filter(t => !STOP.has(t)) || [];
 }
+const searchableState=value=>{if(!value||typeof value!=='object'||Array.isArray(value))return '';const {referenceImage,referenceImages,lastFrameImage,...fields}=value;return JSON.stringify(fields);};
 function searchable(record) {
   return [record.title,record.name,record.content,record.text,record.description,record.visualIdentity,
     record.synopsis,record.summary,record.promptText,record.filename,record.category,record.status,
-    record.personality,record.appearance,record.wardrobe,record.evolution,record.sourceText,record.category,record.sceneNames,record.description,record.role,record.systemPrompt,record.capabilities,record.request,record.videoPrompt,record.objective,record.toolId,record.toolPermissions,record.result?.script,record.result?.content,record.result?.text,record.result?.summary,record.result?.output,(record.outputs||[]).map(output=>output?.content||'').join(' '),record.metadata].filter(Boolean).join(' ').slice(0,50000);
+    record.personality,record.appearance,record.wardrobe,record.evolution,record.sourceText,record.category,record.sceneNames,record.description,record.role,record.systemPrompt,record.capabilities,record.request,record.videoPrompt,record.objective,record.toolId,record.toolPermissions,record.changeType,record.version,record.narrativeEvents,record.temporaryVisualChanges,record.permanentIdentityChanges,JSON.stringify(record.proposedIdentity||{}),JSON.stringify(record.evidence||[]),record.evidenceMessageIds,searchableState(record.after),record.result?.script,record.result?.content,record.result?.text,record.result?.summary,record.result?.output,(record.outputs||[]).map(output=>output?.content||'').join(' '),record.metadata].filter(Boolean).join(' ').slice(0,50000);
 }
 function score(query, record) {
   const terms = [...new Set(tokens(query))];
@@ -29,6 +30,7 @@ function score(query, record) {
     if (tf) value += (1 + Math.log(tf)) * (1 + Math.log(1 + words.length / (1 + tf)));
   }
   const exact = searchable(record).toLowerCase().includes(query.toLowerCase()) ? 2 : 0;
+  if (!value && !exact) return 0;
   const recency = record.updatedAt || record.createdAt;
   const ageDays = recency ? Math.max(0,(Date.now()-Date.parse(recency))/86400000) : 3650;
   return value + exact + 1/(1+ageDays/30);
@@ -90,7 +92,7 @@ export async function createProjectDataService({ dataPath, encryptData, decryptD
           const stateChanged = Boolean(previous && record.status && previous.status !== record.status);
           const eventId = 'sync:' + name + ':' + record.id + (stateChanged ? ':' + record.status + ':' + (record.updatedAt || incomingTime) : '');
           if (!p.events.some(item=>item.id===eventId || (!stateChanged && item.entityId===record.id))) {
-            const eventTitle = stateChanged ? 'Estado do job alterado: ' + record.status : (({messages:'Mensagem registrada',jobs:'Job de geração registrado',assets:'Arquivo adicionado à biblioteca',characters:'Personagem registrado',scenes:'Cena registrada',videos:'Vídeo registrado',conversations:'Conversa registrada',memories:'Memória registrada',scripts:'Roteiro sincronizado',projectAssets:'Ativo de projeto sincronizado',personas:'Persona de IA sincronizada',crews:'Equipe de agentes sincronizada',comparisons:'Comparação de modelos registrada',agentRuns:'Execução de agentes sincronizada',projects:'Projeto sincronizado'})[name] || 'Registro atualizado');
+            const eventTitle = stateChanged ? 'Estado do job alterado: ' + record.status : (({messages:'Mensagem registrada',narrativeSuggestions:'Sugestão narrativa registrada',characterVersions:'Versão de personagem registrada',jobs:'Job de geração registrado',assets:'Arquivo adicionado à biblioteca',characters:'Personagem registrado',scenes:'Cena registrada',videos:'Vídeo registrado',conversations:'Conversa registrada',memories:'Memória registrada',scripts:'Roteiro sincronizado',projectAssets:'Ativo de projeto sincronizado',personas:'Persona de IA sincronizada',crews:'Equipe de agentes sincronizada',comparisons:'Comparação de modelos registrada',agentRuns:'Execução de agentes sincronizada',projects:'Projeto sincronizado'})[name] || 'Registro atualizado');
             p.events.push({id:eventId,projectId,type:stateChanged ? name+'.status.changed' : name+'.recorded',title:eventTitle,description:(String(label)+' · '+String(record.status || '')).slice(0,240),entityId:record.id,entityType:name,createdAt:record.updatedAt || record.createdAt || new Date().toISOString()});
           }
         }
@@ -157,6 +159,7 @@ export async function createProjectDataService({ dataPath, encryptData, decryptD
     const limit = Math.max(1,Math.min(30,Number(options.limit)||12));
     const results = [];
     for (const [name,records] of Object.entries(p.collections||{})) {
+      if (name === 'narrativeSuggestions') continue;
       for (const record of Object.values(records)) {
         const relevance = score(query,record);
         if (relevance > 0) results.push({ collection:name,record,relevance });
