@@ -313,7 +313,7 @@ if(!answer.trim())throw new Error('O provedor concluiu a chamada, mas não retor
           ?await detectNarrativeChangesNative({providerId:detectionProvider,model:detectionModel,baseUrl:detectionProvider==='openai-compatible'?compatibleConfig.baseUrl||'':'' ,fallbacks,characters,messages:sourceMessages})
           :await (async()=>{const response=await fetch('/api/project-data/narrative/detect',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId:activeProject,conversationId:currentConversation.id,providerId:detectionProvider,model:detectionModel,fallbacks,messages:sourceMessages})});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha na detecção narrativa.');return data;})();
         for(const suggestion of detection.suggestions||[]){
-          const id='narrative-'+assistantMessage.id+'-'+suggestion.characterId;
+          const id=suggestion.id||('narrative-'+assistantMessage.id+'-'+suggestion.characterId);
           const existing=await db.narrativeSuggestions.get(id);
           if(!existing)await db.narrativeSuggestions.put({...suggestion,id,projectId:activeProject,conversationId:currentConversation.id,status:'pending',narrativeStatus:(suggestion.narrativeEvents?.length||suggestion.temporaryVisualChanges?.length)?'pending':'not-applicable',visualStatus:suggestion.permanentIdentityChanges?.length?'pending':'not-applicable',createdAt:now(),updatedAt:now()});
         }
