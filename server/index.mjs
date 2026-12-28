@@ -712,8 +712,9 @@ const runNativeWorkflow=async input=>{
   if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId)||!workflowId)throw Object.assign(new Error('Execução de workflow exige projeto e workflow válidos.'),{status:400});
   const workflow=nativeWorkflowService.get(workflowId);if(!workflow)throw Object.assign(new Error('Workflow nativo não encontrado.'),{status:404});
   let prompt=String(input.prompt||'');
-  if(input.overridePrompt&&prompt.trim()){const semantic=await buildSemanticProjectContext({projectData,vectorIndex,projectId,query:prompt,maxTokens:400,limit:6});if(semantic.text)prompt=[prompt,semantic.text].join('\n\n');}
-  const result=await nativeWorkflowService.executeInline(workflowId,{projectId,sceneId:String(input.sceneId||''),prompt,promptOverride:input.overridePrompt?prompt:undefined,source:'video-orchestrator',orchestratorJobId:input.orchestratorJobId,postProductionService:videoPostProduction},{jobId:input.orchestratorJobId,signal:input.signal});
+  const narrativeContext=await buildContextWithSemantic({projectId,sceneId:String(input.sceneId||''),characterIds:Array.isArray(input.characterIds)?input.characterIds.slice(0,20):[],environmentId:String(input.environmentId||''),query:prompt||workflow.name,maxContextTokens:400,includeContinuity:true,includeReferenceImages:true});
+  if(input.overridePrompt&&prompt.trim()&&narrativeContext.promptAppendix)prompt=[prompt,narrativeContext.promptAppendix].join('\n\n');
+  const result=await nativeWorkflowService.executeInline(workflowId,{projectId,sceneId:String(input.sceneId||''),prompt,promptOverride:input.overridePrompt?prompt:undefined,narrativeContext:narrativeContext.promptAppendix,referenceImages:narrativeContext.referenceImages,source:'video-orchestrator',orchestratorJobId:input.orchestratorJobId,postProductionService:videoPostProduction},{jobId:input.orchestratorJobId,signal:input.signal});
   const asset=result?.assets?.[0];if(!asset)throw Object.assign(new Error('O workflow não publicou um vídeo na biblioteca do projeto.'),{status:422});
   return {resultUrl:asset.sourceUrl,resultStorageUri:asset.sourceUrl,assetId:asset.id,asset,workflowId};
 };
