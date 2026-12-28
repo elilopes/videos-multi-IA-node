@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSemanticProjectContext } from './semantic-context.mjs';
+import { buildSemanticProjectContext, fitContextWithinTokenBudget } from './semantic-context.mjs';
 
 test('semantic context uses hybrid retrieval and stays inside its token budget', async () => {
   const projectData = { retrieve: () => ({ results: [{ collection: 'messages', record: { id: 'm1', content: 'A astronauta encontra uma estação orbital abandonada.' }, relevance: 3 }] }) };
@@ -18,4 +18,13 @@ test('semantic context skips empty queries and does not fabricate context', asyn
   assert.equal(result.text, '');
   assert.equal(result.results.length, 0);
   assert.equal(result.strategy, 'empty-query');
+});
+
+test('combined narrative and semantic context never exceeds the configured token budget', async () => {
+  const baseText = 'IDENTIDADE: rosto e corpo persistentes.\\nFIGURINO: casaco azul. '.repeat(30);
+  const additionalText = 'MEMÓRIA: acontecimento anterior importante. '.repeat(30);
+  const result = await fitContextWithinTokenBudget({ baseText, additionalText, maxTokens: 128 });
+  assert.ok(result.tokenCount <= result.tokenBudget);
+  assert.equal(result.truncated, true);
+  assert.match(result.text, /^IDENTIDADE:/);
 });
