@@ -112,7 +112,7 @@ export function createCharacterMemoryLifecycleService({ projectData, now = () =>
         before, after: Object.fromEntries([...IDENTITY_FIELDS, 'evolution', 'temporaryVisualChanges'].map(key => [key, clone(restored[key] ?? '')])),
         revertOf: target.id, reviewerId: text(reviewerId).slice(0, 128), createdAt: now()
       };
-      const revertedTarget = { ...target, revertedBy: version.id, revertedAt: version.createdAt };
+      const revertedTarget = { ...target, revertedBy: version.id, revertedAt: version.createdAt, updatedAt: version.createdAt };
       await projectData.sync({ projectId, collections: { characters: [restored], characterVersions: [version, revertedTarget] } });
       return { character: restored, version, revertedVersion: revertedTarget };
     });
