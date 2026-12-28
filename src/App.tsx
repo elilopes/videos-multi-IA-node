@@ -200,13 +200,19 @@ export default function App() {
       const continuityCandidates=[...scenes].filter(s=>s.lastFrameImage).sort((a,b)=>(b.lastFrameCapturedAt||b.createdAt||'').localeCompare(a.lastFrameCapturedAt||a.createdAt||''));
       const relatedFrame=continuityCandidates.find(scene=>mentionedCharacters.some(character=>scene.characterIds?.includes(character.id)));
       const previousFrame=relatedFrame||continuityCandidates[0];
-      if(previousFrame)addReference(previousFrame.lastFrameImage,'último quadro da cena '+previousFrame.title);
+      const continuityRequested=/\b(continue|continuação|continuar|último frame|ultimo frame|último quadro|ultimo quadro|quadro anterior|cena anterior|sequência|sequencia|de onde parou|mesma tomada|mesmo plano)\b/i.test(prompt);
+      if(continuityRequested&&previousFrame)addReference(previousFrame.lastFrameImage,'último quadro da cena '+previousFrame.title);
       const budget=project?.contextBudgetTokens||8000;
+      let centralizedNarrativeContext='';
+      if(!isDesktopNative())try{
+        const response=await fetch('/api/project-data/context/build',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId:activeProject,characterIds:characters.slice(0,20).map(character=>character.id),query:prompt,maxContextTokens:Math.min(900,Math.max(128,Math.floor(budget*0.18))),includeContinuity:true,includeReferenceImages:false})});
+        const data=await response.json();if(response.ok)centralizedNarrativeContext=String(data.context?.promptAppendix||'');
+      }catch(error){console.warn('Central narrative context unavailable; using project-local memory.',error);}
       const memoryText=memories.sort((a,b)=>(a.priority==='high'?-1:0)-(b.priority==='high'?-1:0))
         .map(m=>'['+m.category+' · '+m.priority+'] '+m.title+': '+m.content).join('\n');
       const narrativeText=[
         ...scenes.map(s=>'Cena: '+s.title+' — '+s.synopsis),
-        ...characters.map(ch=>{const history=characterVersions.filter(version=>version.characterId===ch.id).sort((x,y)=>x.createdAt.localeCompare(y.createdAt)).slice(-5);return 'Personagem: '+ch.name+' — aparência: '+(ch.appearance||ch.visualIdentity||ch.description)+'; corpo: '+(ch.bodyDescription||'não definido')+'; figurino: '+(ch.wardrobe||'não definido')+'; personalidade: '+(ch.personality||'não definida')+'; comportamento: '+(ch.behavior||'não definido')+'; evolução: '+(ch.continuityNotes||ch.evolution||'não registrada')+(history.length?'; histórico de mudanças aprovadas: '+history.map(version=>'v'+version.version+' '+version.title).join(' | '):'');})
+        ...characters.map(ch=>{const history=characterVersions.filter(version=>version.characterId===ch.id).sort((x,y)=>x.createdAt.localeCompare(y.createdAt)).slice(-5);return 'Personagem: '+ch.name+' — aparência: '+(ch.appearance||ch.visualIdentity||ch.description)+'; corpo: '+(ch.bodyDescription||'não definido')+'; figurino: '+(ch.wardrobe||'não definido')+'; personalidade: '+(ch.personality||'não definida')+'; comportamento: '+(ch.behavior||'não definido')+'; evolução: '+(ch.continuityNotes||ch.evolution||'não registrada')+'; alterações visuais temporárias aprovadas: '+(ch.temporaryVisualChanges||'nenhuma')+(history.length?'; histórico de mudanças aprovadas: '+history.map(version=>'v'+version.version+' '+version.title).join(' | '):'');})
       ].join('\n');
       const baseContext=[
         'Projeto: '+(project?.title||'Projeto audiovisual'),
@@ -214,6 +220,7 @@ export default function App() {
         project?.contextSummary?'Memória compartilhada do projeto: '+project.contextSummary:'',
         memoryText?'Memórias estruturadas compartilhadas entre conversas:\n'+memoryText:'',
         narrativeText?'Referências narrativas do projeto:\n'+narrativeText:'',
+        centralizedNarrativeContext?'Memória narrativa centralizada e versões aprovadas do projeto:\n'+centralizedNarrativeContext:'',
         currentConversation.contextSummary?'Resumo desta conversa: '+currentConversation.contextSummary:'',
         imageReferences.length?'Referências visuais anexadas: '+imageReferences.map(ref=>ref.label).join(', '):'',
         retrievedContext?'Recuperação de histórico de todas as conversas e registros do projeto (trechos relevantes):\n'+retrievedContext:''
