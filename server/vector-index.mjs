@@ -30,7 +30,7 @@ const scalarText = value => {
   if (Array.isArray(value)) return value.map(scalarText).filter(Boolean).join(' ');
   if (value && typeof value === 'object') {
     return Object.entries(value).map(([key, item]) => {
-      if (/^(blob|data|dataurl|image|imagebase64|referenceimage|referenceimages|lastframeimage|sourceurl|url|embedding|vector|apikey|token|secret|credential)$/i.test(key)) return '';
+      if (/^(blob|data|dataurl|image|imagebase64|referenceimage|referenceimages|lastframeimage|sourceurl|url|embedding|vector|apikey|token|secret|credential|filebase64|contentbase64|binary|bytes)$/i.test(key)) return '';
       return scalarText(item);
     }).filter(Boolean).join(' ');
   }
@@ -43,7 +43,7 @@ const CONTENT_FIELDS = [
   'genre','category','role','capabilities','sceneNames','productionNotes','dialogue','events',
   'structuredPrompt','cameraPrompt','locationDescription','wardrobeNotes','lightingNotes','shotType','cameraAngle',
   'cameraMovement','environment','worldDescription','tags','keywords','language','speaker','transcript','transcription',
-  'notes','contentSummary','keyPoints','lastFrameNotes','changeType','version','narrativeEvents','temporaryVisualChanges','permanentIdentityChanges','proposedIdentity','evidence','evidenceMessageIds','after','result','outputs','metadata'
+  'notes','contentSummary','keyPoints','lastFrameNotes','fileText','documentText','documentContent','extractedText','extractedContent','plainText','textContent','markdown','ocrText','storyboardText','storyboard','scenes','shots','shotList','frames','segments','sceneDescription','generationPrompt','generationMetadata','editSummary','changeSummary','editOperations','operations','changes','transcriptText','changeType','version','narrativeEvents','temporaryVisualChanges','permanentIdentityChanges','proposedIdentity','evidence','evidenceMessageIds','after','result','outputs','metadata'
 ];
 function contentOf(record) {
   const parts = [];
@@ -286,6 +286,18 @@ export async function createVectorIndexService({
     return { removed, recordsRemoved };
   };
 
+  const removeProject = async projectId => {
+    let removed = 0, recordsRemoved = 0;
+    for (const [key, document] of Object.entries(state.documents)) {
+      if (document.projectId === projectId) { delete state.documents[key]; removed++; }
+    }
+    for (const key of Object.keys(state.records)) {
+      if (key.startsWith(JSON.stringify([projectId]).slice(0, -1) + ',')) { delete state.records[key]; recordsRemoved++; }
+    }
+    if (removed || recordsRemoved) { markDirty(); await persist(); }
+    return { removed, recordsRemoved };
+  };
+
   const search = async (projectId, query, lexical = [], limit = 14) => {
     let queryVector = null, cacheHit = false, dimensionMismatch = false;
     try {
@@ -363,7 +375,7 @@ export async function createVectorIndexService({
   };
 
   return {
-    indexProject, removeRecords, search,
+    indexProject, removeRecords, removeProject, search,
     stats: projectId => {
       const documents = Object.values(state.documents).filter(document => !projectId || document.projectId === projectId);
       const records = new Set(documents.map(document => document.recordKey));

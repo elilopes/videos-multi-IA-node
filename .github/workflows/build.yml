@@ -22,8 +22,8 @@ jobs:
         with:
           node-version: 22
       - run: npm install
-      - name: Validate real CUDA matrix runner script syntax
-        run: node --check scripts/test-real-diffusers-cuda-matrix.mjs
+      - name: Validate real inference and embedding runner script syntax
+        run: node --check scripts/test-real-diffusers-cuda-matrix.mjs && node --check scripts/test-real-embeddings.mjs
       - name: Audit npm dependency tree (diagnostic)
         run: npm audit --audit-level=high
       - name: Install FFmpeg for post-production integration tests
@@ -67,8 +67,8 @@ jobs:
         run: |
           npm run test:workflow
           python -m unittest discover -s server -p 'test_*.py' -v
-      - name: Check real CUDA matrix runner script syntax
-        run: node --check scripts/test-real-diffusers-cuda-matrix.mjs
+      - name: Check real inference and embedding runner script syntax
+        run: node --check scripts/test-real-diffusers-cuda-matrix.mjs; node --check scripts/test-real-embeddings.mjs
       - name: Check native Python worker syntax
         run: python -m py_compile server/python/diffusers_worker.py server/python/transformers_llm_worker.py server/diffusers_runtime_manager.py server/local_runtime_worker.py
       - name: Check native runtime JavaScript syntax
@@ -98,3 +98,4 @@ jobs:
           python -m py_compile server/python/transformers_llm_worker.py
           node --check scripts/test-real-diffusers-inference.mjs
           node --check scripts/test-real-diffusers-cuda-matrix.mjs
+          node --check scripts/test-real-embeddings.mjs

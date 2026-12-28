@@ -83,3 +83,28 @@ test('deletes persistent memory records from the central project snapshot',async
   assert.equal(restored.snapshot('project-delete').collections.memories.length,0);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('automatically notifies the vector index for create, sync, event append, deletion and project removal',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-project-index-lifecycle-'));
+ const calls=[];
+ try{
+  const store=await createProjectDataService({dataPath:path.join(dir,'project-data.json'),onChange:async change=>{calls.push(change);return {indexed:1};}});
+  const created=await store.createProject({name:'Projeto indexado'});
+  assert.equal(calls[0].projectId,created.projectId);
+  assert.equal(calls[0].snapshot.collections.projects[0].name,'Projeto indexado');
+  const sync=await store.sync({projectId:created.projectId,collections:{
+   storyboards:[{id:'board-1',title:'Storyboard da perseguição',storyboardText:'A personagem atravessa a ponte.'}],
+   documents:[{id:'doc-1',title:'Notas de produção',extractedText:'A filmagem acontece na estação ferroviária.'}],
+   generationHistory:[{id:'gen-1',generationPrompt:'Plano geral da estação'}]
+  }});
+  assert.equal(sync.indexing.indexed,1);
+  assert.ok(calls.at(-1).snapshot.collections.storyboards);
+  assert.ok(calls.at(-1).snapshot.collections.documents);
+  await store.appendEvent({projectId:created.projectId,event:{id:'event-1',type:'generation.completed',title:'Geração concluída',description:'Plano de câmera finalizado'}});
+  assert.ok(calls.at(-1).snapshot.collections.projectEvents.some(event=>event.id==='event-1'));
+  await store.sync({projectId:created.projectId,deletions:[{collection:'documents',id:'doc-1'}]});
+  assert.equal(calls.at(-1).snapshot.collections.documents.length,0);
+  await store.removeProject(created.projectId);
+  assert.equal(calls.at(-1).deleted,true);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});

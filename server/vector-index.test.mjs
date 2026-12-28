@@ -241,3 +241,53 @@ test('indexes approved character version history but excludes pending narrative 
     assert.equal(result.results.some(item => item.collection === 'narrativeSuggestions'), false);
   } finally { await f.close(); }
 });
+
+test('removeProject deletes all vectors and records for one project only', async () => {
+  const f = await fixture(deterministicEmbed);
+  try {
+    await f.service.indexProject('project-1', snapshot([{ id: 'a', title: 'Astronaut', content: 'Orbital explorer' }]));
+    await f.service.indexProject('project-2', snapshot([{ id: 'b', title: 'Kitchen', content: 'Food recipe' }]));
+    const removed = await f.service.removeProject('project-1');
+    assert.equal(removed.removed, 1);
+    assert.equal(f.service.stats('project-1').documents, 0);
+    assert.equal(f.service.stats('project-2').documents, 1);
+  } finally { await f.close(); }
+});
+
+test('indexes storyboard, project documents, files and generation/edit history records', async () => {
+  const f = await fixture(deterministicEmbed);
+  try {
+    const result = await f.service.indexProject('project-rich', { collections: {
+      storyboards: [{ id: 'board-1', title: 'Orbital storyboard', storyboardText: 'An astronaut enters an orbital station.' }],
+      documents: [{ id: 'doc-1', title: 'Production notes', extractedText: 'The orbital space launch sequence takes place near the moon.' }],
+      files: [{ id: 'file-1', filename: 'scene-notes.txt', plainText: 'A spacecraft approaches the planet.' }],
+      generationHistory: [{ id: 'gen-1', generationPrompt: 'A rocket crosses the atmosphere in orbital space.' }],
+      editHistory: [{ id: 'edit-1', editSummary: 'The camera movement was changed to a slow orbital pan through space.' }],
+      projectEvents: [{ id: 'event-1', title: 'Generation completed', description: 'A space scene was generated.' }]
+    } });
+    assert.equal(result.indexedRecords, 6);
+    const search = await f.service.search('project-rich', 'astronaut orbital station', [], 12);
+    assert.ok(search.results.some(item => item.collection === 'storyboards'));
+    assert.ok(search.results.some(item => item.collection === 'documents'));
+    assert.ok(search.results.some(item => item.collection === 'files'));
+    assert.ok(search.results.some(item => item.collection === 'generationHistory'));
+    assert.ok(search.results.some(item => item.collection === 'editHistory'));
+    assert.ok(search.results.some(item => item.collection === 'projectEvents'));
+  } finally { await f.close(); }
+});
+
+test('embedding query cache is isolated by model identity', async () => {
+  let calls = 0;
+  const embed = async inputs => { calls++; return deterministicEmbed(inputs); };
+  const f = await fixture(embed);
+  try {
+    await f.service.indexProject('project-1', snapshot([{ id: 's1', title: 'Orbital explorer', content: 'Space planet' }]));
+    await f.service.search('project-1', 'astronaut', [], 5);
+    assert.equal(calls, 2);
+    const next = await createVectorIndexService({ indexPath: f.indexPath, embeddingModel: 'local-embed-v2', embed });
+    await next.indexProject('project-1', snapshot([{ id: 's1', title: 'Orbital explorer', content: 'Space planet' }]));
+    const result = await next.search('project-1', 'astronaut', [], 5);
+    assert.equal(result.queryEmbeddingCached, false);
+    assert.deepEqual(next.stats('project-1').models, ['local-embed-v2']);
+  } finally { await f.close(); }
+});

@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-const COLLECTIONS = new Set(['projects','conversations','messages','scenes','characters','videos','assets','jobs','memories','scripts','projectAssets','personas','crews','comparisons','agentRuns','productionSequences','timelineVersions','environments','narrativeSuggestions','characterVersions']);
+const COLLECTIONS = new Set(['projects','conversations','messages','scenes','storyboards','characters','videos','assets','files','documents','jobs','memories','scripts','projectAssets','personas','crews','comparisons','agentRuns','productionSequences','generationHistory','editHistory','timelineVersions','environments','narrativeSuggestions','characterVersions']);
 const MAX_RECORDS = 10000;
 const MAX_RECORD_BYTES = 12 * 1024 * 1024;
 const STOP = new Set(['a','o','os','as','um','uma','de','do','da','dos','das','e','em','no','na','nos','nas','para','por','com','que','the','and','of','to','in','is','it']);
@@ -13,7 +13,7 @@ function tokens(value) {
 }
 const searchableState=value=>{if(!value||typeof value!=='object'||Array.isArray(value))return '';const {referenceImage,referenceImages,lastFrameImage,...fields}=value;return JSON.stringify(fields);};
 function searchable(record) {
-  return [record.title,record.name,record.content,record.text,record.description,record.visualIdentity,
+  return [record.title,record.name,record.content,record.text,record.description,record.visualIdentity,record.fileText,record.documentText,record.extractedText,record.ocrText,record.storyboardText,record.sceneDescription,record.generationPrompt,record.editSummary,record.changeSummary,record.transcriptText,
     record.synopsis,record.summary,record.promptText,record.filename,record.category,record.status,
     record.personality,record.appearance,record.wardrobe,record.evolution,record.sourceText,record.category,record.sceneNames,record.description,record.role,record.systemPrompt,record.capabilities,record.request,record.videoPrompt,record.objective,record.toolId,record.toolPermissions,record.changeType,record.version,record.narrativeEvents,record.temporaryVisualChanges,record.permanentIdentityChanges,JSON.stringify(record.proposedIdentity||{}),JSON.stringify(record.evidence||[]),record.evidenceMessageIds,searchableState(record.after),record.result?.script,record.result?.content,record.result?.text,record.result?.summary,record.result?.output,(record.outputs||[]).map(output=>output?.content||'').join(' '),record.metadata].filter(Boolean).join(' ').slice(0,50000);
 }
@@ -36,7 +36,7 @@ function score(query, record) {
   return value + exact + 1/(1+ageDays/30);
 }
 
-export async function createProjectDataService({ dataPath, encryptData, decryptData }) {
+export async function createProjectDataService({ dataPath, encryptData, decryptData, onChange = null }) {
   let state = { version:1, projects:{} };
   let writeQueue = Promise.resolve();
   async function load() {
@@ -103,7 +103,12 @@ export async function createProjectDataService({ dataPath, encryptData, decryptD
     if (p.events.length > 20000) p.events.splice(0,p.events.length-20000);
     p.updatedAt = new Date().toISOString();
     await persist();
-    return { projectId, accepted:changes.length, updatedAt:p.updatedAt };
+    let indexing = null;
+    if (typeof onChange === 'function') {
+      try { indexing = await onChange({ projectId, snapshot: snapshot(projectId), changes }); }
+      catch (error) { indexing = { failed: 1, error: error.message || 'Falha ao atualizar o índice semântico.' }; }
+    }
+    return { projectId, accepted:changes.length, updatedAt:p.updatedAt, ...(indexing ? { indexing } : {}) };
   }
   async function appendEvent(input) {
     const p = project(input.projectId,true);
@@ -114,6 +119,10 @@ export async function createProjectDataService({ dataPath, encryptData, decryptD
       p.events.sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));
       if (p.events.length > 20000) p.events.splice(0,p.events.length-20000);
       await persist();
+      if (typeof onChange === 'function') {
+        try { await onChange({ projectId: input.projectId, snapshot: snapshot(input.projectId), changes: [{ collection: 'projectEvents', id: event.id }] }); }
+        catch (error) { return { accepted: true, eventId: event.id, indexing: { failed: 1, error: error.message || 'Falha ao atualizar o índice semântico.' } }; }
+      }
     }
     return { accepted:true,eventId:event.id };
   }
@@ -136,6 +145,10 @@ export async function createProjectDataService({ dataPath, encryptData, decryptD
     const record = { id, name: cleanName, description: cleanDescription, ownerClientId: String(ownerClientId || ''), createdAt, updatedAt: createdAt, archived: false };
     state.projects[id] = { collections: { projects: { [id]: record } }, events: [], updatedAt: createdAt };
     try { await persist(); } catch (error) { delete state.projects[id]; throw error; }
+    if (typeof onChange === 'function') {
+      try { await onChange({ projectId: id, snapshot: snapshot(id), changes: [{ collection: 'projects', id }] }); }
+      catch (error) { process.stderr.write('Vector indexing failed for new project ' + id + ': ' + (error.message || error) + '\n'); }
+    }
     return { projectId: id, project: record };
   }
   async function removeProject(projectId) {
@@ -143,6 +156,9 @@ export async function createProjectDataService({ dataPath, encryptData, decryptD
     if (!existing) return false;
     delete state.projects[projectId];
     try { await persist(); } catch (error) { state.projects[projectId] = existing; throw error; }
+    if (typeof onChange === 'function') {
+      try { await onChange({ projectId, deleted: true }); } catch (error) { process.stderr.write('Vector cleanup failed for deleted project ' + projectId + ': ' + (error.message || error) + '\n'); }
+    }
     return true;
   }
   function projectIds(){ return Object.keys(state.projects); }
@@ -151,6 +167,7 @@ export async function createProjectDataService({ dataPath, encryptData, decryptD
     if (!p) return { projectId, collections:{} };
     const collections = {};
     for (const [name,records] of Object.entries(p.collections||{})) collections[name] = Object.values(records);
+    collections.projectEvents = p.events || [];
     return { projectId, collections, events:p.events||[], updatedAt:p.updatedAt };
   }
   function retrieve(projectId, query, options={}) {
@@ -158,7 +175,8 @@ export async function createProjectDataService({ dataPath, encryptData, decryptD
     if (!p) return { results:[], strategy:'lexical', total:0 };
     const limit = Math.max(1,Math.min(30,Number(options.limit)||12));
     const results = [];
-    for (const [name,records] of Object.entries(p.collections||{})) {
+    const searchableCollections = { ...(p.collections || {}), projectEvents: Object.fromEntries((p.events || []).map(event => [event.id, event])) };
+    for (const [name,records] of Object.entries(searchableCollections)) {
       if (name === 'narrativeSuggestions') continue;
       for (const record of Object.values(records)) {
         const relevance = score(query,record);

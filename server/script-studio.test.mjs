@@ -25,3 +25,16 @@ test('rejects invalid task, project and oversized screenplay',async()=>{
  await assert.rejects(service({task:'generate',projectId:'bad id',idea:'x'}),/projectId inválido/);
  await assert.rejects(service({task:'analyze',projectId:'p',script:'x'.repeat(60001)}),/60.000 caracteres/);
 });
+
+test('includes retrieved project context in the model input for screenplay generation',async()=>{
+ let userInput;
+ const service=createScriptStudioService({callProvider:async(_id,_endpoint,_method,body)=>{userInput=JSON.parse(body.messages[1].content);return openai({title:'Continuidade',fullScript:'ROTEIRO'});}});
+ await service({task:'generate',projectId:'project_1',providerId:'openai',model:'gpt-4o-mini',idea:'Lia retorna à estação.',projectContext:'[characters] Lia: usa casaco azul.'});
+ assert.match(userInput.projectContext,/casaco azul/);
+});
+test('includes retrieved project context in the model input for screenplay analysis',async()=>{
+ let userInput;
+ const service=createScriptStudioService({callProvider:async(_id,_endpoint,_method,body)=>{userInput=JSON.parse(body.messages[1].content);return openai({scenes:[]});}});
+ await service({task:'analyze',projectId:'project_1',providerId:'openai',model:'gpt-4o-mini',script:'Cena 1.',projectContext:'[memories] A personagem conhece a estação.'});
+ assert.match(userInput.projectContext,/conhece a estação/);
+});

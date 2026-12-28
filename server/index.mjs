@@ -65,7 +65,7 @@ const MASTER_KEY_PATH = path.join(ROOT, 'data', 'master-key');
 async function loadOrCreateMasterKey() {
   const configured = String(process.env.MULTIAI_MASTER_KEY || '').trim();
   if (/^[a-fA-F0-9]{64}$/.test(configured)) return configured;
-  if (configured) process.stderr.write('MULTIAI_MASTER_KEY no .env não é uma chave hexadecimal válida; verificando chave local persistente.\\n');
+  if (configured) process.stderr.write('MULTIAI_MASTER_KEY no .env não é uma chave hexadecimal válida; verificando chave local persistente.\n');
   try {
     const existing = (await fs.readFile(MASTER_KEY_PATH, 'utf8')).trim();
     if (!/^[a-fA-F0-9]{64}$/.test(existing)) throw new Error('Arquivo data/master-key inválido; arquivo preservado.');
@@ -471,11 +471,11 @@ async function callPromptReviewModel(selection, input) {
   } else if (id === 'claude') {
     endpoint = '/v1/messages';
     body = { model, max_tokens: 5000, temperature: 0.1, system: PROMPT_REVIEW_SYSTEM, messages: [{ role: 'user', content: JSON.stringify(input) }] };
-    extract = result => (result.content || []).map(part => part.text || '').join('\\n');
+    extract = result => (result.content || []).map(part => part.text || '').join('\n');
   } else {
     endpoint = '/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
     body = { systemInstruction: { parts: [{ text: PROMPT_REVIEW_SYSTEM }] }, contents: [{ role: 'user', parts: [{ text: JSON.stringify(input) }] }], generationConfig: { temperature: 0.1, maxOutputTokens: 5000, responseMimeType: 'application/json' } };
-    extract = result => (result.candidates?.[0]?.content?.parts || []).map(part => part.text || '').join('\\n');
+    extract = result => (result.candidates?.[0]?.content?.parts || []).map(part => part.text || '').join('\n');
   }
   let response = await providerCall(id, endpoint, 'POST', body);
   if (id === 'openai-compatible' && !response.ok && [400, 422].includes(response.status)) {
@@ -559,7 +559,7 @@ const nativeWorkflowService = createNativeWorkflowService({
     return { ...result, assets };
   },
   statePath: path.resolve(process.env.MULTIAI_NATIVE_WORKFLOWS_PATH || path.join(ROOT, 'data', 'native-workflows.json')),
-  onJobState: state => process.stdout.write('[MultiAI native workflow] ' + state.status + ' ' + (state.id || state.node?.nodeId || '') + '\\n')
+  onJobState: state => process.stdout.write('[MultiAI native workflow] ' + state.status + ' ' + (state.id || state.node?.nodeId || '') + '\n')
 });
 await nativeWorkflowService.recover();
 
@@ -593,17 +593,36 @@ const videoJobStore = createPersistentVideoJobStore({
   legacyProvidersPath: legacyVideoJobsPath
 });
 const videoJobs = createVideoJobService({ jobsPath: legacyVideoJobsPath, jobStore: videoJobStore, callProvider: providerCall });
-await videoJobs.recover().catch(error => process.stderr.write('Video job recovery failed: ' + error.message + '\\n'));
+await videoJobs.recover().catch(error => process.stderr.write('Video job recovery failed: ' + error.message + '\n'));
 const orchestratorVault = await readVault();
 const configuredVideoProviders = new Set(['kling','veo','runway','replicate','fal'].filter(id=>Boolean(orchestratorVault[id])));
-const projectData = await createProjectDataService({ dataPath: path.resolve(process.env.MULTIAI_PROJECT_DATA_PATH || path.join(ROOT, 'data', 'project-data.json')), encryptData: encrypt, decryptData: decrypt });
+let vectorIndex = null;
+const vectorEmbeddingsEnabled = Boolean(process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL || process.env.MULTIAI_GGUF_EMBEDDING_MODEL || (process.env.MULTIAI_ALLOW_REMOTE_EMBEDDINGS === 'true' && orchestratorVault.openai));
+const projectData = await createProjectDataService({
+  dataPath: path.resolve(process.env.MULTIAI_PROJECT_DATA_PATH || path.join(ROOT, 'data', 'project-data.json')),
+  encryptData: encrypt, decryptData: decrypt,
+  onChange: async ({ projectId, snapshot, deleted }) => {
+    if (!vectorIndex) return { skipped: true, reason: 'Vector index is initializing.' };
+    if (deleted) return vectorIndex.removeProject(projectId);
+    if (!vectorEmbeddingsEnabled) return { skipped: true, reason: 'Configure um modelo local Transformers/GGUF de embeddings.' };
+    return vectorIndex.indexProject(projectId, snapshot);
+  }
+});
 const buildContext = ({projectId,sceneId,characterIds,environmentId,includeContinuity=true,includeReferenceImages=true}) => buildNarrativeContext(projectData.snapshot(projectId),{sceneId,characterIds,environmentId,includeContinuity,includeReferenceImages});
+const { buildSemanticProjectContext } = await import('./semantic-context.mjs');
+const buildContextWithSemantic = async ({ projectId, sceneId, characterIds, environmentId, includeContinuity = true, includeReferenceImages = true, query = '', maxContextTokens = 700 }) => {
+  const context = buildContext({ projectId, sceneId, characterIds, environmentId, includeContinuity, includeReferenceImages });
+  const semantic = await buildSemanticProjectContext({ projectData, vectorIndex, projectId, query, maxTokens: maxContextTokens });
+  context.semanticRetrieval = semantic;
+  if (semantic.text) context.promptAppendix = [context.promptAppendix, semantic.text].filter(Boolean).join('\n\n');
+  return context;
+};
 const configuredTransformerEmbeddingModel=String(process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL||'');
 const configuredGgufEmbeddingModel=String(process.env.MULTIAI_GGUF_EMBEDDING_MODEL||'');
 let embeddingModelKey=configuredTransformerEmbeddingModel||configuredGgufEmbeddingModel||'text-embedding-3-small';
 if(configuredTransformerEmbeddingModel){const record=(await transformersRuntime.listModels().catch(()=>[])).find(item=>item.id===configuredTransformerEmbeddingModel);if(record)embeddingModelKey+='@revision-'+String(record.revisionNumber||1);}
 if(!configuredTransformerEmbeddingModel&&configuredGgufEmbeddingModel){const record=(await nativeLlmRuntime.listModels().catch(()=>[])).find(item=>item.id===configuredGgufEmbeddingModel);if(record)embeddingModelKey+='@sha256-'+String(record.sha256||'unknown');}
-const vectorIndex = await createVectorIndexService({ indexPath: path.resolve(process.env.MULTIAI_VECTOR_INDEX_PATH || path.join(ROOT, 'data', 'project-vectors.json')), embeddingModel: embeddingModelKey, embed: async input => { if(configuredTransformerEmbeddingModel){ const result=await transformersRuntime.embeddings({id:configuredTransformerEmbeddingModel,input}); return result.data; } if(configuredGgufEmbeddingModel){ await nativeLlmRuntime.loadModel({id:configuredGgufEmbeddingModel,task:'embeddings'}); const result=await nativeLlmRuntime.embeddings({model:configuredGgufEmbeddingModel,input}); return (result.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } if(process.env.MULTIAI_ALLOW_REMOTE_EMBEDDINGS!=='true')throw new Error('Nenhum modelo local de embeddings está configurado. Defina MULTIAI_TRANSFORMERS_EMBEDDING_MODEL ou MULTIAI_GGUF_EMBEDDING_MODEL. Embeddings remotos estão desativados por padrão.'); const result=await providerCall('openai','/v1/embeddings','POST',{model:'text-embedding-3-small',input}); if(!result.ok) throw new Error('Embedding indisponível (HTTP '+result.status+').'); return (result.body?.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } });
+vectorIndex = await createVectorIndexService({ indexPath: path.resolve(process.env.MULTIAI_VECTOR_INDEX_PATH || path.join(ROOT, 'data', 'project-vectors.json')), embeddingModel: embeddingModelKey, embed: async input => { if(configuredTransformerEmbeddingModel){ const result=await transformersRuntime.embeddings({id:configuredTransformerEmbeddingModel,input}); return result.data; } if(configuredGgufEmbeddingModel){ await nativeLlmRuntime.loadModel({id:configuredGgufEmbeddingModel,task:'embeddings'}); const result=await nativeLlmRuntime.embeddings({model:configuredGgufEmbeddingModel,input}); return (result.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } if(process.env.MULTIAI_ALLOW_REMOTE_EMBEDDINGS!=='true')throw new Error('Nenhum modelo local de embeddings está configurado. Defina MULTIAI_TRANSFORMERS_EMBEDDING_MODEL ou MULTIAI_GGUF_EMBEDDING_MODEL. Embeddings remotos estão desativados por padrão.'); const result=await providerCall('openai','/v1/embeddings','POST',{model:'text-embedding-3-small',input}); if(!result.ok) throw new Error('Embedding indisponível (HTTP '+result.status+').'); return (result.body?.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } });
 const objectStorage = createObjectStorageService({ root: path.resolve(process.env.MULTIAI_OBJECT_STORAGE_PATH || path.join(ROOT, 'data', 'object-storage')) });
 const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
 const videoAIUpscaling = createVideoAIUpscalingService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_AI_UPSCALE_PATH || path.join(ROOT, 'data', 'ai-upscales')) });
@@ -626,12 +645,14 @@ const faceFusionRuntime = createFaceFusionRuntime({
   objectStorage,
   projectData
 });
-await faceFusionRuntime.recover().catch(error => process.stderr.write('FaceFusion job recovery failed: ' + error.message + '\\n'));
+await faceFusionRuntime.recover().catch(error => process.stderr.write('FaceFusion job recovery failed: ' + error.message + '\n'));
 const videoRestorationDependencies=createVideoRestorationDependencyManager();
-const submitWithContinuity=async input=>{const context=buildContext({projectId:input.projectId,sceneId:input.sceneId,characterIds:input.characterIds||[],environmentId:input.environmentId||''});return videoJobs.submit(prepareProviderContinuity(input,context));};
+const submitWithContinuity=async input=>{const context=await buildContextWithSemantic({projectId:input.projectId,sceneId:input.sceneId,characterIds:input.characterIds||[],environmentId:input.environmentId||'',query:String(input.prompt||input.promptText||''),maxContextTokens:500});return videoJobs.submit(prepareProviderContinuity(input,context));};
 const runNativeDiffusersVideo=async input=>{
-  const projectId=String(input.projectId||'');const modelId=String(input.modelId||input.offlineModelId||'');const prompt=String(input.prompt||input.promptText||'').trim();
+  const projectId=String(input.projectId||'');const modelId=String(input.modelId||input.offlineModelId||'');let prompt=String(input.prompt||input.promptText||'').trim();
   if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId)||!modelId||!prompt)throw Object.assign(new Error('Geração Diffusers exige projeto, modelo local e prompt.'),{status:400});
+  const semantic=await buildSemanticProjectContext({projectData,vectorIndex,projectId,query:prompt,maxTokens:500,limit:6});
+  if(semantic.text)prompt=[prompt,semantic.text].join('\n\n');
   let preflight=await localVideoRuntime.validate({runtime:'diffusers',modelId});
   if(!preflight.weights?.manifestValid||!preflight.weights?.checksumsValid)throw Object.assign(new Error(preflight.installationCheck?.reason||'Pesos Diffusers ausentes ou inválidos; baixe e valide o modelo antes de gerar.'),{status:409,code:'DIFFUSERS_WEIGHTS_INVALID',details:preflight.weights});
   if(!preflight.pythonRuntime?.compatible&&process.env.MULTIAI_AUTO_PROVISION_PYTHON!=='false'){
@@ -683,12 +704,14 @@ const runNativeWorkflow=async input=>{
   const projectId=String(input.projectId||'');const workflowId=String(input.workflowId||'');
   if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId)||!workflowId)throw Object.assign(new Error('Execução de workflow exige projeto e workflow válidos.'),{status:400});
   const workflow=nativeWorkflowService.get(workflowId);if(!workflow)throw Object.assign(new Error('Workflow nativo não encontrado.'),{status:404});
-  const result=await nativeWorkflowService.executeInline(workflowId,{projectId,sceneId:String(input.sceneId||''),prompt:String(input.prompt||''),promptOverride:input.overridePrompt?String(input.prompt||''):undefined,source:'video-orchestrator',orchestratorJobId:input.orchestratorJobId,postProductionService:videoPostProduction},{jobId:input.orchestratorJobId,signal:input.signal});
+  let prompt=String(input.prompt||'');
+  if(input.overridePrompt&&prompt.trim()){const semantic=await buildSemanticProjectContext({projectData,vectorIndex,projectId,query:prompt,maxTokens:400,limit:6});if(semantic.text)prompt=[prompt,semantic.text].join('\n\n');}
+  const result=await nativeWorkflowService.executeInline(workflowId,{projectId,sceneId:String(input.sceneId||''),prompt,promptOverride:input.overridePrompt?prompt:undefined,source:'video-orchestrator',orchestratorJobId:input.orchestratorJobId,postProductionService:videoPostProduction},{jobId:input.orchestratorJobId,signal:input.signal});
   const asset=result?.assets?.[0];if(!asset)throw Object.assign(new Error('O workflow não publicou um vídeo na biblioteca do projeto.'),{status:422});
   return {resultUrl:asset.sourceUrl,resultStorageUri:asset.sourceUrl,assetId:asset.id,asset,workflowId};
 };
 const videoOrchestrator = createVideoOrchestrator({ statePath: legacyOrchestratorPath, jobStore: videoJobStore, submitVideo: submitWithContinuity, runLocalVideo: input => input.runtime==='workflow'?runNativeWorkflow(input):input.runtime==='diffusers'?runNativeDiffusersVideo(input):localVideoRuntime.generate(input), getVideoJobs: () => videoJobs.list(), isConfigured: id => configuredVideoProviders.has(id) });
-await videoOrchestrator.recover().catch(error => process.stderr.write('Video orchestrator recovery failed: ' + error.message + '\\n'));
+await videoOrchestrator.recover().catch(error => process.stderr.write('Video orchestrator recovery failed: ' + error.message + '\n'));
 const externalApiSecurity = createExternalApiSecurity({
   storePath: path.resolve(process.env.MULTIAI_EXTERNAL_CLIENTS_PATH || path.join(ROOT, 'data', 'external-api-clients.json')),
   rateLimit: Number(process.env.MULTIAI_EXTERNAL_API_RATE_LIMIT || 120),
@@ -796,10 +819,10 @@ const externalApiHttpHandler = createExternalApiHttpHandler({
   grantProjectAccess: externalApiSecurity.grantProjectAccess,
 });
 const avatarLipSync = createAvatarLipSyncService({ modelsRoot: path.resolve(process.env.MULTIAI_AVATAR_MODELS_PATH || path.join(ROOT, 'models', 'avatar-lipsync')), runtimeRoot: path.resolve(process.env.MULTIAI_AVATAR_RUNTIME_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'venvs')), outputRoot: path.resolve(process.env.MULTIAI_AVATAR_OUTPUT_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'outputs')), jobsPath: path.resolve(process.env.MULTIAI_AVATAR_JOBS_PATH || path.join(ROOT, 'data', 'avatar-lipsync', 'jobs.json')), objectStorage, projectData });
-await avatarLipSync.recover().catch(error => process.stderr.write('Avatar/Lip Sync recovery failed: ' + error.message + '\\n'));
+await avatarLipSync.recover().catch(error => process.stderr.write('Avatar/Lip Sync recovery failed: ' + error.message + '\n'));
 const { createSubtitleRuntime } = await import('./subtitle-runtime.mjs');
 const subtitleRuntime = createSubtitleRuntime({ runtimeRoot: path.resolve(process.env.MULTIAI_SUBTITLE_RUNTIME_PATH || path.join(ROOT, 'data', 'subtitle-runtime')), outputRoot: path.resolve(process.env.MULTIAI_SUBTITLE_OUTPUT_PATH || path.join(ROOT, 'data', 'subtitle-output')), jobsPath: path.resolve(process.env.MULTIAI_SUBTITLE_JOBS_PATH || path.join(ROOT, 'data', 'subtitle-jobs.json')), objectStorage, projectData });
-await subtitleRuntime.recover().catch(error => process.stderr.write('Subtitle runtime recovery failed: ' + error.message + '\\n'));
+await subtitleRuntime.recover().catch(error => process.stderr.write('Subtitle runtime recovery failed: ' + error.message + '\n'));
 const { createMultimodalRuntime } = await import('./multimodal-runtime.mjs');
 const multimodalRuntime = createMultimodalRuntime({ llm: nativeLlmRuntime, audio: subtitleRuntime, objectStorage, vectorIndex });
 const { createLibrasRuntime } = await import('./libras-runtime.mjs');
@@ -808,17 +831,17 @@ const { createLibrasBlenderRuntime } = await import('./libras-blender-runtime.mj
 const { validateLibrasAnimationManifest, createLibrasMmsCsv } = await import('./libras-mms.mjs');
 const librasAnimationManifestPath=path.resolve(process.env.MULTIAI_LIBRAS_ANIMATION_MANIFEST_PATH||path.join(ROOT,'data','libras','animation-manifest.json'));
 let librasAnimationManifest=null;
-try{librasAnimationManifest=validateLibrasAnimationManifest(JSON.parse(await fs.readFile(librasAnimationManifestPath,'utf8')));}catch(error){if(error.code!=='ENOENT')process.stderr.write('LIBRAS animation manifest unavailable: '+error.message+'\\n');}
+try{librasAnimationManifest=validateLibrasAnimationManifest(JSON.parse(await fs.readFile(librasAnimationManifestPath,'utf8')));}catch(error){if(error.code!=='ENOENT')process.stderr.write('LIBRAS animation manifest unavailable: '+error.message+'\n');}
 
 const librasRuntime = createLibrasRuntime({corpusPath:path.resolve(process.env.MULTIAI_LIBRAS_CORPUS_PATH||path.join(ROOT,'data','libras','pt-br2libras-gloss.csv'))});
-await librasRuntime.initialize().catch(error=>process.stderr.write('LIBRAS corpus initialization failed: '+error.message+'\\n'));
+await librasRuntime.initialize().catch(error=>process.stderr.write('LIBRAS corpus initialization failed: '+error.message+'\n'));
 const librasNeuralRuntime=createLibrasNeuralRuntime({root:path.resolve(process.env.MULTIAI_LIBRAS_NEURAL_PATH||path.join(ROOT,'models','libras-neural'))});
 const librasBlenderRuntime=createLibrasBlenderRuntime({workRoot:path.resolve(process.env.MULTIAI_LIBRAS_BLENDER_PATH||path.join(ROOT,'data','libras','blender'))});
 const vectorVaultState=await readVault().catch(()=>({}));
 if(process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL||process.env.MULTIAI_GGUF_EMBEDDING_MODEL||(process.env.MULTIAI_ALLOW_REMOTE_EMBEDDINGS==='true'&&vectorVaultState.openai)){
   for(const projectId of projectData.projectIds()){
     const result=await vectorIndex.indexProject(projectId,projectData.snapshot(projectId)).catch(error=>({failed:1,error:error.message}));
-    if(result.recovered||result.indexed||result.removed)process.stdout.write('Vector index recovery '+projectId+': '+JSON.stringify(result)+'\\n');
+    if(result.recovered||result.indexed||result.removed)process.stdout.write('Vector index recovery '+projectId+': '+JSON.stringify(result)+'\n');
   }
 }
 const suggestCharacterMemory = createCharacterMemoryService({ callProvider: providerCall, projectData, vectorIndex });
@@ -848,7 +871,7 @@ const agentExecutionService = createAgentExecutionService({
     return true;
   },
 });
-await agentExecutionService.recover().catch(error => process.stderr.write('Agent execution recovery failed: ' + error.message + '\\n'));
+await agentExecutionService.recover().catch(error => process.stderr.write('Agent execution recovery failed: ' + error.message + '\n'));
 const attempts = new Map();
 const server = http.createServer(async (req, res) => {
 server.requestTimeout = 30 * 60 * 1000;
@@ -898,10 +921,15 @@ server.headersTimeout = 60 * 1000;
         const input = await bodyJson(req, 600 * 1024);
         const profileAllowedToolIds=agentProfileStore.allowedToolIds({actorId:'admin-session',agentId:String(input.agentId||'default'),projectId:input.projectId});
         const requestedToolIds=restrictAgentToolAllowlist(profileAllowedToolIds,input.allowedToolIds);
+        const messages = Array.isArray(input.messages) ? input.messages.slice(-30) : [];
+        const latestUserMessage = [...messages].reverse().find(message => message?.role === 'user');
+        const queryText = typeof latestUserMessage?.content === 'string' ? latestUserMessage.content : '';
+        const semantic = await buildSemanticProjectContext({ projectData, vectorIndex, projectId: input.projectId, query: queryText, maxTokens: Math.min(900, Math.max(64, Number(input.contextTokens) || 500)), limit: 8 });
+        const systemPrompt = [String(input.systemPrompt || ''), semantic.text].filter(Boolean).join('\n\n');
         const execution = await agentExecutionService.start({
           actorId: 'admin-session', agentId: String(input.agentId||'default'), projectId: input.projectId,
-          providerId: input.providerId, model: input.model, messages: input.messages,
-          systemPrompt: input.systemPrompt, maxTokens: input.maxTokens, temperature: input.temperature,
+          providerId: input.providerId, model: input.model, messages,
+          systemPrompt, maxTokens: input.maxTokens, temperature: input.temperature,
           allowedToolIds: requestedToolIds,
         });
         return send(res, 202, { execution });
@@ -1320,7 +1348,7 @@ server.headersTimeout = 60 * 1000;
       return send(res,200,result);
     }
     if(url.pathname==='/api/project-data/context/build'&&req.method==='POST'){
-      try{const input=await bodyJson(req,64*1024),projectId=String(input.projectId||'');if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('projectId inválido.'),{status:400});return send(res,200,{context:buildContext({projectId,sceneId:String(input.sceneId||''),characterIds:Array.isArray(input.characterIds)?input.characterIds.slice(0,20):[],environmentId:String(input.environmentId||'')})});}
+      try{const input=await bodyJson(req,64*1024),projectId=String(input.projectId||'');if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('projectId inválido.'),{status:400});return send(res,200,{context:await buildContextWithSemantic({projectId,sceneId:String(input.sceneId||''),characterIds:Array.isArray(input.characterIds)?input.characterIds.slice(0,20):[],environmentId:String(input.environmentId||''),query:String(input.query||''),maxContextTokens:input.maxContextTokens})});}
       catch(error){return send(res,error.status||500,{error:error.message||'Falha ao montar contexto narrativo.'});}
     }
     if(url.pathname==='/api/project-data/environments'&&req.method==='GET'){
@@ -1341,9 +1369,7 @@ server.headersTimeout = 60 * 1000;
     if (url.pathname === '/api/project-data/sync' && req.method === 'POST') {
       const input = await bodyJson(req, 14 * 1024 * 1024);
       const result=await projectData.sync(input);
-      const vaultState=await readVault();
-      const indexing=(process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL||process.env.MULTIAI_GGUF_EMBEDDING_MODEL||(process.env.MULTIAI_ALLOW_REMOTE_EMBEDDINGS==='true'&&vaultState.openai))?await vectorIndex.indexProject(input.projectId,projectData.snapshot(input.projectId)).catch(error=>({indexed:0,unchanged:0,failed:1,error:error.message})):{indexed:0,unchanged:0,failed:0,skipped:true,reason:'Configure um modelo local Transformers/GGUF de embeddings.'};
-      return send(res,200,{...result,indexing});
+      return send(res,200,result);
     }
     if (url.pathname === '/api/project-data/events' && req.method === 'POST') {
       const input = await bodyJson(req, 256 * 1024);
@@ -1372,7 +1398,7 @@ server.headersTimeout = 60 * 1000;
     if(url.pathname==='/api/edit-director/plan'&&req.method==='POST'){
       const input=await bodyJson(req,512*1024);
       if(!/^[a-zA-Z0-9_-]{1,128}$/.test(String(input.projectId||'')))return send(res,400,{error:'projectId inválido.'});
-      try{return send(res,200,{plan:await editDirector.plan({providerId:String(input.providerId||''),model:String(input.model||''),prompt:input.prompt,sequence:input.sequence,projectTitle:String(input.projectTitle||'')})});}
+      try{const semantic=await buildSemanticProjectContext({projectData,vectorIndex,projectId:String(input.projectId),query:String(input.prompt||''),maxTokens:500,limit:6});const prompt=[String(input.prompt||''),semantic.text].filter(Boolean).join('\n\n');return send(res,200,{plan:await editDirector.plan({providerId:String(input.providerId||''),model:String(input.model||''),prompt,sequence:input.sequence,projectTitle:String(input.projectTitle||'')})});}
       catch(error){return send(res,error.status||500,{error:error.message||'Falha ao planejar edição.'});}
     }
     if(url.pathname==='/api/edit-director/shorts'&&req.method==='POST'){
@@ -1380,7 +1406,7 @@ server.headersTimeout = 60 * 1000;
       try{return send(res,200,await editDirector.analyzeShorts({providerId:String(input.providerId||''),model:String(input.model||''),transcript:input.transcript}));}
       catch(error){return send(res,error.status||500,{error:error.message||'Falha na análise de Shorts.'});}
     }
-    if(url.pathname==='/api/script-studio'&&req.method==='POST'){const input=await bodyJson(req,512*1024);const result=await runScriptStudio(input);return send(res,200,result);}
+    if(url.pathname==='/api/script-studio'&&req.method==='POST'){const input=await bodyJson(req,512*1024);const query=String(input.task==='generate'?input.idea||'':input.script||'');const semantic=await buildSemanticProjectContext({projectData,vectorIndex,projectId:String(input.projectId||''),query,maxTokens:700,limit:8});const result=await runScriptStudio({...input,projectContext:semantic.text});return send(res,200,result);}
     if(url.pathname==='/api/project-data/narrative/detect'&&req.method==='POST'){const input=await bodyJson(req,1024*1024);const result=await detectNarrativeChanges({projectId:String(input.projectId||''),conversationId:String(input.conversationId||''),providerId:input.providerId,model:input.model,fallbacks:Array.isArray(input.fallbacks)?input.fallbacks.slice(0,3):[],messages:Array.isArray(input.messages)?input.messages.slice(-16):[]});return send(res,200,result);}
     const memoryMatch=url.pathname.match(/^\/api\/project-data\/characters\/([a-zA-Z0-9_-]{1,128})\/memory-suggestions$/);
     if(memoryMatch&&req.method==='POST'){const input=await bodyJson(req,256*1024);return send(res,200,{suggestion:await suggestCharacterMemory({projectId:String(input.projectId||''),characterId:memoryMatch[1],providerId:input.providerId,model:input.model})});}
