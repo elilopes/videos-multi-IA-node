@@ -308,3 +308,18 @@ test('local inference shares the central queue but is serialized by the GPU safe
   assert.ok(orchestrator.list().every(job=>job.status==='succeeded'));
  }finally{await orchestrator?.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test('automatically invokes the last-frame completion hook for local successful jobs',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-last-frame-'));
+ let orchestrator;const captures=[];
+ try{
+  orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>false,onVideoCompleted:async({job,remote})=>{captures.push({jobId:job.id,sceneId:job.sceneId,remote});return {status:'captured',sceneId:job.sceneId};},runLocalVideo:async()=>({resultUrl:'/api/storage/objects/video_asset?projectId=project_frame',assetId:'video_asset'})});
+  await orchestrator.recover();
+  const result=await orchestrator.enqueue({providerId:'local',localRuntime:'workflow',workflowId:'workflow_frame',projectId:'project_frame',videoId:'video_frame',sceneId:'scene_frame'});
+  const id=result.jobs[0].id,deadline=Date.now()+2000;
+  while(orchestrator.list()[0]?.status!=='succeeded'&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,10));
+  const job=orchestrator.list().find(item=>item.id===id);
+  assert.equal(job.status,'succeeded');assert.equal(job.lastFrameCapture.status,'captured');
+  assert.equal(captures.length,1);assert.equal(captures[0].sceneId,'scene_frame');
+ }finally{await orchestrator?.close();await rm(dir,{recursive:true,force:true});}
+});
