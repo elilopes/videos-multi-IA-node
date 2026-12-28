@@ -82,7 +82,7 @@ export async function fitContextWithinTokenBudget({ baseText = '', additionalTex
   }
   let selectedAdditional = '';
   if (additional && used < budget) {
-    const separator = selectedBase ? '\\n\\n' : '';
+    const separator = selectedBase ? '\n\n' : '';
     const available = budget - used;
     const full = separator + additional;
     const fullMeasure = await measure(full);
