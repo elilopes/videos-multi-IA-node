@@ -42,6 +42,8 @@ export function createCharacterMemoryLifecycleService({ projectData, now = () =>
     if (!['narrative', 'visual'].includes(scope)) throw fail('Escopo de aprovação inválido.');
     return serialize(projectId, async () => {
       const state = load(projectId), suggestion = findSuggestion(state, suggestionId), character = findCharacter(state, suggestion.characterId);
+      if (scope === 'narrative' && suggestion.narrativeStatus === 'approved') throw fail('A evolução narrativa desta sugestão já foi aprovada.', 409);
+      if (scope === 'visual' && suggestion.visualStatus === 'approved') throw fail('A identidade visual desta sugestão já foi aprovada.', 409);
       const evidenceIdsFromSuggestion = new Set((suggestion.evidence || []).filter(item => item && typeof item.messageId === 'string' && text(item.excerpt)).map(item => item.messageId));
       const evidenceIds = [...new Set((suggestion.evidenceMessageIds || []).filter(id => evidenceIdsFromSuggestion.has(id)))];
       if (!evidenceIds.length) throw fail('A sugestão não possui evidências verificáveis no histórico da detecção.', 409);
@@ -101,7 +103,8 @@ export function createCharacterMemoryLifecycleService({ projectData, now = () =>
       const state = load(projectId), suggestion = findSuggestion(state, suggestionId), timestamp = now();
       const narrativeStatus = suggestion.narrativeStatus === 'pending' || (!suggestion.narrativeStatus && (suggestion.narrativeEvents?.length || suggestion.temporaryVisualChanges?.length)) ? 'rejected' : suggestion.narrativeStatus || 'not-applicable';
       const visualStatus = suggestion.visualStatus === 'pending' || (!suggestion.visualStatus && suggestion.permanentIdentityChanges?.length) ? 'rejected' : suggestion.visualStatus || 'not-applicable';
-      const updated = { ...suggestion, status: 'rejected', narrativeStatus, visualStatus, rejectionReason: text(reason).slice(0, 1000), reviewedBy: text(reviewerId).slice(0, 128), reviewedAt: timestamp, updatedAt: timestamp };
+      const overallStatus = narrativeStatus === 'pending' || visualStatus === 'pending' ? 'pending' : (narrativeStatus === 'rejected' && visualStatus === 'rejected' ? 'rejected' : 'approved');
+      const updated = { ...suggestion, status: overallStatus, narrativeStatus, visualStatus, rejectionReason: text(reason).slice(0, 1000), reviewedBy: text(reviewerId).slice(0, 128), reviewedAt: timestamp, updatedAt: timestamp };
       await projectData.sync({ projectId, collections: { narrativeSuggestions: [updated] } });
       return { suggestion: updated };
     });
