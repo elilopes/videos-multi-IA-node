@@ -22,7 +22,7 @@ async function writeResponse(response,target){
 }
 async function runFfmpeg(binary,input,output,timeoutMs){
  await new Promise((resolve,reject)=>{
-  const child=spawn(binary,['-hide_banner','-loglevel','error','-y','-sseof','-0.5','-i',input,'-frames:v','1','-vf','scale=min(640\\,iw):-2','-q:v','5',output],{stdio:['ignore','ignore','pipe'],windowsHide:true});
+  const child=spawn(binary,['-hide_banner','-loglevel','error','-y','-sseof','-0.5','-i',input,'-frames:v','1','-vf','scale=min(640\,iw):-2','-q:v','5',output],{stdio:['ignore','ignore','pipe'],windowsHide:true});
   let stderr='';let settled=false;
   const timer=setTimeout(()=>{child.kill('SIGKILL');finish(fail('Tempo limite excedido ao extrair o último frame.','LAST_FRAME_TIMEOUT'));},timeoutMs);
   const finish=error=>{if(settled)return;settled=true;clearTimeout(timer);error?reject(error):resolve();};
@@ -46,7 +46,7 @@ export function createLastFrameCaptureService({objectStorage,projectData,ffmpegP
   const input=path.join(directory,'source-video'),output=path.join(directory,'last-frame.jpg');
   try{
    if(source.startsWith('/api/storage/objects/')){
-    const parsed=new URL(source,'http://multiai.local'),match=parsed.pathname.match(/^\\/api\\/storage\\/objects\\/([a-zA-Z0-9_-]{1,128})$/);
+    const parsed=new URL(source,'http://multiai.local'),match=parsed.pathname.match(/^\/api\/storage\/objects\/([a-zA-Z0-9_-]{1,128})$/);
     const sourceProject=parsed.searchParams.get('projectId')||projectId;
     if(!match||sourceProject!==projectId)throw fail('Referência ao vídeo local inválida.');
     const stored=await objectStorage.get(projectId,match[1]);
