@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createAgentToolCatalog } from './agent-tool-catalog.mjs';
+
+test('catalog exposes only server-implemented tools with explicit permissions and approvals',()=>{
+ const projectData={projectIds:()=>['p1'],snapshot:()=>({collections:{scenes:[{}]},events:[]}),retrieve:()=>({results:[],total:0})};
+ const videoOrchestrator={list:()=>[],enqueue:async()=>({jobs:[{id:'job'}]})};
+ const nativeWorkflowService={list:()=>[],get:()=>null};
+ const catalog=createAgentToolCatalog({projectData,videoOrchestrator,nativeWorkflowService,runScriptStudio:async()=>({result:{}})});
+ const items=catalog.list();
+ assert.deepEqual(items.map(item=>item.id),['project.inspect','project.search','script.analyze','script.import_assets','storyboard.create_scenes','library.create_assets','video.submit','workflow.submit','timeline.inspect','timeline.edit','timeline.restore_version']);
+ assert.equal(items.find(item=>item.id==='project.inspect').approvalRequired,false);
+ assert.equal(items.find(item=>item.id==='video.submit').approvalRequired,true);
+ assert.equal(items.find(item=>item.id==='video.submit').permission,'video:generate');
+});
+
+test('project search is scoped to the project supplied by the server execution context',async()=>{
+ let searched;
+ const projectData={projectIds:()=>['p1'],snapshot:()=>({collections:{},events:[]}),retrieve:(projectId,query,options)=>{searched={projectId,query,options};return {results:[]};}};
+ const catalog=createAgentToolCatalog({projectData,videoOrchestrator:{list:()=>[],enqueue:async()=>({})},nativeWorkflowService:{list:()=>[],get:()=>null},runScriptStudio:async()=>({result:{}})});
+ const result=await catalog.tools.find(item=>item.id==='project.search').execute({projectId:'p1',actorId:'admin',input:{query:'character'},idempotencyKey:'x'});
+ assert.deepEqual(searched,{projectId:'p1',query:'character',options:{limit:20}});
+ assert.deepEqual(result,{results:[]});
+});
+
+test('catalog refuses unknown projects before any service operation',async()=>{
+ let touched=false;
+ const catalog=createAgentToolCatalog({projectData:{projectIds:()=>[],snapshot:()=>{touched=true;return {};},retrieve:()=>{touched=true;return {}; }},videoOrchestrator:{list:()=>[],enqueue:async()=>({})},nativeWorkflowService:{list:()=>[],get:()=>null},runScriptStudio:async()=>({result:{}})});
+ await assert.rejects(catalog.tools[0].execute({projectId:'missing',input:{}}),/Project not found/);
+ assert.equal(touched,false);
+});

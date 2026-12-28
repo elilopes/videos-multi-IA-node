@@ -188,13 +188,18 @@ export function createNativeLlmRuntime({
     loadPromises.set(key, pending);
     try { return await pending; } finally { startingInstances.delete(key); if (loadPromises.get(key) === pending) loadPromises.delete(key); }
   }
-  async function chat({ messages, temperature = 0.7, maxTokens = 512, model } = {}) {
+  async function chat({ messages, temperature = 0.7, maxTokens = 512, model, tools, toolChoice, signal } = {}) {
     if (!Array.isArray(messages) || !messages.length || messages.length > 128) throw Object.assign(new Error('Informe uma lista válida de mensagens.'), { status: 400 });
+    if (tools !== undefined && (!Array.isArray(tools) || tools.length > 64 || tools.some(tool => !tool || tool.type !== 'function' || typeof tool.function?.name !== 'string' || !tool.function.parameters || typeof tool.function.parameters !== 'object'))) throw Object.assign(new Error('Definições de ferramentas locais inválidas.'), { status: 400 });
+    if (toolChoice !== undefined && !['auto','none','required'].includes(toolChoice) && !(toolChoice && typeof toolChoice === 'object' && typeof toolChoice.function?.name === 'string')) throw Object.assign(new Error('Seleção de ferramenta local inválida.'), { status: 400 });
     let imageCount = 0;
     const normalized = messages.map(item => {
-      const role = ['system', 'user', 'assistant'].includes(item?.role) ? item.role : null;
+      const role = ['system', 'user', 'assistant', 'tool'].includes(item?.role) ? item.role : null;
       if (!role) throw Object.assign(new Error('Papel de mensagem inválido.'), { status: 400 });
+      if (role === 'tool' && (typeof item.tool_call_id !== 'string' || !item.tool_call_id || item.tool_call_id.length > 256)) throw Object.assign(new Error('Mensagem de resultado de ferramenta sem tool_call_id válido.'), { status: 400 });
+      if (role === 'assistant' && item.tool_calls !== undefined && (!Array.isArray(item.tool_calls) || item.tool_calls.length > 8)) throw Object.assign(new Error('Chamadas de ferramenta locais inválidas.'), { status: 400 });
       let content = item.content;
+      if (content == null && role === 'assistant' && Array.isArray(item.tool_calls)) content = '';
       if (typeof content === 'string') { if (content.length > 200000) throw Object.assign(new Error('Mensagem excede o limite.'), { status: 413 }); }
       else if (Array.isArray(content)) {
         if (content.length > 12) throw Object.assign(new Error('Partes multimodais demais na mensagem.'), { status: 400 });
@@ -208,13 +213,17 @@ export function createNativeLlmRuntime({
           throw Object.assign(new Error('Parte multimodal não suportada.'), { status: 400 });
         });
       } else throw Object.assign(new Error('Conteúdo de mensagem inválido.'), { status: 400 });
-      return { role, content };
+      const message = { role, content };
+      if (role === 'tool') message.tool_call_id = item.tool_call_id;
+      if (role === 'assistant' && Array.isArray(item.tool_calls)) message.tool_calls = item.tool_calls;
+      if (role === 'assistant' && typeof item.name === 'string') message.name = item.name.slice(0, 128);
+      return message;
     });
     const loaded = findInstance(model, imageCount ? ['vision'] : ['chat', 'vision']);
     if (!loaded) throw Object.assign(new Error(imageCount ? 'Nenhum runtime GGUF de visão está carregado para este modelo.' : 'Nenhum modelo GGUF está carregado para a tarefa solicitada.'), { status: 409 });
     loaded.inFlight++; loaded.lastUsedAt = now();
     try {
-    const response = await fetchImpl(loaded.baseUrl + '/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ model: loaded.id, messages: normalized, temperature: Math.max(0, Math.min(2, Number(temperature) || 0)), max_tokens: Math.max(1, Math.min(8192, Number(maxTokens) || 512)) }), signal: AbortSignal.timeout(10 * 60 * 1000) });
+    const response = await fetchImpl(loaded.baseUrl + '/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ model: loaded.id, messages: normalized, ...(tools ? { tools, tool_choice: toolChoice || 'auto' } : {}), temperature: Math.max(0, Math.min(2, Number(temperature) || 0)), max_tokens: Math.max(1, Math.min(8192, Number(maxTokens) || 512)) }), signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10 * 60 * 1000)]) : AbortSignal.timeout(10 * 60 * 1000) });
     if (!response.ok) throw Object.assign(new Error('Inferência local falhou (HTTP ' + response.status + ').'), { status: 502 });
     return await response.json();
     } finally { loaded.inFlight = Math.max(0, loaded.inFlight - 1); }

@@ -337,7 +337,7 @@ function endpointPath(value) {
   if (parsed.origin !== 'https://internal.invalid') throw Object.assign(new Error('Origem externa bloqueada.'), { status: 400 });
   return parsed;
 }
-async function providerCall(id, endpointValue, method, body, credentialOverride = null, timeoutMs = 180000) {
+async function providerCall(id, endpointValue, method, body, credentialOverride = null, timeoutMs = 180000, externalSignal = null) {
   const config = provider(id);
   const endpoint = endpointPath(endpointValue);
   method = String(method || 'POST').toUpperCase();
@@ -399,19 +399,22 @@ async function providerCall(id, endpointValue, method, body, credentialOverride 
   if (payload) headers.set('content-type', 'application/json');
   const target = new URL(finalPath + endpoint.search, origin);
   const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const abortFromCaller = () => controller.abort();
+  if (externalSignal?.aborted) controller.abort(); else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
   let upstream;
   try { upstream = await fetch(target, { method, headers, body: payload, redirect: 'manual', signal: controller.signal }); }
-  catch (error) { throw Object.assign(new Error(error.name === 'AbortError' ? 'Tempo limite excedido no provedor.' : 'Falha de conexão com o provedor.'), { status: 502 }); }
-  finally { clearTimeout(timeout); }
-  if (upstream.status >= 300 && upstream.status < 400) { await upstream.body?.cancel(); throw Object.assign(new Error('Redirecionamento do provedor bloqueado.'), { status: 502 }); }
-  if (Number(upstream.headers.get('content-length') || 0) > MAX_RESPONSE) { await upstream.body?.cancel(); throw Object.assign(new Error('Resposta excede 8 MiB.'), { status: 502 }); }
+  catch (error) { clearTimeout(timeout); externalSignal?.removeEventListener('abort', abortFromCaller); throw Object.assign(new Error(externalSignal?.aborted ? 'Execução do agente cancelada durante a chamada ao provedor.' : error.name === 'AbortError' ? 'Tempo limite excedido no provedor.' : 'Falha de conexão com o provedor.'), { status: externalSignal?.aborted ? 499 : 502 }); }
+  if (upstream.status >= 300 && upstream.status < 400) { clearTimeout(timeout); externalSignal?.removeEventListener('abort', abortFromCaller); await upstream.body?.cancel(); throw Object.assign(new Error('Redirecionamento do provedor bloqueado.'), { status: 502 }); }
+  if (Number(upstream.headers.get('content-length') || 0) > MAX_RESPONSE) { clearTimeout(timeout); externalSignal?.removeEventListener('abort', abortFromCaller); await upstream.body?.cancel(); throw Object.assign(new Error('Resposta excede 8 MiB.'), { status: 502 }); }
   const reader = upstream.body?.getReader(); const chunks = []; let size = 0;
-  if (reader) while (true) {
-    const part = await reader.read(); if (part.done) break;
-    size += part.value.byteLength;
-    if (size > MAX_RESPONSE) { await reader.cancel(); throw Object.assign(new Error('Resposta excede 8 MiB.'), { status: 502 }); }
-    chunks.push(Buffer.from(part.value));
-  }
+  try {
+    if (reader) while (true) {
+      const part = await reader.read(); if (part.done) break;
+      size += part.value.byteLength;
+      if (size > MAX_RESPONSE) { await reader.cancel(); throw Object.assign(new Error('Resposta excede 8 MiB.'), { status: 502 }); }
+      chunks.push(Buffer.from(part.value));
+    }
+  } finally { clearTimeout(timeout); externalSignal?.removeEventListener('abort', abortFromCaller); }
   const raw = Buffer.concat(chunks).toString('utf8');
   let parsed; try { parsed = JSON.parse(raw); } catch { parsed = { raw: raw.slice(0, 2000) }; }
   return { status: upstream.status, ok: upstream.ok, retry_after: upstream.headers.get('retry-after') || '', body: parsed };
@@ -824,6 +827,28 @@ const detectNarrativeChanges = createNarrativeDetectionService({ callProvider: p
 const runScriptStudio = createScriptStudioService({ callProvider: providerCall });
 const { createEditDirectorService } = await import('./edit-director.mjs');
 const editDirector = createEditDirectorService({ callProvider: providerCall, callLocal: multimodalRuntime });
+const { createAgentProviderAdapter } = await import('./agent-provider-adapters.mjs');
+const { createAgentToolCatalog } = await import('./agent-tool-catalog.mjs');
+const { createAgentExecutionService } = await import('./agent-execution-service.mjs');
+const { createAgentProfileStore, restrictAgentToolAllowlist } = await import('./agent-profile-store.mjs');
+const agentCatalog = createAgentToolCatalog({ projectData, videoOrchestrator, nativeWorkflowService, runScriptStudio });
+const agentProfileStore = createAgentProfileStore({filePath:path.resolve(process.env.MULTIAI_AGENT_PROFILES_PATH||path.join(ROOT,'data','agent-profiles.json')),tools:agentCatalog.tools,projectIds:()=>projectData.projectIds()});
+await agentProfileStore.initialize();
+const agentAdapter = createAgentProviderAdapter({ providerCall, nativeLlmRuntime });
+const agentExecutionService = createAgentExecutionService({
+  filePath: path.resolve(process.env.MULTIAI_AGENT_EXECUTIONS_PATH || path.join(ROOT, 'data', 'agent-executions.json')),
+  adapter: agentAdapter,tools: agentCatalog.tools,
+  authorize: async ({ actorId, agentId, projectId, toolId, permission, approvalGranted, phase }) => {
+    if (actorId !== 'admin-session') throw Object.assign(new Error('Agent actor is not authorized.'), { status: 403 });
+    if (!projectData.projectIds().includes(projectId)) throw Object.assign(new Error('Project not found or not accessible.'), { status: 404 });
+    agentProfileStore.authorize({actorId,agentId,projectId,toolId,permission});
+    const tool = agentCatalog.tools.find(item => item.id === toolId);
+    if (!tool) throw Object.assign(new Error('Tool permission denied.'), { status: 403 });
+    if (phase === 'execute' && tool.approvalRequired && approvalGranted !== true) throw Object.assign(new Error('Human approval is required.'), { status: 403 });
+    return true;
+  },
+});
+await agentExecutionService.recover().catch(error => process.stderr.write('Agent execution recovery failed: ' + error.message + '\\n'));
 const attempts = new Map();
 const server = http.createServer(async (req, res) => {
 server.requestTimeout = 30 * 60 * 1000;
@@ -837,6 +862,94 @@ server.headersTimeout = 60 * 1000;
     const isGoogleCallback = url.pathname === '/api/auth/google/callback' && req.method === 'GET';
     if (!isGoogleCallback && !sameOrigin(req)) return send(res, 403, { error: 'Origem não autorizada. Acesse o sistema por http://localhost:3000.' });
 
+    if(url.pathname==='/api/agents/profiles'&&req.method==='GET'){
+      if(!authenticated(req))return send(res,401,{error:'Sessão administrativa necessária.'});
+      return send(res,200,{profiles:agentProfileStore.list(),permissions:agentProfileStore.permissions,toolIds:agentProfileStore.toolIds});
+    }
+    if(url.pathname==='/api/agents/profiles'&&req.method==='POST'){
+      if(!authenticated(req))return send(res,401,{error:'Sessão administrativa necessária.'});
+      try{return send(res,201,{profile:await agentProfileStore.upsert(await bodyJson(req,64*1024))});}catch(error){return send(res,error.status||400,{error:error.message});}
+    }
+    const agentProfileMatch=url.pathname.match(/^\/api\/agents\/profiles\/([a-z][a-z0-9_-]{1,63})$/);
+    if(agentProfileMatch&&req.method==='PUT'){
+      if(!authenticated(req))return send(res,401,{error:'Sessão administrativa necessária.'});
+      try{const input=await bodyJson(req,64*1024);return send(res,200,{profile:await agentProfileStore.upsert({...input,id:agentProfileMatch[1]})});}catch(error){return send(res,error.status||400,{error:error.message});}
+    }
+    if(agentProfileMatch&&req.method==='DELETE'){
+      if(!authenticated(req))return send(res,401,{error:'Sessão administrativa necessária.'});
+      try{return send(res,200,{removed:await agentProfileStore.remove(agentProfileMatch[1])});}catch(error){return send(res,error.status||400,{error:error.message});}
+    }
+    if (url.pathname === '/api/agents/tools' && req.method === 'GET') {
+      if (!authenticated(req)) return send(res, 401, { error: 'Sessão administrativa necessária.' });
+      const agentId=url.searchParams.get('agentId')||'default',projectId=url.searchParams.get('projectId')||'';
+      let allowedToolIds=[];
+      if(projectId){try{allowedToolIds=agentProfileStore.allowedToolIds({actorId:'admin-session',agentId,projectId});}catch(error){return send(res,error.status||403,{error:error.message});}}
+      return send(res,200,{tools:agentCatalog.list().filter(tool=>!projectId||allowedToolIds.includes(tool.id)),profiles:agentProfileStore.list(),allowedToolIds,providers:['openai','openai-compatible','gemini','claude','local']});
+    }
+    if (url.pathname === '/api/agents/executions' && req.method === 'GET') {
+      if (!authenticated(req)) return send(res, 401, { error: 'Sessão administrativa necessária.' });
+      const projectId = url.searchParams.get('projectId') || '';
+      if (projectId && !projectData.projectIds().includes(projectId)) return send(res, 404, { error: 'Projeto não encontrado.' });
+      return send(res, 200, { executions: agentExecutionService.list({ projectId: projectId || undefined }) });
+    }
+    if (url.pathname === '/api/agents/executions' && req.method === 'POST') {
+      if (!authenticated(req)) return send(res, 401, { error: 'Sessão administrativa necessária.' });
+      try {
+        const input = await bodyJson(req, 600 * 1024);
+        const profileAllowedToolIds=agentProfileStore.allowedToolIds({actorId:'admin-session',agentId:String(input.agentId||'default'),projectId:input.projectId});
+        const requestedToolIds=restrictAgentToolAllowlist(profileAllowedToolIds,input.allowedToolIds);
+        const execution = await agentExecutionService.start({
+          actorId: 'admin-session', agentId: String(input.agentId||'default'), projectId: input.projectId,
+          providerId: input.providerId, model: input.model, messages: input.messages,
+          systemPrompt: input.systemPrompt, maxTokens: input.maxTokens, temperature: input.temperature,
+          allowedToolIds: requestedToolIds,
+        });
+        return send(res, 202, { execution });
+      } catch (error) { return send(res, error.status || 500, { error: error.message || 'Agent execution failed.' }); }
+    }
+    if(url.pathname==='/api/agents/reconciliation'&&req.method==='GET'){
+      if(!authenticated(req))return send(res,401,{error:'Sessão administrativa necessária.'});
+      const projectId=url.searchParams.get('projectId')||'';
+      if(projectId&&!projectData.projectIds().includes(projectId))return send(res,404,{error:'Projeto não encontrado.'});
+      const operations=agentExecutionService.listUncertain({projectId:projectId||undefined}).map(item=>({...item,inspection:agentCatalog.inspectUncertain({execution:agentExecutionService.get(item.executionId),call:item})}));
+      return send(res,200,{operations});
+    }
+    const agentReconcileMatch=url.pathname.match(/^\/api\/agents\/executions\/([a-f0-9-]{36})\/calls\/([A-Za-z0-9_-]{1,128})\/reconcile$/);
+    if(agentReconcileMatch&&req.method==='POST'){
+      if(!authenticated(req))return send(res,401,{error:'Sessão administrativa necessária.'});
+      try{
+        const input=await bodyJson(req,32*1024),pending=agentExecutionService.listUncertain().find(item=>item.executionId===agentReconcileMatch[1]&&item.callId===agentReconcileMatch[2]);
+        if(!pending)return send(res,404,{error:'Operação incerta não encontrada.'});
+        const inspection=agentCatalog.inspectUncertain({execution:agentExecutionService.get(pending.executionId),call:pending});
+        let result;
+        if(input.decision==='confirm_completed'){
+          if(!['completed','accepted'].includes(inspection.status)||!inspection.result)return send(res,409,{error:'Não há evidência autoritativa suficiente para confirmar a conclusão.',inspection});
+          result=inspection.result;
+        }
+        const execution=await agentExecutionService.reconcile({executionId:pending.executionId,callId:pending.callId,actorId:'admin-session',decision:input.decision,result,note:input.note});
+        return send(res,200,{execution,inspection});
+      }catch(error){return send(res,error.status||400,{error:error.message});}
+    }
+    const agentExecutionMatch = url.pathname.match(/^\/api\/agents\/executions\/([a-f0-9-]{36})(?:\/(cancel))?$/);
+    if (agentExecutionMatch && req.method === 'GET' && !agentExecutionMatch[2]) {
+      if (!authenticated(req)) return send(res, 401, { error: 'Sessão administrativa necessária.' });
+      const execution = agentExecutionService.get(agentExecutionMatch[1]);
+      if (!execution || execution.projectId && !projectData.projectIds().includes(execution.projectId)) return send(res, 404, { error: 'Execução não encontrada.' });
+      return send(res, 200, { execution });
+    }
+    if (agentExecutionMatch && agentExecutionMatch[2] === 'cancel' && req.method === 'POST') {
+      if (!authenticated(req)) return send(res, 401, { error: 'Sessão administrativa necessária.' });
+      try { return send(res, 200, { execution: await agentExecutionService.cancel(agentExecutionMatch[1], 'admin-session') }); }
+      catch (error) { return send(res, error.status || 500, { error: error.message || 'Could not cancel agent execution.' }); }
+    }
+    const agentApprovalMatch = url.pathname.match(/^\/api\/agents\/approvals\/([a-f0-9-]{36})\/decision$/);
+    if (agentApprovalMatch && req.method === 'POST') {
+      if (!authenticated(req)) return send(res, 401, { error: 'Sessão administrativa necessária.' });
+      try {
+        const input = await bodyJson(req, 16 * 1024);
+        return send(res, 200, { execution: await agentExecutionService.decideApproval({ approvalId: agentApprovalMatch[1], actorId: 'admin-session', decision: input.decision }) });
+      } catch (error) { return send(res, error.status || 500, { error: error.message || 'Could not process agent approval.' }); }
+    }
     if (url.pathname === '/api/external-clients' && req.method === 'GET') {
       if (!authenticated(req)) return send(res, 401, { error: 'Sessão administrativa necessária.' });
       return send(res, 200, { clients: await externalApiSecurity.listClients(), scopes: externalApiSecurity.scopes });

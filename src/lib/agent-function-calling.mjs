@@ -87,3 +87,5 @@ export function createProviderToolResult(providerId,call,content,{isError=false}
  if(providerId==='claude')return {type:'tool_result',tool_use_id:call.id,content,is_error:Boolean(isError)};
  throw new Error('Unsupported Function Calling provider: '+providerId);
 }
+
+export function getAgentToolSchemas(){ return Object.fromEntries(Object.entries(toolSchemas).map(([id,schema])=>[id,JSON.parse(JSON.stringify(schema))])); }

@@ -31,3 +31,5 @@ export function validateAgentToolCalls(toolCalls, { permissions = [], maxCalls =
     return { toolId: call.toolId, input: call.input, approvalRequired: policy.approval, permission: policy.permission, status: policy.approval ? 'pending_approval' : 'ready' };
   });
 }
+
+export function getAgentToolPolicy(toolId){ return TOOL_POLICY[toolId] || null; }
