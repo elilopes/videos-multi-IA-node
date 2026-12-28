@@ -23,17 +23,12 @@ export function createCharacterMemoryLifecycleService({ projectData, now = () =>
   const load = projectId => {
     if (!idPattern.test(String(projectId || ''))) throw fail('projectId inválido.');
     const snapshot = projectData.snapshot(projectId);
-    return {
-      snapshot,
-      characters: snapshot.collections.characters || [],
-      messages: snapshot.collections.messages || [],
-      suggestions: snapshot.collections.narrativeSuggestions || [],
-      versions: snapshot.collections.characterVersions || []
-    };
+    return { characters: snapshot.collections.characters || [], suggestions: snapshot.collections.narrativeSuggestions || [], versions: snapshot.collections.characterVersions || [] };
   };
   const findSuggestion = (state, suggestionId) => {
     const suggestion = state.suggestions.find(item => item.id === suggestionId);
     if (!suggestion) throw fail('Sugestão de memória não encontrada neste projeto.', 404);
+    if (suggestion.status !== 'pending') throw fail('Somente sugestões pendentes podem ser revisadas.', 409);
     return suggestion;
   };
   const findCharacter = (state, characterId) => {
@@ -43,40 +38,59 @@ export function createCharacterMemoryLifecycleService({ projectData, now = () =>
   };
   const nextVersion = versions => Math.max(0, ...versions.map(item => Number(item.version) || 0)) + 1;
 
-  async function approve({ projectId, suggestionId, reviewerId = 'user' } = {}) {
+  async function approve({ projectId, suggestionId, scope = 'narrative', reviewerId = 'user' } = {}) {
+    if (!['narrative', 'visual'].includes(scope)) throw fail('Escopo de aprovação inválido.');
     return serialize(projectId, async () => {
-      const state = load(projectId), suggestion = findSuggestion(state, suggestionId);
-      if (suggestion.status !== 'pending') throw fail('Somente sugestões pendentes podem ser aprovadas.', 409);
-      const character = findCharacter(state, suggestion.characterId);
+      const state = load(projectId), suggestion = findSuggestion(state, suggestionId), character = findCharacter(state, suggestion.characterId);
       const evidenceIdsFromSuggestion = new Set((suggestion.evidence || []).filter(item => item && typeof item.messageId === 'string' && text(item.excerpt)).map(item => item.messageId));
       const evidenceIds = [...new Set((suggestion.evidenceMessageIds || []).filter(id => evidenceIdsFromSuggestion.has(id)))];
-      if (!evidenceIds.length) throw fail('A sugestão não possui evidências verificáveis no histórico do projeto.', 409);
-      const before = { evolution: character.evolution ?? '', temporaryVisualChanges: character.temporaryVisualChanges ?? '' };
-      const after = {};
-      for (const key of IDENTITY_FIELDS) {
-        before[key] = text(character[key]);
-        after[key] = before[key];
-        if ((suggestion.permanentIdentityChanges || []).length && text(suggestion.proposedIdentity?.[key])) after[key] = text(suggestion.proposedIdentity[key]).slice(0, 2000);
+      if (!evidenceIds.length) throw fail('A sugestão não possui evidências verificáveis no histórico da detecção.', 409);
+      const timestamp = now(), before = {}, after = {};
+      let updatedCharacter = { ...character, updatedAt: timestamp };
+      let changeType, title;
+      if (scope === 'narrative') {
+        const events = (suggestion.narrativeEvents || []).map(text).filter(Boolean).slice(0, 12);
+        const temporary = (suggestion.temporaryVisualChanges || []).map(text).filter(Boolean).slice(0, 12);
+        if (!events.length && !temporary.length) throw fail('A sugestão não contém alterações narrativas para aprovar.', 409);
+        before.evolution = character.evolution ?? '';
+        before.continuityNotes = character.continuityNotes ?? '';
+        before.temporaryVisualChanges = character.temporaryVisualChanges ?? '';
+        updatedCharacter.evolution = appendUnique(character.evolution, events);
+        updatedCharacter.continuityNotes = appendUnique(character.continuityNotes, suggestion.summary ? ['Síntese narrativa: ' + text(suggestion.summary)] : []);
+        updatedCharacter.temporaryVisualChanges = appendUnique(character.temporaryVisualChanges, temporary);
+        after.evolution = updatedCharacter.evolution;
+        after.continuityNotes = updatedCharacter.continuityNotes;
+        after.temporaryVisualChanges = updatedCharacter.temporaryVisualChanges;
+        changeType = 'narrative';
+        title = 'Evolução narrativa aprovada: ' + character.name;
+      } else {
+        if (!(suggestion.permanentIdentityChanges || []).length) throw fail('Não há mudança permanente de identidade para aprovar.', 409);
+        const proposed = suggestion.proposedIdentity || {};
+        const fields = IDENTITY_FIELDS.filter(key => text(proposed[key]));
+        if (!fields.length) throw fail('A sugestão não contém campos concretos de identidade visual.', 409);
+        for (const key of fields) {
+          before[key] = character[key] ?? '';
+          after[key] = text(proposed[key]).slice(0, 2000);
+          updatedCharacter[key] = after[key];
+        }
+        updatedCharacter.visualVersion = (Number(character.visualVersion) || 1) + 1;
+        after.visualVersion = updatedCharacter.visualVersion;
+        before.visualVersion = Number(character.visualVersion) || 1;
+        changeType = 'visual-identity';
+        title = 'Identidade visual aprovada: ' + character.name;
       }
-      const narrativeEvents = (suggestion.narrativeEvents || []).map(text).filter(Boolean).slice(0, 12);
-      const temporaryChanges = (suggestion.temporaryVisualChanges || []).map(text).filter(Boolean).slice(0, 12);
-      const updatedCharacter = {
-        ...character,
-        ...after,
-        evolution: appendUnique(character.evolution, narrativeEvents),
-        temporaryVisualChanges: appendUnique(character.temporaryVisualChanges, temporaryChanges),
-        updatedAt: now()
-      };
       const version = {
-        id: createId(), projectId, characterId: character.id, version: nextVersion(state.versions),
-        changeType: 'approved-memory', title: text(suggestion.summary) || 'Atualização de memória aprovada',
-        before, after: { ...after, evolution: updatedCharacter.evolution, temporaryVisualChanges: updatedCharacter.temporaryVisualChanges },
-        narrativeEvents, temporaryVisualChanges, permanentIdentityChanges: (suggestion.permanentIdentityChanges || []).slice(0, 12),
-        evidenceMessageIds: evidenceIds,
+        id: createId(), projectId, characterId: character.id, version: nextVersion(state.versions), changeType, title,
+        before, after, evidenceMessageIds: evidenceIds,
         evidence: (suggestion.evidence || []).filter(item => evidenceIds.includes(item.messageId)).slice(0, 12),
-        suggestionId, reviewerId: text(reviewerId).slice(0, 128), createdAt: now()
+        sourceSuggestionId: suggestion.id, reviewerId: text(reviewerId).slice(0, 128), createdAt: timestamp
       };
-      const updatedSuggestion = { ...suggestion, status: 'approved', reviewedBy: version.reviewerId, reviewedAt: version.createdAt, approvedVersionId: version.id, updatedAt: version.createdAt };
+      const currentNarrative = suggestion.narrativeStatus || ((suggestion.narrativeEvents?.length || suggestion.temporaryVisualChanges?.length) ? 'pending' : 'not-applicable');
+      const currentVisual = suggestion.visualStatus || (suggestion.permanentIdentityChanges?.length ? 'pending' : 'not-applicable');
+      const narrativeStatus = scope === 'narrative' ? 'approved' : currentNarrative;
+      const visualStatus = scope === 'visual' ? 'approved' : currentVisual;
+      const status = narrativeStatus === 'pending' || visualStatus === 'pending' ? 'pending' : (narrativeStatus === 'rejected' && visualStatus === 'rejected' ? 'rejected' : 'approved');
+      const updatedSuggestion = { ...suggestion, narrativeStatus, visualStatus, status, reviewedBy: version.reviewerId, reviewedAt: timestamp, updatedAt: timestamp, approvedVersionIds: [...(suggestion.approvedVersionIds || []), version.id] };
       await projectData.sync({ projectId, collections: { characters: [updatedCharacter], narrativeSuggestions: [updatedSuggestion], characterVersions: [version] } });
       return { suggestion: updatedSuggestion, character: updatedCharacter, version };
     });
@@ -84,9 +98,10 @@ export function createCharacterMemoryLifecycleService({ projectData, now = () =>
 
   async function reject({ projectId, suggestionId, reviewerId = 'user', reason = '' } = {}) {
     return serialize(projectId, async () => {
-      const state = load(projectId), suggestion = findSuggestion(state, suggestionId);
-      if (suggestion.status !== 'pending') throw fail('Somente sugestões pendentes podem ser rejeitadas.', 409);
-      const updated = { ...suggestion, status: 'rejected', rejectionReason: text(reason).slice(0, 1000), reviewedBy: text(reviewerId).slice(0, 128), reviewedAt: now(), updatedAt: now() };
+      const state = load(projectId), suggestion = findSuggestion(state, suggestionId), timestamp = now();
+      const narrativeStatus = suggestion.narrativeStatus === 'pending' || (!suggestion.narrativeStatus && (suggestion.narrativeEvents?.length || suggestion.temporaryVisualChanges?.length)) ? 'rejected' : suggestion.narrativeStatus || 'not-applicable';
+      const visualStatus = suggestion.visualStatus === 'pending' || (!suggestion.visualStatus && suggestion.permanentIdentityChanges?.length) ? 'rejected' : suggestion.visualStatus || 'not-applicable';
+      const updated = { ...suggestion, status: 'rejected', narrativeStatus, visualStatus, rejectionReason: text(reason).slice(0, 1000), reviewedBy: text(reviewerId).slice(0, 128), reviewedAt: timestamp, updatedAt: timestamp };
       await projectData.sync({ projectId, collections: { narrativeSuggestions: [updated] } });
       return { suggestion: updated };
     });
@@ -94,25 +109,23 @@ export function createCharacterMemoryLifecycleService({ projectData, now = () =>
 
   async function revert({ projectId, versionId, reviewerId = 'user' } = {}) {
     return serialize(projectId, async () => {
-      const state = load(projectId);
-      const target = state.versions.find(item => item.id === versionId);
+      const state = load(projectId), target = state.versions.find(item => item.id === versionId);
       if (!target) throw fail('Versão de memória não encontrada neste projeto.', 404);
       if (target.revertedBy) throw fail('Esta versão já foi revertida.', 409);
-      const character = findCharacter(state, target.characterId);
-      const before = {};
-      const restored = { ...character };
-      for (const key of [...IDENTITY_FIELDS, 'evolution', 'temporaryVisualChanges']) {
-        before[key] = key === 'temporaryVisualChanges' && Array.isArray(character[key]) ? character[key].slice() : character[key] ?? '';
+      const character = findCharacter(state, target.characterId), restored = { ...character }, before = {};
+      for (const [key, value] of Object.entries(target.after || {})) {
+        before[key] = clone(restored[key] ?? '');
         if (Object.prototype.hasOwnProperty.call(target.before || {}, key)) restored[key] = clone(target.before[key]);
       }
-      restored.updatedAt = now();
+      const timestamp = now();
+      restored.updatedAt = timestamp;
       const version = {
         id: createId(), projectId, characterId: character.id, version: nextVersion(state.versions),
-        changeType: 'revert', title: 'Reversão da versão ' + target.version,
-        before, after: Object.fromEntries([...IDENTITY_FIELDS, 'evolution', 'temporaryVisualChanges'].map(key => [key, clone(restored[key] ?? '')])),
-        revertOf: target.id, reviewerId: text(reviewerId).slice(0, 128), createdAt: now()
+        changeType: 'revert', title: 'Reversão da versão ' + target.version, before,
+        after: Object.fromEntries(Object.keys(target.after || {}).map(key => [key, clone(restored[key] ?? '')])),
+        revertOf: target.id, reviewerId: text(reviewerId).slice(0, 128), createdAt: timestamp
       };
-      const revertedTarget = { ...target, revertedBy: version.id, revertedAt: version.createdAt, updatedAt: version.createdAt };
+      const revertedTarget = { ...target, revertedBy: version.id, revertedAt: timestamp, updatedAt: timestamp };
       await projectData.sync({ projectId, collections: { characters: [restored], characterVersions: [version, revertedTarget] } });
       return { character: restored, version, revertedVersion: revertedTarget };
     });
