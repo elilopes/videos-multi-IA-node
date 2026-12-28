@@ -49,3 +49,11 @@ test('reports the actual visual conditioning limits without claiming identity gu
  assert.equal(replicate.continuityReport.referenceSupport.kind,'model-schema-mapped');
  for(const item of [kling,veo,runway,replicate])assert.equal(item.continuityReport.identityGuarantee,false);
 });
+
+test('counts the explicit source image as visual conditioning for legacy Kling and Runway I2V',()=>{
+ const kling=prepareProviderContinuity({providerId:'kling',model:'kling-3.0',prompt:'Cena',mode:'image-to-video',sourceImage:image},context);
+ const runway=prepareProviderContinuity({providerId:'runway',model:'Gen-4 Turbo',prompt:'Cena',mode:'image-to-video',sourceImage:image},context);
+ assert.equal(kling.continuityReport.referenceImagesApplied,1);
+ assert.equal(runway.continuityReport.referenceImagesApplied,1);
+ assert.equal(runway.continuityReport.referenceSupport.kind,'source-image');
+});
