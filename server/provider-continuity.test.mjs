@@ -28,3 +28,12 @@ test('an explicit image-to-video source frame takes precedence over project cont
  assert.equal(out.referenceImages[0].dataUrl,explicit);
  assert.equal(out.referenceImages.some(item=>item.dataUrl===previous),false);
 });
+
+test('maps a requested previous-scene frame to Kling 4.5 first-frame conditioning in text-to-video continuation',()=>{
+ const previous='data:image/png;base64,FFFF';
+ const out=prepareProviderContinuity({providerId:'kling',model:'kling-4.5-preview',prompt:'Continuação da cena anterior',mode:'text-to-video'},{...context,referenceImages:{sceneContinuity:[{sceneId:'current',sourceSceneId:'previous',dataUrl:previous}],characters:[],environment:[]}});
+ assert.equal(out.referenceImages.length,1);
+ assert.equal(out.referenceImages[0].role,'first_frame');
+ assert.equal(out.referenceImages[0].dataUrl,previous);
+ assert.equal(out.continuityReport.referenceImagesApplied,1);
+});
