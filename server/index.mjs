@@ -665,7 +665,7 @@ const runNativeDiffusersVideo=async input=>{
   const savedRecord=input.diffusersOptions?await localVideoRuntime.saveDiffusersConfig({projectId,modelId,options:input.diffusersOptions}):await localVideoRuntime.readDiffusersConfig(projectId,modelId).catch(()=>null);const savedOptions=savedRecord?.config||savedRecord||{};
   const options={offload:savedOptions.offload||'none',quantization:savedOptions.quantization||'none',dtype:savedOptions.dtype||'float16',device:savedOptions.device||'auto',loras:Array.isArray(savedOptions.loras)?savedOptions.loras:[]};
   const fps=Math.max(1,Math.min(60,Number(input.fps)||24));const duration=Math.max(1,Math.min(10,Number(input.durationSeconds)||5));
-  const continuityRequested=input.useLastFrame===true||/\\b(continue|continuação|continuar|último frame|ultimo frame|último quadro|ultimo quadro|quadro anterior|cena anterior|sequência|sequencia|de onde parou)\\b/i.test(prompt);
+  const continuityRequested=input.useLastFrame===true||/\b(continue|continuação|continuar|último frame|ultimo frame|último quadro|ultimo quadro|quadro anterior|cena anterior|sequência|sequencia|de onde parou)\b/i.test(prompt);
   const imageToVideo=modelId==='svd'||String(input.modelVariant||'').toLowerCase().includes('i2v')||input.mode==='image-to-video';
   const sceneFrame=continuityRequested?narrativeContext.referenceImages?.sceneContinuity?.[0]?.dataUrl:'';
   const characterFrame=imageToVideo?narrativeContext.referenceImages?.characters?.[0]?.dataUrl:'';
