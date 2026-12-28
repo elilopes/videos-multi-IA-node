@@ -649,7 +649,13 @@ const faceFusionRuntime = createFaceFusionRuntime({
 });
 await faceFusionRuntime.recover().catch(error => process.stderr.write('FaceFusion job recovery failed: ' + error.message + '\n'));
 const videoRestorationDependencies=createVideoRestorationDependencyManager();
-const submitWithContinuity=async input=>{const context=await buildContextWithSemantic({projectId:input.projectId,sceneId:input.sceneId,characterIds:input.characterIds||[],environmentId:input.environmentId||'',query:String(input.prompt||input.promptText||''),maxContextTokens:500});return videoJobs.submit(prepareProviderContinuity(input,context));};
+const submitWithContinuity=async input=>{
+  const prompt=String(input.prompt||input.promptText||'');
+  const context=await buildContextWithSemantic({projectId:input.projectId,sceneId:input.sceneId,characterIds:input.characterIds||[],environmentId:input.environmentId||'',query:prompt,maxContextTokens:500});
+  const continuityRequested=input.useLastFrame===true||/\b(continue|continuação|continuar|último frame|ultimo frame|último quadro|ultimo quadro|quadro anterior|cena anterior|sequência|sequencia|de onde parou)\b/i.test(prompt);
+  if(!continuityRequested)context.referenceImages.sceneContinuity=[];
+  return videoJobs.submit(prepareProviderContinuity(input,context));
+};
 const runNativeDiffusersVideo=async input=>{
   const projectId=String(input.projectId||'');const modelId=String(input.modelId||input.offlineModelId||'');let prompt=String(input.prompt||input.promptText||'').trim();
   if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId)||!modelId||!prompt)throw Object.assign(new Error('Geração Diffusers exige projeto, modelo local e prompt.'),{status:400});
