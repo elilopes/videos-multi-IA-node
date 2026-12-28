@@ -29,3 +29,16 @@ test('catalog refuses unknown projects before any service operation',async()=>{
  await assert.rejects(catalog.tools[0].execute({projectId:'missing',input:{}}),/Project not found/);
  assert.equal(touched,false);
 });
+
+test('agents retrieve shared project memory through hybrid semantic search',async()=>{
+ let searchArgs;
+ const projectData={projectIds:()=>['p1'],snapshot:()=>({collections:{},events:[]}),retrieve:(projectId,query,options)=>({results:[{collection:'messages',record:{id:'m1',content:'Lia usa casaco azul.'},relevance:1}],total:1})};
+ const vectorIndex={search:async(...args)=>{searchArgs=args;return {results:[{collection:'messages',record:{id:'m1',content:'Lia usa casaco azul.'},matchedContent:'Lia usa casaco azul.',relevance:0.95}],strategy:'hybrid-semantic-rerank',vectorAvailable:true};}};
+ const catalog=createAgentToolCatalog({projectData,vectorIndex,videoOrchestrator:{list:()=>[],enqueue:async()=>({})},nativeWorkflowService:{list:()=>[],get:()=>null},runScriptStudio:async()=>({result:{}})});
+ const result=await catalog.tools.find(item=>item.id==='project.search').execute({projectId:'p1',actorId:'agent-a',input:{query:'continuidade visual da Lia'},idempotencyKey:'shared-memory'});
+ assert.equal(searchArgs[0],'p1');
+ assert.equal(searchArgs[1],'continuidade visual da Lia');
+ assert.equal(searchArgs[2][0].record.id,'m1');
+ assert.equal(result.strategy,'hybrid-semantic-rerank');
+ assert.equal(result.results[0].matchedContent,'Lia usa casaco azul.');
+});
