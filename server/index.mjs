@@ -627,7 +627,18 @@ if(configuredTransformerEmbeddingModel){const record=(await transformersRuntime.
 if(!configuredTransformerEmbeddingModel&&configuredGgufEmbeddingModel){const record=(await nativeLlmRuntime.listModels().catch(()=>[])).find(item=>item.id===configuredGgufEmbeddingModel);if(record)embeddingModelKey+='@sha256-'+String(record.sha256||'unknown');}
 vectorIndex = await createVectorIndexService({ indexPath: path.resolve(process.env.MULTIAI_VECTOR_INDEX_PATH || path.join(ROOT, 'data', 'project-vectors.json')), embeddingModel: embeddingModelKey, embed: async input => { if(configuredTransformerEmbeddingModel){ const result=await transformersRuntime.embeddings({id:configuredTransformerEmbeddingModel,input}); return result.data; } if(configuredGgufEmbeddingModel){ await nativeLlmRuntime.loadModel({id:configuredGgufEmbeddingModel,task:'embeddings'}); const result=await nativeLlmRuntime.embeddings({model:configuredGgufEmbeddingModel,input}); return (result.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } if(process.env.MULTIAI_ALLOW_REMOTE_EMBEDDINGS!=='true')throw new Error('Nenhum modelo local de embeddings está configurado. Defina MULTIAI_TRANSFORMERS_EMBEDDING_MODEL ou MULTIAI_GGUF_EMBEDDING_MODEL. Embeddings remotos estão desativados por padrão.'); const result=await providerCall('openai','/v1/embeddings','POST',{model:'text-embedding-3-small',input}); if(!result.ok) throw new Error('Embedding indisponível (HTTP '+result.status+').'); return (result.body?.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } });
 const objectStorage = createObjectStorageService({ root: path.resolve(process.env.MULTIAI_OBJECT_STORAGE_PATH || path.join(ROOT, 'data', 'object-storage')) });
-const lastFrameCapture = createLastFrameCaptureService({ objectStorage, projectData });
+const fetchVeoVideo = async uri => {
+  const match = /^gs:\\/\\/([a-z0-9._-]{3,222})\\/(.+)$/i.exec(String(uri || ''));
+  if (!match || match[2].split('/').some(part => !part || part === '.' || part === '..')) throw Object.assign(new Error('URI GCS de saída Veo inválida.'), { status: 400 });
+  const stored = orchestratorVault.veo;
+  if (!stored) throw Object.assign(new Error('Credencial Veo indisponível para baixar o vídeo final.'), { status: 503 });
+  const credential = JSON.parse(decrypt(stored));
+  const account = validateServiceAccount(credential.serviceAccount);
+  const token = await googleAccessToken(account);
+  const target = new URL('https://storage.googleapis.com/storage/v1/b/' + encodeURIComponent(match[1]) + '/o/' + encodeURIComponent(match[2]) + '?alt=media');
+  return fetch(target, { headers: { authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(60000), redirect: 'error' });
+};
+const lastFrameCapture = createLastFrameCaptureService({ objectStorage, projectData, fetchVideo: fetchVeoVideo });
 const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
 const videoAIUpscaling = createVideoAIUpscalingService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_AI_UPSCALE_PATH || path.join(ROOT, 'data', 'ai-upscales')) });
 const videoAIEnhancement = createVideoAIEnhancementService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_AI_ENHANCEMENT_PATH || path.join(ROOT, 'data', 'ai-enhancements')) });
