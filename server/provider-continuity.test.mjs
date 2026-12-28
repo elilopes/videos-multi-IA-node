@@ -37,3 +37,15 @@ test('maps a requested previous-scene frame to Kling 4.5 first-frame conditionin
  assert.equal(out.referenceImages[0].dataUrl,previous);
  assert.equal(out.continuityReport.referenceImagesApplied,1);
 });
+
+test('reports the actual visual conditioning limits without claiming identity guarantees',()=>{
+ const kling=prepareProviderContinuity({providerId:'kling',model:'kling-4.5-preview',prompt:'Cena',mode:'text-to-video'},context);
+ const veo=prepareProviderContinuity({providerId:'veo',model:'veo-3.1',prompt:'Cena'},context);
+ const runway=prepareProviderContinuity({providerId:'runway',model:'Gen-4.5',prompt:'Cena',mode:'text-to-video'},context);
+ const replicate=prepareProviderContinuity({providerId:'replicate',model:'owner/model',prompt:'Cena',mode:'image-to-video',modelInput:{prompt:'Cena'},continuityMapping:{imageFields:['image']}},context);
+ assert.equal(kling.continuityReport.referenceSupport.kind,'start-end-frames');
+ assert.equal(veo.continuityReport.referenceSupport.maxImages,3);
+ assert.equal(runway.continuityReport.referenceSupport.kind,'text-only');
+ assert.equal(replicate.continuityReport.referenceSupport.kind,'model-schema-mapped');
+ for(const item of [kling,veo,runway,replicate])assert.equal(item.continuityReport.identityGuarantee,false);
+});
