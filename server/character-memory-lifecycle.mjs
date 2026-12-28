@@ -48,8 +48,8 @@ export function createCharacterMemoryLifecycleService({ projectData, now = () =>
       const state = load(projectId), suggestion = findSuggestion(state, suggestionId);
       if (suggestion.status !== 'pending') throw fail('Somente sugestões pendentes podem ser aprovadas.', 409);
       const character = findCharacter(state, suggestion.characterId);
-      const messageIds = new Set(state.messages.map(item => item.id));
-      const evidenceIds = [...new Set((suggestion.evidenceMessageIds || []).filter(id => messageIds.has(id)))];
+      const evidenceIdsFromSuggestion = new Set((suggestion.evidence || []).filter(item => item && typeof item.messageId === 'string' && text(item.excerpt)).map(item => item.messageId));
+      const evidenceIds = [...new Set((suggestion.evidenceMessageIds || []).filter(id => evidenceIdsFromSuggestion.has(id)))];
       if (!evidenceIds.length) throw fail('A sugestão não possui evidências verificáveis no histórico do projeto.', 409);
       const before = { evolution: character.evolution ?? '', temporaryVisualChanges: character.temporaryVisualChanges ?? '' };
       const after = {};
