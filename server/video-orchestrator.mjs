@@ -112,9 +112,11 @@ export function createVideoOrchestrator({statePath,jobStore,submitVideo,runLocal
     try{
       const providerJobs=new Map(getVideoJobs().map(j=>[j.id,j]));let changed=false;
       for(const job of jobs){
-        if(job.status==='succeeded'&&job.plan?.selected?.providerId==='local'&&job.sceneId&&job.lastFrameCapture?.status==='failed'&&(!job.lastFrameCapture.retryAfter||Date.parse(job.lastFrameCapture.retryAfter)<=Date.now())){await notifyVideoCompleted(job,{resultUrl:job.resultUrl,resultStorageUri:job.resultStorageUri,providerId:'local',model:job.model});changed=true;continue;}
-        if(!job.videoJobId||!['submitted','running'].includes(job.status))continue;
+        if(job.status==='succeeded'&&job.plan?.selected?.providerId==='local'&&job.sceneId&&(!job.lastFrameCapture||job.lastFrameCapture.status==='failed'&&(!job.lastFrameCapture.retryAfter||Date.parse(job.lastFrameCapture.retryAfter)<=Date.now()))){await notifyVideoCompleted(job,{resultUrl:job.resultUrl,resultStorageUri:job.resultStorageUri,providerId:'local',model:job.model});changed=true;continue;}
+        if(!job.videoJobId)continue;
         const remote=providerJobs.get(job.videoJobId);if(!remote)continue;
+        if(job.status==='succeeded'&&remote.status==='succeeded'&&job.sceneId&&(!job.lastFrameCapture||job.lastFrameCapture.status==='failed'&&(!job.lastFrameCapture.retryAfter||Date.parse(job.lastFrameCapture.retryAfter)<=Date.now()))){job.resultUrl=remote.resultUrl||job.resultUrl||null;job.resultStorageUri=remote.resultStorageUri||job.resultStorageUri||null;await notifyVideoCompleted(job,remote);changed=true;continue;}
+        if(!['submitted','running'].includes(job.status))continue;
         const previousStatus=job.status;
         const next=remote.status==='succeeded'?'succeeded':remote.status==='failed'?'failed':remote.status==='cancelled'||remote.status==='cancelled_local'?'cancelled':remote.status==='running'?'running':'submitted';
         if(next==='failed'&&job.plan?.fallback&&!job.fallbackFrom&&job.providerId===job.plan.selected?.providerId&&job.payload){
