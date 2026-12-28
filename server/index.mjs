@@ -653,8 +653,8 @@ const submitWithContinuity=async input=>{const context=await buildContextWithSem
 const runNativeDiffusersVideo=async input=>{
   const projectId=String(input.projectId||'');const modelId=String(input.modelId||input.offlineModelId||'');let prompt=String(input.prompt||input.promptText||'').trim();
   if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId)||!modelId||!prompt)throw Object.assign(new Error('Geração Diffusers exige projeto, modelo local e prompt.'),{status:400});
-  const semantic=await buildSemanticProjectContext({projectData,vectorIndex,projectId,query:prompt,maxTokens:500,limit:6});
-  if(semantic.text)prompt=[prompt,semantic.text].join('\n\n');
+  const narrativeContext=await buildContextWithSemantic({projectId,sceneId:String(input.sceneId||''),characterIds:Array.isArray(input.characterIds)?input.characterIds.slice(0,20):[],environmentId:String(input.environmentId||''),query:prompt,maxContextTokens:500,includeContinuity:true,includeReferenceImages:true});
+  if(narrativeContext.promptAppendix)prompt=[prompt,narrativeContext.promptAppendix].join('\n\n');
   let preflight=await localVideoRuntime.validate({runtime:'diffusers',modelId});
   if(!preflight.weights?.manifestValid||!preflight.weights?.checksumsValid)throw Object.assign(new Error(preflight.installationCheck?.reason||'Pesos Diffusers ausentes ou inválidos; baixe e valide o modelo antes de gerar.'),{status:409,code:'DIFFUSERS_WEIGHTS_INVALID',details:preflight.weights});
   if(!preflight.pythonRuntime?.compatible&&process.env.MULTIAI_AUTO_PROVISION_PYTHON!=='false'){
@@ -665,7 +665,12 @@ const runNativeDiffusersVideo=async input=>{
   const savedRecord=input.diffusersOptions?await localVideoRuntime.saveDiffusersConfig({projectId,modelId,options:input.diffusersOptions}):await localVideoRuntime.readDiffusersConfig(projectId,modelId).catch(()=>null);const savedOptions=savedRecord?.config||savedRecord||{};
   const options={offload:savedOptions.offload||'none',quantization:savedOptions.quantization||'none',dtype:savedOptions.dtype||'float16',device:savedOptions.device||'auto',loras:Array.isArray(savedOptions.loras)?savedOptions.loras:[]};
   const fps=Math.max(1,Math.min(60,Number(input.fps)||24));const duration=Math.max(1,Math.min(10,Number(input.durationSeconds)||5));
-  const sourceImage=String(input.sourceImage||'');
+  const continuityRequested=input.useLastFrame===true||/\\b(continue|continuação|continuar|último frame|ultimo frame|último quadro|ultimo quadro|quadro anterior|cena anterior|sequência|sequencia|de onde parou)\\b/i.test(prompt);
+  const imageToVideo=modelId==='svd'||String(input.modelVariant||'').toLowerCase().includes('i2v')||input.mode==='image-to-video';
+  const sceneFrame=continuityRequested?narrativeContext.referenceImages?.sceneContinuity?.[0]?.dataUrl:'';
+  const characterFrame=imageToVideo?narrativeContext.referenceImages?.characters?.[0]?.dataUrl:'';
+  const environmentFrame=imageToVideo?narrativeContext.referenceImages?.environment?.[0]?.dataUrl:'';
+  const sourceImage=String(input.sourceImage||sceneFrame||characterFrame||environmentFrame||'');
   if(modelId==='svd'&&!sourceImage)throw Object.assign(new Error('Stable Video Diffusion exige uma imagem inicial.'),{status:400});
   const nodes=[
     {id:'model',type:'model.checkpoint.load',label:'Load model',inputs:{model:modelId}},
