@@ -23,7 +23,7 @@ function pricingFromEnv(raw=process.env.MULTIAI_VIDEO_PRICING_JSON||'{}'){
   return result;
 }
 
-export function createVideoOrchestrator({statePath,jobStore,submitVideo,runLocalVideo,getVideoJobs=()=>[],isConfigured,pricing=pricingFromEnv(),maxConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_CONCURRENT||3),maxProjectConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_PROJECT_CONCURRENT||2),maxLocalConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_LOCAL_CONCURRENT||1)}){
+export function createVideoOrchestrator({statePath,jobStore,submitVideo,runLocalVideo,getVideoJobs=()=>[],isConfigured,onVideoCompleted=async()=>({status:'skipped',reason:'capture-not-configured'}),pricing=pricingFromEnv(),maxConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_CONCURRENT||3),maxProjectConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_PROJECT_CONCURRENT||2),maxLocalConcurrent=Number(process.env.MULTIAI_VIDEO_MAX_LOCAL_CONCURRENT||1)}){
   const globalLimit=Number.isFinite(maxConcurrent)?Math.max(1,Math.min(32,Math.floor(maxConcurrent))):3;
   const projectLimit=Number.isFinite(maxProjectConcurrent)?Math.max(1,Math.min(globalLimit,Math.floor(maxProjectConcurrent))):Math.min(2,globalLimit);
   const localLimit=Number.isFinite(maxLocalConcurrent)?Math.max(1,Math.min(globalLimit,Math.floor(maxLocalConcurrent))):1;
@@ -74,6 +74,7 @@ export function createVideoOrchestrator({statePath,jobStore,submitVideo,runLocal
     return {selected,fallback,options,pricingAvailable:options.every(x=>x.estimatedCost!==null),estimatedCost:selected.estimatedCost};
   };
   const projectSpend=projectId=>jobs.filter(j=>j.projectId===projectId&&j.status!=='cancelled').reduce((sum,j)=>sum+(j.reservedCost||0),0);
+  const notifyVideoCompleted=async(job,remote={})=>{if(job.lastFrameCapture?.status==='captured'||job.lastFrameCapture?.status==='already-captured')return;try{job.lastFrameCapture=await onVideoCompleted({job:safeJob(job),remote});}catch(error){job.lastFrameCapture={status:'failed',error:String(error.message||error).slice(0,500)};}};
   const pump=()=>{
     while(active<globalLimit){
       const index=queue.findIndex(item=>(activeByProject.get(item.projectId)||0)<projectLimit&&(item.payload?.providerId!=='local'||localActive<localLimit));
@@ -89,6 +90,8 @@ export function createVideoOrchestrator({statePath,jobStore,submitVideo,runLocal
             localController=new AbortController();controllers.set(job.id,localController);
             result=await runLocalVideo({...item.payload,videoId:job.videoId,modelId:current.model,runtime:current.runtime,orchestratorJobId:job.id,signal:localController.signal});
             job.status='succeeded';job.providerId='local';job.model=current.model;job.localRuntime=current.runtime;job.resultUrl=result.resultUrl||null;job.resultStorageUri=result.resultStorageUri||null;job.resultAssetId=result.assetId||result.asset?.id||null;job.nativeWorkflowId=result.workflowId||null;job.finishedAt=now();
+            job.resultUrl=job.resultUrl||result.resultUrl||null;
+            await notifyVideoCompleted(job,{resultUrl:job.resultUrl,resultStorageUri:job.resultStorageUri,providerId:'local',model:job.model});
           }else try{result=await submitVideo({...item.payload,videoId:job.videoId,providerId:current.providerId,model:current.model,orchestratorJobId:job.id});}
           catch(first){
             if(!job.plan.fallback)throw first;
@@ -111,6 +114,7 @@ export function createVideoOrchestrator({statePath,jobStore,submitVideo,runLocal
       for(const job of jobs){
         if(!job.videoJobId||!['submitted','running'].includes(job.status))continue;
         const remote=providerJobs.get(job.videoJobId);if(!remote)continue;
+        const previousStatus=job.status;
         const next=remote.status==='succeeded'?'succeeded':remote.status==='failed'?'failed':remote.status==='cancelled'||remote.status==='cancelled_local'?'cancelled':remote.status==='running'?'running':'submitted';
         if(next==='failed'&&job.plan?.fallback&&!job.fallbackFrom&&job.providerId===job.plan.selected?.providerId&&job.payload){
           if(['submitted','running'].includes(job.status)){active=Math.max(0,active-1);activeByProject.set(job.projectId,Math.max(0,(activeByProject.get(job.projectId)||1)-1));}
@@ -118,8 +122,9 @@ export function createVideoOrchestrator({statePath,jobStore,submitVideo,runLocal
           job.plan={...job.plan,selected:job.plan.fallback,fallback:null};job.providerId=null;job.videoJobId=null;job.status='queued';job.error=null;job.providerError=null;job.updatedAt=now();
           queue.push({id:job.id,projectId:job.projectId,payload:job.payload});changed=true;continue;
         }
-        if(job.status!==next||job.providerProgress!==remote.progress||job.providerError!==(remote.error||null)){
-          const wasActive=['submitted','running'].includes(job.status);job.status=next;job.providerProgress=remote.progress;job.providerError=remote.error||null;job.updatedAt=now();changed=true;
+        if(job.status!==next||job.providerProgress!==remote.progress||job.providerError!==(remote.error||null)||job.resultUrl!==(remote.resultUrl||null)){
+          const wasActive=['submitted','running'].includes(job.status);job.status=next;job.providerProgress=remote.progress;job.providerError=remote.error||null;job.resultUrl=remote.resultUrl||job.resultUrl||null;job.resultStorageUri=remote.resultStorageUri||job.resultStorageUri||null;job.updatedAt=now();changed=true;
+          if(next==='succeeded'&&previousStatus!=='succeeded')await notifyVideoCompleted(job,remote);
           if(wasActive&&terminal.has(next)){active=Math.max(0,active-1);activeByProject.set(job.projectId,Math.max(0,(activeByProject.get(job.projectId)||1)-1));}
         }
       }
