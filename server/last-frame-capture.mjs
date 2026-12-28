@@ -3,7 +3,6 @@ import { createReadStream } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
 
 const validId=value=>typeof value==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(value);
 const fail=(message,code='LAST_FRAME_CAPTURE_FAILED')=>Object.assign(new Error(message),{code});
