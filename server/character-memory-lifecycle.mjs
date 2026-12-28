@@ -51,7 +51,7 @@ export function createCharacterMemoryLifecycleService({ projectData, now = () =>
       const messageIds = new Set(state.messages.map(item => item.id));
       const evidenceIds = [...new Set((suggestion.evidenceMessageIds || []).filter(id => messageIds.has(id)))];
       if (!evidenceIds.length) throw fail('A sugestão não possui evidências verificáveis no histórico do projeto.', 409);
-      const before = {};
+      const before = { evolution: character.evolution ?? '', temporaryVisualChanges: character.temporaryVisualChanges ?? '' };
       const after = {};
       for (const key of IDENTITY_FIELDS) {
         before[key] = text(character[key]);
