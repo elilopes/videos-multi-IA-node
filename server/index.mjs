@@ -573,6 +573,7 @@ const { createVideoOrchestrator } = await import('./video-orchestrator.mjs');
 const { createProjectDataService } = await import('./project-data.mjs');
 const { createVectorIndexService } = await import('./vector-index.mjs');
 const { createObjectStorageService } = await import('./object-storage.mjs');
+const { createLastFrameCaptureService } = await import('./last-frame-capture.mjs');
 const { createVideoPostProductionService } = await import('./video-post-production.mjs');
 const { createVideoAIUpscalingService } = await import('./video-ai-upscaling.mjs');
 const { createVideoAIEnhancementService } = await import('./video-ai-enhancement.mjs');
@@ -626,6 +627,7 @@ if(configuredTransformerEmbeddingModel){const record=(await transformersRuntime.
 if(!configuredTransformerEmbeddingModel&&configuredGgufEmbeddingModel){const record=(await nativeLlmRuntime.listModels().catch(()=>[])).find(item=>item.id===configuredGgufEmbeddingModel);if(record)embeddingModelKey+='@sha256-'+String(record.sha256||'unknown');}
 vectorIndex = await createVectorIndexService({ indexPath: path.resolve(process.env.MULTIAI_VECTOR_INDEX_PATH || path.join(ROOT, 'data', 'project-vectors.json')), embeddingModel: embeddingModelKey, embed: async input => { if(configuredTransformerEmbeddingModel){ const result=await transformersRuntime.embeddings({id:configuredTransformerEmbeddingModel,input}); return result.data; } if(configuredGgufEmbeddingModel){ await nativeLlmRuntime.loadModel({id:configuredGgufEmbeddingModel,task:'embeddings'}); const result=await nativeLlmRuntime.embeddings({model:configuredGgufEmbeddingModel,input}); return (result.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } if(process.env.MULTIAI_ALLOW_REMOTE_EMBEDDINGS!=='true')throw new Error('Nenhum modelo local de embeddings está configurado. Defina MULTIAI_TRANSFORMERS_EMBEDDING_MODEL ou MULTIAI_GGUF_EMBEDDING_MODEL. Embeddings remotos estão desativados por padrão.'); const result=await providerCall('openai','/v1/embeddings','POST',{model:'text-embedding-3-small',input}); if(!result.ok) throw new Error('Embedding indisponível (HTTP '+result.status+').'); return (result.body?.data||[]).sort((a,b)=>(a.index||0)-(b.index||0)).map(item=>item.embedding); } });
 const objectStorage = createObjectStorageService({ root: path.resolve(process.env.MULTIAI_OBJECT_STORAGE_PATH || path.join(ROOT, 'data', 'object-storage')) });
+const lastFrameCapture = createLastFrameCaptureService({ objectStorage, projectData });
 const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
 const videoAIUpscaling = createVideoAIUpscalingService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_AI_UPSCALE_PATH || path.join(ROOT, 'data', 'ai-upscales')) });
 const videoAIEnhancement = createVideoAIEnhancementService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_AI_ENHANCEMENT_PATH || path.join(ROOT, 'data', 'ai-enhancements')) });
@@ -724,7 +726,7 @@ const runNativeWorkflow=async input=>{
   const asset=result?.assets?.[0];if(!asset)throw Object.assign(new Error('O workflow não publicou um vídeo na biblioteca do projeto.'),{status:422});
   return {resultUrl:asset.sourceUrl,resultStorageUri:asset.sourceUrl,assetId:asset.id,asset,workflowId};
 };
-const videoOrchestrator = createVideoOrchestrator({ statePath: legacyOrchestratorPath, jobStore: videoJobStore, submitVideo: submitWithContinuity, runLocalVideo: input => input.runtime==='workflow'?runNativeWorkflow(input):input.runtime==='diffusers'?runNativeDiffusersVideo(input):localVideoRuntime.generate(input), getVideoJobs: () => videoJobs.list(), isConfigured: id => configuredVideoProviders.has(id) });
+const videoOrchestrator = createVideoOrchestrator({ statePath: legacyOrchestratorPath, jobStore: videoJobStore, submitVideo: submitWithContinuity, runLocalVideo: input => input.runtime==='workflow'?runNativeWorkflow(input):input.runtime==='diffusers'?runNativeDiffusersVideo(input):localVideoRuntime.generate(input), getVideoJobs: () => videoJobs.list(), isConfigured: id => configuredVideoProviders.has(id), onVideoCompleted: ({job,remote}) => lastFrameCapture.capture({job,remote}) });
 await videoOrchestrator.recover().catch(error => process.stderr.write('Video orchestrator recovery failed: ' + error.message + '\n'));
 const externalApiSecurity = createExternalApiSecurity({
   storePath: path.resolve(process.env.MULTIAI_EXTERNAL_CLIENTS_PATH || path.join(ROOT, 'data', 'external-api-clients.json')),
