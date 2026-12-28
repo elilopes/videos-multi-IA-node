@@ -1434,12 +1434,12 @@ server.headersTimeout = 60 * 1000;
       const suggestions=projectData.snapshot(projectId).collections.narrativeSuggestions||[];
       return send(res,200,{suggestions:suggestions.filter(item=>status==='all'||item.status===status).sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')))});
     }
-    const narrativeDecision=url.pathname.match(/^\/api\/project-data\/narrative\/suggestions\/([a-f0-9]{24})\/(approve|reject)$/);
+    const narrativeDecision=url.pathname.match(/^\/api\/project-data\/narrative\/suggestions\/([a-f0-9]{24})\/(approve-narrative|approve-visual|reject)$/);
     if(narrativeDecision&&req.method==='POST'){
       try{
         const input=await bodyJson(req,16384),projectId=String(input.projectId||'');
         const args={projectId,suggestionId:narrativeDecision[1],reviewerId:String(input.reviewerId||'user')};
-        const result=narrativeDecision[2]==='approve'?await characterMemoryLifecycle.approve(args):await characterMemoryLifecycle.reject({...args,reason:String(input.reason||'')});
+        const result=narrativeDecision[2]==='approve-narrative'?await characterMemoryLifecycle.approve({...args,scope:'narrative'}):narrativeDecision[2]==='approve-visual'?await characterMemoryLifecycle.approve({...args,scope:'visual'}):await characterMemoryLifecycle.reject({...args,reason:String(input.reason||'')});
         return send(res,200,result);
       }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao revisar sugestão de memória.'});}
     }
