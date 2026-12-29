@@ -1425,7 +1425,7 @@ server.headersTimeout = 60 * 1000;
           const terminal = ['completed', 'failed'].includes(update.status);
           if (update.phase && !['queued'].includes(update.phase) && update.phase !== job.phase) {
             const previous = job.history[job.history.length - 1];
-            if (previous && previous.status === 'running') previous.status = 'completed';
+            if (previous && previous.status === 'running') previous.status = update.phase === 'failed' ? 'failed' : 'completed';
             job.history.push({ phase: update.phase, label: update.label || update.phase, at: now, status: terminal ? update.status : 'running', details: update.details || {} });
           }
           if (terminal && job.history.length) job.history[job.history.length - 1].status = update.status;
