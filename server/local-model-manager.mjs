@@ -208,7 +208,7 @@ export async function downloadFile(url, destination, expectedSize, options = {})
 
 export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch } = {}) {
     const modelsDir = path.resolve(modelsRoot);
-    const download = async ({ modelId, revision = 'main', variant = 'default' }) => {
+    const download = async ({ modelId, revision = 'main', variant = 'default', onProgress = () => {} }) => {
     if (!SAFE_ID.test(String(modelId || ''))) throw Object.assign(new Error('ID de modelo inválido.'), { status: 400 });
     const source = SOURCES[modelId];
     if (!source) throw Object.assign(new Error('Este modelo ainda não possui um repositório oficial único validado para download automático. Use os links oficiais ou importe os pesos manualmente.'), { status: 409 });
@@ -264,11 +264,15 @@ export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch
       if (free < totalBytes * 1.05) throw Object.assign(new Error('Espaço em disco insuficiente. Necessário aproximadamente ' + Math.ceil(totalBytes / 1024 ** 3) + ' GiB; disponível ' + Math.floor(free / 1024 ** 3) + ' GiB.'), { status: 507 });
     }
     const manifest = { schemaVersion: 1, modelId, modelVersion, variant, source: 'huggingface', repository, requestedRevision: revision, revision: resolvedRevision, downloadedAt: new Date().toISOString(), totalBytes: 0, files: [] };
+    let completedFiles = 0;
+    let completedBytes = 0;
+    onProgress({ phase: 'downloading', completedFiles, totalFiles: files.length, completedBytes, totalBytes, currentFile: null, percent: 0 });
     for (const file of files) {
       const relativePath = file.destinationPrefix ? file.destinationPrefix + '/' + file.path : file.path;
       const destination = path.resolve(modelDir, ...relativePath.split('/'));
       if (!destination.startsWith(modelDir + path.sep)) throw new Error('Caminho de arquivo fora do diretório do modelo.');
       const fileRepository = file.repository || repository;
+      onProgress({ phase: 'downloading', completedFiles, totalFiles: files.length, completedBytes, totalBytes, currentFile: relativePath, percent: totalBytes ? Math.floor(completedBytes / totalBytes * 100) : 0 });
       const fileRevision = file.sourceRevision || resolvedRevision;
       const url = 'https://huggingface.co/' + fileRepository + '/resolve/' + fileRevision + '/' + file.path.split('/').map(encodeURIComponent).join('/') + '?download=true';
       let size;
@@ -284,12 +288,16 @@ export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch
       }
       if (file.lfsSha256 && sha256 !== file.lfsSha256) throw new Error('SHA-256 divergente da origem oficial: ' + file.path);
       manifest.totalBytes += size;
+      completedFiles += 1;
+      completedBytes += size;
+      onProgress({ phase: 'downloading', completedFiles, totalFiles: files.length, completedBytes, totalBytes, currentFile: relativePath, percent: totalBytes ? Math.min(99, Math.floor(completedBytes / totalBytes * 100)) : Math.floor(completedFiles / files.length * 99) });
       manifest.files.push({ path: relativePath, size, sha256, sourceSha256: file.lfsSha256, ...(fileRepository !== repository ? { repository: fileRepository, revision: fileRevision } : {}) });
     }
     const manifestPath = path.join(modelDir, 'multiai-model.json');
     const tempManifest = manifestPath + '.tmp';
     await fs.writeFile(tempManifest, JSON.stringify(manifest, null, 2), { mode: 0o600 });
     await fs.rename(tempManifest, manifestPath);
+    onProgress({ phase: 'verifying', completedFiles: files.length, totalFiles: files.length, completedBytes, totalBytes, currentFile: null, percent: 99 });
     const result = { modelId, repository, revision: resolvedRevision, version: modelVersion, variant, files: manifest.files.length, totalBytes: manifest.totalBytes, manifestPath, integrity: 'verified', manifest };
     return result;
   };
