@@ -1421,8 +1421,15 @@ server.headersTimeout = 60 * 1000;
         const job = { id: jobId, runtime: String(input.runtime || 'native'), modelId: String(input.modelId || ''), status: 'queued', phase: 'queued', label: 'Preparação aguardando execução', details: {}, history: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
         localRuntimePreparationJobs.set(jobId, job);
         const publish = update => {
-          Object.assign(job, update, { updatedAt: new Date().toISOString() });
-          if (update.phase && !['queued'].includes(update.phase)) job.history.push({ phase: update.phase, label: update.label || update.phase, at: job.updatedAt, details: update.details || {} });
+          const now = new Date().toISOString();
+          const terminal = ['completed', 'failed'].includes(update.status);
+          if (update.phase && !['queued'].includes(update.phase) && update.phase !== job.phase) {
+            const previous = job.history[job.history.length - 1];
+            if (previous && previous.status === 'running') previous.status = 'completed';
+            job.history.push({ phase: update.phase, label: update.label || update.phase, at: now, status: terminal ? update.status : 'running', details: update.details || {} });
+          }
+          if (terminal && job.history.length) job.history[job.history.length - 1].status = update.status;
+          Object.assign(job, update, { updatedAt: now });
           if (job.history.length > 100) job.history.splice(0, job.history.length - 100);
         };
         setImmediate(async () => {
