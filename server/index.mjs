@@ -178,7 +178,7 @@ async function readLoginReset() {
   try { return JSON.parse(await fs.readFile(LOGIN_RESET_PATH, 'utf8')); }
   catch (error) { if (error.code === 'ENOENT') return null; throw new Error('Registro de recuperação inválido.'); }
 }
-async function sendLoginRecoveryEmail(token, method, config) {
+async function sendLoginRecoveryEmail(token, method, config, recipient = config.recoveryEmail) {
   const link = new URL('/', APP_ORIGIN);
   link.searchParams.set('resetPassword', token);
   const subject = 'Recuperação da senha - MultiAI Film Studio';
@@ -188,7 +188,7 @@ async function sendLoginRecoveryEmail(token, method, config) {
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { authorization: 'Bearer ' + config.resendApiKey, 'content-type': 'application/json' },
-      body: JSON.stringify({ from: config.resendFrom, to: [config.recoveryEmail], subject, text, html }),
+      body: JSON.stringify({ from: config.resendFrom, to: [recipient], subject, text, html }),
       signal: AbortSignal.timeout(20000),
     });
     const result = await response.json().catch(() => ({}));
@@ -205,7 +205,7 @@ async function sendLoginRecoveryEmail(token, method, config) {
     tls: { minVersion: 'TLSv1.2' },
   });
   try {
-    await transport.sendMail({ from: config.smtpFrom, to: config.recoveryEmail, subject, text, html });
+    await transport.sendMail({ from: config.smtpFrom, to: recipient, subject, text, html });
   } finally { transport.close(); }
 }
 async function loginPasswordConfigured() {
@@ -1221,7 +1221,9 @@ server.headersTimeout = 60 * 1000;
       attempt.count++; recoveryAttempts.set(ip, attempt);
       const input = await bodyJson(req, 16384);
       const method = String(input.method || 'resend');
+      const recipient = String(input.email || '').trim().toLowerCase();
       if (!['resend', 'smtp'].includes(method)) return send(res, 400, { error: 'Escolha Resend ou SMTP para enviar o link.' });
+      if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(recipient) || recipient.length > 254) return send(res, 400, { error: 'Informe um endereço de e-mail válido para receber o link.' });
       const vault = await readVault();
       let recoveryConfig = {};
       if (vault.passwordRecovery) {
@@ -1232,14 +1234,17 @@ server.headersTimeout = 60 * 1000;
         ? Boolean(recoveryConfig.resendApiKey && recoveryConfig.resendFrom)
         : Boolean(recoveryConfig.smtpHost && recoveryConfig.smtpPort && recoveryConfig.smtpUser && recoveryConfig.smtpPassword && recoveryConfig.smtpFrom);
       if (!methodReady || !recoveryConfig.recoveryEmail) return send(res, 503, { error: 'O método selecionado ainda não foi configurado pelo administrador em Configurações → Segurança.' });
-      if (await loginPasswordConfigured()) {
+      // O e-mail digitado deve corresponder ao endereço autorizado pelo administrador.
+      // A resposta permanece genérica para não revelar se a conta/ endereço existe.
+      const recipientAuthorized = equal(recipient, String(recoveryConfig.recoveryEmail).trim().toLowerCase());
+      if (recipientAuthorized && await loginPasswordConfigured()) {
         const token = randomBytes(32).toString('base64url');
         const tokenHash = createHash('sha256').update(token).digest('hex');
         await saveLoginReset({ tokenHash, expiresAt: Date.now() + 15 * 60 * 1000 });
-        try { await sendLoginRecoveryEmail(token, method, recoveryConfig); }
+        try { await sendLoginRecoveryEmail(token, method, recoveryConfig, recipient); }
         catch (error) { await fs.unlink(LOGIN_RESET_PATH).catch(() => {}); return send(res, 502, { error: error.message || 'Não foi possível enviar o e-mail de recuperação.' }); }
       }
-      return send(res, 200, { accepted: true, message: 'Se a recuperação estiver disponível, enviaremos as instruções ao e-mail configurado no servidor.' });
+      return send(res, 200, { accepted: true, message: 'Se a recuperação estiver disponível, enviaremos as instruções ao endereço informado.' });
     }
     if (url.pathname === '/api/session/recovery/complete' && req.method === 'POST') {
       const input = await bodyJson(req, 16384);
