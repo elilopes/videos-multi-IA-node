@@ -18,8 +18,16 @@ async function inspectWeights(directory) {
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) await walk(full, depth + 1);
       else if (entry.isFile() && /\.(safetensors|bin|pt|pth)$/i.test(entry.name)) {
-        const stat = await fs.stat(full); totalBytes += stat.size;
-        files.push({ path: path.relative(directory, full).split(path.sep).join('/'), sizeBytes: stat.size });
+        const stat = await fs.stat(full);
+        const hash = createHash('sha256');
+        const handle = await fs.open(full, 'r');
+        try {
+          for await (const chunk of handle.createReadStream()) hash.update(chunk);
+        } finally {
+          await handle.close();
+        }
+        totalBytes += stat.size;
+        files.push({ path: path.relative(directory, full).split(path.sep).join('/'), sizeBytes: stat.size, sha256: hash.digest('hex') });
       }
     }
   };
@@ -132,9 +140,32 @@ export function createTransformersRuntime({ pythonRuntimeManager, modelsRoot = D
     const key = idOf(id), item = (await readRegistry()).models.find(model => model.id === key);
     if (!item) throw Object.assign(new Error('Modelo Transformers não registrado.'), { status: 404 });
     const config = JSON.parse(await fs.readFile(path.join(item.modelPath, 'config.json'), 'utf8'));
-    const entries = await fs.readdir(item.modelPath, { withFileTypes: true });
-    const weights = entries.filter(entry => entry.isFile() && /\.(safetensors|bin|pt|pth)$/i.test(entry.name));
-    return { id: key, valid: weights.length > 0, modelType: config.model_type || null, architectures: config.architectures || [], weightFiles: weights.map(entry => entry.name), checkedAt: new Date().toISOString() };
+    const expected = Array.isArray(item.weightFiles) ? item.weightFiles : [];
+    const checks = [];
+    for (const file of expected) {
+      const resolved = path.resolve(item.modelPath, ...String(file.path || '').split('/'));
+      if (!insideRoot(resolved) || !resolved.startsWith(path.resolve(item.modelPath) + path.sep)) {
+        checks.push({ path: file.path, valid: false, reason: 'unsafe-path' });
+        continue;
+      }
+      try {
+        const stat = await fs.lstat(resolved);
+        if (!stat.isFile() || stat.isSymbolicLink()) {
+          checks.push({ path: file.path, valid: false, reason: 'not-regular-file' });
+          continue;
+        }
+        const hash = createHash('sha256');
+        const handle = await fs.open(resolved, 'r');
+        try { for await (const chunk of handle.createReadStream()) hash.update(chunk); }
+        finally { await handle.close(); }
+        const digest = hash.digest('hex');
+        checks.push({ path: file.path, valid: stat.size === file.sizeBytes && digest === file.sha256, sizeBytes: stat.size, sha256: digest, expectedSha256: file.sha256 });
+      } catch (error) {
+        checks.push({ path: file.path, valid: false, reason: error.code || error.message });
+      }
+    }
+    const valid = checks.length > 0 && checks.every(file => file.valid);
+    return { id: key, valid, integrity: valid ? 'verified' : 'failed', modelType: config.model_type || null, architectures: config.architectures || [], weightFiles: checks, checkedAt: new Date().toISOString() };
   }
   async function load({ id, task = 'text-generation', device = 'auto', dtype = 'auto' }) {
     const key = idOf(id), item = (await readRegistry()).models.find(model => model.id === key);
