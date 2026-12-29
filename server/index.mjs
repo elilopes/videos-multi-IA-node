@@ -1364,12 +1364,6 @@ server.headersTimeout = 60 * 1000;
       }
       return send(res, 200, result);
     }
-        result.torchHardware = runtime.selected ? { available: Boolean(runtime.selected.modules?.torch), accelerator: runtime.selected.cuda?.available ? 'cuda' : runtime.selected.mps?.available ? 'mps' : 'cpu', device: runtime.selected.cuda?.available ? 'CUDA' : runtime.selected.mps?.available ? 'Apple MPS' : 'CPU', devices: runtime.selected.devices || [], python: runtime.selected.executable, torchVersion: runtime.selected.torch, diffusersAvailable: Boolean(runtime.selected.modules?.diffusers), missing: runtime.selected.missing || [] } : { available: false, accelerator: 'cpu', device: 'CPU', reason: 'Nenhum ambiente Python compatível foi detectado.' };
-        if (result.torchHardware.devices?.length && !result.gpu.length) result.gpu = result.torchHardware.devices;
-        result.pythonRuntime = { compatible: runtime.compatible, selected: runtime.selected?.executable || null, candidates: runtime.pythonCandidates.length, provisioning: runtime.provisioning };
-      } catch (error) { result.torchHardware = { available: false, accelerator: 'cpu', device: 'CPU', reason: error.message }; }
-      return send(res, 200, result);
-    }
 
     if (url.pathname === '/api/local/models/download' && req.method === 'POST') {
       try {
