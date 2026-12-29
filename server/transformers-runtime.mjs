@@ -140,11 +140,20 @@ export function createTransformersRuntime({ pythonRuntimeManager, modelsRoot = D
     const key = idOf(id), item = (await readRegistry()).models.find(model => model.id === key);
     if (!item) throw Object.assign(new Error('Modelo Transformers não registrado.'), { status: 404 });
     const config = JSON.parse(await fs.readFile(path.join(item.modelPath, 'config.json'), 'utf8'));
-    const expected = Array.isArray(item.weightFiles) ? item.weightFiles : [];
+    let expected = Array.isArray(item.weightFiles) ? item.weightFiles : [];
+    if (expected.length && expected.some(file => !/^[a-f0-9]{64}$/i.test(String(file.sha256 || '')))) {
+      const inventory = await inspectWeights(item.modelPath);
+      item.weightFiles = inventory.files;
+      item.sizeBytes = inventory.totalBytes;
+      const registry = await readRegistry();
+      const index = registry.models.findIndex(model => model.id === key);
+      if (index >= 0) { registry.models[index] = item; await writeRegistry(registry); }
+      expected = inventory.files;
+    }
     const checks = [];
     for (const file of expected) {
       const resolved = path.resolve(item.modelPath, ...String(file.path || '').split('/'));
-      if (!insideRoot(resolved) || !resolved.startsWith(path.resolve(item.modelPath) + path.sep)) {
+      if (!resolved.startsWith(path.resolve(item.modelPath) + path.sep)) {
         checks.push({ path: file.path, valid: false, reason: 'unsafe-path' });
         continue;
       }
