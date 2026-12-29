@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -187,7 +187,22 @@ export async function downloadFile(url, destination, expectedSize, options = {})
     });
 
     const flags = resuming ? 'a' : 'w';
-    await pipeline(Readable.fromWeb(response.body), createWriteStream(partial, { flags, mode: 0o600 }));
+    let receivedBytes = 0;
+    let lastProgressAt = 0;
+    const progressStream = new Transform({
+      transform(chunk, encoding, callback) {
+        receivedBytes += chunk.length;
+        const now = Date.now();
+        if (now - lastProgressAt >= 250) {
+          lastProgressAt = now;
+          options.onProgress?.({ downloadedBytes: offset + receivedBytes, receivedBytes, expectedBytes: expectedSize || null });
+        }
+        callback(null, chunk);
+      }
+    });
+    options.onProgress?.({ downloadedBytes: offset, receivedBytes: 0, expectedBytes: expectedSize || null });
+    await pipeline(Readable.fromWeb(response.body), progressStream, createWriteStream(partial, { flags, mode: 0o600 }));
+    options.onProgress?.({ downloadedBytes: offset + receivedBytes, receivedBytes, expectedBytes: expectedSize || null });
     const stat = await fs.stat(partial);
     if (expectedSize && stat.size !== expectedSize) {
       throw Object.assign(new Error('Download incompleto: ' + path.basename(destination) + ' (' + stat.size + '/' + expectedSize + ' bytes). Execute novamente para retomar.'), { status: 502, code: 'DOWNLOAD_INCOMPLETE', receivedBytes: stat.size, expectedBytes: expectedSize });
@@ -283,7 +298,16 @@ export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch
         if ((!file.size || existing.size === file.size) && (!file.lfsSha256 || currentHash === file.lfsSha256)) { size = existing.size; sha256 = currentHash; }
       } catch {}
       if (sha256 === undefined) {
-        size = await downloadFile(url, destination, file.size || undefined, { expectedSha256: file.lfsSha256, revision: fileRevision, fetchImpl });
+        size = await downloadFile(url, destination, file.size || undefined, {
+          expectedSha256: file.lfsSha256, revision: fileRevision, fetchImpl,
+          onProgress: transfer => onProgress({
+            phase: 'downloading', completedFiles, totalFiles: files.length,
+            completedBytes: completedBytes + transfer.downloadedBytes, totalBytes,
+            currentFile: relativePath, currentFileBytes: transfer.downloadedBytes,
+            currentFileTotalBytes: transfer.expectedBytes || file.size || 0,
+            percent: totalBytes ? Math.min(99, Math.floor((completedBytes + transfer.downloadedBytes) / totalBytes * 100)) : 0
+          })
+        });
         sha256 = await hashFile(destination);
       }
       if (file.lfsSha256 && sha256 !== file.lfsSha256) throw new Error('SHA-256 divergente da origem oficial: ' + file.path);
@@ -300,6 +324,66 @@ export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch
     onProgress({ phase: 'verifying', completedFiles: files.length, totalFiles: files.length, completedBytes, totalBytes, currentFile: null, percent: 99 });
     const result = { modelId, repository, revision: resolvedRevision, version: modelVersion, variant, files: manifest.files.length, totalBytes: manifest.totalBytes, manifestPath, integrity: 'verified', manifest };
     return result;
+  };
+  const sizeCache = new Map();
+  const estimateSize = async ({ modelId, variant = 'default' }) => {
+    if (!SAFE_ID.test(String(modelId || ''))) throw Object.assign(new Error('ID de modelo inválido.'), { status: 400 });
+    const source = SOURCES[modelId];
+    if (!source) return { modelId, available: false, reason: 'Sem repositório oficial cadastrado.' };
+    const matchingDefault = source.variants ? Object.values(source.variants).find(item => item.repo === source.repo) : null;
+    const selectedSource = source.variants
+      ? (source.variants[variant] || (variant === 'default' ? (matchingDefault || Object.values(source.variants)[0]) : null))
+      : source;
+    if (!selectedSource) throw Object.assign(new Error('Variante não mapeada para este modelo: ' + variant), { status: 400 });
+    const cacheKey = modelId + ':' + variant;
+    const cached = sizeCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return cached.value;
+    const repositories = [{ repo: selectedSource.repo, prefix: '' }];
+    if (modelId === 'ltx23') repositories.push({ repo: 'google/gemma-3-12b-it-qat-q4_0-unquantized', prefix: 'gemma-3-12b' });
+    if (modelId === 'onlyflow') repositories.push(
+      { repo: 'stable-diffusion-v1-5/stable-diffusion-v1-5', prefix: 'stable-diffusion-v1-5' },
+      { repo: 'h94/IP-Adapter', prefix: 'ip-adapter', filter: name => name === 'models/ip-adapter_sd15.bin' || name === 'models/image_encoder/config.json' || name === 'models/image_encoder/model.safetensors' },
+      { repo: 'guoyww/animatediff-motion-adapter-v1-5-3', prefix: 'animatediff-motion-adapter-v1-5-3' }
+    );
+    let totalBytes = 0;
+    let files = 0;
+    for (const item of repositories) {
+      const api = new URL('https://huggingface.co/api/models/' + item.repo + '/revision/main');
+      api.searchParams.set('blobs', 'true');
+      const response = await fetchImpl(api, { headers: authHeaders(), signal: AbortSignal.timeout(30000) });
+      if (!response.ok) throw Object.assign(new Error('Não foi possível consultar o tamanho oficial de ' + item.repo + ' (HTTP ' + response.status + ').'), { status: response.status === 401 || response.status === 403 ? 403 : 502 });
+      const metadata = await readHuggingFaceJson(response, item.repo);
+      for (const file of metadata.siblings || []) {
+        const name = file.rfilename;
+        const extension = String(name).toLowerCase().split('.').pop();
+        const checkpoint = ['safetensors', 'bin', 'pt', 'pth', 'ckpt'].includes(extension);
+        const allowed = safeRelative(name) && shouldDownload(name) && (!item.filter || item.filter(name))
+          && (modelId !== 'ltx096' || !checkpoint || name.includes('0.9.6'))
+          && (modelId !== 'ltx098' || !checkpoint || name.includes('0.9.8'))
+          && (modelId !== 'ltx23' || item.prefix !== '' || !checkpoint || ['ltx-2.3-22b-distilled-1.1.safetensors','ltx-2.3-spatial-upscaler-x2-1.1.safetensors'].includes(name))
+          && (modelId !== 'minimax-h3' || (!name.startsWith('FL2VA/') && !name.startsWith('Ref2VA/') && (variant === 'ref2va' ? !name.startsWith('transformer/') : !name.startsWith('transformer_ref/'))));
+        if (!allowed) continue;
+        totalBytes += Number(file.size || file.lfs?.size || 0);
+        files += 1;
+      }
+    }
+    const value = { modelId, repository: selectedSource.repo, variant, totalBytes, files, available: totalBytes > 0 };
+    sizeCache.set(cacheKey, { value, expiresAt: Date.now() + 6 * 60 * 60 * 1000 });
+    return value;
+  };
+  const estimateSizes = async () => {
+    const ids = Object.keys(SOURCES);
+    const results = {};
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(3, ids.length) }, async () => {
+      while (cursor < ids.length) {
+        const modelId = ids[cursor++];
+        try { results[modelId] = await estimateSize({ modelId }); }
+        catch (error) { results[modelId] = { modelId, available: false, error: error.message || 'Consulta indisponível.' }; }
+      }
+    });
+    await Promise.all(workers);
+    return results;
   };
   const list = async () => {
     await fs.mkdir(modelsDir, { recursive: true, mode: 0o700 });
@@ -425,5 +509,5 @@ export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch
     await fs.rename(source, dir);
     return { modelId: id, restored: true, backupId: chosen };
   };
-  return { download, list, downloadFile, verify, cleanupPartials, remove, restore };
+  return { download, list, downloadFile, verify, cleanupPartials, remove, restore, estimateSize, estimateSizes };
 }
