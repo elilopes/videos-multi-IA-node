@@ -179,7 +179,9 @@ export function createNativeLlmRuntime({
       args.push('--n-gpu-layers', gpuLayers === 'auto' ? 'auto' : String(Math.max(0, Math.min(999, Number(gpuLayers) || 0))));
       if (task === 'vision') args.push('--mmproj', path.join(root, item.projector.file));
       if (task === 'embeddings') args.push('--embedding', '--pooling', 'mean');
-      const child = spawnImpl(executable, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+      let child;
+      try { child = spawnImpl(executable, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true }); }
+      catch (error) { resourceManager?.release(reservationId); throw error; }
       let stderr = '', spawnError = ''; child.stderr?.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-4000); });
       child.once('error', error => { spawnError = error.message || String(error); });
       const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
@@ -262,7 +264,7 @@ export function createNativeLlmRuntime({
       });
     } catch {}
     const resident = [...instances.values()].map(item => ({ id: item.id, task: item.task, baseUrl: item.baseUrl, estimatedModelBytes: item.estimatedModelBytes, startedAt: item.startedAt, lastUsedAt: item.lastUsedAt, inFlight: item.inFlight }));
-    return { engine: 'llama.cpp', executable, executableAvailable: binary, modelsRoot: root, maxInstances: Math.max(1, Math.min(8, Number(maxInstances) || 3)), maxResidentBytes: Math.max(0, Number(maxResidentBytes) || 0), estimatedResidentBytes: resident.reduce((total, item) => total + Number(item.estimatedModelBytes || 0), 0), instances: resident, loaded: resident[0] || null, ready: resident.length > 0, capabilities: { chat: true, vision: true, embeddings: true, audio: false } };
+    return { engine: 'llama.cpp', resourceManager: resourceManager ? await resourceManager.snapshot() : null, executable, executableAvailable: binary, modelsRoot: root, maxInstances: Math.max(1, Math.min(8, Number(maxInstances) || 3)), maxResidentBytes: Math.max(0, Number(maxResidentBytes) || 0), estimatedResidentBytes: resident.reduce((total, item) => total + Number(item.estimatedModelBytes || 0), 0), instances: resident, loaded: resident[0] || null, ready: resident.length > 0, capabilities: { chat: true, vision: true, embeddings: true, audio: false } };
   }
   process.once('exit', () => { for (const item of instances.values()) if (item.child.exitCode === null) item.child.kill('SIGTERM'); });
   return { importModel, importProjector, listModels, validateModel, loadModel, unloadModel, chat, embeddings, status };
