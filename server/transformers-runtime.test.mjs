@@ -18,7 +18,12 @@ test('registers, inventories and validates local Transformers checkpoints', asyn
     assert.equal(model.weightFormat, 'safetensors');
     assert.equal(model.sizeBytes, Buffer.byteLength('weights-fixture'));
     assert.equal((await runtime.validateModel('tiny-transformer')).valid, true);
+    assert.match(model.weightFiles[0].sha256, /^[a-f0-9]{64}$/);
     assert.equal((await runtime.listModels())[0].installed, true);
+    await writeFile(path.join(modelPath, 'model.safetensors'), Buffer.from('tampered-weights'));
+    const integrity = await runtime.validateModel('tiny-transformer');
+    assert.equal(integrity.valid, false);
+    assert.equal(integrity.integrity, 'failed');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
