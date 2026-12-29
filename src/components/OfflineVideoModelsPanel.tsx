@@ -33,7 +33,17 @@ common('onlyflow','OnlyFlow · Obvious Research','Condicionamento por fluxo ópt
 
 type Hardware={platform?:string;arch?:string;cpuCount?:number;ramTotalGB?:number;ramFreeGB?:number;gpu?:{name:string;memoryTotalMB?:number;memoryFreeMB?:number;memoryType?:string;sharedMemory?:boolean;sharedMemoryMaxMB?:number;driver?:string}[];cuda?:{available:boolean;version?:string;detail?:string};torchHardware?:{accelerator?:string;device?:string;torchVersion?:string;devices?:any[]};gpuDetection?:string;detection?:string};
 const STORAGE='multiai-native-offline-runtime-v2';
-const readApiJson=async(response:Response)=>{const body=await response.text();let data:any;try{data=body?JSON.parse(body):null;}catch{throw new Error('Resposta inválida do backend (HTTP '+response.status+').');}if(!response.ok)throw new Error(data?.error||'Falha na operação local (HTTP '+response.status+').');return data;};
+const readApiJson=async(response:Response)=>{const body=await response.text();let data:any;try{data=body?JSON.parse(body):null;}catch{throw new Error('O servidor local respondeu com dados inválidos (HTTP '+response.status+'). Reinicie o MultiAI e tente novamente.');}if(!response.ok)throw new Error(data?.error||'O servidor local não conseguiu concluir a operação (HTTP '+response.status+').');return data;};
+const describeRequestError=(error:unknown,action:string,model?:Model)=>{
+ const raw=error instanceof Error?error.message:String(error||'');
+ if(error instanceof TypeError&&/fetch/i.test(raw)||/failed to fetch|networkerror|load failed/i.test(raw)){
+  const operation=action==='prepare'?'preparar o ambiente de execução':action==='download'?'baixar os pesos do modelo':action==='validate'?'validar o modelo':action==='delete'?'remover o modelo':'consultar os serviços locais';
+  return 'Não foi possível conectar ao servidor local para '+operation+(model?' de '+model.family:'')+'. O navegador não recebeu uma resposta do backend. Verifique se o terminal do MultiAI continua executando npm start, se não houve erro na inicialização do servidor e se a página está aberta no mesmo endereço/porta do backend. Depois, use “Atualizar diagnóstico” e tente novamente. Detalhe técnico: '+(raw||'conexão recusada ou interrompida')+'.';
+ }
+ if(error instanceof TypeError&&/network/i.test(raw))return 'A conexão com o servidor local foi interrompida durante a operação. Verifique o backend e tente novamente. Detalhe técnico: '+raw+'.';
+ if(error instanceof Error)return raw||'Ocorreu um erro inesperado durante a operação local.';
+ return 'Não foi possível concluir a operação local. '+raw;
+};
 export default function OfflineVideoModelsPanel({onNotice}:{onNotice:(message:string)=>void}){
  const [selected,setSelected]=useState<Model|null>(null),[runtime,setRuntime]=useState<Runtime>('native'),[variant,setVariant]=useState('default'),[hardware,setHardware]=useState<Hardware|null>(null),[python,setPython]=useState<any>(null),[installedModels,setInstalledModels]=useState<any[]>([]),[busy,setBusy]=useState(''),[error,setError]=useState(''),[downloadProgress,setDownloadProgress]=useState<any>(null),[runtimeProgress,setRuntimeProgress]=useState<any>(null);
  const [choices,setChoices]=useState<Record<string,Runtime>>(()=>{try{return JSON.parse(localStorage.getItem(STORAGE)||'{}')}catch{return {}}});
@@ -88,7 +98,7 @@ export default function OfflineVideoModelsPanel({onNotice}:{onNotice:(message:st
     else{const response=await fetch('/api/local-ai/validate',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({runtime:'native',modelId:target.id})});const data=await readApiJson(response);onNotice(data.result?.available?'Adaptador nativo validado.':'Validação concluída; consulte o relatório.');}
     return;
    }
-  }catch(e){setError(String(e));onNotice(String(e));}finally{setBusy('');}
+  }catch(e){const message=describeRequestError(e,action,target);setError(message);onNotice(message);}finally{setBusy('');}
  };
  const deleteModel=async(model:Model)=>{
   if(!window.confirm('Excluir os pesos locais de '+model.family+'? O modelo será movido para a lixeira local e poderá ser restaurado pelo backend.'))return;
@@ -96,7 +106,7 @@ export default function OfflineVideoModelsPanel({onNotice}:{onNotice:(message:st
   try{
    await readApiJson(await fetch('/api/local/models/'+encodeURIComponent(model.id),{method:'DELETE',credentials:'same-origin'}));
    onNotice('Modelo removido da biblioteca local: '+model.id+'.');await refresh();
-  }catch(e){setError(String(e));onNotice(String(e));}finally{setBusy('');}
+  }catch(e){const message=describeRequestError(e,'delete',model);setError(message);onNotice(message);}finally{setBusy('');}
  };
  const vram=hardware?.gpu?.reduce((max,gpu)=>Math.max(max,gpu.memoryTotalMB||0),0)||0;
  return <section className="offline-models-panel" style={{display:'grid',gap:14}}>
