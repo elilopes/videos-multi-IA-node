@@ -554,6 +554,7 @@ const resourceManager = createResourceManager({
 });
 const localModelManager = createLocalModelManager();
 const localModelDownloadJobs = new Map();
+const localRuntimePreparationJobs = new Map();
 const { createNativeWorkflowService } = await import('./native-workflow-service.mjs');
 const { createWorkflow } = await import('./workflow-engine.mjs');
 const { convertWorkflowForImport } = await import('./workflow-import.mjs');
@@ -1405,6 +1406,36 @@ server.headersTimeout = 60 * 1000;
         if (action === 'cleanup-partials' && req.method === 'POST') return send(res, 200, await localModelManager.cleanupPartials({ modelId }));
         if (action === 'restore' && req.method === 'POST') { const input = await bodyJson(req, 4096).catch(() => ({})); return send(res, 200, await localModelManager.restore({ modelId, backupId: input?.backupId })); }
       } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha na operação do modelo local.' }); }
+    }
+    if (url.pathname.startsWith('/api/local-ai/install/jobs/') && req.method === 'GET') {
+      const jobId = url.pathname.slice('/api/local-ai/install/jobs/'.length);
+      if (!/^[a-f0-9]{32}$/.test(jobId)) return send(res, 400, { error: 'Identificador de preparação inválido.' });
+      const job = localRuntimePreparationJobs.get(jobId);
+      if (!job) return send(res, 404, { error: 'Tarefa de preparação não encontrada.' });
+      return send(res, 200, { job });
+    }
+    if (url.pathname === '/api/local-ai/install' && req.method === 'POST') {
+      try {
+        const input = await bodyJson(req, 8192);
+        const jobId = randomBytes(16).toString('hex');
+        const job = { id: jobId, runtime: String(input.runtime || 'native'), modelId: String(input.modelId || ''), status: 'queued', phase: 'queued', label: 'Preparação aguardando execução', details: {}, history: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+        localRuntimePreparationJobs.set(jobId, job);
+        const publish = update => {
+          Object.assign(job, update, { updatedAt: new Date().toISOString() });
+          if (update.phase && !['queued'].includes(update.phase)) job.history.push({ phase: update.phase, label: update.label || update.phase, at: job.updatedAt, details: update.details || {} });
+          if (job.history.length > 100) job.history.splice(0, job.history.length - 100);
+        };
+        setImmediate(async () => {
+          publish({ status: 'running', phase: 'starting', label: 'Iniciando preparação do runtime' });
+          try {
+            const result = await localVideoRuntime.install(input.runtime || 'native', input.modelId, { onProgress: publish });
+            publish({ status: 'completed', phase: 'completed', label: 'Runtime preparado com sucesso', percent: 100, result });
+          } catch (error) {
+            publish({ status: 'failed', phase: 'failed', label: 'Falha na preparação do runtime', error: error.message || 'Falha ao preparar runtime.', code: error.code || 'RUNTIME_PREPARATION_FAILED', details: error.details || {} });
+          }
+        });
+        return send(res, 202, { job });
+      } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao iniciar preparação do runtime.' }); }
     }
     if (url.pathname.startsWith('/api/local-ai/') && (url.pathname.startsWith('/api/local-ai/install') || url.pathname.startsWith('/api/local-ai/validate') || url.pathname.startsWith('/api/local-ai/test-generation') || url.pathname.startsWith('/api/local-ai/pin-model') || url.pathname.startsWith('/api/local-ai/diffusers/'))) {
       const handled = await localVideoRuntime.handle(req, res, url, { readJson: bodyJson, send });
