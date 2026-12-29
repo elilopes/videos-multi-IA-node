@@ -126,15 +126,13 @@ def main(raw_line=None):
     pass
    respond(True,{'unloaded':len(removed),'unloadedCacheKeys':removed,'resident':len(PIPELINE_MANAGERS),'memory':memory});return
   import torch,diffusers
-  device='cuda' if torch.cuda.is_available() else ('mps' if hasattr(torch.backends,'mps') and torch.backends.mps.is_available() else 'cpu')
+  from diffusers_runtime_manager import resolve_torch_device, memory_snapshot
   requested_device=str(p.get('device') or 'auto').lower()
-  if requested_device in ('cpu','cuda','mps'): device=requested_device
-  if device=='cuda' and not torch.cuda.is_available(): raise RuntimeError('CUDA foi solicitado, mas não está disponível neste ambiente PyTorch.')
-  if device=='mps' and not (hasattr(torch.backends,'mps') and torch.backends.mps.is_available()): raise RuntimeError('MPS foi solicitado, mas não está disponível neste ambiente PyTorch.')
-  dtype=torch.float16 if device in ('cuda','mps') else torch.float32
+  device_info=resolve_torch_device(torch, requested_device)
+  device=device_info['logicalDevice']
+  dtype=torch.float16 if device_info['backend'] in ('cuda','rocm','xpu','directml','mps') else torch.float32
   if op=='inspect':
-   from diffusers_runtime_manager import memory_snapshot
-   respond(True,{'torch':torch.__version__,'diffusers':diffusers.__version__,'device':device,'resident':len(PIPELINE_MANAGERS),'cacheKeys':list(PIPELINE_MANAGERS.keys()),'memory':memory_snapshot(torch)});return
+   respond(True,{'torch':torch.__version__,'diffusers':diffusers.__version__,'device':device,'backend':device_info['backend'],'resident':len(PIPELINE_MANAGERS),'cacheKeys':list(PIPELINE_MANAGERS.keys()),'memory':memory_snapshot(torch)});return
   from diffusers import DiffusionPipeline
   root=os.path.realpath(p.get('modelsRoot') or 'data/models')
   def checked(value):
@@ -366,6 +364,7 @@ def main(raw_line=None):
      manager.unload()
     raise
    execution_device=manager.device
+   torch_execution_device=getattr(manager,'torch_device',execution_device)
    frames=max(8,min(241,int(p.get('frames',49))))
    control_frames=None
    if control_video_mode:
@@ -377,7 +376,9 @@ def main(raw_line=None):
    if scheduler_value in ('','default'): scheduler_value=str(p.get('sampler') or 'default').lower()
    scheduler_name=configure_scheduler(pipe,diffusers,scheduler_value,model_id)
    steps=max(1,min(100,int(p.get('steps',25))))
-   seed=int(p.get('seed',-1));actual_seed=seed if seed>=0 else int.from_bytes(os.urandom(4),'little');generator=torch.Generator(device='cpu' if execution_device=='mps' else execution_device).manual_seed(actual_seed)
+   seed=int(p.get('seed',-1));actual_seed=seed if seed>=0 else int.from_bytes(os.urandom(4),'little')
+   gen_device='cpu' if (execution_device=='mps' or str(execution_device).startswith('directml')) else torch_execution_device
+   generator=torch.Generator(device=gen_device).manual_seed(actual_seed)
    guidance=float(p.get('guidanceScale',7));kwargs={'prompt':prompt,'num_inference_steps':steps,'generator':generator,'guidance_scale':max(0,min(30,guidance))}
    weighted_segments=p.get('weightedSegments') or (prompt_value.get('weightedSegments') if isinstance(prompt_value,dict) else None)
    if weighted_segments:

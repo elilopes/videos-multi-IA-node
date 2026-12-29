@@ -72,6 +72,101 @@ PIPELINE_REGISTRY: dict[str, dict[str, Any]] = {
 DTYPES = {"float16": "float16", "bfloat16": "bfloat16", "float32": "float32"}
 QUANTIZATIONS = {"none", "int4", "int8", "fp8"}
 OFFLOADS = {"none", "model", "sequential"}
+SUPPORTED_DEVICE_BACKENDS = {"auto", "cpu", "cuda", "rocm", "xpu", "directml", "mps"}
+
+
+def parse_device_spec(value: str | None) -> tuple[str, int | None, str]:
+    """Parse device strings such as auto, cpu, cuda, cuda:1, rocm:0, xpu:0, directml:0, mps."""
+    raw = str(value or "auto").strip().lower()
+    if not raw or raw == "auto":
+        return "auto", None, "auto"
+    if ":" in raw:
+        backend, idx_raw = raw.split(":", 1)
+        if backend not in {"cuda", "rocm", "xpu", "directml"} or not idx_raw.isdigit():
+            raise RuntimeError("Especificação de dispositivo inválida: " + str(value))
+        index = int(idx_raw)
+        return backend, index, f"{backend}:{index}"
+    if raw not in SUPPORTED_DEVICE_BACKENDS:
+        raise RuntimeError("Dispositivo não suportado: " + str(value))
+    return raw, None, raw
+
+
+def _directml_module():
+    try:
+        import torch_directml  # type: ignore
+        return torch_directml if torch_directml.device_count() > 0 else None
+    except Exception:
+        return None
+
+
+def resolve_torch_device(torch, requested: str | None = "auto") -> dict[str, Any]:
+    """Resolve requested device/index to logical backend label and PyTorch device argument."""
+    backend, index, canonical = parse_device_spec(requested)
+    hip_version = getattr(getattr(torch, "version", None), "hip", None)
+    cuda_available = bool(hasattr(torch, "cuda") and torch.cuda.is_available())
+    rocm_available = bool(hip_version and cuda_available)
+    nvidia_cuda_available = bool(cuda_available and not hip_version)
+    xpu_available = bool(hasattr(torch, "xpu") and torch.xpu.is_available())
+    mps_available = bool(hasattr(torch, "backends") and hasattr(torch.backends, "mps") and torch.backends.mps.is_available())
+    dml = _directml_module()
+    directml_available = bool(dml is not None)
+
+    if backend == "auto":
+        if nvidia_cuda_available:
+            backend, canonical = "cuda", "cuda"
+        elif rocm_available:
+            backend, canonical = "rocm", "rocm"
+        elif xpu_available:
+            backend, canonical = "xpu", "xpu"
+        elif mps_available:
+            backend, canonical = "mps", "mps"
+        elif directml_available:
+            backend, canonical = "directml", "directml"
+        else:
+            backend, canonical = "cpu", "cpu"
+
+    if backend == "cuda":
+        if not cuda_available:
+            raise RuntimeError("CUDA foi solicitado, mas não está disponível neste ambiente PyTorch.")
+        if index is not None and index >= torch.cuda.device_count():
+            raise RuntimeError(f"Dispositivo {canonical} inexistente (disponíveis: {torch.cuda.device_count()}).")
+        torch_device = f"cuda:{index}" if index is not None else "cuda"
+        logical = f"rocm:{index}" if (rocm_available and index is not None) else ("rocm" if rocm_available else torch_device)
+        return {"backend": "rocm" if rocm_available else "cuda", "logicalDevice": logical, "torchDevice": torch_device, "deviceIndex": index, "cudaLike": True}
+
+    if backend == "rocm":
+        if not rocm_available:
+            raise RuntimeError("AMD ROCm foi solicitado, mas torch.version.hip / GPU ROCm não está disponível.")
+        if index is not None and index >= torch.cuda.device_count():
+            raise RuntimeError(f"Dispositivo {canonical} inexistente (disponíveis: {torch.cuda.device_count()}).")
+        torch_device = f"cuda:{index}" if index is not None else "cuda"
+        logical = f"rocm:{index}" if index is not None else "rocm"
+        return {"backend": "rocm", "logicalDevice": logical, "torchDevice": torch_device, "deviceIndex": index, "cudaLike": True}
+
+    if backend == "xpu":
+        if not xpu_available:
+            raise RuntimeError("Intel XPU foi solicitado, mas torch.xpu não está disponível neste ambiente PyTorch.")
+        if index is not None and index >= torch.xpu.device_count():
+            raise RuntimeError(f"Dispositivo {canonical} inexistente (disponíveis: {torch.xpu.device_count()}).")
+        torch_device = f"xpu:{index}" if index is not None else "xpu"
+        return {"backend": "xpu", "logicalDevice": torch_device, "torchDevice": torch_device, "deviceIndex": index, "cudaLike": False}
+
+    if backend == "directml":
+        if not directml_available:
+            raise RuntimeError("Windows DirectML foi solicitado, mas torch_directml não está disponível.")
+        count = dml.device_count()
+        dml_index = 0 if index is None else index
+        if dml_index >= count:
+            raise RuntimeError(f"Dispositivo {canonical} inexistente (disponíveis: {count}).")
+        return {"backend": "directml", "logicalDevice": f"directml:{dml_index}" if index is not None else "directml", "torchDevice": dml.device(dml_index), "deviceIndex": dml_index, "cudaLike": False}
+
+    if backend == "mps":
+        if not mps_available:
+            raise RuntimeError("Apple MPS foi solicitado, mas não está disponível neste ambiente PyTorch.")
+        return {"backend": "mps", "logicalDevice": "mps", "torchDevice": "mps", "deviceIndex": 0, "cudaLike": False}
+
+    return {"backend": "cpu", "logicalDevice": "cpu", "torchDevice": "cpu", "deviceIndex": None, "cudaLike": False}
+
 
 
 MODEL_ID_ALIASES = {"cogvideox-2b": "cog2", "cogvideox-5b": "cog5", "cogvideox-1.5": "cog15", "stable-video-diffusion": "svd", "wan2.1": "wan", "wan2.2": "wan", "hunyuanvideo": "hunyuan", "ltx-video": "ltx"}
@@ -250,7 +345,7 @@ def memory_snapshot(torch=None) -> dict[str, Any]:
             process_rss_bytes = None
     except Exception as exc:
         ram = {"available": False, "reason": str(exc)[:300]}
-    mps_available = bool(torch is not None and hasattr(torch.backends, 'mps') and torch.backends.mps.is_available())
+    mps_available = bool(torch is not None and hasattr(torch, 'backends') and hasattr(torch.backends, 'mps') and torch.backends.mps.is_available())
     mps_info: dict[str, Any] = {"available": mps_available, "allocatedBytes": None, "reservedBytes": None}
     if mps_available and hasattr(torch, 'mps'):
         try:
@@ -263,20 +358,67 @@ def memory_snapshot(torch=None) -> dict[str, Any]:
                 mps_info["reservedBytes"] = int(torch.mps.driver_allocated_memory())
         except Exception:
             mps_info["reservedBytes"] = None
-    result = {"ram": ram, "processRssBytes": process_rss_bytes, "cuda": {"available": False, "devices": []}, "mps": mps_info}
-    if torch is not None and torch.cuda.is_available():
-        result["cuda"]["available"] = True
+    hip_version = getattr(getattr(torch, 'version', None), 'hip', None) if torch is not None else None
+    cuda_available = bool(torch is not None and hasattr(torch, 'cuda') and torch.cuda.is_available())
+    cuda_devices = []
+    if cuda_available:
         for index in range(torch.cuda.device_count()):
             props = torch.cuda.get_device_properties(index)
-            free, total = torch.cuda.mem_get_info(index)
-            result["cuda"]["devices"].append({
-                "index": index, "name": torch.cuda.get_device_name(index),
-                "totalBytes": int(total), "freeBytes": int(free),
+            try:
+                free, total = torch.cuda.mem_get_info(index)
+            except Exception:
+                free, total = None, getattr(props, 'total_memory', None)
+            try:
+                capability = list(torch.cuda.get_device_capability(index))
+            except Exception:
+                capability = None
+            cuda_devices.append({
+                "index": index,
+                "name": torch.cuda.get_device_name(index),
+                "backend": "rocm" if hip_version else "cuda",
+                "totalBytes": int(total) if total is not None else None,
+                "freeBytes": int(free) if free is not None else None,
                 "allocatedBytes": int(torch.cuda.memory_allocated(index)),
                 "reservedBytes": int(torch.cuda.memory_reserved(index)),
-                "capability": list(torch.cuda.get_device_capability(index)),
+                "capability": capability,
             })
-    return result
+    xpu_available = bool(torch is not None and hasattr(torch, 'xpu') and torch.xpu.is_available())
+    xpu_devices = []
+    if xpu_available:
+        for index in range(torch.xpu.device_count()):
+            props = torch.xpu.get_device_properties(index)
+            total_mem = getattr(props, 'total_memory', None)
+            xpu_devices.append({
+                "index": index,
+                "name": torch.xpu.get_device_name(index),
+                "backend": "xpu",
+                "totalBytes": int(total_mem) if total_mem else None,
+                "freeBytes": None,
+                "allocatedBytes": int(torch.xpu.memory_allocated(index)),
+                "reservedBytes": int(torch.xpu.memory_reserved(index)),
+            })
+    dml = _directml_module() if torch is not None else None
+    directml_devices = []
+    if dml is not None:
+        for index in range(dml.device_count()):
+            directml_devices.append({
+                "index": index,
+                "name": str(dml.device(index)),
+                "backend": "directml",
+                "totalBytes": None,
+                "freeBytes": None,
+                "allocatedBytes": None,
+                "reservedBytes": None,
+            })
+    return {
+        "ram": ram,
+        "processRssBytes": process_rss_bytes,
+        "cuda": {"available": bool(cuda_available and not hip_version), "devices": [] if hip_version else cuda_devices},
+        "rocm": {"available": bool(cuda_available and hip_version), "version": hip_version, "devices": cuda_devices if hip_version else []},
+        "xpu": {"available": xpu_available, "devices": xpu_devices},
+        "directml": {"available": bool(directml_devices), "devices": directml_devices},
+        "mps": mps_info,
+    }
 
 
 def _sum_weight_bytes(target: Path) -> int:
@@ -370,10 +512,19 @@ class DiffusersRuntimeManager:
             import torch
             import diffusers
             result["installed"] = {"torch": torch.__version__, "diffusers": diffusers.__version__}
-            result["memory"] = memory_snapshot(torch)
+            snapshot = memory_snapshot(torch)
+            result["memory"] = snapshot
+            cuda_count = len(snapshot.get("cuda", {}).get("devices", []))
+            rocm_count = len(snapshot.get("rocm", {}).get("devices", []))
+            xpu_count = len(snapshot.get("xpu", {}).get("devices", []))
+            dml_count = len(snapshot.get("directml", {}).get("devices", []))
             result["features"] = {
-                "cuda": bool(torch.cuda.is_available()),
-                "mps": bool(hasattr(torch.backends, 'mps') and torch.backends.mps.is_available()),
+                "cuda": bool(snapshot["cuda"]["available"]),
+                "rocm": bool(snapshot["rocm"]["available"]),
+                "xpu": bool(snapshot["xpu"]["available"]),
+                "directml": bool(snapshot["directml"]["available"]),
+                "mps": bool(snapshot["mps"]["available"]),
+                "multiGpu": max(cuda_count, rocm_count, xpu_count, dml_count) >= 2,
                 "bf16": bool(torch.cuda.is_available() and torch.cuda.is_bf16_supported()),
                 "bitsandbytes": _has_module("bitsandbytes"),
                 "peft": _has_module("peft"),
@@ -437,15 +588,15 @@ class DiffusersRuntimeManager:
             quantization = options.get("quantization", "none")
             dtype_name = options.get("dtype", "float16")
             placement = options.get("device", "auto")
-            if offload not in OFFLOADS or placement not in {"auto", "cpu", "cuda", "mps"}:
-                raise RuntimeError("Placement ou estratégia de offload inválida para AnimateDiff ControlNet.")
+            if offload not in OFFLOADS:
+                raise RuntimeError("Estratégia de offload inválida para AnimateDiff ControlNet.")
             if quantization != "none":
                 raise RuntimeError("Este adaptador AnimateDiff não declara quantização validada.")
-            mps_available = bool(hasattr(torch.backends, "mps") and torch.backends.mps.is_available())
-            if placement == "cuda" and not torch.cuda.is_available(): raise RuntimeError("CUDA não está disponível.")
-            if placement == "mps" and not mps_available: raise RuntimeError("MPS não está disponível.")
-            resolved = placement if placement != "auto" else ("cuda" if torch.cuda.is_available() else "mps" if mps_available else "cpu")
-            if offload != "none" and resolved != "cuda": raise RuntimeError("CPU offload exige CUDA neste adaptador.")
+            device_info = resolve_torch_device(torch, placement)
+            resolved = device_info["logicalDevice"]
+            torch_target = device_info["torchDevice"]
+            if offload != "none" and not device_info["cudaLike"]:
+                raise RuntimeError("CPU offload exige CUDA/ROCm neste adaptador.")
             dtype = _dtype(torch, dtype_name)
             pipeline_class = _resolve_class(spec["class"])
             control_class = _resolve_class(spec["controlnet_class"])
@@ -478,16 +629,20 @@ class DiffusersRuntimeManager:
                     raise RuntimeError("AnimateDiff ControlNet carregado, mas não declara o parâmetro control_image.")
                 self.model_id, self.model_path, self.spec, self.options = model_id, str(model_path), spec, options
                 self.device = resolved
+                self.torch_device = torch_target
                 if options.get("vae_path"):
                     if not hasattr(self.pipeline, "vae"): raise RuntimeError("Este pipeline não expõe VAE substituível.")
                     self.pipeline.vae = self.load_vae_component(options["vae_path"])
                 self._apply_loras(options.get("loras", []))
-                if resolved == "cuda":
-                    if offload == "model": self.pipeline.enable_model_cpu_offload()
-                    elif offload == "sequential": self.pipeline.enable_sequential_cpu_offload()
-                    else: self.pipeline.to("cuda")
-                elif resolved == "mps": self.pipeline.to("mps")
-                else: self.pipeline.to("cpu")
+                if device_info["cudaLike"]:
+                    if offload == "model":
+                        self.pipeline.enable_model_cpu_offload(gpu_id=device_info["deviceIndex"] or 0) if device_info["deviceIndex"] is not None else self.pipeline.enable_model_cpu_offload()
+                    elif offload == "sequential":
+                        self.pipeline.enable_sequential_cpu_offload(gpu_id=device_info["deviceIndex"] or 0) if device_info["deviceIndex"] is not None else self.pipeline.enable_sequential_cpu_offload()
+                    else:
+                        self.pipeline.to(torch_target)
+                elif hasattr(self.pipeline, "to"):
+                    self.pipeline.to(torch_target)
                 return self.pipeline
             except Exception:
                 self.unload()
@@ -504,19 +659,16 @@ class DiffusersRuntimeManager:
             pipeline_class_path = spec.get("mode_classes", {}).get(mode, spec["class"])
         offload = options.get("offload", "none")
         quantization = options.get("quantization", "none")
-        dtype_name = options.get("dtype", "float16" if torch.cuda.is_available() else "float32")
         placement = options.get("device", "auto")
-        if offload not in OFFLOADS or placement not in {"auto", "cpu", "cuda", "mps"}:
-            raise RuntimeError("Placement ou estratégia de offload inválida.")
-        mps_available = bool(hasattr(torch.backends, 'mps') and torch.backends.mps.is_available())
-        if placement == "cuda" and not torch.cuda.is_available():
-            raise RuntimeError("CUDA foi solicitado, mas não está disponível.")
-        if placement == "mps" and not mps_available:
-            raise RuntimeError("MPS foi solicitado, mas não está disponível.")
-        resolved_device = placement if placement != "auto" else ("cuda" if torch.cuda.is_available() else "mps" if mps_available else "cpu")
-        if offload != "none" and resolved_device != "cuda":
-            raise RuntimeError("CPU offload do Diffusers requer execução CUDA; selecione device=auto/cuda.")
-        if quantization != "none" and resolved_device != "cuda":
+        if offload not in OFFLOADS:
+            raise RuntimeError("Estratégia de offload inválida.")
+        device_info = resolve_torch_device(torch, placement)
+        resolved_device = device_info["logicalDevice"]
+        torch_target = device_info["torchDevice"]
+        dtype_name = options.get("dtype", "float16" if device_info["backend"] in {"cuda", "rocm", "xpu", "directml", "mps"} else "float32")
+        if offload != "none" and not device_info["cudaLike"]:
+            raise RuntimeError("CPU offload do Diffusers requer execução CUDA/ROCm; selecione device=auto/cuda/rocm.")
+        if quantization != "none" and not device_info["cudaLike"]:
             raise RuntimeError("Quantização bitsandbytes requer CUDA neste runtime.")
         dtype = _dtype(torch, dtype_name)
         if quantization != "none" and offload != "none":
@@ -550,23 +702,22 @@ class DiffusersRuntimeManager:
             self.pipeline = pipeline_class.from_pretrained(model_path, **load_kwargs)
         self.model_id, self.model_path, self.spec, self.options = model_id, str(model_path), spec, options
         self.device = resolved_device
+        self.torch_device = torch_target
         try:
             if options.get("vae_path"):
                 if not hasattr(self.pipeline, "vae"):
                     raise RuntimeError("Este pipeline não expõe um componente VAE substituível.")
                 self.pipeline.vae = self.load_vae_component(options["vae_path"])
             self._apply_loras(options.get("loras", []))
-            if self.device == "cuda":
+            if device_info["cudaLike"]:
                 if offload == "model":
-                    self.pipeline.enable_model_cpu_offload()
+                    self.pipeline.enable_model_cpu_offload(gpu_id=device_info["deviceIndex"] or 0) if device_info["deviceIndex"] is not None else self.pipeline.enable_model_cpu_offload()
                 elif offload == "sequential":
-                    self.pipeline.enable_sequential_cpu_offload()
+                    self.pipeline.enable_sequential_cpu_offload(gpu_id=device_info["deviceIndex"] or 0) if device_info["deviceIndex"] is not None else self.pipeline.enable_sequential_cpu_offload()
                 elif quant_config is None:
-                    self.pipeline.to("cuda")
-            elif self.device == "mps" and quant_config is None:
-                self.pipeline.to("mps")
-            elif self.device == "cpu" and quant_config is None and hasattr(self.pipeline, "to"):
-                self.pipeline.to("cpu")
+                    self.pipeline.to(torch_target)
+            elif quant_config is None and hasattr(self.pipeline, "to"):
+                self.pipeline.to(torch_target)
             return self.pipeline
         except Exception:
             self.unload()
@@ -582,17 +733,14 @@ class DiffusersRuntimeManager:
             raise RuntimeError("Este adaptador genérico não declara quantização validada; selecione um modelo com adaptador especializado ou desative quantização.")
         offload = options.get("offload", "none")
         placement = options.get("device", "auto")
-        if offload not in OFFLOADS or placement not in {"auto", "cpu", "cuda", "mps"}:
-            raise RuntimeError("Placement ou estratégia de offload inválida.")
-        mps_available = bool(hasattr(torch.backends, "mps") and torch.backends.mps.is_available())
-        if placement == "cuda" and not torch.cuda.is_available():
-            raise RuntimeError("CUDA foi solicitado, mas não está disponível.")
-        if placement == "mps" and not mps_available:
-            raise RuntimeError("MPS foi solicitado, mas não está disponível.")
-        resolved = placement if placement != "auto" else ("cuda" if torch.cuda.is_available() else "mps" if mps_available else "cpu")
-        if offload != "none" and resolved != "cuda":
-            raise RuntimeError("CPU offload do Diffusers requer CUDA.")
-        dtype = _dtype(torch, options.get("dtype", "float16" if resolved in {"cuda", "mps"} else "float32"))
+        if offload not in OFFLOADS:
+            raise RuntimeError("Estratégia de offload inválida.")
+        device_info = resolve_torch_device(torch, placement)
+        resolved = device_info["logicalDevice"]
+        torch_target = device_info["torchDevice"]
+        if offload != "none" and not device_info["cudaLike"]:
+            raise RuntimeError("CPU offload do Diffusers requer CUDA/ROCm.")
+        dtype = _dtype(torch, options.get("dtype", "float16" if device_info["backend"] in {"cuda", "rocm", "xpu", "directml", "mps"} else "float32"))
         target = Path(model_path).resolve()
         if not target.exists():
             raise FileNotFoundError(str(target))
@@ -607,23 +755,22 @@ class DiffusersRuntimeManager:
         self.spec = {"lora": True, "family": infer_model_family(model_id), "tasks": [mode]}
         self.options = {**options, "model_path": str(target)}
         self.device = resolved
+        self.torch_device = torch_target
         try:
             if options.get("vae_path"):
                 if not hasattr(pipeline, "vae"):
                     raise RuntimeError("Este pipeline não expõe um componente VAE substituível.")
                 pipeline.vae = self.load_vae_component(options["vae_path"])
             self._apply_loras(options.get("loras", []))
-            if resolved == "cuda":
+            if device_info["cudaLike"]:
                 if offload == "model":
-                    pipeline.enable_model_cpu_offload()
+                    pipeline.enable_model_cpu_offload(gpu_id=device_info["deviceIndex"] or 0) if device_info["deviceIndex"] is not None else pipeline.enable_model_cpu_offload()
                 elif offload == "sequential":
-                    pipeline.enable_sequential_cpu_offload()
+                    pipeline.enable_sequential_cpu_offload(gpu_id=device_info["deviceIndex"] or 0) if device_info["deviceIndex"] is not None else pipeline.enable_sequential_cpu_offload()
                 else:
-                    pipeline.to("cuda")
-            elif resolved == "mps":
-                pipeline.to("mps")
-            else:
-                pipeline.to("cpu")
+                    pipeline.to(torch_target)
+            elif hasattr(pipeline, "to"):
+                pipeline.to(torch_target)
             return pipeline
         except Exception:
             self.unload()
@@ -659,8 +806,8 @@ class DiffusersRuntimeManager:
                                 getattr(transformer_config, "in_channels", None)) if transformer_config is not None else None
         if vae_channels is not None and transformer_channels is not None and int(vae_channels) != int(transformer_channels):
             raise RuntimeError("VAE incompatível: latent_channels=" + str(vae_channels) + " e transformer.in_channels=" + str(transformer_channels) + ".")
-        if self.options.get("offload", "none") == "none" and self.device in {"cuda", "mps"}:
-            vae.to(self.device)
+        if self.options.get("offload", "none") == "none" and not str(self.device).startswith("cpu"):
+            vae.to(getattr(self, "torch_device", self.device))
         if self.compatibility_report and self.compatibility_report[-1].get("kind") == "vae" and self.compatibility_report[-1].get("status") in {"runtime-validation", "family-only"}:
             self.compatibility_report[-1]["status"] = "runtime-validated"
         return vae
@@ -782,6 +929,7 @@ class DiffusersRuntimeManager:
         self.model_id = self.spec = self.model_path = None
         self.options = {}
         self.device = "cpu"
+        self.torch_device = "cpu"
         if old is not None:
             try:
                 if hasattr(old, "maybe_free_model_hooks"):

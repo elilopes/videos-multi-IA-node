@@ -467,6 +467,9 @@ export function evaluateHostCompatibility({
   modelId,
   platform = process.platform,
   cudaAvailable = false,
+  rocmAvailable = false,
+  xpuAvailable = false,
+  directmlAvailable = false,
   mpsAvailable = false,
   bitsandbytesAvailable = false,
   requestedQuantization = 'none',
@@ -477,14 +480,15 @@ export function evaluateHostCompatibility({
     return { known: false, compatible: false, issues: ['Modelo desconhecido na matriz de compatibilidade.'], spec: null };
   }
   const issues = [];
+  const anyGpuAvailable = Boolean(cudaAvailable || rocmAvailable || xpuAvailable || directmlAvailable || mpsAvailable);
   if (spec.linuxOnly && platform !== 'linux') {
     issues.push(`O adaptador ${modelId} requer Linux (WSL2/Linux em Windows).`);
   }
   if (spec.requiresCuda && !cudaAvailable) {
     issues.push(`O adaptador ${modelId} exige GPU NVIDIA com CUDA disponível.`);
   }
-  if (spec.runtime.includes('diffusers') && !cudaAvailable && !mpsAvailable) {
-    issues.push(`Sem GPU CUDA/MPS detectada: ${modelId} executará apenas em CPU (FP32, sem offload e sem quantização bitsandbytes).`);
+  if (spec.runtime.includes('diffusers') && !anyGpuAvailable) {
+    issues.push(`Sem GPU CUDA/ROCm/XPU/DirectML/MPS detectada: ${modelId} executará apenas em CPU (FP32, sem offload e sem quantização bitsandbytes).`);
   }
   if (requestedQuantization === 'fp8' && spec.runtime.includes('diffusers')) {
     issues.push('FP8 está desabilitado nos adaptadores Diffusers.');
@@ -502,24 +506,39 @@ export function evaluateHostCompatibility({
       issues.push(`O adaptador ${modelId} exige Python >= ${spec.minPython} (encontrado ${pythonVersion}).`);
     }
   }
-  const blocking = issues.some(issue => !issue.startsWith('Sem GPU CUDA/MPS detectada:'));
+  const blocking = issues.some(issue => !issue.startsWith('Sem GPU '));
   return {
     known: true,
     compatible: !blocking,
-    warnings: issues.filter(issue => issue.startsWith('Sem GPU CUDA/MPS detectada:')),
-    issues: issues.filter(issue => !issue.startsWith('Sem GPU CUDA/MPS detectada:')),
+    warnings: issues.filter(issue => issue.startsWith('Sem GPU ')),
+    issues: issues.filter(issue => !issue.startsWith('Sem GPU ')),
     spec,
   };
 }
 
 export function buildCompatibilityReport({ platform = process.platform, arch = process.arch, pythonState = null } = {}) {
   const cudaAvailable = Boolean(pythonState?.selected?.cuda?.available);
+  const rocmAvailable = Boolean(pythonState?.selected?.rocm?.available);
+  const xpuAvailable = Boolean(pythonState?.selected?.xpu?.available);
+  const directmlAvailable = Boolean(pythonState?.selected?.directml?.available);
   const mpsAvailable = Boolean(pythonState?.selected?.mps?.available);
+  const accelerators = Array.isArray(pythonState?.selected?.acceleratorDevices) ? pythonState.selected.acceleratorDevices : [];
+  const gpuCount = accelerators.filter(item => ['cuda', 'rocm', 'xpu', 'directml'].includes(item.backend)).length;
   const bitsandbytesAvailable = Boolean(pythonState?.selected?.modules?.bitsandbytes);
   const pythonVersion = pythonState?.selected?.python || null;
   const models = Object.keys(VIDEO_MODEL_COMPATIBILITY_MATRIX).map(modelId => ({
     modelId,
-    ...evaluateHostCompatibility({ modelId, platform, cudaAvailable, mpsAvailable, bitsandbytesAvailable, pythonVersion }),
+    ...evaluateHostCompatibility({
+      modelId,
+      platform,
+      cudaAvailable,
+      rocmAvailable,
+      xpuAvailable,
+      directmlAvailable,
+      mpsAvailable,
+      bitsandbytesAvailable,
+      pythonVersion,
+    }),
   }));
   return {
     generatedAt: new Date().toISOString(),
@@ -531,7 +550,12 @@ export function buildCompatibilityReport({ platform = process.platform, arch = p
       torchVersion: pythonState?.selected?.torch || null,
       diffusersVersion: pythonState?.selected?.diffusers || null,
       cudaAvailable,
+      rocmAvailable,
+      xpuAvailable,
+      directmlAvailable,
       mpsAvailable,
+      gpuCount,
+      multiGpu: gpuCount >= 2,
       bitsandbytesAvailable,
     },
     diffusersQuantizationPolicy: {
@@ -548,3 +572,4 @@ export function buildCompatibilityReport({ platform = process.platform, arch = p
     models,
   };
 }
+

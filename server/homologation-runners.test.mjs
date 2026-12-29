@@ -266,4 +266,189 @@ test('localModelManager verify, cleanupPartials, remove and restore lifecycle + 
   }
 });
 
+test('video models homologation rejects all-skipped runs and enforces requiredFamilies + categorization', async () => {
+  const { runVideoModelsHomologation } = await import('../scripts/test-real-video-models.mjs');
+  const rm = createResourceManager({ budgets: { ramBytes: 10000, vramBytes: 10000, mpsBytes: 0 } });
+  const allSkipped = await runVideoModelsHomologation({
+    modelIds: ['wan21', 'cog5'],
+    hostCapabilities: { platform: 'linux', cudaAvailable: false, mpsAvailable: false },
+    resourceManager: rm,
+    validateModel: async () => ({ ready: false, notes: 'Pesos locais ausentes.' }),
+  });
+  assert.equal(allSkipped.passed, 0);
+  assert.ok(allSkipped.skipped >= 2);
+  assert.equal(allSkipped.ok, false);
+  assert.ok(allSkipped.missingHardware.some(item => item.modelId === 'wan21'));
+  assert.ok(allSkipped.incompatibilities.some(item => item.modelId === 'cog5'));
+  assert.ok(allSkipped.approvalCriteria.rejectionReasons.some(r => /totalmente ignorada/i.test(r)));
+
+  const missingFamily = await runVideoModelsHomologation({
+    modelIds: ['cog5'],
+    hostCapabilities: { platform: 'linux', cudaAvailable: true },
+    resourceManager: rm,
+    validateModel: async () => ({ ready: true }),
+    runGeneration: async () => ({ outputPath: '/tmp/cog5.mp4' }),
+    verifyVideo: async () => ({ valid: true }),
+    requiredFamilies: ['wan'],
+  });
+  assert.equal(missingFamily.passed, 1);
+  assert.equal(missingFamily.ok, false);
+  assert.deepEqual(missingFamily.approvalCriteria.missingRequiredFamilies, ['wan']);
+});
+
+test('integrated production flow fails on orphan workers and verifies independent ffprobe parsing', async () => {
+  const { mkdtemp, writeFile, rm: rmDir } = await import('node:fs/promises');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { runIntegratedProductionFlow, verifyMediaWithFfprobe } = await import('../scripts/test-integrated-production.mjs');
+
+  const rm = createResourceManager();
+  const orphanReport = await runIntegratedProductionFlow({
+    modelId: 'cog5',
+    resourceManager: rm,
+    getInventory: async () => ({
+      items: [{ id: 'cog5', runtime: 'diffusers', installState: 'installed', integrity: 'verified', compatibility: { hostCompatible: true, tasks: ['text-to-video'] } }],
+    }),
+    verifyChecksums: async () => ({ valid: true, integrity: 'verified', filesChecked: 1 }),
+    generateVideo: async () => ({ outputPath: '/tmp/out.mp4' }),
+    validateMediaFile: async () => ({ valid: true, durationSeconds: 2, video: { codec_name: 'h264' } }),
+    registerResult: async () => ({ id: 'asset-1' }),
+    unloadRuntime: async () => {},
+    getActiveWorkers: () => [{ workerPath: 'diffusers_worker.py', pid: 99999 }],
+  });
+  assert.equal(orphanReport.ok, false);
+  assert.equal(orphanReport.activeWorkers.length, 1);
+
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-ffprobe-test-'));
+  try {
+    const mp4 = path.join(dir, 'sample.mp4');
+    await writeFile(mp4, Buffer.alloc(1024, 1));
+    const probeOk = await verifyMediaWithFfprobe(mp4, {
+      execImpl: async () => ({
+        stdout: JSON.stringify({
+          format: { duration: '2.5' },
+          streams: [{ codec_type: 'video', codec_name: 'h264', width: 512, height: 512, avg_frame_rate: '24/1' }],
+        }),
+      }),
+    });
+    assert.equal(probeOk.valid, true);
+    assert.equal(probeOk.video.codec_name, 'h264');
+    assert.equal(probeOk.durationSeconds, 2.5);
+  } finally {
+    await rmDir(dir, { recursive: true, force: true });
+  }
+});
+
+test('concurrency stress, comparative benchmark, multi-gpu, certification matrix, and multi-accelerator telemetry', async () => {
+  const { mkdtemp, mkdir, writeFile, rm: rmDir } = await import('node:fs/promises');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { runConcurrencyStressSuite } = await import('../scripts/test-real-concurrency-stress.mjs');
+  const { runRuntimeBenchmark } = await import('../scripts/benchmark-runtimes.mjs');
+  const { runMultiGpuHomologation } = await import('../scripts/test-real-multi-gpu.mjs');
+  const { buildCertificationMatrix } = await import('./certification-matrix.mjs');
+  const { collectHostMemoryTelemetry } = await import('./memory-telemetry.mjs');
+
+  // Concurrency stress
+  const rmStress = createResourceManager({ budgets: { ramBytes: 100000, vramBytes: 100000, mpsBytes: 0 } });
+  const stressReport = await runConcurrencyStressSuite({
+    resourceManager: rmStress,
+    runTask: async () => { await new Promise(r => setTimeout(r, 10)); },
+    concurrentCount: 4,
+    queueMaxActive: 2,
+    timeoutMs: 40,
+    rounds: 2,
+  });
+  assert.equal(stressReport.ok, true);
+  assert.equal(stressReport.passedStages, 4);
+  assert.equal(stressReport.leakedReservations, 0);
+
+  // Benchmarks
+  const rmBench = createResourceManager({ budgets: { ramBytes: 100000, vramBytes: 100000, mpsBytes: 0 } });
+  const emptyBench = await runRuntimeBenchmark({ cases: [], resourceManager: rmBench });
+  assert.equal(emptyBench.ok, false);
+  const benchReport = await runRuntimeBenchmark({
+    resourceManager: rmBench,
+    collectMemory: async () => ({
+      ram: { usedBytes: 1024 * 1024 },
+      processMemory: { rssBytes: 512 * 1024 },
+      gpu: { source: 'rocm-smi', devices: [{ usedBytes: 4096 }] },
+    }),
+    cases: [{
+      id: 'diffusers:cog5:rocm',
+      runtime: 'diffusers',
+      modelId: 'cog5',
+      device: 'rocm',
+      dtype: 'float16',
+      width: 512,
+      height: 512,
+      fps: 24,
+      frames: 24,
+      infer: async () => ({ ok: true, frames: 24, fps: 24 }),
+    }],
+  });
+  assert.equal(benchReport.ok, true);
+  assert.equal(benchReport.results[0].memory.vramPeakBytes, 4096);
+  assert.equal(benchReport.results[0].memory.gpuSource, 'rocm-smi');
+
+  // Multi-GPU
+  const rmGpu = createResourceManager({ budgets: { ramBytes: 100000, vramBytes: 100000, mpsBytes: 0 } });
+  const singleGpuRejected = await runMultiGpuHomologation({
+    detectDevices: async () => ({ devices: [{ index: 0, backend: 'cuda' }] }),
+    resourceManager: rmGpu,
+    runOnDevice: async () => ({ device: 'cuda:0' }),
+  });
+  assert.equal(singleGpuRejected.ok, false);
+
+  const multiGpuPassed = await runMultiGpuHomologation({
+    detectDevices: async () => ({ devices: [{ index: 0, backend: 'cuda' }, { index: 1, backend: 'cuda' }] }),
+    resourceManager: rmGpu,
+    runOnDevice: async ({ device }) => ({ device }),
+  });
+  assert.equal(multiGpuPassed.ok, true);
+  assert.equal(multiGpuPassed.passed, 4);
+  assert.equal(multiGpuPassed.leakedReservations, 0);
+
+  // Certification matrix honestly tracks declared vs contract-tested vs hardware-certified
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-cert-'));
+  try {
+    const reportsDir = path.join(dir, 'reports');
+    await mkdir(reportsDir, { recursive: true });
+    await writeFile(path.join(reportsDir, 'video-report.json'), JSON.stringify({
+      suite: 'real-video-models',
+      executedAt: '2026-12-29T00:00:00.000Z',
+      host: { platform: 'linux', cudaAvailable: true },
+      results: [{ modelId: 'cog5', task: 'text-to-video', runtime: 'diffusers', status: 'passed', durationMs: 1200, verification: { valid: true } }],
+    }));
+    const cert = await buildCertificationMatrix({ reportDirs: [reportsDir] });
+    const cog5 = cert.models.find(m => m.modelId === 'cog5');
+    const wan21 = cert.models.find(m => m.modelId === 'wan21');
+    assert.equal(cog5.taskEvidence['text-to-video'].tier, 'hardware-certified');
+    assert.equal(cog5.taskEvidence['image-to-video'].tier, 'contract-tested');
+    assert.equal(cog5.certificationTier, 'partially-hardware-certified');
+    assert.equal(wan21.certificationTier, 'declared');
+  } finally {
+    await rmDir(dir, { recursive: true, force: true });
+  }
+
+  // Multi-accelerator telemetry parsing
+  const rocmAndXpuHost = await collectHostMemoryTelemetry({
+    platform: 'linux',
+    execImpl: async (cmd) => {
+      if (cmd === 'rocm-smi') {
+        return { stdout: JSON.stringify({ card0: { 'Card Series': 'Radeon RX 7900 XTX', 'VRAM Total Memory (B)': '25769803776', 'VRAM Total Used Memory (B)': '1073741824' } }) };
+      }
+      if (cmd === 'xpu-smi') {
+        return { stdout: JSON.stringify({ device_list: [{ device_id: 0, device_name: 'Intel Arc A770', memory_physical_size_byte: 17179869184 }] }) };
+      }
+      throw new Error('unavailable');
+    },
+  });
+  assert.equal(rocmAndXpuHost.gpu.available, true);
+  assert.equal(rocmAndXpuHost.gpu.multiGpu, true);
+  assert.ok(rocmAndXpuHost.gpu.devices.some(d => d.backend === 'rocm' && d.vendor === 'AMD'));
+  assert.ok(rocmAndXpuHost.gpu.devices.some(d => d.backend === 'xpu' && d.vendor === 'Intel'));
+});
+
+
 

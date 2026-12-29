@@ -22,9 +22,21 @@ export async function runVideoModelsHomologation({
   sourceVideo = null,
   sourceAudio = null,
   referenceImages = null,
+  minPassed = Number(process.env.MULTIAI_MIN_PASSED_TESTS ?? 1),
+  requiredFamilies = [],
 } = {}) {
   if (!resourceManager) throw new Error('resourceManager é obrigatório.');
+  const requiredMinPassed = Number.isFinite(Number(minPassed)) ? Math.max(0, Number(minPassed)) : 1;
+  const requiredFamilyList = (Array.isArray(requiredFamilies) && requiredFamilies.length
+    ? requiredFamilies
+    : String(process.env.MULTIAI_REQUIRED_VIDEO_FAMILIES || '').split(','))
+    .map(item => String(item).trim().toLowerCase())
+    .filter(Boolean);
+
   const results = [];
+  const failures = [];
+  const incompatibilities = [];
+  const missingHardware = [];
   const filterSet = new Set(modelIds.map(id => String(id).trim().toLowerCase()).filter(Boolean));
 
   for (const [modelId, spec] of Object.entries(VIDEO_MODEL_COMPATIBILITY_MATRIX)) {
@@ -33,32 +45,47 @@ export async function runVideoModelsHomologation({
       modelId,
       platform: hostCapabilities.platform || process.platform,
       cudaAvailable: Boolean(hostCapabilities.cudaAvailable),
+      rocmAvailable: Boolean(hostCapabilities.rocmAvailable),
+      xpuAvailable: Boolean(hostCapabilities.xpuAvailable),
+      directmlAvailable: Boolean(hostCapabilities.directmlAvailable),
       mpsAvailable: Boolean(hostCapabilities.mpsAvailable),
       bitsandbytesAvailable: Boolean(hostCapabilities.bitsandbytesAvailable),
       pythonVersion: hostCapabilities.pythonVersion || null,
     });
     if (!compat.compatible) {
-      results.push({
+      const reason = compat.issues.join(' ');
+      const record = {
         modelId,
         family: spec.family,
         runtime: spec.runtime[0],
         status: 'skipped',
+        skipCategory: /CUDA|GPU|ROCm|XPU|DirectML|MPS/i.test(reason) ? 'missing-hardware' : 'incompatibility',
         tasksDeclared: spec.tasks,
-        reason: compat.issues.join(' '),
-      });
+        reason,
+      };
+      results.push(record);
+      if (record.skipCategory === 'missing-hardware') missingHardware.push(record);
+      else incompatibilities.push(record);
       continue;
     }
 
     const validation = validateModel ? await validateModel({ modelId, runtime: spec.runtime[0] }).catch(err => ({ ready: false, notes: err.message })) : null;
     if (!validation?.ready) {
-      results.push({
+      const reason = validation?.notes || 'Checkpoint ou runtime local não está pronto para inferência real.';
+      const isMissingHw = /CUDA|GPU|ROCm|XPU|DirectML|MPS|driver|nvidia-smi/i.test(reason);
+      const isMissingCheckpoint = /peso|checkpoint|ausente|não encontrad|baix|download/i.test(reason);
+      const record = {
         modelId,
         family: spec.family,
         runtime: spec.runtime[0],
         status: 'skipped',
+        skipCategory: isMissingHw ? 'missing-hardware' : isMissingCheckpoint ? 'missing-checkpoint' : 'incompatibility',
         tasksDeclared: spec.tasks,
-        reason: validation?.notes || 'Checkpoint ou runtime local não está pronto para inferência real.',
-      });
+        reason,
+      };
+      results.push(record);
+      if (isMissingHw) missingHardware.push(record);
+      else incompatibilities.push(record);
       continue;
     }
 
@@ -70,19 +97,27 @@ export async function runVideoModelsHomologation({
       const needsMultiRef = task === 'multi-reference-composition' || task === 'reference-to-video-audio';
 
       if (needsImage && !sourceImage) {
-        results.push({ modelId, family: spec.family, task, status: 'skipped', reason: 'Imagem de referência não fornecida (MULTIAI_TEST_IMAGE).' });
+        const record = { modelId, family: spec.family, task, status: 'skipped', skipCategory: 'missing-input', reason: 'Imagem de referência não fornecida (MULTIAI_TEST_IMAGE).' };
+        results.push(record);
+        incompatibilities.push(record);
         continue;
       }
       if (needsVideo && !sourceVideo) {
-        results.push({ modelId, family: spec.family, task, status: 'skipped', reason: 'Vídeo-fonte não fornecido (MULTIAI_TEST_VIDEO).' });
+        const record = { modelId, family: spec.family, task, status: 'skipped', skipCategory: 'missing-input', reason: 'Vídeo-fonte não fornecido (MULTIAI_TEST_VIDEO).' };
+        results.push(record);
+        incompatibilities.push(record);
         continue;
       }
       if (needsAudio && !sourceAudio) {
-        results.push({ modelId, family: spec.family, task, status: 'skipped', reason: 'Áudio de condução não fornecido (MULTIAI_TEST_AUDIO).' });
+        const record = { modelId, family: spec.family, task, status: 'skipped', skipCategory: 'missing-input', reason: 'Áudio de condução não fornecido (MULTIAI_TEST_AUDIO).' };
+        results.push(record);
+        incompatibilities.push(record);
         continue;
       }
       if (needsMultiRef && (!Array.isArray(referenceImages) || referenceImages.length < (modelId === 'skya' ? 3 : 1))) {
-        results.push({ modelId, family: spec.family, task, status: 'skipped', reason: 'Imagens de referência insuficientes para a tarefa especializada.' });
+        const record = { modelId, family: spec.family, task, status: 'skipped', skipCategory: 'missing-input', reason: 'Imagens de referência insuficientes para a tarefa especializada.' };
+        results.push(record);
+        incompatibilities.push(record);
         continue;
       }
 
@@ -119,15 +154,18 @@ export async function runVideoModelsHomologation({
         });
       } catch (error) {
         const after = await resourceManager.snapshot();
-        results.push({
+        const record = {
           modelId,
           family: spec.family,
+          runtime: spec.runtime[0],
           task,
           status: 'failed',
           durationMs: Date.now() - startedAt,
           error: error.message,
           reservationsAfter: after.reservations.length,
-        });
+        };
+        results.push(record);
+        failures.push(record);
       }
     }
   }
@@ -136,12 +174,24 @@ export async function runVideoModelsHomologation({
   const passed = results.filter(r => r.status === 'passed').length;
   const failed = results.filter(r => r.status === 'failed').length;
   const skipped = results.filter(r => r.status === 'skipped').length;
+  const passedFamilies = new Set(results.filter(r => r.status === 'passed').map(r => String(r.family || '').toLowerCase()));
+  const missingRequiredFamilies = requiredFamilyList.filter(fam => !passedFamilies.has(fam));
+
+  const rejectionReasons = [];
+  if (failed > 0) rejectionReasons.push(`${failed} falha(s) na inferência ou validação.`);
+  if (finalSnapshot.reservations.length > 0) rejectionReasons.push(`${finalSnapshot.reservations.length} reserva(s) de memória vazada(s).`);
+  if (passed < requiredMinPassed) rejectionReasons.push(`Apenas ${passed} execução(ões) real(is) aprovada(s); mínimo exigido: ${requiredMinPassed} (suíte totalmente ignorada não é aprovada).`);
+  if (missingRequiredFamilies.length > 0) rejectionReasons.push(`Famílias obrigatórias sem aprovação real: ${missingRequiredFamilies.join(', ')}.`);
+
   return {
     suite: 'real-video-models',
     executedAt: new Date().toISOString(),
     host: {
       platform: hostCapabilities.platform || process.platform,
       cudaAvailable: Boolean(hostCapabilities.cudaAvailable),
+      rocmAvailable: Boolean(hostCapabilities.rocmAvailable),
+      xpuAvailable: Boolean(hostCapabilities.xpuAvailable),
+      directmlAvailable: Boolean(hostCapabilities.directmlAvailable),
       mpsAvailable: Boolean(hostCapabilities.mpsAvailable),
       pythonVersion: hostCapabilities.pythonVersion || null,
     },
@@ -149,7 +199,16 @@ export async function runVideoModelsHomologation({
     failed,
     skipped,
     leakedReservations: finalSnapshot.reservations.length,
-    ok: failed === 0 && finalSnapshot.reservations.length === 0,
+    approvalCriteria: {
+      minPassed: requiredMinPassed,
+      requiredFamilies: requiredFamilyList,
+      missingRequiredFamilies,
+      rejectionReasons,
+    },
+    failures,
+    incompatibilities,
+    missingHardware,
+    ok: rejectionReasons.length === 0,
     results,
   };
 }
@@ -168,6 +227,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     hostCapabilities: {
       platform: process.platform,
       cudaAvailable: Boolean(pyState?.selected?.cuda?.available),
+      rocmAvailable: Boolean(pyState?.selected?.rocm?.available),
+      xpuAvailable: Boolean(pyState?.selected?.xpu?.available),
+      directmlAvailable: Boolean(pyState?.selected?.directml?.available),
       mpsAvailable: Boolean(pyState?.selected?.mps?.available),
       bitsandbytesAvailable: Boolean(pyState?.selected?.modules?.bitsandbytes),
       pythonVersion: pyState?.selected?.python || null,

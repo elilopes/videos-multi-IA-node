@@ -6,14 +6,31 @@ on:
         description: "Suíte de homologação real"
         required: false
         type: choice
-        options: ["diffusers", "gguf", "transformers", "residency", "quantization", "offload-recovery"]
-        default: "diffusers"
+        options:
+          - diffusers
+          - gguf
+          - transformers
+          - residency
+          - quantization
+          - offload-recovery
+          - real-video
+          - integrated-production
+          - concurrency-stress
+          - multi-gpu
+          - benchmark
+        default: "real-video"
       device:
-        description: "Dispositivo de inferência (auto, cuda ou mps)"
+        description: "Dispositivo de inferência (auto, cuda, rocm, xpu, directml ou mps)"
         required: false
         type: choice
-        options: ["auto", "cuda", "mps"]
+        options: ["auto", "cuda", "rocm", "xpu", "directml", "mps"]
         default: "auto"
+      accelerator_target:
+        description: "Runners alvo"
+        required: false
+        type: choice
+        options: ["cuda-mps", "rocm", "xpu", "directml", "multi-gpu", "all"]
+        default: "cuda-mps"
 jobs:
   real-inference:
     strategy:
@@ -22,10 +39,33 @@ jobs:
         include:
           - runner: [self-hosted, linux, x64, gpu]
             platform: linux-cuda
+            target_group: cuda-mps
+            expected_device: cuda
           - runner: [self-hosted, windows, x64, gpu]
             platform: windows-cuda
+            target_group: cuda-mps
+            expected_device: cuda
           - runner: [self-hosted, macOS, arm64, mps]
             platform: macos-mps
+            target_group: cuda-mps
+            expected_device: mps
+          - runner: [self-hosted, linux, x64, rocm]
+            platform: linux-rocm
+            target_group: rocm
+            expected_device: rocm
+          - runner: [self-hosted, linux, x64, xpu]
+            platform: linux-xpu
+            target_group: xpu
+            expected_device: xpu
+          - runner: [self-hosted, windows, x64, directml]
+            platform: windows-directml
+            target_group: directml
+            expected_device: directml
+          - runner: [self-hosted, linux, x64, multi-gpu]
+            platform: linux-multi-gpu
+            target_group: multi-gpu
+            expected_device: cuda
+    if: ${{ inputs.accelerator_target == 'all' || inputs.accelerator_target == matrix.target_group }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
     steps:
@@ -45,7 +85,18 @@ jobs:
           MULTIAI_REAL_INFERENCE_PROMPT: ${{ vars.MULTIAI_REAL_INFERENCE_PROMPT }}
           MULTIAI_REAL_INFERENCE_IMAGE_PATH: ${{ vars.MULTIAI_REAL_INFERENCE_IMAGE_PATH }}
           MULTIAI_REAL_INFERENCE_DEVICE: ${{ inputs.device }}
-          MULTIAI_EXPECTED_DEVICE: ${{ matrix.platform == 'linux-cuda' && 'cuda' || matrix.platform == 'windows-cuda' && 'cuda' || 'mps' }}
+          MULTIAI_EXPECTED_DEVICE: ${{ inputs.device == 'auto' && matrix.expected_device || inputs.device }}
+          MULTIAI_VIDEO_TEST_MODELS: ${{ vars.MULTIAI_VIDEO_TEST_MODELS }}
+          MULTIAI_MIN_PASSED_TESTS: ${{ vars.MULTIAI_MIN_PASSED_TESTS }}
+          MULTIAI_REQUIRED_VIDEO_FAMILIES: ${{ vars.MULTIAI_REQUIRED_VIDEO_FAMILIES }}
+          MULTIAI_INTEGRATED_MODEL_ID: ${{ vars.MULTIAI_INTEGRATED_MODEL_ID }}
+          MULTIAI_INTEGRATED_RUNTIME: ${{ vars.MULTIAI_INTEGRATED_RUNTIME }}
+          MULTIAI_SERVER_URL: ${{ vars.MULTIAI_SERVER_URL }}
+          MULTIAI_BENCHMARK_MODELS: ${{ vars.MULTIAI_BENCHMARK_MODELS }}
+          MULTIAI_BENCHMARK_OUTPUT: artifacts/benchmark-${{ matrix.platform }}.json
+          MULTIAI_TEST_IMAGE: ${{ vars.MULTIAI_TEST_IMAGE }}
+          MULTIAI_TEST_VIDEO: ${{ vars.MULTIAI_TEST_VIDEO }}
+          MULTIAI_TEST_AUDIO: ${{ vars.MULTIAI_TEST_AUDIO }}
           MULTIAI_MODELS_ROOT: ${{ vars.MULTIAI_MODELS_ROOT }}
           MULTIAI_PYTHON: ${{ vars.MULTIAI_PYTHON }}
           MULTIAI_PYTHON_ENV_PATH: ${{ vars.MULTIAI_PYTHON_ENV_PATH }}
@@ -64,12 +115,18 @@ jobs:
           MULTIAI_LOCAL_VRAM_BUDGET_BYTES: ${{ vars.MULTIAI_LOCAL_VRAM_BUDGET_BYTES }}
           MULTIAI_LOCAL_MPS_BUDGET_BYTES: ${{ vars.MULTIAI_LOCAL_MPS_BUDGET_BYTES }}
         run: |
+          mkdir -p artifacts
           case "${{ inputs.suite }}" in
             gguf) npm run test:real-multimodal ;;
             transformers) npm run test:real-transformers ;;
             residency) npm run test:real-residency ;;
             quantization) npm run test:real-quantization ;;
             offload-recovery) npm run test:real-offload-recovery ;;
+            real-video) npm run test:real-video | tee "artifacts/real-video-${{ matrix.platform }}.json" ;;
+            integrated-production) npm run test:integrated-production | tee "artifacts/integrated-production-${{ matrix.platform }}.json" ;;
+            concurrency-stress) npm run test:real-concurrency | tee "artifacts/concurrency-stress-${{ matrix.platform }}.json" ;;
+            multi-gpu) npm run test:real-multi-gpu | tee "artifacts/multi-gpu-${{ matrix.platform }}.json" ;;
+            benchmark) npm run benchmark:runtimes ;;
             *) npm run test:real-inference ;;
           esac
       - name: Upload real inference artifact
@@ -77,5 +134,7 @@ jobs:
         if: always()
         with:
           name: real-homologation-${{ inputs.suite }}-${{ matrix.platform }}
-          path: data/native-workflow-results/*.mp4
+          path: |
+            data/native-workflow-results/*.mp4
+            artifacts/*.json
           if-no-files-found: ignore

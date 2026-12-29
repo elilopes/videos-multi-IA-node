@@ -10,7 +10,9 @@ const normalizeDevice = device => {
   const value = String(device || 'auto').trim().toLowerCase();
   if (value === 'cpu') return 'cpu';
   if (value === 'mps') return 'mps';
-  if (value === 'cuda' || value === 'gpu' || value === 'xpu' || value === 'rocm' || value === 'auto') return 'gpu';
+  const [backend, idx] = value.split(':');
+  if (idx !== undefined && !/^\d+$/.test(idx)) return null;
+  if (['cuda', 'gpu', 'xpu', 'rocm', 'directml', 'auto'].includes(backend)) return 'gpu';
   return null;
 };
 

@@ -61,11 +61,12 @@ export async function readProcessRss(pid, { platform = process.platform, execImp
 }
 
 /**
- * Collects host-level RAM and optional NVIDIA GPU VRAM telemetry.
- * Host metrics are explicitly tagged with scope='host' so callers never
- * confuse them with per-process allocations or heuristic model estimates.
+ * Collects host-level RAM and GPU VRAM telemetry across NVIDIA (nvidia-smi),
+ * AMD ROCm (rocm-smi), Intel XPU (xpu-smi) and Windows DirectML/WDDM controllers.
+ * Host metrics are explicitly tagged with scope='host-device' and exact source
+ * labels so callers never confuse them with per-process allocations or estimates.
  */
-export async function collectHostMemoryTelemetry({ execImpl = execFileAsync } = {}) {
+export async function collectHostMemoryTelemetry({ execImpl = execFileAsync, platform = process.platform } = {}) {
   const totalBytes = os.totalmem();
   const freeBytes = os.freemem();
   const usedBytes = Math.max(0, totalBytes - freeBytes);
@@ -77,8 +78,9 @@ export async function collectHostMemoryTelemetry({ execImpl = execFileAsync } = 
     usedBytes,
     measured: true,
   };
-  let nvidiaGpus = [];
-  let nvidiaSource = 'unavailable';
+  const devices = [];
+  const sources = [];
+
   try {
     const { stdout } = await execImpl(
       'nvidia-smi',
@@ -86,11 +88,13 @@ export async function collectHostMemoryTelemetry({ execImpl = execFileAsync } = 
       { timeout: 3000, windowsHide: true }
     );
     const lines = String(stdout || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-    nvidiaGpus = lines.map(line => {
+    const parsed = lines.map(line => {
       const [index, name, totalMiB, usedMiB, freeMiB] = line.split(',').map(part => part.trim());
       const mib = v => (Number.isFinite(Number(v)) ? Math.round(Number(v) * 1024 * 1024) : null);
       return {
         index: Number(index),
+        backend: 'cuda',
+        vendor: 'NVIDIA',
         name: name || 'NVIDIA GPU',
         totalBytes: mib(totalMiB),
         usedBytes: mib(usedMiB),
@@ -100,13 +104,121 @@ export async function collectHostMemoryTelemetry({ execImpl = execFileAsync } = 
         measured: true,
       };
     });
-    if (nvidiaGpus.length) nvidiaSource = 'nvidia-smi';
+    if (parsed.length) {
+      devices.push(...parsed);
+      sources.push('nvidia-smi');
+    }
   } catch {
-    nvidiaGpus = [];
+    // nvidia-smi unavailable
   }
+
+  try {
+    const { stdout } = await execImpl(
+      'rocm-smi',
+      ['--showmeminfo', 'vram', '--json'],
+      { timeout: 3000, windowsHide: true }
+    );
+    const parsed = JSON.parse(String(stdout || '{}'));
+    const rocmDevices = [];
+    for (const [cardKey, info] of Object.entries(parsed || {})) {
+      if (!info || typeof info !== 'object') continue;
+      const idxMatch = String(cardKey).match(/(\d+)/);
+      const total = Number(info['VRAM Total Memory (B)']);
+      const used = Number(info['VRAM Total Used Memory (B)']);
+      const validTotal = Number.isFinite(total) && total > 0 ? total : null;
+      const validUsed = Number.isFinite(used) && used >= 0 ? used : null;
+      rocmDevices.push({
+        index: idxMatch ? Number(idxMatch[1]) : rocmDevices.length,
+        backend: 'rocm',
+        vendor: 'AMD',
+        name: String(info['Card Series'] || info['Card Model'] || cardKey),
+        totalBytes: validTotal,
+        usedBytes: validUsed,
+        freeBytes: validTotal !== null && validUsed !== null ? Math.max(0, validTotal - validUsed) : null,
+        scope: 'host-device',
+        source: 'rocm-smi',
+        measured: validTotal !== null || validUsed !== null,
+      });
+    }
+    if (rocmDevices.length) {
+      devices.push(...rocmDevices);
+      sources.push('rocm-smi');
+    }
+  } catch {
+    // rocm-smi unavailable
+  }
+
+  try {
+    const { stdout } = await execImpl(
+      'xpu-smi',
+      ['discovery', '--json'],
+      { timeout: 3000, windowsHide: true }
+    );
+    const parsed = JSON.parse(String(stdout || '{}'));
+    const rawList = Array.isArray(parsed.device_list) ? parsed.device_list : [];
+    const xpuDevices = rawList.map((item, idx) => ({
+      index: Number.isInteger(item.device_id) ? item.device_id : idx,
+      backend: 'xpu',
+      vendor: 'Intel',
+      name: String(item.device_name || `Intel XPU #${idx}`),
+      totalBytes: Number.isFinite(Number(item.memory_physical_size_byte)) ? Number(item.memory_physical_size_byte) : null,
+      usedBytes: null,
+      freeBytes: null,
+      scope: 'host-device',
+      source: 'xpu-smi',
+      measured: Number.isFinite(Number(item.memory_physical_size_byte)),
+    }));
+    if (xpuDevices.length) {
+      devices.push(...xpuDevices);
+      sources.push('xpu-smi');
+    }
+  } catch {
+    // xpu-smi unavailable
+  }
+
+  if (platform === 'win32' && !devices.some(d => d.backend === 'cuda')) {
+    try {
+      const { stdout } = await execImpl(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          'Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM,PNPDeviceID | ConvertTo-Json -Compress',
+        ],
+        { timeout: 4000, windowsHide: true }
+      );
+      const raw = JSON.parse(String(stdout || '[]'));
+      const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+      const winDevices = list
+        .filter(item => item && item.Name)
+        .map((item, idx) => {
+          const ramBytes = Number(item.AdapterRAM);
+          return {
+            index: idx,
+            backend: 'directml',
+            vendor: /amd|radeon/i.test(item.Name) ? 'AMD' : /intel/i.test(item.Name) ? 'Intel' : /nvidia/i.test(item.Name) ? 'NVIDIA' : 'DirectML-compatible',
+            name: String(item.Name),
+            totalBytes: Number.isFinite(ramBytes) && ramBytes > 0 ? ramBytes : null,
+            usedBytes: null,
+            freeBytes: null,
+            scope: 'host-device',
+            source: 'win32-videocontroller',
+            measured: Number.isFinite(ramBytes) && ramBytes > 0,
+          };
+        });
+      if (winDevices.length) {
+        devices.push(...winDevices);
+        sources.push('win32-videocontroller');
+      }
+    } catch {
+      // Win32 video controller probe unavailable
+    }
+  }
+
   const nodeProcess = process.memoryUsage();
   return {
-    platform: process.platform,
+    platform,
     arch: process.arch,
     observedAt: new Date().toISOString(),
     ram,
@@ -120,9 +232,12 @@ export async function collectHostMemoryTelemetry({ execImpl = execFileAsync } = 
       measured: true,
     },
     gpu: {
-      source: nvidiaSource,
-      available: nvidiaGpus.length > 0,
-      devices: nvidiaGpus,
+      source: sources.length ? sources.join(',') : 'unavailable',
+      sources,
+      available: devices.length > 0,
+      multiGpu: devices.filter(d => ['cuda', 'rocm', 'xpu', 'directml'].includes(d.backend)).length >= 2,
+      devices,
     },
   };
 }
+

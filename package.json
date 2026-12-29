@@ -33,6 +33,9 @@
     "test:real-offload-recovery": "node scripts/test-real-offload-recovery.mjs",
     "test:real-video": "node scripts/test-real-video-models.mjs",
     "test:integrated-production": "node scripts/test-integrated-production.mjs",
+    "test:real-concurrency": "node scripts/test-real-concurrency-stress.mjs",
+    "test:real-multi-gpu": "node scripts/test-real-multi-gpu.mjs",
+    "benchmark:runtimes": "node scripts/benchmark-runtimes.mjs",
     "test:agent-function-calling": "node --test src/lib/agent-function-calling.test.mjs server/agent-provider-adapters.test.mjs server/native-llm-agent-tools.test.mjs server/agent-execution-service.test.mjs server/agent-tool-catalog.test.mjs server/agent-profile-store.test.mjs server/agent-reconciliation.test.mjs"
   },
   "dependencies": {

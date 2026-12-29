@@ -41,6 +41,14 @@ jobs:
           node --check scripts/test-real-simultaneous-residency.mjs
           node --check scripts/test-real-quantization-matrix.mjs
           node --check scripts/test-real-offload-recovery.mjs
+          node --check scripts/test-real-video-models.mjs
+          node --check scripts/test-integrated-production.mjs
+          node --check scripts/test-real-concurrency-stress.mjs
+          node --check scripts/test-real-multi-gpu.mjs
+          node --check scripts/benchmark-runtimes.mjs
+          node --check server/certification-matrix.mjs
+          node --check server/hardware-compatibility-matrix.mjs
+          node --check server/memory-telemetry.mjs
           node --check scripts/check-windows-runtime.mjs
       - name: Audit npm dependency tree (diagnostic)
         continue-on-error: true
@@ -110,6 +118,9 @@ jobs:
             'server/model-inventory.mjs',
             'server/native-workflow-storage.mjs',
             'server/video-orchestrator.mjs',
+            'server/hardware-compatibility-matrix.mjs',
+            'server/certification-matrix.mjs',
+            'server/memory-telemetry.mjs',
             'server/index.mjs',
             'scripts/test-real-diffusers-inference.mjs',
             'scripts/test-real-diffusers-cuda-matrix.mjs',
@@ -119,6 +130,11 @@ jobs:
             'scripts/test-real-simultaneous-residency.mjs',
             'scripts/test-real-quantization-matrix.mjs',
             'scripts/test-real-offload-recovery.mjs',
+            'scripts/test-real-video-models.mjs',
+            'scripts/test-integrated-production.mjs',
+            'scripts/test-real-concurrency-stress.mjs',
+            'scripts/test-real-multi-gpu.mjs',
+            'scripts/benchmark-runtimes.mjs',
             'scripts/check-windows-runtime.mjs'
           )
           foreach ($file in $files) {
@@ -167,6 +183,9 @@ jobs:
             server/python-runtime-manager.mjs \
             server/native-workflow-storage.mjs \
             server/video-orchestrator.mjs \
+            server/hardware-compatibility-matrix.mjs \
+            server/certification-matrix.mjs \
+            server/memory-telemetry.mjs \
             server/index.mjs \
             scripts/test-real-diffusers-inference.mjs \
             scripts/test-real-diffusers-cuda-matrix.mjs \
@@ -176,6 +195,11 @@ jobs:
             scripts/test-real-simultaneous-residency.mjs \
             scripts/test-real-quantization-matrix.mjs \
             scripts/test-real-offload-recovery.mjs \
+            scripts/test-real-video-models.mjs \
+            scripts/test-integrated-production.mjs \
+            scripts/test-real-concurrency-stress.mjs \
+            scripts/test-real-multi-gpu.mjs \
+            scripts/benchmark-runtimes.mjs \
             scripts/check-windows-runtime.mjs; do
             node --check "$file"
           done

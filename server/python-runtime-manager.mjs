@@ -151,15 +151,40 @@ function extractDiffusersMeasurement(memory,device){
  if(!memory||typeof memory!=='object')return {allocatedBytes:null,reservedBytes:null,processRssBytes:null,source:'unavailable'};
  const rss=Number.isSafeInteger(Number(memory.processRssBytes))&&Number(memory.processRssBytes)>=0?Number(memory.processRssBytes):null;
  const dev=String(device||'').toLowerCase();
- if(dev==='cuda'&&Array.isArray(memory.cuda?.devices)&&memory.cuda.devices.length){
-  const allocated=memory.cuda.devices.reduce((sum,d)=>sum+(Number.isFinite(Number(d.allocatedBytes))?Number(d.allocatedBytes):0),0);
-  const reserved=memory.cuda.devices.reduce((sum,d)=>sum+(Number.isFinite(Number(d.reservedBytes))?Number(d.reservedBytes):0),0);
-  return {allocatedBytes:allocated,reservedBytes:reserved,processRssBytes:rss,source:'torch-cuda-process'};
+ const [backend,indexStr]=dev.split(':');
+ const targetIndex=indexStr!==undefined&&/^\d+$/.test(indexStr)?Number(indexStr):null;
+ const pickDevices=list=>!Array.isArray(list)?[]:(targetIndex!==null?list.filter(d=>Number(d.index)===targetIndex):list);
+ if(backend==='cuda'&&Array.isArray(memory.cuda?.devices)&&memory.cuda.devices.length){
+  const devs=pickDevices(memory.cuda.devices);
+  if(devs.length){
+   const allocated=devs.reduce((sum,d)=>sum+(Number.isFinite(Number(d.allocatedBytes))?Number(d.allocatedBytes):0),0);
+   const reserved=devs.reduce((sum,d)=>sum+(Number.isFinite(Number(d.reservedBytes))?Number(d.reservedBytes):0),0);
+   return {allocatedBytes:allocated,reservedBytes:reserved,processRssBytes:rss,source:'torch-cuda-process'};
+  }
  }
- if(dev==='mps'&&memory.mps?.available){
+ if(backend==='rocm'&&Array.isArray(memory.rocm?.devices)&&memory.rocm.devices.length){
+  const devs=pickDevices(memory.rocm.devices);
+  if(devs.length){
+   const allocated=devs.reduce((sum,d)=>sum+(Number.isFinite(Number(d.allocatedBytes))?Number(d.allocatedBytes):0),0);
+   const reserved=devs.reduce((sum,d)=>sum+(Number.isFinite(Number(d.reservedBytes))?Number(d.reservedBytes):0),0);
+   return {allocatedBytes:allocated,reservedBytes:reserved,processRssBytes:rss,source:'torch-rocm-process'};
+  }
+ }
+ if(backend==='xpu'&&Array.isArray(memory.xpu?.devices)&&memory.xpu.devices.length){
+  const devs=pickDevices(memory.xpu.devices);
+  if(devs.length){
+   const allocated=devs.reduce((sum,d)=>sum+(Number.isFinite(Number(d.allocatedBytes))?Number(d.allocatedBytes):0),0);
+   const reserved=devs.reduce((sum,d)=>sum+(Number.isFinite(Number(d.reservedBytes))?Number(d.reservedBytes):0),0);
+   return {allocatedBytes:allocated,reservedBytes:reserved,processRssBytes:rss,source:'torch-xpu-process'};
+  }
+ }
+ if(backend==='mps'&&memory.mps?.available){
   const allocated=memory.mps.allocatedBytes!==null&&memory.mps.allocatedBytes!==undefined?Number(memory.mps.allocatedBytes):null;
   const reserved=memory.mps.reservedBytes!==null&&memory.mps.reservedBytes!==undefined?Number(memory.mps.reservedBytes):null;
   return {allocatedBytes:Number.isSafeInteger(allocated)?allocated:null,reservedBytes:Number.isSafeInteger(reserved)?reserved:null,processRssBytes:rss,source:(allocated!==null||reserved!==null)?'torch-mps-process':(rss!==null?'psutil-rss-process':'unavailable')};
+ }
+ if(backend==='directml'&&memory.directml?.available){
+  return {allocatedBytes:null,reservedBytes:null,processRssBytes:rss,source:rss!==null?'psutil-rss-directml-process':'directml-unavailable-vram'};
  }
  return {allocatedBytes:null,reservedBytes:null,processRssBytes:rss,source:rss!==null?'psutil-rss-process':'unavailable'};
 }
@@ -298,7 +323,14 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
    const modelId=String(payload.modelId||(modelPath?path.basename(modelPath):'unknown'));
    const mode=String(payload.mode||(payload.imagePath?'image-to-video':'text-to-video'));
    const requestedDevice=String(payload.device||'auto').toLowerCase();
-   const device=requestedDevice==='auto'?(state.selected?.cuda?.available?'cuda':state.selected?.mps?.available?'mps':'cpu'):requestedDevice;
+   const device=requestedDevice==='auto'
+    ?(state.selected?.cuda?.available?'cuda'
+      :state.selected?.rocm?.available?'rocm'
+      :state.selected?.xpu?.available?'xpu'
+      :state.selected?.mps?.available?'mps'
+      :state.selected?.directml?.available?'directml'
+      :'cpu')
+    :requestedDevice;
    const extraPaths=[];
    if(payload.vaePath)extraPaths.push(String(payload.vaePath));
    if(payload.loraPath)extraPaths.push(String(payload.loraPath));

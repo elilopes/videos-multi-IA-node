@@ -656,5 +656,54 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "SHA-256"):
             diffusers_worker.verify_file_sha256(str(lora), "0" * 64)
 
+    def test_device_spec_and_accelerator_resolution_supports_rocm_xpu_and_multi_gpu(self):
+        from types import SimpleNamespace
+        from diffusers_runtime_manager import parse_device_spec, resolve_torch_device, memory_snapshot
+        self.assertEqual(parse_device_spec("cuda:1"), ("cuda", 1, "cuda:1"))
+        self.assertEqual(parse_device_spec("rocm:0"), ("rocm", 0, "rocm:0"))
+        self.assertEqual(parse_device_spec("xpu:0"), ("xpu", 0, "xpu:0"))
+        self.assertEqual(parse_device_spec("directml:0"), ("directml", 0, "directml:0"))
+        with self.assertRaisesRegex(RuntimeError, "inválida|não suportado"):
+            parse_device_spec("cuda:abc")
+
+        fake_cuda = SimpleNamespace(
+            is_available=lambda: True,
+            device_count=lambda: 2,
+            get_device_name=lambda i: f"AMD Instinct MI300 #{i}",
+            get_device_properties=lambda i: SimpleNamespace(total_memory=64 * 1024 ** 3),
+            mem_get_info=lambda i: (60 * 1024 ** 3, 64 * 1024 ** 3),
+            memory_allocated=lambda i: (i + 1) * 1024,
+            memory_reserved=lambda i: (i + 1) * 2048,
+            get_device_capability=lambda i: (9, 4),
+        )
+        fake_xpu = SimpleNamespace(
+            is_available=lambda: True,
+            device_count=lambda: 1,
+            get_device_name=lambda i: "Intel Arc B580",
+            get_device_properties=lambda i: SimpleNamespace(total_memory=12 * 1024 ** 3),
+            memory_allocated=lambda i: 4096,
+            memory_reserved=lambda i: 8192,
+        )
+        rocm_torch = SimpleNamespace(
+            version=SimpleNamespace(hip="6.2.0", cuda=None),
+            cuda=fake_cuda,
+            xpu=fake_xpu,
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+        )
+        rocm_resolved = resolve_torch_device(rocm_torch, "rocm:1")
+        self.assertEqual(rocm_resolved["backend"], "rocm")
+        self.assertEqual(rocm_resolved["logicalDevice"], "rocm:1")
+        self.assertEqual(rocm_resolved["torchDevice"], "cuda:1")
+        xpu_resolved = resolve_torch_device(rocm_torch, "xpu:0")
+        self.assertEqual(xpu_resolved["backend"], "xpu")
+        self.assertEqual(xpu_resolved["torchDevice"], "xpu:0")
+
+        snap = memory_snapshot(rocm_torch)
+        self.assertTrue(snap["rocm"]["available"])
+        self.assertFalse(snap["cuda"]["available"])
+        self.assertEqual(len(snap["rocm"]["devices"]), 2)
+        self.assertTrue(snap["xpu"]["available"])
+        self.assertEqual(snap["xpu"]["devices"][0]["allocatedBytes"], 4096)
+
 if __name__ == '__main__':
     unittest.main()
