@@ -1344,6 +1344,28 @@ server.headersTimeout = 60 * 1000;
         if (result.torchHardware.devices?.length && !result.gpu.length) result.gpu = result.torchHardware.devices;
         result.pythonRuntime = { compatible: runtime.compatible, selected: runtime.selected?.executable || null, candidates: runtime.pythonCandidates.length, provisioning: runtime.provisioning };
       } catch (error) { result.torchHardware = { available: false, accelerator: 'cpu', device: 'CPU', reason: error.message }; }
+      if (process.platform === 'win32' && result.gpu.length === 0) {
+        try {
+          const script = "$ErrorActionPreference='Stop'; Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM,DriverVersion,PNPDeviceID | ConvertTo-Json -Compress";
+          const raw = execFileSync('powershell.exe', ['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',script], { encoding:'utf8', timeout:8000, windowsHide:true, stdio:['ignore','pipe','ignore'] });
+          const parsed = JSON.parse(raw.trim() || '[]');
+          const adapters = Array.isArray(parsed) ? parsed : [parsed];
+          result.gpu = adapters.filter(item => item?.Name).map(item => {
+            const bytes = Number(item.AdapterRAM) || 0;
+            const memoryTotalMB = bytes > 0 ? Math.round(bytes / (1024 * 1024)) : undefined;
+            const integrated = /intel|uhd|iris|hd graphics|radeon\(tm\) graphics/i.test(String(item.Name));
+            return { name:String(item.Name), ...(memoryTotalMB ? { memoryTotalMB, memoryType:'adapter-reported' } : {}), ...(integrated ? { sharedMemory:true, sharedMemoryMaxMB:Math.round((os.totalmem()/2)/(1024*1024)) } : {}), driver:item.DriverVersion || undefined, deviceId:item.PNPDeviceID || undefined };
+          });
+          result.gpuDetection = 'windows-wmi';
+          result.cuda.detail = result.cuda.available ? result.cuda.detail : 'Adaptadores gráficos detectados pelo Windows; CUDA NVIDIA não foi detectado.';
+        } catch (error) { result.gpuDetection = 'unavailable'; result.gpuDetectionDetail = String(error.message || error).slice(0,300); }
+      }
+      return send(res, 200, result);
+    }
+        result.torchHardware = runtime.selected ? { available: Boolean(runtime.selected.modules?.torch), accelerator: runtime.selected.cuda?.available ? 'cuda' : runtime.selected.mps?.available ? 'mps' : 'cpu', device: runtime.selected.cuda?.available ? 'CUDA' : runtime.selected.mps?.available ? 'Apple MPS' : 'CPU', devices: runtime.selected.devices || [], python: runtime.selected.executable, torchVersion: runtime.selected.torch, diffusersAvailable: Boolean(runtime.selected.modules?.diffusers), missing: runtime.selected.missing || [] } : { available: false, accelerator: 'cpu', device: 'CPU', reason: 'Nenhum ambiente Python compatível foi detectado.' };
+        if (result.torchHardware.devices?.length && !result.gpu.length) result.gpu = result.torchHardware.devices;
+        result.pythonRuntime = { compatible: runtime.compatible, selected: runtime.selected?.executable || null, candidates: runtime.pythonCandidates.length, provisioning: runtime.provisioning };
+      } catch (error) { result.torchHardware = { available: false, accelerator: 'cpu', device: 'CPU', reason: error.message }; }
       return send(res, 200, result);
     }
 
@@ -1362,6 +1384,10 @@ server.headersTimeout = 60 * 1000;
         if (action === 'cleanup-partials' && req.method === 'POST') return send(res, 200, await localModelManager.cleanupPartials({ modelId }));
         if (action === 'restore' && req.method === 'POST') { const input = await bodyJson(req, 4096).catch(() => ({})); return send(res, 200, await localModelManager.restore({ modelId, backupId: input?.backupId })); }
       } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha na operação do modelo local.' }); }
+    }
+    if (url.pathname.startsWith('/api/local-ai/') && (url.pathname.startsWith('/api/local-ai/install') || url.pathname.startsWith('/api/local-ai/validate') || url.pathname.startsWith('/api/local-ai/test-generation') || url.pathname.startsWith('/api/local-ai/pin-model') || url.pathname.startsWith('/api/local-ai/diffusers/'))) {
+      const handled = await localVideoRuntime.handle(req, res, url, { readJson: bodyJson, send });
+      if (handled !== false) return handled;
     }
     if (url.pathname === '/api/local-ai/runtime' && req.method === 'GET') { try { return send(res, 200, await nativeLlmRuntime.status()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar runtime LLM local.' }); } }
     if (url.pathname === '/api/local-ai/resources' && req.method === 'GET') { try { return send(res, 200, { ...(await resourceManager.snapshot()), activePythonWorkers: getActivePythonWorkers() }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar recursos dos runtimes locais.' }); } }
