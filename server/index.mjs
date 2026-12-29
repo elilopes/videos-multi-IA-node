@@ -554,6 +554,7 @@ const resourceManager = createResourceManager({
 });
 const localModelManager = createLocalModelManager();
 const localModelDownloadJobs = new Map();
+const localModelDownloadControllers = new Map();
 const localRuntimePreparationJobs = new Map();
 const { createNativeWorkflowService } = await import('./native-workflow-service.mjs');
 const { createWorkflow } = await import('./workflow-engine.mjs');
@@ -1370,14 +1371,17 @@ server.headersTimeout = 60 * 1000;
         const input = await bodyJson(req, 8192);
         const jobId = randomBytes(16).toString('hex');
         const job = { id: jobId, modelId: String(input.modelId || ''), status: 'queued', phase: 'queued', percent: 0, completedFiles: 0, totalFiles: 0, completedBytes: 0, totalBytes: 0, currentFile: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+        const controller = new AbortController();
         localModelDownloadJobs.set(jobId, job);
+        localModelDownloadControllers.set(jobId, controller);
         setImmediate(async () => {
+          if (controller.signal.aborted) { Object.assign(job, { status: 'cancelled', phase: 'cancelled', updatedAt: new Date().toISOString() }); localModelDownloadControllers.delete(jobId); return; }
           Object.assign(job, { status: 'running', phase: 'inspecting', updatedAt: new Date().toISOString() });
           try {
             let sampleAt = Date.now();
             let sampleBytes = 0;
             const result = await localModelManager.download({
-              modelId: input.modelId, revision: input.revision, variant: input.variant,
+              modelId: input.modelId, revision: input.revision, variant: input.variant, signal: controller.signal,
               onProgress: progress => {
                 const now = Date.now();
                 const bytes = Number(progress.completedBytes || 0);
@@ -1392,11 +1396,25 @@ server.headersTimeout = 60 * 1000;
             });
             Object.assign(job, { status: 'completed', phase: 'completed', percent: 100, result, updatedAt: new Date().toISOString() });
           } catch (error) {
-            Object.assign(job, { status: 'failed', phase: 'failed', error: error.message || 'Falha ao baixar modelo.', code: error.code || 'MODEL_DOWNLOAD_FAILED', updatedAt: new Date().toISOString() });
-          }
+            if (controller.signal.aborted || error.code === 'DOWNLOAD_CANCELLED' || error.name === 'AbortError') {
+              Object.assign(job, { status: 'cancelled', phase: 'cancelled', error: 'Download cancelado. Os arquivos parciais foram preservados; inicie novamente para continuar.', code: 'DOWNLOAD_CANCELLED', updatedAt: new Date().toISOString() });
+            } else {
+              Object.assign(job, { status: 'failed', phase: 'failed', error: error.message || 'Falha ao baixar modelo.', code: error.code || 'MODEL_DOWNLOAD_FAILED', updatedAt: new Date().toISOString() });
+            }
+          } finally { localModelDownloadControllers.delete(jobId); }
         });
         return send(res, 202, { job });
       } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao iniciar download do modelo.', code: error.code || 'MODEL_DOWNLOAD_FAILED' }); }
+    }
+    const localModelDownloadCancelMatch = url.pathname.match(/^\/api\/local\/models\/downloads\/([a-f0-9]{32})\/cancel$/);
+    if (localModelDownloadCancelMatch && req.method === 'POST') {
+      const job = localModelDownloadJobs.get(localModelDownloadCancelMatch[1]);
+      if (!job) return send(res, 404, { error: 'Job de download não encontrado.' });
+      if (['completed','failed','cancelled'].includes(job.status)) return send(res, 200, { job });
+      const controller = localModelDownloadControllers.get(job.id);
+      if (controller) controller.abort();
+      Object.assign(job, { status: 'cancelling', phase: 'cancelling', updatedAt: new Date().toISOString() });
+      return send(res, 202, { job });
     }
     const localModelDownloadJobMatch = url.pathname.match(/^\/api\/local\/models\/downloads\/([a-f0-9]{32})$/);
     if (localModelDownloadJobMatch && req.method === 'GET') {
