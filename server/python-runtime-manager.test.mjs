@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildPythonInstallPlan,isSupportedPythonVersion,selectPythonCandidate,buildPythonBootstrapPlan} from './python-runtime-manager.mjs';
+import {buildPythonInstallPlan,isSupportedPythonVersion,selectPythonCandidate,buildPythonBootstrapPlan,normalizeAcceleratorInventory} from './python-runtime-manager.mjs';
 
 test('PyTorch index override is isolated to torch and torchvision installation',()=>{
  const plan=buildPythonInstallPlan({cacheDir:'/cache/pip',torchIndexUrl:'https://download.pytorch.org/whl/cu128',platform:'linux'});
@@ -53,4 +53,28 @@ test('Python runtime manager exposes one profile registry and profile execution 
  const manager=createPythonRuntimeManager({projectRoot:process.cwd()});
  for(const method of ['provisionProfile','getProfile','runProfile','refreshProfile','listProfiles','syncUvProfile'])assert.equal(typeof manager[method],'function');
  assert.ok(manager.profilesRoot.includes('python-runtime'));
+});
+
+test('normalizes vendor-neutral CUDA ROCm Intel XPU Apple MPS and DirectML inventories',()=>{
+ const inventory=normalizeAcceleratorInventory({
+  cuda:{available:false},rocm:{available:true},xpu:{available:true},mps:{available:true},directml:{available:true},
+  accelerators:[
+   {index:0,name:'AMD Radeon',backend:'rocm',vendor:'AMD'},
+   {index:0,name:'Intel Arc',backend:'xpu',vendor:'Intel'},
+   {index:0,name:'Apple MPS',backend:'mps',vendor:'Apple'},
+   {index:0,name:'DirectML device',backend:'directml',vendor:'DirectML-compatible'}
+  ]
+ });
+ assert.equal(inventory.hasGpu,true);
+ assert.deepEqual(inventory.acceleratorBackends,['rocm','xpu','mps','directml']);
+ assert.equal(inventory.cudaAvailable,false);
+ assert.equal(inventory.rocmAvailable,true);
+ assert.equal(inventory.xpuAvailable,true);
+ assert.equal(inventory.mpsAvailable,true);
+ assert.equal(inventory.directmlAvailable,true);
+});
+test('reports CPU-only hosts without inventing GPU availability',()=>{
+ const inventory=normalizeAcceleratorInventory({accelerators:[],cuda:{available:false},rocm:{available:false},xpu:{available:false},mps:{available:false},directml:{available:false}});
+ assert.equal(inventory.hasGpu,false);
+ assert.deepEqual(inventory.acceleratorBackends,[]);
 });
