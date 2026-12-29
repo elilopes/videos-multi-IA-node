@@ -1,16 +1,21 @@
-name: Real Diffusers Inference
+name: Real Inference & Homologation
 on:
   workflow_dispatch:
     inputs:
+      suite:
+        description: "Suíte de homologação real"
+        required: false
+        type: choice
+        options: ["diffusers", "gguf", "transformers", "residency", "quantization", "offload-recovery"]
+        default: "diffusers"
       device:
-        description: "Dispositivo de inferência (auto, cuda ou mps; use auto ao selecionar todas as plataformas)"
+        description: "Dispositivo de inferência (auto, cuda ou mps)"
         required: false
         type: choice
         options: ["auto", "cuda", "mps"]
         default: "auto"
 jobs:
   real-inference:
-    if: ${{ vars.MULTIAI_REAL_INFERENCE_MODEL_PATH != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -28,12 +33,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Verify FFmpeg tools are installed on the hardware runner
+      - name: Verify hardware tools on runner
         run: |
           ffmpeg -version
           ffprobe -version
-      - name: Run real local video inference and validate MP4
-        run: npm run test:real-inference
+      - name: Run selected real homologation suite
+        shell: bash
         env:
           MULTIAI_REAL_INFERENCE_MODEL_PATH: ${{ vars.MULTIAI_REAL_INFERENCE_MODEL_PATH }}
           MULTIAI_REAL_INFERENCE_MODEL_ID: ${{ vars.MULTIAI_REAL_INFERENCE_MODEL_ID }}
@@ -46,10 +51,31 @@ jobs:
           MULTIAI_PYTHON_ENV_PATH: ${{ vars.MULTIAI_PYTHON_ENV_PATH }}
           MULTIAI_MODEL_CACHE_PATH: ${{ vars.MULTIAI_MODEL_CACHE_PATH }}
           MULTIAI_TORCH_INDEX_URL: ${{ vars.MULTIAI_TORCH_INDEX_URL }}
+          MULTIAI_GGUF_CHAT_MODEL: ${{ vars.MULTIAI_GGUF_CHAT_MODEL }}
+          MULTIAI_GGUF_VISION_MODEL: ${{ vars.MULTIAI_GGUF_VISION_MODEL }}
+          MULTIAI_GGUF_EMBEDDING_MODEL: ${{ vars.MULTIAI_GGUF_EMBEDDING_MODEL }}
+          MULTIAI_GGUF_TEST_IMAGE: ${{ vars.MULTIAI_GGUF_TEST_IMAGE }}
+          MULTIAI_TRANSFORMERS_TEXT_MODEL: ${{ vars.MULTIAI_TRANSFORMERS_TEXT_MODEL }}
+          MULTIAI_TRANSFORMERS_VISION_MODEL: ${{ vars.MULTIAI_TRANSFORMERS_VISION_MODEL }}
+          MULTIAI_TRANSFORMERS_EMBEDDING_MODEL: ${{ vars.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL }}
+          MULTIAI_TRANSFORMERS_TEST_IMAGE: ${{ vars.MULTIAI_TRANSFORMERS_TEST_IMAGE }}
+          MULTIAI_QUANT_MODEL_ID: ${{ vars.MULTIAI_QUANT_MODEL_ID }}
+          MULTIAI_LOCAL_RAM_BUDGET_BYTES: ${{ vars.MULTIAI_LOCAL_RAM_BUDGET_BYTES }}
+          MULTIAI_LOCAL_VRAM_BUDGET_BYTES: ${{ vars.MULTIAI_LOCAL_VRAM_BUDGET_BYTES }}
+          MULTIAI_LOCAL_MPS_BUDGET_BYTES: ${{ vars.MULTIAI_LOCAL_MPS_BUDGET_BYTES }}
+        run: |
+          case "${{ inputs.suite }}" in
+            gguf) npm run test:real-multimodal ;;
+            transformers) npm run test:real-transformers ;;
+            residency) npm run test:real-residency ;;
+            quantization) npm run test:real-quantization ;;
+            offload-recovery) npm run test:real-offload-recovery ;;
+            *) npm run test:real-inference ;;
+          esac
       - name: Upload real inference artifact
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: real-diffusers-inference-${{ matrix.platform }}
+          name: real-homologation-${{ inputs.suite }}-${{ matrix.platform }}
           path: data/native-workflow-results/*.mp4
           if-no-files-found: ignore

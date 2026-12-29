@@ -68,7 +68,10 @@ Para gerar saída estruturada do diagnóstico:
 
 ```powershell
 npm.cmd run check:platform -- --json
+npm.cmd run check:windows -- --json
 ```
+
+O comando `check:windows` também valida a presença de `Instalar-MultiAI-Windows.ps1`, detecção de Python/PyTorch/Diffusers/CUDA, disponibilidade de `ffmpeg`/`ffprobe`/`llama-server` e permissão de escrita nos diretórios `data` e `models`.
 
 ## Servidor central
 

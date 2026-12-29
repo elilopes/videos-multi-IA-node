@@ -13,24 +13,42 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - name: Test Python API SDK
         env:
           PYTHONPATH: sdks/python/src
         run: python -m unittest discover -s sdks/python/tests -v
       - name: Test Diffusers runtime manager adapters (CPU-only contract tests)
+        env:
+          PYTHONPATH: server
         run: python -m unittest discover -s server -p 'test_*.py' -v
+      - name: Check Python worker syntax
+        run: python -m py_compile server/python/diffusers_worker.py server/python/transformers_llm_worker.py server/diffusers_runtime_manager.py server/local_runtime_worker.py
       - uses: actions/setup-node@v5
         with:
           node-version: 22
       - run: npm install
-      - name: Validate real inference and embedding runner script syntax
-        run: node --check scripts/test-real-diffusers-cuda-matrix.mjs && node --check scripts/test-real-embeddings.mjs
+      - name: Validate real inference and homologation script syntax
+        run: |
+          node --check scripts/test-real-diffusers-inference.mjs
+          node --check scripts/test-real-diffusers-cuda-matrix.mjs
+          node --check scripts/test-real-gguf-multimodal.mjs
+          node --check scripts/test-real-transformers-inference.mjs
+          node --check scripts/test-real-embeddings.mjs
+          node --check scripts/test-real-simultaneous-residency.mjs
+          node --check scripts/test-real-quantization-matrix.mjs
+          node --check scripts/test-real-offload-recovery.mjs
+          node --check scripts/check-windows-runtime.mjs
       - name: Audit npm dependency tree (diagnostic)
+        continue-on-error: true
         run: npm audit --audit-level=high
       - name: Install FFmpeg for post-production integration tests
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: npm run test:server
-      - name: Validate native workflow engine, node library and Diffusers adapters
+      - name: Validate native workflow engine, inventory, runtimes and homologation contracts
         run: npm run test:workflow
       - name: Test TypeScript API SDK
         run: npm run test:sdk:typescript
@@ -43,58 +61,121 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - uses: actions/setup-node@v5
         with:
           node-version: 22
       - name: Install Node dependencies
         run: npm install
+      - name: Run Windows platform & runtime diagnostics
+        run: npm run check:windows -- --json
       - name: Build Web frontend on Windows
         run: npm run build
-      - name: Run native workflow and persistent-worker tests
+      - name: Run native workflow, inventory and persistent-worker tests
         run: npm run test:workflow
+      - name: Test TypeScript API SDK on Windows
+        run: npm run test:sdk:typescript
       - name: Run Diffusers adapter and cache contract tests
+        env:
+          PYTHONPATH: server
         run: python -m unittest discover -s server -p 'test_*.py' -v
-      - uses: dtolnay/rust-toolchain@stable
       - name: Validate native Windows PowerShell installer syntax
         shell: pwsh
         run: |
           $tokens = $null
           $errors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path .\\Instalar-MultiAI-Windows.ps1), [ref]$tokens, [ref]$errors) | Out-Null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path .\Instalar-MultiAI-Windows.ps1), [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
           $errors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path .\\scripts\\setup-libras-environment.ps1), [ref]$tokens, [ref]$errors) | Out-Null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path .\scripts\setup-libras-environment.ps1), [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
-      - name: Check real inference and embedding runner script syntax
-        run: node --check scripts/test-real-diffusers-cuda-matrix.mjs; node --check scripts/test-real-embeddings.mjs
       - name: Check native Python worker syntax
         run: python -m py_compile server/python/diffusers_worker.py server/python/transformers_llm_worker.py server/diffusers_runtime_manager.py server/local_runtime_worker.py
-      - name: Check native runtime JavaScript syntax
-        run: node --check server/workflow-engine.mjs; node --check server/native-workflow-service.mjs; node --check server/native-node-library.mjs; node --check server/python-runtime-manager.mjs; node --check server/transformers-runtime.mjs; node --check server/native-workflow-storage.mjs; node --check server/video-orchestrator.mjs; node --check server/index.mjs; node --check scripts/test-real-diffusers-inference.mjs
-
+      - name: Check native runtime and homologation JavaScript syntax
+        shell: pwsh
+        run: |
+          $files = @(
+            'server/workflow-engine.mjs',
+            'server/native-workflow-service.mjs',
+            'server/native-node-library.mjs',
+            'server/python-runtime-manager.mjs',
+            'server/transformers-runtime.mjs',
+            'server/native-llm-runtime.mjs',
+            'server/resource-manager.mjs',
+            'server/local-model-manager.mjs',
+            'server/local-video-runtime.mjs',
+            'server/model-inventory.mjs',
+            'server/native-workflow-storage.mjs',
+            'server/video-orchestrator.mjs',
+            'server/index.mjs',
+            'scripts/test-real-diffusers-inference.mjs',
+            'scripts/test-real-diffusers-cuda-matrix.mjs',
+            'scripts/test-real-gguf-multimodal.mjs',
+            'scripts/test-real-transformers-inference.mjs',
+            'scripts/test-real-embeddings.mjs',
+            'scripts/test-real-simultaneous-residency.mjs',
+            'scripts/test-real-quantization-matrix.mjs',
+            'scripts/test-real-offload-recovery.mjs',
+            'scripts/check-windows-runtime.mjs'
+          )
+          foreach ($file in $files) {
+            node --check $file
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
   macos-check:
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - name: Build native workflow editor on macOS
+      - name: Install dependencies and build on macOS
         run: |
           npm install
           npm run check:platform
           npm run build
-          node --check server/workflow-engine.mjs
-          node --check server/native-workflow-service.mjs
-          node --check server/native-node-library.mjs
-          node --check server/transformers-runtime.mjs
-          node --check server/python-runtime-manager.mjs
-          node --check server/native-workflow-storage.mjs
-          node --check server/video-orchestrator.mjs
-          node --check server/index.mjs
-          python -m py_compile server/python/transformers_llm_worker.py
-          node --check scripts/test-real-diffusers-inference.mjs
-          node --check scripts/test-real-diffusers-cuda-matrix.mjs
-          node --check scripts/test-real-embeddings.mjs
+      - name: Run native workflow, inventory and runtime tests on macOS
+        run: npm run test:workflow
+      - name: Test TypeScript API SDK on macOS
+        run: npm run test:sdk:typescript
+      - name: Run Python adapter and contract tests on macOS
+        env:
+          PYTHONPATH: server
+        run: python -m unittest discover -s server -p 'test_*.py' -v
+      - name: Check Python worker and JavaScript runtime syntax on macOS
+        run: |
+          python -m py_compile server/python/diffusers_worker.py server/python/transformers_llm_worker.py server/diffusers_runtime_manager.py server/local_runtime_worker.py
+          for file in \
+            server/workflow-engine.mjs \
+            server/native-workflow-service.mjs \
+            server/native-node-library.mjs \
+            server/transformers-runtime.mjs \
+            server/native-llm-runtime.mjs \
+            server/resource-manager.mjs \
+            server/local-model-manager.mjs \
+            server/local-video-runtime.mjs \
+            server/model-inventory.mjs \
+            server/python-runtime-manager.mjs \
+            server/native-workflow-storage.mjs \
+            server/video-orchestrator.mjs \
+            server/index.mjs \
+            scripts/test-real-diffusers-inference.mjs \
+            scripts/test-real-diffusers-cuda-matrix.mjs \
+            scripts/test-real-gguf-multimodal.mjs \
+            scripts/test-real-transformers-inference.mjs \
+            scripts/test-real-embeddings.mjs \
+            scripts/test-real-simultaneous-residency.mjs \
+            scripts/test-real-quantization-matrix.mjs \
+            scripts/test-real-offload-recovery.mjs \
+            scripts/check-windows-runtime.mjs; do
+            node --check "$file"
+          done

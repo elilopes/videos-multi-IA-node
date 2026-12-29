@@ -546,7 +546,7 @@ const { createLocalVideoRuntime } = await import('./local-video-runtime.mjs');
 const { createLocalModelManager } = await import('./local-model-manager.mjs');
 const { createNativeLlmRuntime } = await import('./native-llm-runtime.mjs');
 const { createResourceManager } = await import('./resource-manager.mjs');
-const resourceManager = createResourceManager({ budgets: { ramBytes: Number(process.env.MULTIAI_LOCAL_RAM_BUDGET_BYTES || 0), vramBytes: Number(process.env.MULTIAI_LOCAL_VRAM_BUDGET_BYTES || 0) } });
+const resourceManager = createResourceManager({ budgets: { ramBytes: Number(process.env.MULTIAI_LOCAL_RAM_BUDGET_BYTES || 0), vramBytes: Number(process.env.MULTIAI_LOCAL_VRAM_BUDGET_BYTES || 0), mpsBytes: Number(process.env.MULTIAI_LOCAL_MPS_BUDGET_BYTES || 0) } });
 const localModelManager = createLocalModelManager();
 const { createNativeWorkflowService } = await import('./native-workflow-service.mjs');
 const { createWorkflow } = await import('./workflow-engine.mjs');
@@ -589,6 +589,8 @@ const nativeWorkflowStorage = createNativeWorkflowStorage({
   defaultDirectory: process.env.MULTIAI_NATIVE_WORKFLOWS_DIRECTORY || ''
 });
 const nativeLlmRuntime = createNativeLlmRuntime({ resourceManager });
+const { createModelInventoryService } = await import('./model-inventory.mjs');
+const modelInventory = createModelInventoryService({ modelsRoot: pythonRuntimeManager.modelsRoot, localModelManager, nativeLlmRuntime, transformersRuntime, pythonRuntimeManager, resourceManager });
 const { createVideoOrchestrator } = await import('./video-orchestrator.mjs');
 const { createProjectDataService } = await import('./project-data.mjs');
 const { createVectorIndexService } = await import('./vector-index.mjs');
@@ -1286,6 +1288,7 @@ server.headersTimeout = 60 * 1000;
     if (url.pathname === '/api/local/models' && req.method === 'GET') { try { return send(res, 200, { models: await localModelManager.list() }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao listar modelos locais.' }); } }
     if (url.pathname === '/api/local-ai/runtime' && req.method === 'GET') { try { return send(res, 200, await nativeLlmRuntime.status()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar runtime LLM local.' }); } }
     if (url.pathname === '/api/local-ai/resources' && req.method === 'GET') { try { return send(res, 200, await resourceManager.snapshot()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar recursos dos runtimes locais.' }); } }
+    if (url.pathname === '/api/local-ai/inventory' && req.method === 'GET') { try { return send(res, 200, await modelInventory.build({ verifyChecksums: url.searchParams.get('verify') === '1' })); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao montar inventário unificado de modelos e LoRAs.' }); } }
     if (url.pathname === '/api/local-ai/transformers/status' && req.method === 'GET') { try { return send(res, 200, await transformersRuntime.status()); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao consultar Transformers.' }); } }
     if (url.pathname === '/api/local-ai/transformers/models' && req.method === 'GET') { try { return send(res, 200, { models: await transformersRuntime.listModels() }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao listar modelos Transformers.' }); } }
     if (url.pathname === '/api/local-ai/transformers/register' && req.method === 'POST') { try { const input = await bodyJson(req, 16384); return send(res, 201, { model: await transformersRuntime.registerLocal(input) }); } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao registrar modelo Transformers.' }); } }
