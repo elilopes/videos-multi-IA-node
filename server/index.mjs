@@ -527,6 +527,8 @@ const { createVideoJobService } = await import('./video-jobs.mjs');
 const { createLocalVideoRuntime } = await import('./local-video-runtime.mjs');
 const { createLocalModelManager } = await import('./local-model-manager.mjs');
 const { createNativeLlmRuntime } = await import('./native-llm-runtime.mjs');
+const { createResourceManager } = await import('./resource-manager.mjs');
+const resourceManager = createResourceManager({ budgets: { ramBytes: Number(process.env.MULTIAI_LOCAL_RAM_BUDGET_BYTES || 0), vramBytes: Number(process.env.MULTIAI_LOCAL_VRAM_BUDGET_BYTES || 0) } });
 const localModelManager = createLocalModelManager();
 const { createNativeWorkflowService } = await import('./native-workflow-service.mjs');
 const { createWorkflow } = await import('./workflow-engine.mjs');
@@ -535,7 +537,7 @@ const { createPythonRuntimeManager } = await import('./python-runtime-manager.mj
 const { createNativeNodeLibrary } = await import('./native-node-library.mjs');
 const pythonRuntimeManager = createPythonRuntimeManager({ projectRoot: ROOT, modelsRoot: path.resolve(process.env.MULTIAI_MODELS_PATH || path.join(ROOT, 'data', 'models')) });
 const { createTransformersRuntime } = await import('./transformers-runtime.mjs');
-const transformersRuntime = createTransformersRuntime({ pythonRuntimeManager });
+const transformersRuntime = createTransformersRuntime({ pythonRuntimeManager, resourceManager });
 const nativeNodeLibrary = createNativeNodeLibrary({ pythonRuntime: pythonRuntimeManager, modelsRoot: pythonRuntimeManager.modelsRoot });
 const nativeWorkflowService = createNativeWorkflowService({
   nodeTypes: nativeNodeLibrary.nodeTypes,
@@ -568,7 +570,7 @@ const nativeWorkflowStorage = createNativeWorkflowStorage({
   configPath: path.resolve(process.env.MULTIAI_NATIVE_WORKFLOW_SETTINGS_PATH || path.join(ROOT, 'data', 'native-workflow-storage.json')),
   defaultDirectory: process.env.MULTIAI_NATIVE_WORKFLOWS_DIRECTORY || ''
 });
-const nativeLlmRuntime = createNativeLlmRuntime();
+const nativeLlmRuntime = createNativeLlmRuntime({ resourceManager });
 const { createVideoOrchestrator } = await import('./video-orchestrator.mjs');
 const { createProjectDataService } = await import('./project-data.mjs');
 const { createVectorIndexService } = await import('./vector-index.mjs');

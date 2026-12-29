@@ -53,6 +53,7 @@ export function createNativeLlmRuntime({
   readinessTimeoutMs = 30000,
   maxInstances = Number(process.env.MULTIAI_LLAMA_MAX_INSTANCES || 3),
   maxResidentBytes = Number(process.env.MULTIAI_LLAMA_MAX_RESIDENT_BYTES || 0),
+  resourceManager = null,
   now = () => new Date().toISOString()
 } = {}) {
   const root = path.resolve(modelsRoot);
@@ -148,7 +149,7 @@ export function createNativeLlmRuntime({
     if (current.inFlight) throw Object.assign(new Error('A instância está atendendo solicitações; aguarde a conclusão antes de descarregar.'), { status: 409 });
     instances.delete(key); current.child.kill('SIGTERM'); await Promise.race([current.exited, delay(5000)]);
     if (current.child.exitCode === null && current.child.signalCode === null) current.child.kill('SIGKILL');
-    return { unloaded: true, unloadedModelId: current.id, task: current.task };
+    resourceManager?.release(current.reservationId); return { unloaded: true, unloadedModelId: current.id, task: current.task };
   }
   async function unloadModel({ id, task } = {}) {
     const targets = [...instances.entries()].filter(([, item]) => (!id || item.id === id) && (!task || item.task === task)), results = [];
@@ -171,6 +172,8 @@ export function createNativeLlmRuntime({
       if (Number(maxResidentBytes) > 0 && residentBytes + estimatedModelBytes > Number(maxResidentBytes)) {
         throw Object.assign(new Error('Orçamento estimado de modelos GGUF residentes excedido. Descarregue uma instância ou ajuste MULTIAI_LLAMA_MAX_RESIDENT_BYTES.'), { status: 429, code: 'MODEL_MEMORY_BUDGET_EXCEEDED' });
       }
+      const reservationId = 'llama.cpp:' + key;
+      if (resourceManager) await resourceManager.reserve({ id: reservationId, runtime: 'llama.cpp', modelId: item.id, device: Number(gpuLayers) === 0 ? 'cpu' : 'gpu', estimatedBytes: estimatedModelBytes, metadata: { task } });
       startingInstances.add(key);
       const port = await freePort(), args = ['--model', item.path, '--host', '127.0.0.1', '--port', String(port), '--ctx-size', String(Math.max(512, Math.min(131072, Number(contextSize) || 4096)))];
       args.push('--n-gpu-layers', gpuLayers === 'auto' ? 'auto' : String(Math.max(0, Math.min(999, Number(gpuLayers) || 0))));
@@ -186,9 +189,9 @@ export function createNativeLlmRuntime({
         try { const response = await fetchImpl(baseUrl + '/health', { signal: AbortSignal.timeout(1200) }); if (response.ok) { ready = true; break; } } catch {}
         await delay(100);
       }
-      if (!ready) { child.kill('SIGTERM'); throw Object.assign(new Error(spawnError || stderr || 'llama-server não iniciou. Configure MULTIAI_LLAMA_SERVER_PATH com um executável llama-server compatível.'), { status: 503 }); }
-      const instance = { id: item.id, task, child, exited, baseUrl, estimatedModelBytes, startedAt: now(), lastUsedAt: now(), inFlight: 0 };
-      startingInstances.delete(key); instances.set(key, instance); child.once('exit', () => { if (instances.get(key)?.child === child) instances.delete(key); });
+      if (!ready) { child.kill('SIGTERM'); resourceManager?.release(reservationId); throw Object.assign(new Error(spawnError || stderr || 'llama-server não iniciou. Configure MULTIAI_LLAMA_SERVER_PATH com um executável llama-server compatível.'), { status: 503 }); }
+      const instance = { id: item.id, task, child, exited, baseUrl, estimatedModelBytes, reservationId, startedAt: now(), lastUsedAt: now(), inFlight: 0 };
+      startingInstances.delete(key); instances.set(key, instance); child.once('exit', () => { if (instances.get(key)?.child === child) instances.delete(key); resourceManager?.release(reservationId); });
       return { loaded: true, model: item.id, task, baseUrl, quantization: item.quantization, alreadyLoaded: false };
     })();
     loadPromises.set(key, pending);

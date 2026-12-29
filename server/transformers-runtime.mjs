@@ -34,7 +34,7 @@ async function inspectWeights(directory) {
   await walk(directory); return { files, totalBytes };
 }
 
-export function createTransformersRuntime({ pythonRuntimeManager, modelsRoot = DEFAULT_MODELS_ROOT, workerPath = path.join(ROOT, 'server', 'python', 'transformers_llm_worker.py') } = {}) {
+export function createTransformersRuntime({ pythonRuntimeManager, resourceManager = null, modelsRoot = DEFAULT_MODELS_ROOT, workerPath = path.join(ROOT, 'server', 'python', 'transformers_llm_worker.py') } = {}) {
   if (!pythonRuntimeManager) throw new Error('O gerenciador central de perfis Python é obrigatório para Transformers.');
   const root = path.resolve(modelsRoot), registryPath = path.join(root, 'registry.json');
   let profilePromise = null;
@@ -181,14 +181,27 @@ export function createTransformersRuntime({ pythonRuntimeManager, modelsRoot = D
     if (!item) throw Object.assign(new Error('Modelo Transformers não registrado.'), { status: 404 });
     const valid = await validateModel(key);
     if (!valid.valid) throw Object.assign(new Error('Modelo Transformers sem pesos válidos.'), { status: 409 });
-    return invoke('load', { modelPath: item.modelPath, task, device, dtype });
+    const reservationId = 'transformers:' + key + ':' + task;
+    if (resourceManager) await resourceManager.reserve({ id: reservationId, runtime: 'transformers', modelId: key, device: device === 'cpu' ? 'cpu' : 'gpu', estimatedBytes: Math.max(1, Number(item.sizeBytes || 0)), metadata: { task, dtype } });
+    try {
+      const result = await invoke('load', { modelPath: item.modelPath, task, device, dtype });
+      const resident = (result.residentModels || result.resident || []).find?.(model => model.modelPath === item.modelPath || model.id === key);
+      if (resident && Number.isFinite(Number(resident.allocatedBytes))) resourceManager?.reconcile(reservationId, { allocatedBytes: Number(resident.allocatedBytes), reservedBytes: resident.reservedBytes });
+      return result;
+    } catch (error) { resourceManager?.release(reservationId); throw error; }
   }
   async function unload({ id, task } = {}) {
     const profile = await pythonRuntimeManager.getProfile(PROFILE_ID);
     if (!profile) return { unloaded: 0, resident: 0 };
     let modelPath = null;
     if (id) modelPath = (await readRegistry()).models.find(item => item.id === idOf(id))?.modelPath || null;
-    return invoke('unload', { modelPath, task });
+    const result = await invoke('unload', { modelPath, task });
+    if (resourceManager) {
+      if (id && task) resourceManager.release('transformers:' + idOf(id) + ':' + task);
+      else if (id) { for (const key of ['text-generation','vision','embeddings','feature-extraction']) resourceManager.release('transformers:' + idOf(id) + ':' + key); }
+      else resourceManager.releaseRuntime('transformers');
+    }
+    return result;
   }
   async function generate({ id, prompt, maxTokens = 512, temperature = 0.7, device = 'auto', dtype = 'auto' }) {
     const key = idOf(id), item = (await readRegistry()).models.find(model => model.id === key);
@@ -211,7 +224,7 @@ export function createTransformersRuntime({ pythonRuntimeManager, modelsRoot = D
       const profile = await pythonRuntimeManager.getProfile(PROFILE_ID);
       if (!profile) return { engine: 'Hugging Face Transformers', profileId: PROFILE_ID, ready: false, provisioned: false, models };
       const runtime = await invoke('inspect', {}, { timeout: 60000 });
-      return { engine: 'Hugging Face Transformers', profileId: PROFILE_ID, ready: true, provisioned: true, models, ...runtime };
+      return { engine: 'Hugging Face Transformers', profileId: PROFILE_ID, ready: true, provisioned: true, models, resourceManager: resourceManager ? await resourceManager.snapshot() : null, ...runtime };
     } catch (error) {
       return { engine: 'Hugging Face Transformers', profileId: PROFILE_ID, ready: false, provisioned: true, error: error.message, models };
     }
