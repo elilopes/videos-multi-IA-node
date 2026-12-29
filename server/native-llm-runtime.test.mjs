@@ -109,3 +109,20 @@ test('enforces the resident runtime limit without evicting active models', async
     assert.equal((await runtime.status()).instances.length, 1);
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
+
+test('enforces estimated GGUF resident-byte budgets before starting a model server',async()=>{
+ const f=await fixture();let spawnCount=0;
+ try{
+  const runtime=createNativeLlmRuntime({
+   modelsRoot:f.root,maxInstances:3,maxResidentBytes:23,readinessTimeoutMs:1000,
+   spawnImpl:()=>{spawnCount++;return fakeProcess();},
+   fetchImpl:async()=>({ok:true,status:200})
+  });
+  await runtime.importModel({sourcePath:f.source,id:'budget-test'});
+  await assert.rejects(()=>runtime.loadModel({id:'budget-test',task:'chat'}),error=>error.code==='MODEL_MEMORY_BUDGET_EXCEEDED'&&error.status===429);
+  assert.equal(spawnCount,0,'server must not start when the model exceeds the configured budget');
+  const status=await runtime.status();
+  assert.equal(status.estimatedResidentBytes,0);
+  assert.equal(status.maxResidentBytes,23);
+ }finally{await rm(f.dir,{recursive:true,force:true});}
+});
