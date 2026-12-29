@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Cpu, Download, RefreshCw, Play, Square, ShieldCheck, LoaderCircle, Database } from 'lucide-react';
 
 type Model = { id:string; name:string; repoId?:string|null; modelType?:string|null; architectures?:string[]; weightFormat?:string; sizeBytes?:number; installed:boolean; modelPath:string };
-type Runtime = { engine:string; ready:boolean; profileId:string; torch?:string; transformers?:string; cudaAvailable?:boolean; cudaDevices?:string[]; maxResident?:number; resident?:number; error?:string };
+type Runtime = { engine:string; ready:boolean; profileId:string; torch?:string; transformers?:string; cudaAvailable?:boolean; cudaVersion?:string|null; cudaDevices?:Array<{index:number;name:string;totalBytes:number;freeBytes:number|null;allocatedBytes:number;reservedBytes:number;capability:number[]}>; ram?:{totalBytes:number|null;availableBytes:number|null}; maxResident?:number; resident?:number; residentModels?:Array<{key:string;task:string;lastUsed:number;device:string;deviceMap?:Record<string,string|number>}>; error?:string };
 const request = async (url:string, init?:RequestInit) => {
   const response = await fetch(url,{credentials:'same-origin',...init,headers:{'content-type':'application/json',...(init?.headers||{})}});
   const data = await response.json().catch(()=>({}));
@@ -52,7 +52,7 @@ export default function TransformersRuntimePanel({onNotice}:{onNotice:(message:s
     <div className="settings-card" style={{marginBottom:14}}>
       <strong>{runtime?.engine||'Transformers'} · {runtime?.ready?'Ambiente Python pronto':'Ambiente ainda não inicializado'}</strong>
       <p>{runtime?.ready?'PyTorch '+(runtime.torch||'')+' · Transformers '+(runtime.transformers||'')+' · '+(runtime.cudaAvailable?'CUDA disponível':'CUDA não detectado'):'O ambiente isolado será provisionado na primeira operação de inferência ou download.'}</p>
-      {runtime?.cudaDevices?.length?<small>GPUs: {runtime.cudaDevices.join(' · ')}</small>:null}
+      {runtime?.ram?.totalBytes?<small>RAM: {bytes(runtime.ram.availableBytes||0)} disponível de {bytes(runtime.ram.totalBytes)}.</small>:null}\n      {runtime?.cudaDevices?.map(gpu=><small key={gpu.index}>GPU {gpu.index}: {gpu.name} · VRAM livre {bytes(gpu.freeBytes||0)} / {bytes(gpu.totalBytes)} · alocada {bytes(gpu.allocatedBytes)} · reservada {bytes(gpu.reservedBytes)} · Compute {gpu.capability.join('.')}</small>)}\n      {runtime?.residentModels?.length?<small>Residentes: {runtime.residentModels.map(item=>item.key.split('::').at(-2)?.split(/[\\\\/]/).at(-1)+' ('+item.task+')').join(' · ')}</small>:null}
       <div className="modal-actions" style={{justifyContent:'flex-start'}}><label>Tarefa<select value={task} onChange={e=>setTask(e.target.value)}><option value="text-generation">Geração de texto</option><option value="embeddings">Embeddings</option><option value="vision">Visão multimodal</option></select></label><label>Modelos residentes: {runtime?.resident??0}/{runtime?.maxResident??2}</label><button className="secondary-button" onClick={()=>void unload()} disabled={!!busy||!runtime?.resident}><Square size={14}/> Descarregar todos</button></div>
       {runtime?.error&&<small>{runtime.error}</small>}
     </div>
