@@ -1,8 +1,30 @@
+import path from 'node:path';
+import fs from 'node:fs/promises';
 import { VIDEO_MODEL_COMPATIBILITY_MATRIX, evaluateHostCompatibility } from '../server/hardware-compatibility-matrix.mjs';
 import { createResourceManager } from '../server/resource-manager.mjs';
 import { createLocalVideoRuntime } from '../server/local-video-runtime.mjs';
 import { createPythonRuntimeManager } from '../server/python-runtime-manager.mjs';
 import { collectHostMemoryTelemetry } from '../server/memory-telemetry.mjs';
+import { verifyMediaWithFfprobe } from './test-integrated-production.mjs';
+
+export function taskToModelVariant(modelId, task) {
+  const id = String(modelId || '').toLowerCase();
+  if (id === 'wan21-14b') return task === 'image-to-video' ? 'i2v480' : 't2v';
+  if (id === 'wan22-14b' || id === 'skyv1' || id === 'skyv2' || id === 'cog5' || id === 'cog15') {
+    return task === 'image-to-video' ? 'i2v' : 't2v';
+  }
+  if (id === 'skyv3') return 'r2v';
+  if (id === 'skya1') return task === 'portrait-animation-audio' ? 'audio' : 'video';
+  if (id === 'minimax-h3') {
+    if (task === 'first-last-frame-video-audio') return 'fl2va';
+    if (task === 'reference-to-video-audio') return 'ref2va';
+    return 't2va';
+  }
+  if (id === 'ltx23') return 'distilled';
+  if (id === 'pyramid') return 'sd3';
+  if (id === 'opensora') return 'v2';
+  return 'default';
+}
 
 /**
  * Runs real video model homologation across all registered families
@@ -59,6 +81,7 @@ export async function runVideoModelsHomologation({
         family: spec.family,
         runtime: spec.runtime[0],
         status: 'skipped',
+        verified: false,
         skipCategory: /CUDA|GPU|ROCm|XPU|DirectML|MPS/i.test(reason) ? 'missing-hardware' : 'incompatibility',
         tasksDeclared: spec.tasks,
         reason,
@@ -79,6 +102,7 @@ export async function runVideoModelsHomologation({
         family: spec.family,
         runtime: spec.runtime[0],
         status: 'skipped',
+        verified: false,
         skipCategory: isMissingHw ? 'missing-hardware' : isMissingCheckpoint ? 'missing-checkpoint' : 'incompatibility',
         tasksDeclared: spec.tasks,
         reason,
@@ -91,31 +115,32 @@ export async function runVideoModelsHomologation({
 
     for (const task of spec.tasks) {
       const startedAt = Date.now();
+      const modelVariant = taskToModelVariant(modelId, task);
       const needsImage = ['image-to-video', 'first-last-frame-video-audio', 'reference-to-video', 'portrait-animation-video', 'portrait-animation-audio'].includes(task);
       const needsVideo = ['video-to-video-optical-flow', 'portrait-animation-video'].includes(task);
       const needsAudio = task === 'portrait-animation-audio';
       const needsMultiRef = task === 'multi-reference-composition' || task === 'reference-to-video-audio';
 
       if (needsImage && !sourceImage) {
-        const record = { modelId, family: spec.family, task, status: 'skipped', skipCategory: 'missing-input', reason: 'Imagem de referência não fornecida (MULTIAI_TEST_IMAGE).' };
+        const record = { modelId, family: spec.family, task, modelVariant, status: 'skipped', verified: false, skipCategory: 'missing-input', reason: 'Imagem de referência não fornecida (MULTIAI_TEST_IMAGE).' };
         results.push(record);
         incompatibilities.push(record);
         continue;
       }
       if (needsVideo && !sourceVideo) {
-        const record = { modelId, family: spec.family, task, status: 'skipped', skipCategory: 'missing-input', reason: 'Vídeo-fonte não fornecido (MULTIAI_TEST_VIDEO).' };
+        const record = { modelId, family: spec.family, task, modelVariant, status: 'skipped', verified: false, skipCategory: 'missing-input', reason: 'Vídeo-fonte não fornecido (MULTIAI_TEST_VIDEO).' };
         results.push(record);
         incompatibilities.push(record);
         continue;
       }
       if (needsAudio && !sourceAudio) {
-        const record = { modelId, family: spec.family, task, status: 'skipped', skipCategory: 'missing-input', reason: 'Áudio de condução não fornecido (MULTIAI_TEST_AUDIO).' };
+        const record = { modelId, family: spec.family, task, modelVariant, status: 'skipped', verified: false, skipCategory: 'missing-input', reason: 'Áudio de condução não fornecido (MULTIAI_TEST_AUDIO).' };
         results.push(record);
         incompatibilities.push(record);
         continue;
       }
       if (needsMultiRef && (!Array.isArray(referenceImages) || referenceImages.length < (modelId === 'skya' ? 3 : 1))) {
-        const record = { modelId, family: spec.family, task, status: 'skipped', skipCategory: 'missing-input', reason: 'Imagens de referência insuficientes para a tarefa especializada.' };
+        const record = { modelId, family: spec.family, task, modelVariant, status: 'skipped', verified: false, skipCategory: 'missing-input', reason: 'Imagens de referência insuficientes para a tarefa especializada.' };
         results.push(record);
         incompatibilities.push(record);
         continue;
@@ -127,25 +152,37 @@ export async function runVideoModelsHomologation({
           modelId,
           runtime: spec.runtime[0],
           task,
+          modelVariant,
           sourceImage: needsImage ? sourceImage : undefined,
           sourceVideo: needsVideo ? sourceVideo : undefined,
           sourceAudio: needsAudio ? sourceAudio : undefined,
           referenceImages: needsMultiRef ? referenceImages : undefined,
         });
-        const verification = verifyVideo ? await verifyVideo(generated.outputPath || generated.resultStorageUri) : { valid: Boolean(generated?.ok ?? true) };
+        let verification = null;
+        if (verifyVideo) {
+          verification = await verifyVideo(generated?.outputPath || generated?.resultStorageUri || generated?.resultUrl, generated);
+        } else if (generated?.verification && typeof generated.verification === 'object') {
+          verification = generated.verification;
+        } else if (generated?.outputPath || generated?.resultStorageUri) {
+          verification = await verifyMediaWithFfprobe(generated.outputPath || generated.resultStorageUri);
+        } else {
+          verification = { valid: false, reason: 'Geração não retornou arquivo nem verificação ffprobe.' };
+        }
         const after = await resourceManager.snapshot();
         if (after.reservations.length > 0) {
           throw new Error(`Vazamento de reserva detectado após ${modelId}/${task}: ${after.reservations.length} ativa(s).`);
         }
         if (!verification?.valid) {
-          throw new Error(`Validação de vídeo falhou para ${modelId}/${task}.`);
+          throw new Error(`Validação de vídeo falhou para ${modelId}/${task}: ${verification?.reason || 'arquivo inválido'}.`);
         }
         results.push({
           modelId,
           family: spec.family,
           runtime: spec.runtime[0],
           task,
+          modelVariant,
           status: 'passed',
+          verified: true,
           durationMs: Date.now() - startedAt,
           verification,
           memoryBefore: before.measured || null,
@@ -159,7 +196,9 @@ export async function runVideoModelsHomologation({
           family: spec.family,
           runtime: spec.runtime[0],
           task,
+          modelVariant,
           status: 'failed',
+          verified: false,
           durationMs: Date.now() - startedAt,
           error: error.message,
           reservationsAfter: after.reservations.length,
@@ -177,6 +216,28 @@ export async function runVideoModelsHomologation({
   const passedFamilies = new Set(results.filter(r => r.status === 'passed').map(r => String(r.family || '').toLowerCase()));
   const missingRequiredFamilies = requiredFamilyList.filter(fam => !passedFamilies.has(fam));
 
+  const familySummary = {};
+  for (const [modelId, spec] of Object.entries(VIDEO_MODEL_COMPATIBILITY_MATRIX)) {
+    const fam = spec.family;
+    if (!familySummary[fam]) {
+      familySummary[fam] = { models: [], declaredTasks: 0, passedTasks: 0, failedTasks: 0, skippedModelsOrTasks: 0, homologated: false };
+    }
+    familySummary[fam].models.push(modelId);
+    if (filterSet.has(modelId)) {
+      familySummary[fam].declaredTasks += spec.tasks.length;
+    }
+  }
+  for (const r of results) {
+    const entry = familySummary[r.family];
+    if (!entry) continue;
+    if (r.status === 'passed') entry.passedTasks += 1;
+    else if (r.status === 'failed') entry.failedTasks += 1;
+    else entry.skippedModelsOrTasks += 1;
+  }
+  for (const entry of Object.values(familySummary)) {
+    entry.homologated = entry.passedTasks > 0 && entry.failedTasks === 0;
+  }
+
   const rejectionReasons = [];
   if (failed > 0) rejectionReasons.push(`${failed} falha(s) na inferência ou validação.`);
   if (finalSnapshot.reservations.length > 0) rejectionReasons.push(`${finalSnapshot.reservations.length} reserva(s) de memória vazada(s).`);
@@ -186,6 +247,7 @@ export async function runVideoModelsHomologation({
   return {
     suite: 'real-video-models',
     executedAt: new Date().toISOString(),
+    homologationPolicy: 'Nenhum modelo é marcado como homologado apenas por constar no inventário ou passar em teste de contrato.',
     host: {
       platform: hostCapabilities.platform || process.platform,
       cudaAvailable: Boolean(hostCapabilities.cudaAvailable),
@@ -205,6 +267,7 @@ export async function runVideoModelsHomologation({
       missingRequiredFamilies,
       rejectionReasons,
     },
+    familySummary,
     failures,
     incompatibilities,
     missingHardware,
@@ -221,6 +284,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const selectedIds = process.env.MULTIAI_VIDEO_TEST_MODELS
     ? process.env.MULTIAI_VIDEO_TEST_MODELS.split(',').map(s => s.trim()).filter(Boolean)
     : Object.keys(VIDEO_MODEL_COMPATIBILITY_MATRIX);
+  const referenceImages = process.env.MULTIAI_TEST_REFERENCE_IMAGES
+    ? process.env.MULTIAI_TEST_REFERENCE_IMAGES.split(',').map(s => s.trim()).filter(Boolean)
+    : null;
 
   const report = await runVideoModelsHomologation({
     modelIds: selectedIds,
@@ -240,7 +306,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     sourceImage: process.env.MULTIAI_TEST_IMAGE || null,
     sourceVideo: process.env.MULTIAI_TEST_VIDEO || null,
     sourceAudio: process.env.MULTIAI_TEST_AUDIO || null,
+    referenceImages,
   });
+
+  if (process.env.MULTIAI_VIDEO_REPORT_PATH && report.passed > 0) {
+    const outPath = path.resolve(process.env.MULTIAI_VIDEO_REPORT_PATH);
+    await fs.mkdir(path.dirname(outPath), { recursive: true });
+    await fs.writeFile(outPath, JSON.stringify(report, null, 2), { mode: 0o600 });
+  }
   process.stdout.write(JSON.stringify(report, null, 2) + '\n');
   if (!report.ok) process.exitCode = 1;
 }

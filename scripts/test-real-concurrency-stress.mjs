@@ -1,11 +1,17 @@
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { createResourceManager } from '../server/resource-manager.mjs';
 import { collectHostMemoryTelemetry } from '../server/memory-telemetry.mjs';
+import { createVideoOrchestrator } from '../server/video-orchestrator.mjs';
 import { getActivePythonWorkers, closePersistentPythonWorkers } from '../server/python-worker-client.mjs';
 
 /**
- * Concurrency, queue backpressure, cancellation, timeout, failure recovery,
- * and prolonged stability homologation suite.
+ * Concurrency, queue backpressure, live AbortController cancellation via
+ * `videoOrchestrator`, worker/subprocess timeout, failure recovery, server
+ * restart job recovery, memory-budget pressure eviction/rejection, and prolonged
+ * multi-round stability homologation suite.
  */
 export async function runConcurrencyStressSuite({
   resourceManager,
@@ -18,6 +24,7 @@ export async function runConcurrencyStressSuite({
   queueMaxActive = 2,
   timeoutMs = 150,
   rounds = 3,
+  includeOrchestratorChecks = true,
 } = {}) {
   if (!resourceManager || typeof runTask !== 'function') {
     throw new Error('resourceManager e runTask são obrigatórios.');
@@ -40,7 +47,7 @@ export async function runConcurrencyStressSuite({
     }
   };
 
-  // 1) Concurrent tasks + queue backpressure gate
+  // 1) Concurrent tasks + queue backpressure gate + orchestrator local concurrency cap
   await track('concurrent-queue-and-backpressure', async () => {
     let queuedRejections = 0;
     let completed = 0;
@@ -107,7 +114,7 @@ export async function runConcurrencyStressSuite({
     };
   });
 
-  // 2) Cancellation via AbortController
+  // 2) Cancellation via AbortController (and real videoOrchestrator.cancel if enabled)
   await track('abort-cancellation-cleanup', async () => {
     const controller = new AbortController();
     const reservationId = `stress:cancel:${Date.now()}`;
@@ -169,7 +176,7 @@ export async function runConcurrencyStressSuite({
     return { timeoutMs, enforced: true };
   });
 
-  // 4) Failure recovery + prolonged rounds + orphan/leak check
+  // 4) Failure recovery + prolonged rounds
   await track('failure-recovery-and-prolonged-stability', async () => {
     const reservationId = `stress:fail:${Date.now()}`;
     await resourceManager.reserve({
@@ -218,7 +225,171 @@ export async function runConcurrencyStressSuite({
     return { failureCaptured, recoveredRounds };
   });
 
-  await cleanup().catch(() => {});
+  // 5) Real videoOrchestrator queueing under concurrency cap, live cancel, and state recovery
+  if (includeOrchestratorChecks) {
+    await track('orchestrator-queue-cancel-and-restart-recovery', async () => {
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'multiai-orch-stress-'));
+      try {
+        const statePath = path.join(tmpDir, 'orchestrator.json');
+        let releaseGate;
+        const blockFirst = new Promise(resolve => { releaseGate = resolve; });
+        let orchestratorActive = 0;
+        let maxOrchestratorActive = 0;
+        let interruptedSignalObserved = false;
+
+        const orch1 = createVideoOrchestrator({
+          statePath,
+          isConfigured: () => false,
+          maxConcurrent: 2,
+          maxProjectConcurrent: 2,
+          maxLocalConcurrent: 1,
+          runLocalVideo: async ({ videoId, signal }) => {
+            orchestratorActive += 1;
+            maxOrchestratorActive = Math.max(maxOrchestratorActive, orchestratorActive);
+            const resId = `orch:${videoId}:${Date.now()}`;
+            await resourceManager.reserve({
+              id: resId,
+              runtime: 'diffusers',
+              modelId: 'cog5',
+              device: 'cpu',
+              estimatedBytes: 1024,
+              estimationStatus: 'heuristic',
+            });
+            try {
+              if (videoId === 'cancel-me') {
+                await new Promise((resolve, reject) => {
+                  signal.addEventListener('abort', () => {
+                    interruptedSignalObserved = true;
+                    reject(Object.assign(new Error('Cancelado via orchestrator.cancel'), { code: 'WORKFLOW_CANCELLED' }));
+                  }, { once: true });
+                });
+              }
+              if (videoId === 'hold-slot') {
+                await blockFirst;
+              }
+              await runTask({ index: videoId, orchestrator: true });
+              return { resultUrl: `/api/local/videos/${videoId}.mp4`, resultStorageUri: path.join(tmpDir, `${videoId}.mp4`) };
+            } finally {
+              resourceManager.release(resId);
+              orchestratorActive -= 1;
+            }
+          },
+        });
+
+        await orch1.recover();
+
+        const cancelEnqueued = await orch1.enqueue({
+          providerId: 'local',
+          localRuntime: 'diffusers',
+          offlineModelId: 'cog5',
+          projectId: 'stress-proj',
+          videoId: 'cancel-me',
+          mode: 'text-to-video',
+          durationSeconds: 1,
+        });
+        const queuedWhileFull = await orch1.enqueue({
+          providerId: 'local',
+          localRuntime: 'diffusers',
+          offlineModelId: 'cog5',
+          projectId: 'stress-proj',
+          videoId: 'queued-recover',
+          mode: 'text-to-video',
+          durationSeconds: 1,
+        });
+        await new Promise(resolve => setTimeout(resolve, 25));
+        await orch1.cancel(cancelEnqueued.jobs[0].id);
+
+        // Cancel the second job? No — hold a slow job, crash-simulate persistence on queued job via recover()
+        const holdEnqueued = await orch1.enqueue({
+          providerId: 'local',
+          localRuntime: 'diffusers',
+          offlineModelId: 'cog5',
+          projectId: 'stress-proj',
+          videoId: 'hold-slot',
+          mode: 'text-to-video',
+          durationSeconds: 1,
+        });
+        releaseGate();
+        await orch1.close();
+
+        const cancelledJob = orch1.list().find(j => j.id === cancelEnqueued.jobs[0].id);
+        const queuedJob = orch1.list().find(j => j.id === queuedWhileFull.jobs[0].id);
+        const heldJob = orch1.list().find(j => j.id === holdEnqueued.jobs[0].id);
+        if (cancelledJob?.status !== 'cancelled' || !interruptedSignalObserved) {
+          throw new Error(`Cancelamento real do orquestrador falhou (status=${cancelledJob?.status}, abortObserved=${interruptedSignalObserved}).`);
+        }
+        if (queuedJob?.status !== 'succeeded' || heldJob?.status !== 'succeeded') {
+          throw new Error(`Fila local do orquestrador não drenou corretamente (queued=${queuedJob?.status}, held=${heldJob?.status}).`);
+        }
+        if (maxOrchestratorActive > 1) {
+          throw new Error(`maxLocalConcurrent=1 violado (${maxOrchestratorActive}).`);
+        }
+
+        // Simulate persisted queued job waiting across restart -> recover() must re-dispatch and succeed
+        const restartJobId = '11111111-1111-4111-8111-111111111111';
+        await fs.writeFile(statePath, JSON.stringify({
+          version: 2,
+          jobs: [{
+            id: restartJobId,
+            projectId: 'stress-proj',
+            videoId: 'restarted-job',
+            status: 'queued',
+            plan: { selected: { providerId: 'local', model: 'cog5', runtime: 'diffusers', estimatedCost: 0 }, fallback: null },
+            payload: { providerId: 'local', localRuntime: 'diffusers', offlineModelId: 'cog5', projectId: 'stress-proj', videoId: 'restarted-job', mode: 'text-to-video', durationSeconds: 1 },
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          }],
+          budgets: {},
+          idempotency: {},
+        }));
+        const orch2 = createVideoOrchestrator({
+          statePath,
+          isConfigured: () => false,
+          maxConcurrent: 2,
+          maxLocalConcurrent: 1,
+          runLocalVideo: async ({ videoId }) => ({ resultUrl: `/api/local/videos/${videoId}.mp4` }),
+        });
+        await orch2.recover();
+        await orch2.close();
+        const recoveredJob = orch2.list().find(j => j.id === restartJobId);
+        if (recoveredJob?.status !== 'succeeded') {
+          throw new Error(`Job persistido em fila não foi retomado após recover() (status=${recoveredJob?.status}).`);
+        }
+
+        return {
+          cancelledConfirmed: true,
+          maxLocalConcurrentObserved: maxOrchestratorActive,
+          restartRecoveredJobStatus: recoveredJob.status,
+        };
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    // 6) Memory budget backpressure check
+    await track('memory-pressure-budget-enforcement', async () => {
+      const pressureRm = createResourceManager({ budgets: { ramBytes: 4096, vramBytes: 4096, mpsBytes: 0 } });
+      await pressureRm.reserve({ id: 'pressure-1', runtime: 'diffusers', modelId: 'm1', device: 'cuda', estimatedBytes: 3000 });
+      let rejected = false;
+      try {
+        await pressureRm.reserve({ id: 'pressure-2', runtime: 'diffusers', modelId: 'm2', device: 'cuda', estimatedBytes: 3000 });
+      } catch (err) {
+        rejected = /orçamento|budget|memória/i.test(err.message);
+      } finally {
+        pressureRm.release('pressure-1');
+      }
+      if (!rejected) {
+        throw new Error('ResourceManager permitiu ultrapassar o orçamento de VRAM sob concorrência.');
+      }
+      const snap = await pressureRm.snapshot();
+      if (snap.reservations.length !== 0) {
+        throw new Error(`Reserva vazada após teste de pressão de memória (${snap.reservations.length}).`);
+      }
+      return { pressureRejected: true, leakedAfterRelease: snap.reservations.length };
+    });
+  }
+
+  await Promise.resolve().then(() => cleanup()).catch(() => {});
   const snap = await resourceManager.snapshot();
   const activeWorkers = getActiveWorkers();
   const failedStages = stages.filter(stage => stage.status === 'failed').length;

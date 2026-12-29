@@ -250,7 +250,7 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
   await fs.access(output);
   return publishGenerated({id:'local-'+runStamp,status:'succeeded',resultUrl:'/api/local/videos/'+path.basename(output),resultStorageUri:output,providerId:'local',model:modelId},input,output);
  };
- const testGeneration=async({modelId,runtime,sourceImage,sourceVideo,sourceAudio,referenceImages,modelVariant})=>{
+ const testGeneration=async({modelId,runtime,sourceImage,sourceVideo,sourceAudio,referenceImages,modelVariant,device,dtype,task})=>{
   if(!SAFE_ID.test(String(modelId||''))||!registry[modelId])throw Object.assign(new Error('Modelo offline desconhecido.'),{status:400});
   if(!registry[modelId].runtime.includes(runtime))throw Object.assign(new Error('Runtime não declarado para este modelo.'),{status:400});
   if(!['native','diffusers'].includes(runtime))throw Object.assign(new Error('Runtime de validação desconhecido ou aposentado.'),{status:400});
@@ -272,7 +272,7 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
   if(modelId==='minimax-h3'&&runtime==='native'&&modelVariant==='ref2va'&&(!Array.isArray(referenceImages)||referenceImages.length<1||referenceImages.length>9))throw Object.assign(new Error('MiniMax H3 Ref2VA exige de 1 a 9 imagens de referência.'),{status:400});
   if(runtime==='diffusers'&&modelId==='svd'&&!sourceImage)throw Object.assign(new Error('Stable Video Diffusion exige uma imagem inicial para o teste.'),{status:400});
   if(sourceImage&&runtime==='native'&&!registry[modelId].nativeImageToVideo)throw Object.assign(new Error('Este adaptador nativo não declara suporte a imagem-para-vídeo; execute o teste de texto-para-vídeo sem imagem.'),{status:400});
-  const input={modelId,runtime,modelVariant,mode:sourceImage?'image-to-video':'text-to-video',sourceImage:sourceImage||undefined,sourceVideo:sourceVideo||undefined,sourceAudio:sourceAudio||undefined,referenceImages:Array.isArray(referenceImages)?referenceImages:undefined,prompt:'A cinematic validation shot: a red vintage car drives slowly along a quiet tree-lined road at golden hour, stable camera, natural motion, consistent lighting.',durationSeconds:1,resolution:'480p',seed:42,testMode:true,validationTest:true};
+  const input={modelId,runtime,modelVariant,device:device||undefined,dtype:dtype||undefined,mode:task||(sourceImage?'image-to-video':'text-to-video'),sourceImage:sourceImage||undefined,sourceVideo:sourceVideo||undefined,sourceAudio:sourceAudio||undefined,referenceImages:Array.isArray(referenceImages)?referenceImages:undefined,prompt:'A cinematic validation shot: a red vintage car drives slowly along a quiet tree-lined road at golden hour, stable camera, natural motion, consistent lighting.',durationSeconds:1,resolution:'480p',seed:42,testMode:true,validationTest:true};
   const generated=await generate(input);
   let outputPath=generated.resultStorageUri;
   let resultUrl=generated.resultUrl;
@@ -280,7 +280,8 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
   if(!pythonRuntimeManager)throw Object.assign(new Error('O gerenciador unificado de runtimes Python é obrigatório para verificar o vídeo gerado.'),{status:503,code:'PYTHON_RUNTIME_MANAGER_REQUIRED'});
   const {stdout}=await pythonRuntimeManager.runProfile('native-'+modelId,[path.join(ROOT,'server','local_runtime_worker.py'),'verify-video','--video',outputPath],{legacyPythonPath:legacyPythonPath(modelId),timeout:60000});
   const verification=JSON.parse(stdout);const {path:verifiedPath,...verificationSummary}=verification;
-  const report={status:'passed',modelId,runtime,generatedAt:new Date().toISOString(),installationCheck:(await validate({modelId,runtime})).installationCheck,verification:verificationSummary,resultUrl};
+  const validationState=await validate({modelId,runtime});
+  const report={suite:'real-video-models',status:'passed',verified:Boolean(verificationSummary?.valid),modelId,runtime,task:task||input.mode,modelVariant:modelVariant||'default',platform:process.platform,arch:process.arch,device:device||(registry[modelId]?.nativeRequiresCuda?'cuda':'auto'),dtype:dtype||null,torchVersion:validationState.environment?.torch?.version||null,driverVersion:validationState.cudaValidation?.driver?.version||null,cudaVersion:validationState.cudaValidation?.driver?.cudaVersion||null,generatedAt:new Date().toISOString(),executedAt:new Date().toISOString(),installationCheck:validationState.installationCheck,verification:verificationSummary,resultUrl,outputPath};
   const reportDir=path.join(DATA,'outputs','validation-reports');await fs.mkdir(reportDir,{recursive:true});
   await fs.writeFile(path.join(reportDir,modelId+'-latest-validation.json'),JSON.stringify(report,null,2),{mode:0o600});
   const tests=(await fs.readdir(path.join(DATA,'outputs'))).filter(name=>name.startsWith('validation-'+modelId+'-')&&name.endsWith('.mp4')).sort();
@@ -358,7 +359,9 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
   const projectId=String(input.projectId||''),modelId=String(input.modelId||'');
   if(!validProjectId(projectId)||!SAFE_ID.test(modelId)||!registry[modelId]?.runtime.includes('diffusers'))throw Object.assign(new Error('Projeto ou modelo Diffusers inválido.'),{status:400});
   const options=input.options||{};
-  if(!['none','model','sequential'].includes(options.offload||'none')||!['none','int4','int8'].includes(options.quantization||'none')||!['float16','bfloat16','float32'].includes(options.dtype||'float16')||!['auto','cpu','cuda','mps'].includes(options.device||'auto'))throw Object.assign(new Error('Opções Diffusers inválidas.'),{status:400});
+  const deviceRaw=String(options.device||'auto').toLowerCase();
+  const validDevice=['auto','cpu','cuda','rocm','xpu','directml','mps'].includes(deviceRaw)||/^(?:cuda|rocm|xpu|directml):\d+$/.test(deviceRaw);
+  if(!['none','model','sequential'].includes(options.offload||'none')||!['none','int4','int8'].includes(options.quantization||'none')||!['float16','bfloat16','float32'].includes(options.dtype||'float16')||!validDevice)throw Object.assign(new Error('Opções Diffusers inválidas.'),{status:400});
   if(options.loras!==undefined&&!Array.isArray(options.loras))throw Object.assign(new Error('Lista de LoRAs inválida.'),{status:400});
   const loras=Array.isArray(options.loras)?options.loras:[];
   if(loras.length>8||loras.some(item=>!item||typeof item.name!=='string'||!/^[A-Za-z0-9_.-]+\.(safetensors|bin)$/i.test(item.name)||!Number.isFinite(Number(item.weight))||Number(item.weight)<0||Number(item.weight)>2))throw Object.assign(new Error('Lista de LoRAs inválida.'),{status:400});
@@ -380,6 +383,7 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
 
  const handle=async(req,res,url,io)=>{
   if(url.pathname==='/api/local-ai/diffusers/manager'&&req.method==='GET'){try{return io.send(res,200,await diffusersDiagnostics({modelId:url.searchParams.get('modelId'),dtype:url.searchParams.get('dtype'),quantization:url.searchParams.get('quantization'),width:url.searchParams.get('width'),height:url.searchParams.get('height'),frames:url.searchParams.get('frames'),device:url.searchParams.get('device')}));}catch(e){return io.send(res,e.status||500,{error:e.message||'Diagnóstico Diffusers falhou.'});}}
+  if(url.pathname==='/api/local-ai/diffusers/unload'&&req.method==='POST'){try{if(!pythonRuntimeManager)return io.send(res,503,{error:'Gerenciador central Python/Diffusers indisponível.'});const input=await io.readJson(req,4096).catch(()=>({}));return io.send(res,200,await pythonRuntimeManager.unload(input||{}));}catch(e){return io.send(res,e.status||500,{error:e.message||'Falha ao descarregar modelos Diffusers.'});}}
   if(url.pathname==='/api/local-ai/diffusers/config'&&req.method==='GET'){try{return io.send(res,200,{config:await readDiffusersConfig(url.searchParams.get('projectId'),url.searchParams.get('modelId'))});}catch(e){return io.send(res,e.status||500,{error:e.message||'Falha ao ler configuração Diffusers.'});}}
   if(url.pathname==='/api/local-ai/diffusers/config'&&req.method==='PUT'){try{return io.send(res,200,{result:await saveDiffusersConfig(await io.readJson(req,32768))});}catch(e){return io.send(res,e.status||500,{error:e.message||'Falha ao salvar configuração Diffusers.'});}}
   if(url.pathname==='/api/local-ai/loras'&&req.method==='GET'){try{return io.send(res,200,await listLoras(url.searchParams.get('modelId')));}catch(e){return io.send(res,e.status||500,{error:e.message||'Falha ao listar LoRAs.'});}}

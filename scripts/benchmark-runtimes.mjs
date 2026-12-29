@@ -4,12 +4,69 @@ import { performance } from 'node:perf_hooks';
 import { createResourceManager } from '../server/resource-manager.mjs';
 import { collectHostMemoryTelemetry } from '../server/memory-telemetry.mjs';
 import { createPythonRuntimeManager } from '../server/python-runtime-manager.mjs';
+import { verifyMediaWithFfprobe, unloadTargetRuntime } from './test-integrated-production.mjs';
+
+function average(values) {
+  const valid = values.filter(v => Number.isFinite(v));
+  if (!valid.length) return null;
+  return Number((valid.reduce((sum, v) => sum + v, 0) / valid.length).toFixed(2));
+}
 
 /**
- * Reproducible comparative benchmark across runtimes and models, capturing:
- * - loadMs, inferMs, unloadMs, totalMs
- * - measured RAM / process RSS / VRAM peak (explicitly tagging unavailable when absent)
- * - throughput (framesPerSecond or tokensPerSecond), resolution, FPS, and verification
+ * Produces reproducible comparative summaries grouped by runtime, accelerator backend,
+ * and dtype/quantization precision across measured runs.
+ */
+export function summarizeBenchmarkMatrix(results = []) {
+  const byRuntime = {};
+  const byAccelerator = {};
+  const byPrecision = {};
+
+  const pushBucket = (map, key, row) => {
+    if (!map[key]) map[key] = [];
+    map[key].push(row);
+  };
+
+  for (const row of results) {
+    if (!row || row.status !== 'passed') continue;
+    const runtime = row.runtime || 'unknown';
+    const accelerator = String(row.device || 'auto').split(':')[0].toLowerCase();
+    const precision = [row.dtype || 'default', row.quantization || 'none'].join(':');
+    pushBucket(byRuntime, runtime, row);
+    pushBucket(byAccelerator, accelerator, row);
+    pushBucket(byPrecision, precision, row);
+  }
+
+  const summarizeGroup = (group) => {
+    const summary = {};
+    for (const [key, items] of Object.entries(group)) {
+      const vrams = items.map(i => i.memory?.vramPeakBytes).filter(v => Number.isFinite(v));
+      summary[key] = {
+        runs: items.length,
+        avgLoadMs: average(items.map(i => i.timingsMs?.loadMs)),
+        avgInferMs: average(items.map(i => i.timingsMs?.inferMs)),
+        avgUnloadMs: average(items.map(i => i.timingsMs?.unloadMs)),
+        avgTotalMs: average(items.map(i => i.timingsMs?.totalMs)),
+        avgRamDeltaBytes: average(items.map(i => i.memory?.ramDeltaBytes)),
+        peakVramBytes: vrams.length ? Math.max(...vrams) : null,
+        avgTokensPerSecond: average(items.map(i => i.throughput?.tokensPerSecond)),
+        avgFramesPerSecond: average(items.map(i => i.throughput?.framesPerSecond)),
+      };
+    }
+    return summary;
+  };
+
+  return {
+    byRuntime: summarizeGroup(byRuntime),
+    byAccelerator: summarizeGroup(byAccelerator),
+    byPrecision: summarizeGroup(byPrecision),
+  };
+}
+
+/**
+ * Reproducible comparative benchmark across runtimes (gguf, transformers, diffusers, native),
+ * accelerators (cuda, rocm, xpu, directml, mps, cpu), and precisions/quantizations
+ * (float32, float16, bfloat16, int8, int4). Captures load/infer/unload timings, measured RAM/VRAM,
+ * throughput (tokens/s & frames/s), output resolution/FPS, and comparative summary.
  */
 export async function runRuntimeBenchmark({
   cases = [],
@@ -28,6 +85,7 @@ export async function runRuntimeBenchmark({
       leakedReservations: 0,
       ok: false,
       reason: 'Nenhum caso de benchmark configurado ou disponível neste host.',
+      comparisons: summarizeBenchmarkMatrix([]),
       results: [],
     };
   }
@@ -90,7 +148,9 @@ export async function runRuntimeBenchmark({
         modelId: item.modelId,
         device: item.device || 'auto',
         dtype: item.dtype || null,
-        resolution: item.width && item.height ? `${item.width}x${item.height}` : null,
+        quantization: item.quantization || 'none',
+        resolution: item.width && item.height ? `${item.width}x${item.height}` : (verified?.video?.width && verified?.video?.height ? `${verified.video.width}x${verified.video.height}` : null),
+        durationSeconds: output?.durationSeconds ?? verified?.durationSeconds ?? null,
         fps: item.fps || output?.fps || null,
         frames,
         tokens,
@@ -122,6 +182,8 @@ export async function runRuntimeBenchmark({
         runtime: item.runtime,
         modelId: item.modelId,
         device: item.device || 'auto',
+        dtype: item.dtype || null,
+        quantization: item.quantization || 'none',
         status: 'failed',
         error: error.message,
         timingsMs: { loadMs, inferMs, unloadMs, totalMs: Math.round(performance.now() - tTotal0) },
@@ -139,8 +201,106 @@ export async function runRuntimeBenchmark({
     failed,
     leakedReservations: finalSnap.reservations.length,
     ok: failed === 0 && passed >= minPassed && finalSnap.reservations.length === 0,
+    comparisons: summarizeBenchmarkMatrix(results),
     results,
   };
+}
+
+function buildCliBenchmarkCases({ specs = [], baseUrl, cookieHeader }) {
+  const authHeaders = (extra = {}) => ({ ...(cookieHeader ? { cookie: cookieHeader } : {}), ...extra });
+  return specs.map(spec => {
+    const [runtime = 'diffusers', modelId, device = 'auto', dtype = '', quantization = 'none'] = spec.split(':');
+    const normRuntime = runtime.trim().toLowerCase();
+    return {
+      id: `${normRuntime}:${modelId}:${device}:${dtype || 'default'}:${quantization}`,
+      runtime: normRuntime,
+      modelId,
+      device,
+      dtype: dtype || null,
+      quantization,
+      load: async () => {
+        if (normRuntime === 'gguf' || normRuntime === 'llama.cpp') {
+          const res = await fetch(`${baseUrl}/api/local-ai/gguf/${encodeURIComponent(modelId)}/load`, {
+            method: 'POST',
+            headers: authHeaders({ 'content-type': 'application/json' }),
+            body: JSON.stringify({ task: 'chat' }),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status} ao carregar GGUF ${modelId}.`);
+        }
+      },
+      infer: async () => {
+        if (normRuntime === 'gguf' || normRuntime === 'llama.cpp') {
+          const res = await fetch(`${baseUrl}/api/local-ai/chat`, {
+            method: 'POST',
+            headers: authHeaders({ 'content-type': 'application/json' }),
+            body: JSON.stringify({
+              engine: 'llama.cpp',
+              model: modelId,
+              messages: [{ role: 'user', content: 'Responda com uma frase curta sobre cinema.' }],
+              maxTokens: 32,
+            }),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status} ao executar benchmark GGUF ${modelId}.`);
+          const body = await res.json();
+          const text = body?.choices?.[0]?.message?.content || '';
+          const completionTokens = body?.usage?.completion_tokens ?? Math.max(1, text.split(/\s+/).filter(Boolean).length);
+          return { ok: Boolean(text), tokens: completionTokens, raw: body };
+        }
+        if (normRuntime === 'transformers') {
+          const res = await fetch(`${baseUrl}/api/local-ai/transformers/generate`, {
+            method: 'POST',
+            headers: authHeaders({ 'content-type': 'application/json' }),
+            body: JSON.stringify({
+              id: modelId,
+              prompt: 'Summarize cinema lighting in one concise sentence.',
+              device,
+              dtype: dtype || undefined,
+              quantization: quantization !== 'none' ? quantization : undefined,
+              maxTokens: 32,
+            }),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status} ao executar benchmark Transformers ${modelId}.`);
+          const body = await res.json();
+          const text = body?.text || '';
+          return { ok: Boolean(text), tokens: body?.tokens ?? Math.max(1, text.split(/\s+/).filter(Boolean).length), raw: body };
+        }
+        const res = await fetch(`${baseUrl}/api/local-ai/test-generation`, {
+          method: 'POST',
+          headers: authHeaders({ 'content-type': 'application/json' }),
+          body: JSON.stringify({
+            runtime: normRuntime,
+            modelId,
+            device,
+            dtype: dtype || undefined,
+            quantization: quantization !== 'none' ? quantization : undefined,
+          }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status} ao executar benchmark ${normRuntime} de ${modelId}.`);
+        const body = await res.json();
+        const result = body?.result || {};
+        return {
+          ok: Boolean(result?.outputPath || result?.resultUrl),
+          outputPath: result?.outputPath || result?.resultUrl || null,
+          frames: result?.frames || 8,
+          fps: result?.fps || 8,
+          durationSeconds: result?.verification?.durationSeconds || null,
+          verification: result?.verification || null,
+          raw: body,
+        };
+      },
+      verifyOutput: async out => {
+        if (normRuntime === 'gguf' || normRuntime === 'llama.cpp' || normRuntime === 'transformers') {
+          return { valid: Boolean(out?.ok) };
+        }
+        if (out?.verification?.valid) return out.verification;
+        return verifyMediaWithFfprobe(out.outputPath, { baseUrl, cookieHeader });
+      },
+      unload: async () => {
+        if (normRuntime === 'native') return;
+        await unloadTargetRuntime({ runtime: normRuntime, modelId, baseUrl, headers: authHeaders() });
+      },
+    };
+  });
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -149,27 +309,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const resourceManager = createResourceManager({ telemetry: () => collectHostMemoryTelemetry() });
   const py = await createPythonRuntimeManager({ resourceManager }).detect().catch(() => null);
 
-  const cases = modelsEnv.map(spec => {
-    const [runtime, modelId, device = 'auto'] = spec.split(':');
-    return {
-      id: `${runtime}:${modelId}:${device}`,
-      runtime: runtime || 'diffusers',
-      modelId,
-      device,
-      infer: async () => {
-        const res = await fetch(`${baseUrl}/api/local-ai/test-generation`, {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            ...(process.env.MULTIAI_SESSION_COOKIE ? { cookie: process.env.MULTIAI_SESSION_COOKIE } : {}),
-          },
-          body: JSON.stringify({ runtime: runtime || 'diffusers', modelId, device }),
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status} ao executar benchmark de ${modelId}.`);
-        const body = await res.json();
-        return { ok: true, frames: body?.result?.frames || null, fps: body?.result?.fps || null, raw: body };
-      },
-    };
+  const cases = buildCliBenchmarkCases({
+    specs: modelsEnv,
+    baseUrl,
+    cookieHeader: process.env.MULTIAI_SESSION_COOKIE || '',
   });
 
   const report = await runRuntimeBenchmark({ cases, resourceManager, minPassed: 1 });

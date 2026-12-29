@@ -31,6 +31,7 @@
     "test:real-residency": "node scripts/test-real-simultaneous-residency.mjs",
     "test:real-quantization": "node scripts/test-real-quantization-matrix.mjs",
     "test:real-offload-recovery": "node scripts/test-real-offload-recovery.mjs",
+    "test:real-accelerators": "node scripts/test-real-accelerators.mjs",
     "test:real-video": "node scripts/test-real-video-models.mjs",
     "test:integrated-production": "node scripts/test-integrated-production.mjs",
     "test:real-concurrency": "node scripts/test-real-concurrency-stress.mjs",

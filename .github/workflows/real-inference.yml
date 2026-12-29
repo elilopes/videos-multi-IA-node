@@ -13,6 +13,7 @@ on:
           - residency
           - quantization
           - offload-recovery
+          - accelerators
           - real-video
           - integrated-production
           - concurrency-stress
@@ -73,10 +74,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Verify hardware tools on runner
+      - name: Verify hardware tools and accelerator telemetry on runner
+        shell: bash
         run: |
+          set -euo pipefail
           ffmpeg -version
           ffprobe -version
+          npm install --ignore-scripts || npm ci --ignore-scripts || true
+          node scripts/check-windows-runtime.mjs --json || true
+          command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader || true
+          command -v rocm-smi >/dev/null 2>&1 && rocm-smi --showproductname --showdriverversion || true
+          command -v xpu-smi >/dev/null 2>&1 && xpu-smi discovery || true
       - name: Run selected real homologation suite
         shell: bash
         env:
@@ -86,7 +94,11 @@ jobs:
           MULTIAI_REAL_INFERENCE_IMAGE_PATH: ${{ vars.MULTIAI_REAL_INFERENCE_IMAGE_PATH }}
           MULTIAI_REAL_INFERENCE_DEVICE: ${{ inputs.device }}
           MULTIAI_EXPECTED_DEVICE: ${{ inputs.device == 'auto' && matrix.expected_device || inputs.device }}
+          MULTIAI_ACCELERATOR_TARGETS: ${{ inputs.device == 'auto' && matrix.expected_device || inputs.device }}
+          MULTIAI_ACCELERATOR_REPORT_DIR: artifacts/accelerators-${{ matrix.platform }}
           MULTIAI_VIDEO_TEST_MODELS: ${{ vars.MULTIAI_VIDEO_TEST_MODELS }}
+          MULTIAI_VIDEO_REPORT_PATH: artifacts/real-video-${{ matrix.platform }}-report.json
+          MULTIAI_WRITE_VALIDATION_REPORT: "1"
           MULTIAI_MIN_PASSED_TESTS: ${{ vars.MULTIAI_MIN_PASSED_TESTS }}
           MULTIAI_REQUIRED_VIDEO_FAMILIES: ${{ vars.MULTIAI_REQUIRED_VIDEO_FAMILIES }}
           MULTIAI_INTEGRATED_MODEL_ID: ${{ vars.MULTIAI_INTEGRATED_MODEL_ID }}
@@ -115,19 +127,21 @@ jobs:
           MULTIAI_LOCAL_VRAM_BUDGET_BYTES: ${{ vars.MULTIAI_LOCAL_VRAM_BUDGET_BYTES }}
           MULTIAI_LOCAL_MPS_BUDGET_BYTES: ${{ vars.MULTIAI_LOCAL_MPS_BUDGET_BYTES }}
         run: |
+          set -euo pipefail
           mkdir -p artifacts
           case "${{ inputs.suite }}" in
-            gguf) npm run test:real-multimodal ;;
-            transformers) npm run test:real-transformers ;;
-            residency) npm run test:real-residency ;;
-            quantization) npm run test:real-quantization ;;
-            offload-recovery) npm run test:real-offload-recovery ;;
+            gguf) npm run test:real-multimodal | tee "artifacts/gguf-${{ matrix.platform }}.json" ;;
+            transformers) npm run test:real-transformers | tee "artifacts/transformers-${{ matrix.platform }}.json" ;;
+            residency) npm run test:real-residency | tee "artifacts/residency-${{ matrix.platform }}.json" ;;
+            quantization) npm run test:real-quantization | tee "artifacts/quantization-${{ matrix.platform }}.json" ;;
+            offload-recovery) npm run test:real-offload-recovery | tee "artifacts/offload-recovery-${{ matrix.platform }}.json" ;;
+            accelerators) npm run test:real-accelerators | tee "artifacts/accelerators-${{ matrix.platform }}.json" ;;
             real-video) npm run test:real-video | tee "artifacts/real-video-${{ matrix.platform }}.json" ;;
             integrated-production) npm run test:integrated-production | tee "artifacts/integrated-production-${{ matrix.platform }}.json" ;;
             concurrency-stress) npm run test:real-concurrency | tee "artifacts/concurrency-stress-${{ matrix.platform }}.json" ;;
             multi-gpu) npm run test:real-multi-gpu | tee "artifacts/multi-gpu-${{ matrix.platform }}.json" ;;
             benchmark) npm run benchmark:runtimes ;;
-            *) npm run test:real-inference ;;
+            *) npm run test:real-inference | tee "artifacts/diffusers-${{ matrix.platform }}.json" ;;
           esac
       - name: Upload real inference artifact
         uses: actions/upload-artifact@v4
@@ -136,5 +150,7 @@ jobs:
           name: real-homologation-${{ inputs.suite }}-${{ matrix.platform }}
           path: |
             data/native-workflow-results/*.mp4
+            data/local-ai/outputs/validation-reports/*.json
+            artifacts/**/*.json
             artifacts/*.json
           if-no-files-found: ignore

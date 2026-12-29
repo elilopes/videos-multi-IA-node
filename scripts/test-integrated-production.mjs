@@ -70,14 +70,84 @@ export async function verifyMediaWithFfprobe(targetPathOrUrl, { baseUrl = '', co
 }
 
 /**
+ * Runtime-scoped unload helper: targets strictly the active runtime endpoint
+ * instead of firing unrelated runtime endpoints indiscriminately.
+ */
+export async function unloadTargetRuntime({
+  runtime = 'diffusers',
+  modelId = '',
+  baseUrl = 'http://127.0.0.1:3000',
+  headers = {},
+  fetchImpl = fetch,
+} = {}) {
+  const root = String(baseUrl).replace(/\/$/, '');
+  const normalized = String(runtime || '').trim().toLowerCase();
+
+  if (normalized === 'diffusers') {
+    const res = await fetchImpl(`${root}/api/local-ai/diffusers/unload`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(modelId ? { modelId } : {}),
+    });
+    if (!res.ok) {
+      throw new Error(`Falha ao descarregar runtime diffusers (HTTP ${res.status}).`);
+    }
+    return { runtime: normalized, endpoint: '/api/local-ai/diffusers/unload', result: await res.json().catch(() => ({})) };
+  }
+
+  if (normalized === 'gguf' || normalized === 'llama.cpp') {
+    const res = await fetchImpl(`${root}/api/local-ai/gguf/unload`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(modelId ? { id: modelId } : {}),
+    });
+    if (!res.ok) {
+      throw new Error(`Falha ao descarregar runtime gguf (HTTP ${res.status}).`);
+    }
+    return { runtime: normalized, endpoint: '/api/local-ai/gguf/unload', result: await res.json().catch(() => ({})) };
+  }
+
+  if (normalized === 'transformers') {
+    const res = await fetchImpl(`${root}/api/local-ai/transformers/unload`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(modelId ? { id: modelId } : {}),
+    });
+    if (!res.ok) {
+      throw new Error(`Falha ao descarregar runtime transformers (HTTP ${res.status}).`);
+    }
+    return { runtime: normalized, endpoint: '/api/local-ai/transformers/unload', result: await res.json().catch(() => ({})) };
+  }
+
+  if (normalized === 'native' || normalized === 'workflow') {
+    const res = await fetchImpl(`${root}/api/local-ai/resources`, {
+      method: 'GET',
+      headers: { ...headers },
+    });
+    if (!res.ok) {
+      throw new Error(`Falha ao verificar liberação do runtime ${normalized} (HTTP ${res.status}).`);
+    }
+    const resources = await res.json();
+    const activeWorkers = Array.isArray(resources?.activePythonWorkers) ? resources.activePythonWorkers : [];
+    const activeReservations = Array.isArray(resources?.reservations) ? resources.reservations : [];
+    if (activeWorkers.length > 0 || activeReservations.length > 0) {
+      throw new Error(`Runtime ${normalized} manteve ${activeWorkers.length} worker(s) e ${activeReservations.length} reserva(s) após o encerramento.`);
+    }
+    return { runtime: normalized, endpoint: '/api/local-ai/resources', verifiedClean: true };
+  }
+
+  throw new Error(`Runtime não suportado para descarregamento explícito: ${runtime}`);
+}
+
+/**
  * Integrated end-to-end local production homologation runner:
- * 1) Select model from unified inventory
- * 2) Validate compatibility & real checksum integrity
+ * 1) Select model from unified inventory & check compatibility
+ * 2) Validate real SHA-256 checksum integrity
  * 3) Reserve shared memory budget
- * 4) Execute generation
+ * 4) Execute generation through orchestrator / runtime
  * 5) Validate generated media file independently (ffprobe + storage retrieval)
- * 6) Persist/verify asset record in project storage
- * 7) Unload & fail if leaked reservations > 0 OR active orphan workers > 0
+ * 6) Persist & verify asset record in project storage/snapshot
+ * 7) Unload explicitly by runtime & fail if leaked reservations or orphan workers > 0
  */
 export async function runIntegratedProductionFlow({
   modelId,
@@ -90,12 +160,14 @@ export async function runIntegratedProductionFlow({
   registerResult,
   unloadRuntime,
   getActiveWorkers = () => [],
+  getServerResources = null,
 } = {}) {
   if (!modelId || !resourceManager) throw new Error('modelId e resourceManager são obrigatórios.');
   const stages = [];
   const startedAt = Date.now();
   let generationOutput = null;
   let reservationId = null;
+  let unloadError = null;
 
   const recordStage = async (name, fn) => {
     const t0 = Date.now();
@@ -146,48 +218,88 @@ export async function runIntegratedProductionFlow({
     await recordStage('video-generation', async () => {
       generationOutput = await generateVideo({ modelId, runtime });
       if (!generationOutput?.outputPath) throw new Error('Geração não retornou outputPath/resultStorageUri.');
-      return { outputPath: generationOutput.outputPath, assetId: generationOutput.assetId || null };
+      return {
+        outputPath: generationOutput.outputPath,
+        assetId: generationOutput.assetId || null,
+        jobId: generationOutput.jobId || null,
+      };
     });
 
     let verification = null;
     await recordStage('media-validation', async () => {
       verification = await validateMediaFile(generationOutput.outputPath, generationOutput);
       if (!verification?.valid) throw new Error('Arquivo de vídeo gerado falhou na validação ffprobe.');
-      return { durationSeconds: verification.durationSeconds ?? null, codec: verification.video?.codec_name ?? null, sizeBytes: verification.sizeBytes ?? null };
+      return {
+        durationSeconds: verification.durationSeconds ?? null,
+        codec: verification.video?.codec_name ?? null,
+        width: verification.video?.width ?? null,
+        height: verification.video?.height ?? null,
+        sizeBytes: verification.sizeBytes ?? null,
+      };
     });
 
     await recordStage('result-registration', async () => {
-      const registered = await registerResult({ modelId, runtime, outputPath: generationOutput.outputPath, assetId: generationOutput.assetId || null, verification, raw: generationOutput.raw });
+      const registered = await registerResult({
+        modelId,
+        runtime,
+        outputPath: generationOutput.outputPath,
+        assetId: generationOutput.assetId || null,
+        verification,
+        raw: generationOutput.raw,
+      });
       if (!registered?.id) throw new Error('Registro do resultado não retornou ID persistido no projeto.');
-      return { resultId: registered.id, persistedInProject: Boolean(registered.persistedInProject ?? true) };
+      return {
+        resultId: registered.id,
+        persistedInProject: Boolean(registered.persistedInProject ?? true),
+        sourceUrl: registered.sourceUrl || generationOutput.outputPath,
+      };
     });
   } catch {
     // Failure is already recorded in stages; always run cleanup & leak check below.
   } finally {
     if (reservationId) resourceManager.release(reservationId);
     if (unloadRuntime) {
-      await unloadRuntime({ modelId, runtime }).catch(() => {});
+      try {
+        await unloadRuntime({ modelId, runtime });
+      } catch (err) {
+        unloadError = err;
+      }
     }
   }
 
   let cleanupOk = true;
   let leakedReservations = 0;
+  let leakedServerReservations = 0;
   let activeWorkers = [];
+  let serverActiveWorkers = [];
   await recordStage('teardown-and-leak-check', async () => {
+    if (unloadError) {
+      cleanupOk = false;
+      throw unloadError;
+    }
     const snap = await resourceManager.snapshot();
     leakedReservations = snap.reservations.length;
     activeWorkers = getActiveWorkers();
-    if (leakedReservations > 0) {
-      cleanupOk = false;
-      throw new Error(`Vazamento detectado: ${leakedReservations} reserva(s) ativa(s) após encerramento.`);
+
+    if (typeof getServerResources === 'function') {
+      const remote = await getServerResources();
+      leakedServerReservations = Array.isArray(remote?.reservations) ? remote.reservations.length : 0;
+      serverActiveWorkers = Array.isArray(remote?.activePythonWorkers) ? remote.activePythonWorkers : [];
     }
-    if (activeWorkers.length > 0) {
+
+    if (leakedReservations > 0 || leakedServerReservations > 0) {
       cleanupOk = false;
-      throw new Error(`Processos órfãos detectados após encerramento: ${activeWorkers.length} worker(s) Python ainda ativo(s).`);
+      throw new Error(`Vazamento detectado: ${leakedReservations} reserva(s) local(is) e ${leakedServerReservations} reserva(s) no servidor após encerramento.`);
+    }
+    if (activeWorkers.length > 0 || serverActiveWorkers.length > 0) {
+      cleanupOk = false;
+      throw new Error(`Processos órfãos detectados após encerramento: ${activeWorkers.length} local(is) e ${serverActiveWorkers.length} no servidor.`);
     }
     return {
       leakedReservations,
+      leakedServerReservations,
       activeWorkerCount: activeWorkers.length,
+      serverActiveWorkerCount: serverActiveWorkers.length,
       hostRamMeasured: Boolean(snap.hardware?.ram?.measured),
     };
   }).catch(() => { cleanupOk = false; });
@@ -203,7 +315,9 @@ export async function runIntegratedProductionFlow({
     passedStages: stages.filter(stage => stage.status === 'passed').length,
     failedStages: failed,
     leakedReservations,
+    leakedServerReservations,
     activeWorkers,
+    serverActiveWorkers,
     stages,
   };
 }
@@ -222,10 +336,83 @@ async function resolveSessionCookie(baseUrl) {
   return rawSetCookie.split(';')[0] || '';
 }
 
+async function enqueueAndWaitOrchestratorJob({
+  baseUrl,
+  authHeaders,
+  projectId,
+  modelId,
+  runtime,
+  sourceImage,
+  timeoutMs,
+}) {
+  const videoId = `homolog-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const enqueueRes = await fetch(`${baseUrl}/api/video-orchestrator/jobs`, {
+    method: 'POST',
+    headers: authHeaders({ 'content-type': 'application/json' }),
+    body: JSON.stringify({
+      providerId: 'local',
+      localRuntime: runtime,
+      offlineModelId: modelId,
+      projectId,
+      videoId,
+      mode: sourceImage ? 'image-to-video' : 'text-to-video',
+      sourceImage: sourceImage || undefined,
+      prompt: process.env.MULTIAI_REAL_INFERENCE_PROMPT || 'A cinematic validation shot: a red vintage car drives slowly along a quiet road at golden hour.',
+      durationSeconds: 1,
+      resolution: '480p',
+    }),
+  });
+  if (!enqueueRes.ok) {
+    const body = await enqueueRes.json().catch(() => ({}));
+    throw new Error(`Falha ao enfileirar job no orquestrador (HTTP ${enqueueRes.status}): ${body.error || 'erro desconhecido'}`);
+  }
+  const enqueued = await enqueueRes.json();
+  const jobId = enqueued?.jobs?.[0]?.id;
+  if (!jobId) {
+    throw new Error('Orquestrador não retornou ID do job enfileirado.');
+  }
+
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const pollRes = await fetch(`${baseUrl}/api/video-orchestrator/jobs?projectId=${encodeURIComponent(projectId)}`, {
+      headers: authHeaders(),
+    });
+    if (!pollRes.ok) {
+      throw new Error(`Falha ao consultar jobs do orquestrador (HTTP ${pollRes.status}).`);
+    }
+    const poll = await pollRes.json();
+    const job = (poll.jobs || []).find(item => item.id === jobId);
+    if (job?.status === 'succeeded') {
+      const outputPath = job.resultUrl || job.resultStorageUri || null;
+      if (!outputPath) {
+        throw new Error(`Job ${jobId} concluiu sem resultUrl/resultStorageUri.`);
+      }
+      return {
+        jobId,
+        outputPath,
+        assetId: job.resultAssetId || null,
+        raw: job,
+      };
+    }
+    if (job && ['failed', 'cancelled', 'interrupted'].includes(job.status)) {
+      throw new Error(`Job ${jobId} terminou em estado ${job.status}: ${job.error || 'sem detalhes'}`);
+    }
+    await new Promise(resolve => setTimeout(resolve, 1500));
+  }
+
+  await fetch(`${baseUrl}/api/video-orchestrator/jobs/${encodeURIComponent(jobId)}/cancel`, {
+    method: 'POST',
+    headers: authHeaders(),
+  }).catch(() => {});
+  throw new Error(`Timeout aguardando conclusão do job ${jobId} (${timeoutMs} ms).`);
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const modelId = String(process.env.MULTIAI_INTEGRATED_MODEL_ID || '').trim();
+  const runtime = String(process.env.MULTIAI_INTEGRATED_RUNTIME || 'diffusers').trim();
   const baseUrl = String(process.env.MULTIAI_SERVER_URL || 'http://127.0.0.1:3000').replace(/\/$/, '');
   const projectId = String(process.env.MULTIAI_INTEGRATED_PROJECT_ID || `homolog-${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '-');
+  const timeoutMs = Number(process.env.MULTIAI_INTEGRATED_TIMEOUT_MS || 15 * 60 * 1000);
   if (!modelId) {
     process.stderr.write('Configure MULTIAI_INTEGRATED_MODEL_ID (e opcionalmente MULTIAI_SERVER_URL, MULTIAI_INTEGRATED_PROJECT_ID, MULTIAI_SESSION_COOKIE) para executar a homologação integrada de produção.\n');
     process.exit(2);
@@ -238,7 +425,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const resourceManager = createResourceManager({ telemetry: () => collectHostMemoryTelemetry() });
   const report = await runIntegratedProductionFlow({
     modelId,
-    runtime: process.env.MULTIAI_INTEGRATED_RUNTIME || 'diffusers',
+    runtime,
     resourceManager,
     getInventory: async () => {
       const res = await fetch(`${baseUrl}/api/local-ai/inventory`, { headers: authHeaders() });
@@ -250,19 +437,17 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       if (!res.ok) throw new Error(`Falha ao verificar SHA-256 (HTTP ${res.status}).`);
       return res.json();
     },
-    generateVideo: async ({ modelId: id, runtime }) => {
-      const res = await fetch(`${baseUrl}/api/local-ai/test-generation`, {
-        method: 'POST',
-        headers: authHeaders({ 'content-type': 'application/json' }),
-        body: JSON.stringify({ modelId: id, runtime, projectId }),
-      });
-      if (!res.ok) throw new Error(`Falha na geração real (HTTP ${res.status}).`);
-      const data = await res.json();
-      const outputPath = data?.result?.resultUrl || data?.result?.resultStorageUri || data?.result?.outputPath || null;
-      return { outputPath, assetId: data?.result?.assetId || null, raw: data };
-    },
+    generateVideo: ({ modelId: id, runtime: rt }) => enqueueAndWaitOrchestratorJob({
+      baseUrl,
+      authHeaders,
+      projectId,
+      modelId: id,
+      runtime: rt,
+      sourceImage: process.env.MULTIAI_TEST_IMAGE || process.env.MULTIAI_REAL_INFERENCE_IMAGE_PATH || '',
+      timeoutMs,
+    }),
     validateMediaFile: target => verifyMediaWithFfprobe(target, { baseUrl, cookieHeader }),
-    registerResult: async ({ assetId, outputPath }) => {
+    registerResult: async ({ assetId, outputPath, verification }) => {
       const snapRes = await fetch(`${baseUrl}/api/project-data/snapshot?projectId=${encodeURIComponent(projectId)}`, { headers: authHeaders() });
       if (!snapRes.ok) throw new Error(`Falha ao consultar snapshot do projeto ${projectId} (HTTP ${snapRes.status}).`);
       const snap = await snapRes.json();
@@ -271,13 +456,23 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       if (!found) {
         throw new Error(`Asset gerado não encontrado em /api/project-data/snapshot para o projeto ${projectId}.`);
       }
-      return { id: found.id, persistedInProject: true, sourceUrl: found.sourceUrl };
+      if (Number.isFinite(found.sizeBytes) && Number.isFinite(verification?.sizeBytes) && found.sizeBytes !== verification.sizeBytes) {
+        throw new Error(`Tamanho persistido no snapshot (${found.sizeBytes} bytes) diverge do arquivo validado via ffprobe (${verification.sizeBytes} bytes).`);
+      }
+      return { id: found.id, persistedInProject: true, sourceUrl: found.sourceUrl, sizeBytes: found.sizeBytes ?? null };
     },
-    unloadRuntime: async () => {
-      await fetch(`${baseUrl}/api/local-ai/gguf/unload`, { method: 'POST', headers: authHeaders() }).catch(() => {});
-      await fetch(`${baseUrl}/api/local-ai/transformers/unload`, { method: 'POST', headers: authHeaders({ 'content-type': 'application/json' }), body: '{}' }).catch(() => {});
-    },
+    unloadRuntime: ({ modelId: id, runtime: rt }) => unloadTargetRuntime({
+      runtime: rt,
+      modelId: id,
+      baseUrl,
+      headers: authHeaders(),
+    }),
     getActiveWorkers: () => getActivePythonWorkers(),
+    getServerResources: async () => {
+      const res = await fetch(`${baseUrl}/api/local-ai/resources`, { headers: authHeaders() });
+      if (!res.ok) throw new Error(`Falha ao consultar recursos do servidor (HTTP ${res.status}).`);
+      return res.json();
+    },
   });
   process.stdout.write(JSON.stringify(report, null, 2) + '\n');
   if (!report.ok) process.exitCode = 1;
