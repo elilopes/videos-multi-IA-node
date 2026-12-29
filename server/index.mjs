@@ -1223,7 +1223,7 @@ server.headersTimeout = 60 * 1000;
       const method = String(input.method || 'resend');
       const recipient = String(input.email || '').trim().toLowerCase();
       if (!['resend', 'smtp'].includes(method)) return send(res, 400, { error: 'Escolha Resend ou SMTP para enviar o link.' });
-      if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(recipient) || recipient.length > 254) return send(res, 400, { error: 'Informe um endereço de e-mail válido para receber o link.' });
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient) || recipient.length > 254) return send(res, 400, { error: 'Informe um endereço de e-mail válido para receber o link.' });
       const vault = await readVault();
       let recoveryConfig = {};
       if (vault.passwordRecovery) {
