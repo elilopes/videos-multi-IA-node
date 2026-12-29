@@ -553,6 +553,7 @@ const resourceManager = createResourceManager({
   telemetry: () => collectHostMemoryTelemetry()
 });
 const localModelManager = createLocalModelManager();
+const localModelDownloadJobs = new Map();
 const { createNativeWorkflowService } = await import('./native-workflow-service.mjs');
 const { createWorkflow } = await import('./workflow-engine.mjs');
 const { convertWorkflowForImport } = await import('./workflow-import.mjs');
@@ -1370,8 +1371,28 @@ server.headersTimeout = 60 * 1000;
     }
 
     if (url.pathname === '/api/local/models/download' && req.method === 'POST') {
-      try { const input = await bodyJson(req, 8192); return send(res, 200, await localModelManager.download({ modelId: input.modelId, revision: input.revision, variant: input.variant })); }
-      catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao baixar modelo para a biblioteca nativa.', code: error.code || 'MODEL_DOWNLOAD_FAILED' }); }
+      try {
+        const input = await bodyJson(req, 8192);
+        const jobId = randomBytes(16).toString('hex');
+        const job = { id: jobId, modelId: String(input.modelId || ''), status: 'queued', phase: 'queued', percent: 0, completedFiles: 0, totalFiles: 0, completedBytes: 0, totalBytes: 0, currentFile: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+        localModelDownloadJobs.set(jobId, job);
+        setImmediate(async () => {
+          Object.assign(job, { status: 'running', phase: 'inspecting', updatedAt: new Date().toISOString() });
+          try {
+            const result = await localModelManager.download({ modelId: input.modelId, revision: input.revision, variant: input.variant, onProgress: progress => Object.assign(job, progress, { status: 'running', updatedAt: new Date().toISOString() }) });
+            Object.assign(job, { status: 'completed', phase: 'completed', percent: 100, result, updatedAt: new Date().toISOString() });
+          } catch (error) {
+            Object.assign(job, { status: 'failed', phase: 'failed', error: error.message || 'Falha ao baixar modelo.', code: error.code || 'MODEL_DOWNLOAD_FAILED', updatedAt: new Date().toISOString() });
+          }
+        });
+        return send(res, 202, { job });
+      } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao iniciar download do modelo.', code: error.code || 'MODEL_DOWNLOAD_FAILED' }); }
+    }
+    const localModelDownloadJobMatch = url.pathname.match(/^\\/api\\/local\\/models\\/downloads\\/([a-f0-9]{32})$/);
+    if (localModelDownloadJobMatch && req.method === 'GET') {
+      const job = localModelDownloadJobs.get(localModelDownloadJobMatch[1]);
+      if (!job) return send(res, 404, { error: 'Job de download não encontrado.' });
+      return send(res, 200, { job });
     }
     if (url.pathname === '/api/local/models' && req.method === 'GET') { try { return send(res, 200, { models: await localModelManager.list() }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao listar modelos locais.' }); } }
     const localModelRoute = url.pathname.match(/^\/api\/local\/models\/([a-z0-9][a-z0-9-]{0,63})(?:\/(verify|cleanup-partials|restore))?$/);
