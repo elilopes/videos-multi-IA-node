@@ -52,6 +52,7 @@ export function createNativeLlmRuntime({
   fetchImpl = fetch,
   readinessTimeoutMs = 30000,
   maxInstances = Number(process.env.MULTIAI_LLAMA_MAX_INSTANCES || 3),
+  maxResidentBytes = Number(process.env.MULTIAI_LLAMA_MAX_RESIDENT_BYTES || 0),
   now = () => new Date().toISOString()
 } = {}) {
   const root = path.resolve(modelsRoot);
@@ -165,6 +166,11 @@ export function createNativeLlmRuntime({
       if (task === 'vision' && await sha256(path.join(root, item.projector.file)) !== item.projector.sha256) throw Object.assign(new Error('Integridade SHA-256 do projetor multimodal inválida.'), { status: 409 });
       const limit = Math.max(1, Math.min(8, Number(maxInstances) || 3));
       if (instances.size + startingInstances.size >= limit) throw Object.assign(new Error('Limite de runtimes residentes atingido (' + limit + '). Descarregue uma instância ou aumente MULTIAI_LLAMA_MAX_INSTANCES após verificar a memória disponível.'), { status: 429 });
+      const estimatedModelBytes = (await fs.stat(item.path)).size;
+      const residentBytes = [...instances.values()].reduce((total, instance) => total + Number(instance.estimatedModelBytes || 0), 0);
+      if (Number(maxResidentBytes) > 0 && residentBytes + estimatedModelBytes > Number(maxResidentBytes)) {
+        throw Object.assign(new Error('Orçamento estimado de modelos GGUF residentes excedido. Descarregue uma instância ou ajuste MULTIAI_LLAMA_MAX_RESIDENT_BYTES.'), { status: 429, code: 'MODEL_MEMORY_BUDGET_EXCEEDED' });
+      }
       startingInstances.add(key);
       const port = await freePort(), args = ['--model', item.path, '--host', '127.0.0.1', '--port', String(port), '--ctx-size', String(Math.max(512, Math.min(131072, Number(contextSize) || 4096)))];
       args.push('--n-gpu-layers', gpuLayers === 'auto' ? 'auto' : String(Math.max(0, Math.min(999, Number(gpuLayers) || 0))));
@@ -181,7 +187,7 @@ export function createNativeLlmRuntime({
         await delay(100);
       }
       if (!ready) { child.kill('SIGTERM'); throw Object.assign(new Error(spawnError || stderr || 'llama-server não iniciou. Configure MULTIAI_LLAMA_SERVER_PATH com um executável llama-server compatível.'), { status: 503 }); }
-      const instance = { id: item.id, task, child, exited, baseUrl, startedAt: now(), lastUsedAt: now(), inFlight: 0 };
+      const instance = { id: item.id, task, child, exited, baseUrl, estimatedModelBytes, startedAt: now(), lastUsedAt: now(), inFlight: 0 };
       startingInstances.delete(key); instances.set(key, instance); child.once('exit', () => { if (instances.get(key)?.child === child) instances.delete(key); });
       return { loaded: true, model: item.id, task, baseUrl, quantization: item.quantization, alreadyLoaded: false };
     })();
@@ -252,8 +258,8 @@ export function createNativeLlmRuntime({
         child.once('exit', code => { clearTimeout(timer); resolve(code === 0); });
       });
     } catch {}
-    const resident = [...instances.values()].map(item => ({ id: item.id, task: item.task, baseUrl: item.baseUrl, startedAt: item.startedAt, lastUsedAt: item.lastUsedAt, inFlight: item.inFlight }));
-    return { engine: 'llama.cpp', executable, executableAvailable: binary, modelsRoot: root, maxInstances: Math.max(1, Math.min(8, Number(maxInstances) || 3)), instances: resident, loaded: resident[0] || null, ready: resident.length > 0, capabilities: { chat: true, vision: true, embeddings: true, audio: false } };
+    const resident = [...instances.values()].map(item => ({ id: item.id, task: item.task, baseUrl: item.baseUrl, estimatedModelBytes: item.estimatedModelBytes, startedAt: item.startedAt, lastUsedAt: item.lastUsedAt, inFlight: item.inFlight }));
+    return { engine: 'llama.cpp', executable, executableAvailable: binary, modelsRoot: root, maxInstances: Math.max(1, Math.min(8, Number(maxInstances) || 3)), maxResidentBytes: Math.max(0, Number(maxResidentBytes) || 0), estimatedResidentBytes: resident.reduce((total, item) => total + Number(item.estimatedModelBytes || 0), 0), instances: resident, loaded: resident[0] || null, ready: resident.length > 0, capabilities: { chat: true, vision: true, embeddings: true, audio: false } };
   }
   process.once('exit', () => { for (const item of instances.values()) if (item.child.exitCode === null) item.child.kill('SIGTERM'); });
   return { importModel, importProjector, listModels, validateModel, loadModel, unloadModel, chat, embeddings, status };
