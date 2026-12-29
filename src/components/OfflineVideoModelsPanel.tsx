@@ -45,7 +45,7 @@ export default function OfflineVideoModelsPanel({onNotice}:{onNotice:(message:st
   if(!target)return;setBusy(action+':'+target.id);setError('');
   try{
    if(action==='download'){
-    const response=await fetch('/api/local/models/download',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({modelId:target.id,variant})});
+    const response=await fetch('/api/local/models/download',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({modelId:target.id,variant:target.id===selected?.id?variant:'default'})});
     await readApiJson(response);onNotice('Snapshot oficial baixado e verificado: '+target.id+'.');await refresh();return;
    }
    if(action==='prepare'){
@@ -77,7 +77,7 @@ export default function OfflineVideoModelsPanel({onNotice}:{onNotice:(message:st
   {selected&&<div className="studio-panel" style={{display:'grid',gap:10}}><div style={{display:'flex',justifyContent:'space-between',gap:10}}><div><h3>{selected.family} · {selected.variant}</h3><p>{selected.description}</p></div><button className="icon-button" onClick={()=>setSelected(null)}><X size={16}/></button></div>
    <label>Runtime<select value={runtime} onChange={event=>chooseRuntime(selected,event.target.value as Runtime)}>{selected.runtimes.map(item=><option key={item} value={item}>{item==='diffusers'?'PyTorch + Diffusers':'Adaptador nativo do modelo'}</option>)}</select></label>
    <label>Variante<input value={variant} onChange={event=>setVariant(event.target.value)} placeholder="default, t2v, i2v…"/></label>
-   <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button className="primary-button" disabled={!!busy} onClick={()=>void request('download')}>{busy==='download'?<LoaderCircle size={14}/> :<Download size={14}/>} Baixar pesos oficiais</button><button className="secondary-button" disabled={!!busy} onClick={()=>void request('prepare')}>{busy==='prepare'?<LoaderCircle size={14}/>:<Cpu size={14}/>} Preparar runtime</button><button className="secondary-button" disabled={!!busy} onClick={()=>void request('validate')}>{busy==='validate'?<LoaderCircle size={14}/>:<CheckCircle2 size={14}/>} Validar</button></div>
+   <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button className="primary-button" disabled={!!busy} onClick={()=>void request('download')}>{busy==='download:'+selected.id?<LoaderCircle size={14}/> :<Download size={14}/>} Baixar pesos oficiais</button><button className="secondary-button" disabled={!!busy} onClick={()=>void request('prepare')}>{busy==='prepare:'+selected.id?<LoaderCircle size={14}/>:<Cpu size={14}/>} Preparar runtime</button><button className="secondary-button" disabled={!!busy} onClick={()=>void request('validate')}>{busy==='validate:'+selected.id?<LoaderCircle size={14}/>:<CheckCircle2 size={14}/>} Validar</button></div>
    <div><strong>Requisitos</strong><p>{selected.limitations.join(' ')}</p></div>
    <div><strong>Downloads oficiais</strong>{selected.downloads.map(item=><p key={item.url}><a href={item.url} target="_blank" rel="noreferrer">{item.label} <ExternalLink size={12}/></a></p>)}</div>
   </div>}
