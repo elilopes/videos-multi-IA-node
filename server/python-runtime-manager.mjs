@@ -245,11 +245,11 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
  }
 
  async function provision(options={}){
-  const signal=options.signal;
+  const signal=options.signal;const report=(phase,label,details={})=>options.onProgress?.({phase,label,details,updatedAt:new Date().toISOString()});report('python-detect','Detectando ambientes Python existentes');
   if(provisionPromise)return waitForProvision(provisionPromise,options.signal);
   provisionPromise=(async()=>{
    const current=await detect({refresh:true});
-   if(current.compatible&&(process.env.MULTIAI_PYTHON_PREFERENCE!=='isolated'||current.selected?.managedEnvironment))return {...current,provisioning:current.selected?.managedEnvironment?'reused-isolated':'reused-existing'};
+   if(current.compatible&&(process.env.MULTIAI_PYTHON_PREFERENCE!=='isolated'||current.selected?.managedEnvironment)){report('python-reuse','Reutilizando ambiente Python compatível',{python:current.selected?.executable});return {...current,provisioning:current.selected?.managedEnvironment?'reused-isolated':'reused-existing'};}
    if(['android','ios'].includes(process.platform)||process.arch==='ia32'||process.arch==='arm')
     throw Object.assign(new Error('Provisionamento Diffusers indisponível nesta arquitetura/plataforma. Use um backend local compatível ou provedores online.'),{status:501,code:'DIFFUSERS_PLATFORM_UNSUPPORTED',details:current});
    if(process.env.MULTIAI_AUTO_PROVISION_PYTHON==='false')
@@ -257,6 +257,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
    const baseCandidate=current.pythonCandidates.find(item=>item.available&&isSupportedPythonVersion(item.python));
    let base=baseCandidate?.executable;
    if(!base){
+    report('python-bootstrap','Instalando Python 3.12 por meio do uv');
     try{
      let useNpxFallback=false;
      try{await run(uvCommand,['--version'],20000,'',signal,runtimeEnv);}
@@ -270,13 +271,18 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
      if(!isSupportedPythonVersion(probe.stdout.trim()))throw new Error('Versão Python provisionada incompatível.');
     }catch(error){throw Object.assign(new Error('Não foi encontrado Python compatível e o bootstrap por uv falhou: '+String(error.message||error)+'. Instale uv ou configure MULTIAI_PYTHON.'),{status:503,code:'PYTHON_BOOTSTRAP_UNAVAILABLE',details:current});}
    }
+   report('python-venv','Criando ambiente virtual isolado',{path:envPath});
    await fs.mkdir(path.dirname(envPath),{recursive:true});
    await Promise.all(Object.values(runtimeEnv).map(directory=>fs.mkdir(directory,{recursive:true})));
    await run(base,['-m','venv',envPath],600000,'',signal,runtimeEnv);
+   report('python-tooling','Atualizando pip e ferramentas de instalação');
    await run(envPython,['-m','pip','install','--cache-dir',runtimeEnv.PIP_CACHE_DIR,'--disable-pip-version-check','--upgrade','pip'],1200000,'',signal,runtimeEnv);
    const plan=buildPythonInstallPlan({cacheDir:runtimeEnv.PIP_CACHE_DIR,torchIndexUrl:process.env.MULTIAI_TORCH_INDEX_URL||'',platform:process.platform,installBitsAndBytes:process.env.MULTIAI_INSTALL_BITSANDBYTES==='true',torchPackage:process.env.MULTIAI_TORCH_PACKAGE||'torch',torchvisionPackage:process.env.MULTIAI_TORCHVISION_PACKAGE||'torchvision'});
+   report('python-torch','Instalando PyTorch e componentes de aceleração',{packages:plan.torchArgs.slice(-4)});
    await run(envPython,plan.torchArgs,7200000,'',signal,runtimeEnv);
+   report('python-packages','Instalando Diffusers e bibliotecas de inferência');
    await run(envPython,plan.runtimeArgs,7200000,'',signal,runtimeEnv);
+   report('python-validate','Validando PyTorch, Diffusers e dispositivos disponíveis');
    cached=null;
    const installed=await detect({refresh:true});
    if(!installed.compatible)throw Object.assign(new Error('O ambiente isolado foi criado, mas a validação final de PyTorch/Diffusers falhou.'),{status:503,code:'DIFFUSERS_PROVISIONING_VALIDATION_FAILED',details:installed});
