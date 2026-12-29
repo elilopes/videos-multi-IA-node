@@ -1388,7 +1388,7 @@ server.headersTimeout = 60 * 1000;
         return send(res, 202, { job });
       } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao iniciar download do modelo.', code: error.code || 'MODEL_DOWNLOAD_FAILED' }); }
     }
-    const localModelDownloadJobMatch = url.pathname.match(/^\\/api\\/local\\/models\\/downloads\\/([a-f0-9]{32})$/);
+    const localModelDownloadJobMatch = url.pathname.match(/^\/api\/local\/models\/downloads\/([a-f0-9]{32})$/);
     if (localModelDownloadJobMatch && req.method === 'GET') {
       const job = localModelDownloadJobs.get(localModelDownloadJobMatch[1]);
       if (!job) return send(res, 404, { error: 'Job de download não encontrado.' });
