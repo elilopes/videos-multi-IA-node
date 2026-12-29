@@ -196,3 +196,54 @@ test('Diffusers adapter reuses shared Python environment and delegates inference
   await rm(dir,{recursive:true,force:true});
  }
 });
+
+test('LoRA API enforces expectedSha256, rejects leading-dot names, detects tampering, and flags .partial weights', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-lora-sha-'));
+  const previousData = process.env.MULTIAI_LOCAL_AI_PATH;
+  const previousModels = process.env.MULTIAI_MODELS_PATH;
+  process.env.MULTIAI_LOCAL_AI_PATH = path.join(dir, 'runtime');
+  process.env.MULTIAI_MODELS_PATH = path.join(dir, 'models');
+  try {
+    const { createLocalVideoRuntime } = await import('./local-video-runtime.mjs?lora-sha=' + randomUUID());
+    const runtime = createLocalVideoRuntime();
+    const payload = Buffer.from('verified-lora-weights');
+    const goodHash = createHash('sha256').update(payload).digest('hex');
+    let response;
+    const send = (_res, status, data) => { response = { status, data }; };
+
+    await runtime.handle({ method: 'POST' }, {}, new URL('http://localhost/api/local-ai/loras'), {
+      readJson: async () => ({ modelId: 'cog5', filename: '.hidden.safetensors', data: 'data:application/octet-stream;base64,' + payload.toString('base64') }),
+      send
+    });
+    assert.equal(response.status, 400);
+
+    await runtime.handle({ method: 'POST' }, {}, new URL('http://localhost/api/local-ai/loras'), {
+      readJson: async () => ({ modelId: 'cog5', filename: 'good.safetensors', expectedSha256: 'f'.repeat(64), data: 'data:application/octet-stream;base64,' + payload.toString('base64') }),
+      send
+    });
+    assert.equal(response.status, 409);
+
+    await runtime.handle({ method: 'POST' }, {}, new URL('http://localhost/api/local-ai/loras'), {
+      readJson: async () => ({ modelId: 'cog5', filename: 'good.safetensors', expectedSha256: goodHash, data: 'data:application/octet-stream;base64,' + payload.toString('base64') }),
+      send
+    });
+    assert.equal(response.status, 201);
+    assert.equal(response.data.result.integrity, 'verified');
+
+    await writeFile(path.join(dir, 'models', 'cog5', 'loras', 'good.safetensors'), Buffer.from('tampered!'));
+    await runtime.handle({ method: 'GET' }, {}, new URL('http://localhost/api/local-ai/loras?modelId=cog5'), { send });
+    assert.equal(response.status, 200);
+    assert.equal(response.data.files[0].integrity, 'tampered');
+    assert.equal(response.data.files[0].valid, false);
+
+    await writeFile(path.join(dir, 'models', 'cog5', 'model.safetensors.partial'), Buffer.from('part'));
+    const report = await runtime.validate({ modelId: 'cog5', runtime: 'diffusers' });
+    assert.equal(report.weights.hasIncompleteDownloads, true);
+    assert.deepEqual(report.weights.partialFiles, ['model.safetensors.partial']);
+  } finally {
+    if (previousData === undefined) delete process.env.MULTIAI_LOCAL_AI_PATH; else process.env.MULTIAI_LOCAL_AI_PATH = previousData;
+    if (previousModels === undefined) delete process.env.MULTIAI_MODELS_PATH; else process.env.MULTIAI_MODELS_PATH = previousModels;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+

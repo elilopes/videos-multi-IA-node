@@ -38,6 +38,8 @@ export function createTransformersRuntime({ pythonRuntimeManager, resourceManage
   if (!pythonRuntimeManager) throw new Error('O gerenciador central de perfis Python é obrigatório para Transformers.');
   const root = path.resolve(modelsRoot), registryPath = path.join(root, 'registry.json');
   let profilePromise = null;
+  const loadPromises = new Map();
+  const loadedKeys = new Set();
   const idOf = value => {
     const id = String(value || '').trim().toLowerCase();
     if (!SAFE_ID.test(id)) throw Object.assign(new Error('ID de modelo Transformers inválido.'), { status: 400 });
@@ -125,7 +127,8 @@ export function createTransformersRuntime({ pythonRuntimeManager, resourceManage
     const destination = path.join(root, key);
     const result = await invoke('download', { repoId, revision, destination }, { timeout: 0 });
     if (!insideRoot(path.resolve(result.path))) throw Object.assign(new Error('O download retornou um caminho fora da biblioteca de modelos.'), { status: 500 });
-    return recordModel({ id: key, name: name || repoId, modelPath: destination, repoId, revision, source: 'huggingface' });
+    const resolvedRevision = result.revision || revision;
+    return recordModel({ id: key, name: name || repoId, modelPath: destination, repoId, revision: resolvedRevision, source: 'huggingface' });
   }
   async function listModels() {
     const data = await readRegistry(), result = [];
@@ -177,45 +180,103 @@ export function createTransformersRuntime({ pythonRuntimeManager, resourceManage
     return { id: key, valid, integrity: valid ? 'verified' : 'failed', modelType: config.model_type || null, architectures: config.architectures || [], weightFiles: checks, checkedAt: new Date().toISOString() };
   }
   async function load({ id, task = 'text-generation', device = 'auto', dtype = 'auto' }) {
-    const key = idOf(id), item = (await readRegistry()).models.find(model => model.id === key);
-    if (!item) throw Object.assign(new Error('Modelo Transformers não registrado.'), { status: 404 });
-    const valid = await validateModel(key);
-    if (!valid.valid) throw Object.assign(new Error('Modelo Transformers sem pesos válidos.'), { status: 409 });
-    const reservationId = 'transformers:' + key + ':' + task;
-    if (resourceManager) await resourceManager.reserve({ id: reservationId, runtime: 'transformers', modelId: key, device: device === 'cpu' ? 'cpu' : 'gpu', estimatedBytes: Math.max(1, Number(item.sizeBytes || 0)), metadata: { task, dtype } });
-    try {
-      const result = await invoke('load', { modelPath: item.modelPath, task, device, dtype });
-      const resident = (result.residentModels || result.resident || []).find?.(model => model.modelPath === item.modelPath || model.id === key);
-      if (resident && Number.isFinite(Number(resident.allocatedBytes))) resourceManager?.reconcile(reservationId, { allocatedBytes: Number(resident.allocatedBytes), reservedBytes: resident.reservedBytes });
-      return result;
-    } catch (error) { resourceManager?.release(reservationId); throw error; }
+    const key = idOf(id);
+    const loadKey = key + ':' + task;
+    if (loadPromises.has(loadKey)) return loadPromises.get(loadKey);
+    const pending = (async () => {
+      const item = (await readRegistry()).models.find(model => model.id === key);
+      if (!item) throw Object.assign(new Error('Modelo Transformers não registrado.'), { status: 404 });
+      const valid = await validateModel(key);
+      if (!valid.valid) throw Object.assign(new Error('Modelo Transformers sem pesos válidos.'), { status: 409 });
+      const reservationId = 'transformers:' + loadKey;
+      const knownBytes = Number(item.sizeBytes);
+      const hasEstimate = Number.isSafeInteger(knownBytes) && knownBytes > 0;
+      const targetDevice = String(device || 'auto').toLowerCase();
+      if (resourceManager) {
+        await resourceManager.reserve({
+          id: reservationId,
+          runtime: 'transformers',
+          modelId: key,
+          device: targetDevice,
+          estimatedBytes: hasEstimate ? knownBytes : null,
+          estimationStatus: hasEstimate ? 'file-size' : 'unavailable',
+          metadata: { task, dtype }
+        });
+      }
+      try {
+        const result = await invoke('load', { modelPath: item.modelPath, task, device: targetDevice, dtype });
+        loadedKeys.add(loadKey);
+        const residentList = Array.isArray(result.residentModels) ? result.residentModels : (Array.isArray(result.resident) ? result.resident : []);
+        const resident = residentList.find(model => model.modelPath === item.modelPath || model.id === key || String(model.key || '').endsWith('::' + task));
+        if (resourceManager) {
+          const allocated = resident && resident.allocatedBytes !== null && resident.allocatedBytes !== undefined && Number.isFinite(Number(resident.allocatedBytes))
+            ? Number(resident.allocatedBytes)
+            : null;
+          const reserved = resident && resident.reservedBytes !== null && resident.reservedBytes !== undefined && Number.isFinite(Number(resident.reservedBytes))
+            ? Number(resident.reservedBytes)
+            : null;
+          const rss = resident && resident.processRssBytes !== null && resident.processRssBytes !== undefined && Number.isFinite(Number(resident.processRssBytes))
+            ? Number(resident.processRssBytes)
+            : (result.memory && Number.isFinite(Number(result.memory.processRssBytes)) ? Number(result.memory.processRssBytes) : null);
+          resourceManager.reconcile(reservationId, {
+            allocatedBytes: allocated,
+            reservedBytes: reserved,
+            processRssBytes: rss,
+            device: result.device || targetDevice,
+            source: resident?.measurementSource || (rss !== null ? 'psutil-rss-process' : 'unavailable')
+          });
+        }
+        return result;
+      } catch (error) {
+        loadedKeys.delete(loadKey);
+        resourceManager?.release(reservationId);
+        throw error;
+      }
+    })();
+    loadPromises.set(loadKey, pending);
+    try { return await pending; }
+    finally { if (loadPromises.get(loadKey) === pending) loadPromises.delete(loadKey); }
   }
   async function unload({ id, task } = {}) {
     const profile = await pythonRuntimeManager.getProfile(PROFILE_ID);
     if (!profile) return { unloaded: 0, resident: 0 };
+    const safeId = id ? idOf(id) : null;
     let modelPath = null;
-    if (id) modelPath = (await readRegistry()).models.find(item => item.id === idOf(id))?.modelPath || null;
+    if (safeId) modelPath = (await readRegistry()).models.find(item => item.id === safeId)?.modelPath || null;
     const result = await invoke('unload', { modelPath, task });
-    if (resourceManager) {
-      if (id && task) resourceManager.release('transformers:' + idOf(id) + ':' + task);
-      else if (id) { for (const key of ['text-generation','vision','embeddings','feature-extraction']) resourceManager.release('transformers:' + idOf(id) + ':' + key); }
-      else resourceManager.releaseRuntime('transformers');
+    if (safeId && task) {
+      loadedKeys.delete(safeId + ':' + task);
+      resourceManager?.release('transformers:' + safeId + ':' + task);
+    } else if (safeId) {
+      for (const key of ['text-generation', 'vision', 'embeddings', 'feature-extraction']) {
+        loadedKeys.delete(safeId + ':' + key);
+        resourceManager?.release('transformers:' + safeId + ':' + key);
+      }
+    } else {
+      loadedKeys.clear();
+      resourceManager?.releaseRuntime('transformers');
     }
     return result;
   }
-  async function generate({ id, prompt, maxTokens = 512, temperature = 0.7, device = 'auto', dtype = 'auto' }) {
-    const key = idOf(id), item = (await readRegistry()).models.find(model => model.id === key);
+  async function ensureLoaded(id, task, device, dtype) {
+    const key = idOf(id);
+    if (!loadedKeys.has(key + ':' + task) || !resourceManager?.has?.('transformers:' + key + ':' + task)) {
+      await load({ id: key, task, device, dtype });
+    }
+    const item = (await readRegistry()).models.find(model => model.id === key);
     if (!item) throw Object.assign(new Error('Modelo Transformers não registrado.'), { status: 404 });
+    return item;
+  }
+  async function generate({ id, prompt, maxTokens = 512, temperature = 0.7, device = 'auto', dtype = 'auto' }) {
+    const item = await ensureLoaded(id, 'text-generation', device, dtype);
     return invoke('generate', { modelPath: item.modelPath, prompt, maxTokens, temperature, device, dtype }, { timeout: 600000 });
   }
   async function embeddings({ id, input, device = 'auto', dtype = 'auto' }) {
-    const key = idOf(id), item = (await readRegistry()).models.find(model => model.id === key);
-    if (!item) throw Object.assign(new Error('Modelo Transformers não registrado.'), { status: 404 });
+    const item = await ensureLoaded(id, 'embeddings', device, dtype);
     return invoke('embeddings', { modelPath: item.modelPath, input, device, dtype }, { timeout: 600000 });
   }
   async function vision({ id, imageBase64, prompt, maxTokens = 256, device = 'auto', dtype = 'auto' }) {
-    const key = idOf(id), item = (await readRegistry()).models.find(model => model.id === key);
-    if (!item) throw Object.assign(new Error('Modelo Transformers não registrado.'), { status: 404 });
+    const item = await ensureLoaded(id, 'vision', device, dtype);
     return invoke('vision', { modelPath: item.modelPath, imageBase64, prompt, maxTokens, device, dtype }, { timeout: 600000 });
   }
   async function status() {

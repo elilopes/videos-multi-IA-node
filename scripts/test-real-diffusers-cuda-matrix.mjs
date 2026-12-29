@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createPythonRuntimeManager } from '../server/python-runtime-manager.mjs';
+import { createResourceManager } from '../server/resource-manager.mjs';
 
 const root = process.cwd();
 const manifestPath = path.resolve(process.env.MULTIAI_GPU_TEST_MATRIX_FILE || '');
@@ -57,7 +58,8 @@ function validateCase(item) {
   }
   if (id === 'svd' && !item.imagePath) throw new Error('svd: exige imagePath real.');
 }
-const runtime = createPythonRuntimeManager({ projectRoot: root, modelsRoot });
+const resourceManager = createResourceManager();
+const runtime = createPythonRuntimeManager({ projectRoot: root, modelsRoot, resourceManager });
 let state = await runtime.detect();
 if (!state.compatible) state = await runtime.provision();
 if (!state.compatible) throw new Error('Ambiente Python/PyTorch/Diffusers incompatível.');
@@ -112,26 +114,31 @@ for (const id of requiredCases) {
     if (!stream || !(Number(stream.width) > 0) || !(Number(stream.height) > 0) || !(frameCount > 0)) {
       throw new Error('Inferência não gerou um vídeo com stream e frames válidos.');
     }
+    const memorySnapshot = await resourceManager.snapshot();
     results.push({
       id, status: 'passed', startedAt, finishedAt: new Date().toISOString(),
       modelId: item.modelId, pipelineClass: generated.pipelineClass, device: generated.device,
       torch, diffusers, width: Number(stream.width), height: Number(stream.height),
       frames: frameCount, output: videoPath, compatibility: generated.compatibility || [],
       controlAdapter: generated.controlAdapter || 'not-applicable: upstream pipeline has no registered control contract',
-      loraCount: loras.length, vaePath
+      loraCount: loras.length, vaePath, memorySnapshot
     });
   } catch (error) {
     results.push({ id, status: 'failed', startedAt, finishedAt: new Date().toISOString(), error: String(error?.stack || error) });
   }
 }
+await runtime.unload().catch(() => {});
+const finalResources = await resourceManager.snapshot();
 const report = {
-  schemaVersion: 1, createdAt: new Date().toISOString(), device: 'cuda',
+  schemaVersion: 2, createdAt: new Date().toISOString(), device: 'cuda',
   gpu: state.selected?.cuda || null, torch, diffusers,
   requiredCases, results,
+  leakedReservations: finalResources.reservations.length,
+  finalResources,
   passed: results.filter(item => item.status === 'passed').length,
-  failed: results.filter(item => item.status === 'failed').length
+  failed: results.filter(item => item.status === 'failed').length + (finalResources.reservations.length ? 1 : 0)
 };
 const reportPath = path.join(outputRoot, 'cuda-diffusers-matrix-report.json');
 await fs.writeFile(reportPath, JSON.stringify(report, null, 2) + '\n');
-process.stdout.write(JSON.stringify({ reportPath, passed: report.passed, failed: report.failed, gpu: report.gpu }, null, 2) + '\n');
+process.stdout.write(JSON.stringify({ reportPath, passed: report.passed, failed: report.failed, leakedReservations: report.leakedReservations, gpu: report.gpu }, null, 2) + '\n');
 if (report.failed) process.exitCode = 1;

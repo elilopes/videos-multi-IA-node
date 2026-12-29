@@ -1,18 +1,20 @@
 import { readFile } from 'node:fs/promises';
 import { createNativeLlmRuntime } from '../server/native-llm-runtime.mjs';
+import { createResourceManager } from '../server/resource-manager.mjs';
 
 const required = ['MULTIAI_GGUF_CHAT_MODEL', 'MULTIAI_GGUF_VISION_MODEL', 'MULTIAI_GGUF_EMBEDDING_MODEL'];
 const missing = required.filter(key => !process.env[key]);
 if (missing.length) {
-  process.stderr.write('Configure as variáveis obrigatórias: ' + missing.join(', ') + '\\n');
+  process.stderr.write('Configure as variáveis obrigatórias: ' + missing.join(', ') + '\n');
   process.exit(2);
 }
 const imagePath = process.env.MULTIAI_GGUF_TEST_IMAGE;
 if (!imagePath) {
-  process.stderr.write('Configure MULTIAI_GGUF_TEST_IMAGE com uma imagem PNG, JPEG ou WebP de teste.\\n');
+  process.stderr.write('Configure MULTIAI_GGUF_TEST_IMAGE com uma imagem PNG, JPEG ou WebP de teste.\n');
   process.exit(2);
 }
-const runtime = createNativeLlmRuntime();
+const resourceManager = createResourceManager();
+const runtime = createNativeLlmRuntime({ resourceManager });
 const results = [];
 const check = (name, fn) => fn().then(value => results.push({ name, status: 'passed', ...value })).catch(error => { results.push({ name, status: 'failed', error: error.message }); });
 try {
@@ -47,5 +49,7 @@ try {
 } finally {
   await runtime.unloadModel().catch(() => {});
 }
-process.stdout.write(JSON.stringify({ suite: 'real-gguf-multimodal', results, passed: results.filter(item => item.status === 'passed').length, failed: results.filter(item => item.status === 'failed').length }, null, 2) + '\\n');
-if (results.some(item => item.status === 'failed')) process.exitCode = 1;
+const finalResources = await resourceManager.snapshot();
+const leakedReservations = finalResources.reservations.length;
+process.stdout.write(JSON.stringify({ suite: 'real-gguf-multimodal', results, leakedReservations, passed: results.filter(item => item.status === 'passed').length, failed: results.filter(item => item.status === 'failed').length + (leakedReservations ? 1 : 0) }, null, 2) + '\n');
+if (results.some(item => item.status === 'failed') || leakedReservations > 0) process.exitCode = 1;

@@ -91,12 +91,18 @@ try {
 
   const resident = await request('/api/local-ai/transformers/status');
   assert.ok((resident.resident || 0) >= 2, 'Visão e embeddings não permaneceram residentes simultaneamente.');
-  results.residency = { resident: resident.resident, maxResident: resident.maxResident, residentModels: resident.residentModels || [], cudaDevices: resident.cudaDevices || [], ram: resident.ram || null };
+  results.residency = { resident: resident.resident, maxResident: resident.maxResident, residentModels: resident.residentModels || [], resourceManager: resident.resourceManager || null, cudaDevices: resident.cudaDevices || [], ram: resident.ram || null };
 } finally {
   for (const item of loaded.reverse()) {
     await request('/api/local-ai/transformers/' + encodeURIComponent(item.id) + '/unload', { task: item.task }).catch(error => {
       console.error('Falha ao descarregar ' + item.id + ': ' + error.message);
     });
+  }
+  const after = await request('/api/local-ai/transformers/status').catch(() => null);
+  results.afterUnload = after ? { resident: after.resident || 0, resourceManagerReservations: (after.resourceManager?.reservations || []).length } : null;
+  if (after && (after.resourceManager?.reservations || []).some(r => r.runtime === 'transformers')) {
+    console.error('Vazamento de reserva Transformers detectado após unload.');
+    process.exitCode = 1;
   }
 }
 console.log(JSON.stringify({ suite: 'real-transformers-text-vision-embeddings', results }, null, 2));

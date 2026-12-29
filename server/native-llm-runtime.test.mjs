@@ -126,3 +126,57 @@ test('enforces estimated GGUF resident-byte budgets before starting a model serv
   assert.equal(status.maxResidentBytes,23);
  }finally{await rm(f.dir,{recursive:true,force:true});}
 });
+
+test('prevents concurrent loads from exceeding maxInstances and releases reservations on spawn failure', async () => {
+  const { createResourceManager } = await import('./resource-manager.mjs');
+  const f = await fixture();
+  const resourceManager = createResourceManager({ budgets: { ramBytes: 10000, vramBytes: 10000 } });
+  try {
+    const runtime = createNativeLlmRuntime({
+      modelsRoot: f.root,
+      maxInstances: 1,
+      readinessTimeoutMs: 500,
+      resourceManager,
+      spawnImpl: () => { throw new Error('spawn failed'); },
+      fetchImpl: async () => ({ ok: true, status: 200 })
+    });
+    await runtime.importModel({ sourcePath: f.source, id: 'race-a' });
+    await runtime.importModel({ sourcePath: f.source, id: 'race-b' });
+    const outcomes = await Promise.allSettled([
+      runtime.loadModel({ id: 'race-a', task: 'chat' }),
+      runtime.loadModel({ id: 'race-b', task: 'chat' })
+    ]);
+    assert.equal(outcomes.filter(o => o.status === 'rejected').length, 2);
+    assert.ok(outcomes.some(o => o.status === 'rejected' && o.reason.status === 429), 'second concurrent load must be rejected before exceeding maxInstances');
+    assert.ok(outcomes.some(o => o.status === 'rejected' && /spawn failed/.test(o.reason.message)));
+    const snapshot = await resourceManager.snapshot();
+    assert.equal(snapshot.reservations.length, 0, 'failed spawn must not leak shared resource reservation');
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test('includes multimodal projector size in shared resource reservation for vision tasks', async () => {
+  const { createResourceManager } = await import('./resource-manager.mjs');
+  const f = await fixture();
+  const resourceManager = createResourceManager({ budgets: { vramBytes: 10000 } });
+  try {
+    const runtime = createNativeLlmRuntime({
+      modelsRoot: f.root,
+      readinessTimeoutMs: 1000,
+      resourceManager,
+      spawnImpl: (_exe, args) => { const child = fakeProcess(); if (args[0] === '--version') queueMicrotask(() => child.emit('exit', 0, null)); return child; },
+      fetchImpl: async () => ({ ok: true, status: 200 })
+    });
+    await runtime.importModel({ sourcePath: f.source, id: 'vision-mem' });
+    await runtime.importProjector({ modelId: 'vision-mem', sourcePath: f.source });
+    const loaded = await runtime.loadModel({ id: 'vision-mem', task: 'vision', device: 'mps' });
+    assert.equal(loaded.estimatedModelBytes, 48);
+    assert.equal(loaded.device, 'mps');
+    const reservation = resourceManager.get('llama.cpp:vision-mem:vision');
+    assert.equal(reservation.estimatedBytes, 48);
+    assert.equal(reservation.estimationStatus, 'file-size');
+    assert.equal(reservation.device, 'mps');
+    await runtime.unloadModel();
+    assert.equal((await resourceManager.snapshot()).reservations.length, 0);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+

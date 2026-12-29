@@ -37,3 +37,47 @@ test('rejects unsafe IDs and model folders without valid weights', async () => {
     await assert.rejects(() => runtime.registerLocal({ id: 'no-weights', modelPath }), /Nenhum peso/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('never reserves an artificial 1-byte estimate when registry sizeBytes is unavailable', async () => {
+  const { readFile, writeFile: write } = await import('node:fs/promises');
+  const { createResourceManager } = await import('./resource-manager.mjs');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'multiai-transformers-est-'));
+  const modelPath = path.join(root, 'checkpoint');
+  const libPath = path.join(root, 'library');
+  try {
+    await mkdir(modelPath);
+    await writeFile(path.join(modelPath, 'config.json'), JSON.stringify({ model_type: 'llama' }));
+    await writeFile(path.join(modelPath, 'model.safetensors'), Buffer.from('weights-data'));
+    const resourceManager = createResourceManager({ budgets: { ramBytes: 10000 } });
+    const pythonRuntimeManager = {
+      provisionProfile: async () => ({ pythonPath: '/nonexistent/python' }),
+      runProfile: async () => { throw new Error('worker unavailable'); },
+      getProfile: async () => null
+    };
+    const runtime = createTransformersRuntime({ pythonRuntimeManager, resourceManager, modelsRoot: libPath });
+    await runtime.registerLocal({ id: 'unknown-size', modelPath });
+    const registryFile = path.join(libPath, 'registry.json');
+    const registry = JSON.parse(await readFile(registryFile, 'utf8'));
+    registry.models[0].sizeBytes = null;
+    await write(registryFile, JSON.stringify(registry, null, 2));
+    const originalReserve = resourceManager.reserve;
+    let captured = null;
+    resourceManager.reserve = async args => { captured = args; return originalReserve(args); };
+    await assert.rejects(() => runtime.load({ id: 'unknown-size', task: 'text-generation', device: 'cpu' }));
+    assert.equal(captured.estimatedBytes, null);
+    assert.equal(captured.estimationStatus, 'unavailable');
+    assert.equal((await resourceManager.snapshot()).reservations.length, 0, 'failed load must release reservation');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('transformers worker tracks estimatedWeightBytes, validates MPS, and clears caches on unload', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const worker = await readFile(new URL('./python/transformers_llm_worker.py', import.meta.url), 'utf8');
+  assert.ok(worker.includes('torch.mps.empty_cache()'));
+  assert.ok(worker.includes('gc.collect()'));
+  assert.ok(worker.includes('Apple MPS foi solicitado, mas não está disponível'));
+  assert.ok(!worker.includes('CACHE[key] = {"model": model, "tokenizer": tokenizer, "task": task, "lastUsed"'));
+  assert.ok(worker.includes('current_allocated_memory'));
+  assert.ok(worker.includes('measurementScope'));
+});
+

@@ -26,7 +26,7 @@ def model_key(path, task):
     return str(Path(path).resolve()) + "::" + task
 
 def unload(key=None):
-    import torch
+    import gc, torch
     if key and isinstance(key, tuple):
         keys = [item for item in CACHE if item.startswith(key[0] + "::") and (key[1] is None or item.endswith("::" + key[1]))]
     else:
@@ -37,36 +37,72 @@ def unload(key=None):
         if record:
             del record
             removed.append(item)
+    gc.collect()
     if torch.cuda.is_available():
+        if hasattr(torch.cuda, "synchronize"):
+            torch.cuda.synchronize()
         torch.cuda.empty_cache()
+        if hasattr(torch.cuda, "ipc_collect"):
+            torch.cuda.ipc_collect()
     if hasattr(torch, "xpu") and torch.xpu.is_available():
+        if hasattr(torch.xpu, "synchronize"):
+            torch.xpu.synchronize()
         torch.xpu.empty_cache()
-    return {"unloaded": len(removed), "resident": len(CACHE)}
+    if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available() and hasattr(torch, "mps"):
+        if hasattr(torch.mps, "synchronize"):
+            torch.mps.synchronize()
+        torch.mps.empty_cache()
+    return {"unloaded": len(removed), "unloadedKeys": removed, "resident": len(CACHE), "residentModels": resident_snapshot(), "memory": hardware_snapshot(torch)}
+
+def _load_response(torch, model_path, task, device_str, already_loaded=False, sentence_transformer=False):
+    hw = hardware_snapshot(torch)
+    payload = {
+        "loaded": True,
+        "alreadyLoaded": already_loaded,
+        "modelPath": model_path,
+        "task": task,
+        "device": device_str,
+        "resident": len(CACHE),
+        "residentModels": resident_snapshot(torch),
+        "memory": hw
+    }
+    if sentence_transformer:
+        payload["sentenceTransformer"] = True
+    return payload
 
 def load_model(payload):
-    import torch
+    import time, torch
     from transformers import AutoTokenizer, AutoModel, AutoModelForCausalLM
     model_path = str(Path(payload["modelPath"]).resolve())
     task = payload.get("task", "text-generation")
     sentence_transformer = task == "embeddings" and (Path(model_path) / "modules.json").is_file()
     key = model_key(model_path, task)
     if key in CACHE:
-        CACHE[key]["lastUsed"] = __import__("time").time()
-        return {"loaded": True, "alreadyLoaded": True, "modelPath": model_path, "task": task, "resident": len(CACHE)}
+        CACHE[key]["lastUsed"] = time.time()
+        model_device = str(getattr(CACHE[key].get("model"), "device", "unknown"))
+        return _load_response(torch, model_path, task, model_device, already_loaded=True, sentence_transformer=bool(CACHE[key].get("sentenceTransformer")))
     if len(CACHE) >= MAX_RESIDENT:
         raise RuntimeError("Limite de modelos Transformers residentes atingido; descarregue um modelo antes de carregar outro.")
     estimated_bytes = estimate_weight_bytes(model_path)
     if MAX_RESIDENT_BYTES and resident_weight_bytes() + estimated_bytes > MAX_RESIDENT_BYTES:
         raise RuntimeError("Orçamento estimado de pesos residentes excedido; descarregue um modelo ou ajuste MULTIAI_TRANSFORMERS_MAX_RESIDENT_BYTES.")
-    device = payload.get("device", "auto")
+    device = str(payload.get("device", "auto") or "auto").lower()
+    cuda_ok = bool(torch.cuda.is_available())
+    xpu_ok = bool(hasattr(torch, "xpu") and torch.xpu.is_available())
+    mps_ok = bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available())
+    if device == "cuda" and not cuda_ok:
+        raise RuntimeError("CUDA foi solicitado, mas não está disponível neste runtime.")
+    if device == "xpu" and not xpu_ok:
+        raise RuntimeError("Intel XPU foi solicitado, mas não está disponível neste runtime.")
+    if device == "mps" and not mps_ok:
+        raise RuntimeError("Apple MPS foi solicitado, mas não está disponível neste runtime.")
+    if device not in ("auto", "cpu", "cuda", "xpu", "mps"):
+        raise RuntimeError("Dispositivo Transformers não suportado: " + device)
+    resolved_device = device if device != "auto" else ("cuda" if cuda_ok else "xpu" if xpu_ok else "mps" if mps_ok else "cpu")
     dtype_name = payload.get("dtype", "auto")
     dtype = torch.float16 if dtype_name == "float16" else torch.bfloat16 if dtype_name == "bfloat16" else torch.float32
     kwargs = {"local_files_only": True, "trust_remote_code": False, "low_cpu_mem_usage": True}
-    if device in ("auto", "cuda", "xpu"):
-        if device == "cuda" and not torch.cuda.is_available():
-            raise RuntimeError("CUDA foi solicitado, mas não está disponível neste runtime.")
-        if device == "xpu" and not (hasattr(torch, "xpu") and torch.xpu.is_available()):
-            raise RuntimeError("Intel XPU foi solicitado, mas não está disponível neste runtime.")
+    if resolved_device in ("cuda", "xpu"):
         kwargs["device_map"] = "auto"
     if dtype_name != "auto":
         kwargs["torch_dtype"] = dtype
@@ -75,10 +111,10 @@ def load_model(payload):
         model = AutoModelForCausalLM.from_pretrained(model_path, **kwargs)
     elif task == "embeddings" and sentence_transformer:
         from sentence_transformers import SentenceTransformer
-        sentence_device = None if device == "auto" else ("cuda" if device == "cuda" else ("xpu" if device == "xpu" else device))
+        sentence_device = resolved_device if resolved_device in ("cpu", "cuda", "xpu", "mps") else None
         model = SentenceTransformer(model_path, device=sentence_device, trust_remote_code=False)
-        CACHE[key] = {"model": model, "tokenizer": None, "task": task, "sentenceTransformer": True, "estimatedWeightBytes": estimated_bytes, "lastUsed": __import__("time").time()}
-        return {"loaded": True, "alreadyLoaded": False, "modelPath": model_path, "task": task, "device": str(model.device), "sentenceTransformer": True, "resident": len(CACHE)}
+        CACHE[key] = {"model": model, "tokenizer": None, "task": task, "modelPath": model_path, "device": resolved_device, "sentenceTransformer": True, "estimatedWeightBytes": estimated_bytes, "lastUsed": time.time()}
+        return _load_response(torch, model_path, task, str(model.device), sentence_transformer=True)
     elif task == "embeddings":
         model = AutoModel.from_pretrained(model_path, **kwargs)
     elif task == "vision":
@@ -90,22 +126,29 @@ def load_model(payload):
         except (ImportError, ValueError):
             from transformers import AutoModelForVision2Seq
             model = AutoModelForVision2Seq.from_pretrained(model_path, **kwargs)
-        if device in ("cpu", "mps", "xpu"): model.to(device)
-        CACHE[key] = {"model": model, "tokenizer": tokenizer, "processor": processor, "task": task, "estimatedWeightBytes": estimated_bytes, "lastUsed": __import__("time").time()}
-        return {"loaded": True, "alreadyLoaded": False, "modelPath": model_path, "task": task, "device": str(model.device), "resident": len(CACHE)}
+        if resolved_device in ("cpu", "mps") or (resolved_device == "xpu" and "device_map" not in kwargs):
+            model.to(resolved_device)
+        CACHE[key] = {"model": model, "tokenizer": tokenizer, "processor": processor, "task": task, "modelPath": model_path, "device": resolved_device, "estimatedWeightBytes": estimated_bytes, "lastUsed": time.time()}
+        return _load_response(torch, model_path, task, str(getattr(model, "device", resolved_device)))
     else:
         raise ValueError("Tarefa Transformers não suportada: " + str(task))
-    if device in ("cpu", "mps", "xpu"): model.to(device)
-    CACHE[key] = {"model": model, "tokenizer": tokenizer, "task": task, "lastUsed": __import__("time").time()}
-    return {"loaded": True, "alreadyLoaded": False, "modelPath": model_path, "task": task, "device": str(model.device), "resident": len(CACHE)}
+    if resolved_device in ("cpu", "mps") or (resolved_device == "xpu" and "device_map" not in kwargs):
+        model.to(resolved_device)
+    CACHE[key] = {"model": model, "tokenizer": tokenizer, "task": task, "modelPath": model_path, "device": resolved_device, "estimatedWeightBytes": estimated_bytes, "lastUsed": time.time()}
+    return _load_response(torch, model_path, task, str(getattr(model, "device", resolved_device)))
 
 def hardware_snapshot(torch):
     import platform
     memory = {"totalBytes": None, "availableBytes": None}
+    process_rss_bytes = None
     try:
         import psutil
         vm = psutil.virtual_memory()
         memory = {"totalBytes": int(vm.total), "availableBytes": int(vm.available)}
+        try:
+            process_rss_bytes = int(psutil.Process().memory_info().rss)
+        except Exception:
+            process_rss_bytes = None
     except Exception:
         if os.name != "nt" and hasattr(os, "sysconf"):
             try:
@@ -156,7 +199,20 @@ def hardware_snapshot(torch):
             })
     mps_available = bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available())
     if mps_available:
-        devices.append({"index": 0, "name": "Apple Metal Performance Shaders", "backend": "mps", "vendor": "Apple", "totalBytes": None, "freeBytes": None, "allocatedBytes": None, "reservedBytes": None, "capability": None})
+        mps_allocated = None
+        mps_reserved = None
+        if hasattr(torch, "mps"):
+            try:
+                if hasattr(torch.mps, "current_allocated_memory"):
+                    mps_allocated = int(torch.mps.current_allocated_memory())
+            except Exception:
+                mps_allocated = None
+            try:
+                if hasattr(torch.mps, "driver_allocated_memory"):
+                    mps_reserved = int(torch.mps.driver_allocated_memory())
+            except Exception:
+                mps_reserved = None
+        devices.append({"index": 0, "name": "Apple Metal Performance Shaders", "backend": "mps", "vendor": "Apple", "totalBytes": None, "freeBytes": None, "allocatedBytes": mps_allocated, "reservedBytes": mps_reserved, "capability": None})
     directml_available = False
     try:
         import torch_directml
@@ -170,6 +226,7 @@ def hardware_snapshot(torch):
         "architecture": platform.machine(),
         "cpuCount": os.cpu_count(),
         "ram": memory,
+        "processRssBytes": process_rss_bytes,
         "cudaAvailable": cuda_available and not bool(hip_version),
         "cudaVersion": cuda_version,
         "rocmAvailable": bool(hip_version and cuda_available),
@@ -182,18 +239,44 @@ def hardware_snapshot(torch):
     }
 
 
-def resident_snapshot():
+def resident_snapshot(torch=None):
     items = []
+    hw = hardware_snapshot(torch) if torch is not None else None
+    devices = (hw or {}).get("acceleratorDevices") or []
     for key, record in CACHE.items():
         model = record.get("model")
         device_map = getattr(model, "hf_device_map", None) if model is not None else None
+        device_str = str(getattr(model, "device", record.get("device") or "managed/offloaded")) if model is not None else "unknown"
+        allocated_bytes = None
+        reserved_bytes = None
+        measurement_source = "unavailable"
+        if device_str.startswith("cuda") and devices:
+            cuda_dev = next((d for d in devices if d.get("backend") in ("cuda", "rocm")), None)
+            if cuda_dev:
+                allocated_bytes = cuda_dev.get("allocatedBytes")
+                reserved_bytes = cuda_dev.get("reservedBytes")
+                measurement_source = "torch-cuda-process"
+        elif device_str.startswith("mps") and devices:
+            mps_dev = next((d for d in devices if d.get("backend") == "mps"), None)
+            if mps_dev and (mps_dev.get("allocatedBytes") is not None or mps_dev.get("reservedBytes") is not None):
+                allocated_bytes = mps_dev.get("allocatedBytes")
+                reserved_bytes = mps_dev.get("reservedBytes")
+                measurement_source = "torch-mps-process"
+        elif device_str.startswith("cpu") and hw and hw.get("processRssBytes") is not None:
+            measurement_source = "psutil-rss-process"
         items.append({
             "key": key,
+            "modelPath": record.get("modelPath"),
             "task": record.get("task"),
             "lastUsed": record.get("lastUsed"),
-            "device": str(getattr(model, "device", "managed/offloaded")) if model is not None else "unknown",
+            "device": device_str,
             "deviceMap": device_map,
-            "estimatedWeightBytes": int(record.get("estimatedWeightBytes", 0))
+            "estimatedWeightBytes": int(record.get("estimatedWeightBytes", 0)) if record.get("estimatedWeightBytes") is not None else None,
+            "allocatedBytes": allocated_bytes,
+            "reservedBytes": reserved_bytes,
+            "processRssBytes": (hw or {}).get("processRssBytes"),
+            "measurementScope": "process",
+            "measurementSource": measurement_source
         })
     return items
 
@@ -209,7 +292,7 @@ def run(payload):
             **hardware_snapshot(torch),
             "maxResident": MAX_RESIDENT,
             "resident": len(CACHE),
-            "residentModels": resident_snapshot(),
+            "residentModels": resident_snapshot(torch),
             "maxResidentWeightBytes": MAX_RESIDENT_BYTES,
             "estimatedResidentWeightBytes": resident_weight_bytes()
         }
@@ -218,8 +301,17 @@ def run(payload):
         repo_id = str(p.get("repoId", ""))
         if "/" not in repo_id or len(repo_id) > 200: raise ValueError("Repositório Hugging Face inválido.")
         destination = str(Path(p["destination"]).resolve())
-        snapshot = snapshot_download(repo_id=repo_id, revision=p.get("revision") or "main", local_dir=destination, token=os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or None, local_files_only=False)
-        return {"downloaded": True, "repoId": repo_id, "revision": p.get("revision") or "main", "path": snapshot}
+        requested_revision = p.get("revision") or "main"
+        resolved_revision = requested_revision
+        try:
+            from huggingface_hub import HfApi
+            info = HfApi(token=os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or None).model_info(repo_id, revision=requested_revision)
+            if getattr(info, "sha", None):
+                resolved_revision = str(info.sha)
+        except Exception:
+            pass
+        snapshot = snapshot_download(repo_id=repo_id, revision=resolved_revision, local_dir=destination, token=os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or None, local_files_only=False)
+        return {"downloaded": True, "repoId": repo_id, "requestedRevision": requested_revision, "revision": resolved_revision, "path": snapshot}
     if op == "load":
         return load_model(p)
     if op == "unload":

@@ -156,48 +156,113 @@ export function createNativeLlmRuntime({
     for (const [key] of targets) results.push(await stopInstance(key));
     return { loaded: instances.size > 0, unloaded: results.filter(item => item.unloaded).length, instances: [...instances.values()].map(item => ({ id: item.id, task: item.task })) };
   }
-  async function loadModel({ id, contextSize = 4096, gpuLayers = 'auto', task = 'chat' } = {}) {
+  async function readProcessRssBytes(pid) {
+    if (!Number.isInteger(pid) || pid <= 0 || process.platform !== 'linux') return null;
+    try {
+      const text = await fs.readFile('/proc/' + pid + '/status', 'utf8');
+      const match = text.match(/^VmRSS:\s+(\d+)\s+kB$/m);
+      return match ? Number(match[1]) * 1024 : null;
+    } catch { return null; }
+  }
+  async function loadModel({ id, contextSize = 4096, gpuLayers = 'auto', device = 'auto', task = 'chat' } = {}) {
     task = ['chat', 'vision', 'embeddings'].includes(task) ? task : 'chat';
-    const key = instanceKey(modelId(id), task), existing = instances.get(key);
+    const safeId = modelId(id);
+    const key = instanceKey(safeId, task), existing = instances.get(key);
     if (existing) { existing.lastUsedAt = now(); return { loaded: true, model: existing.id, task, baseUrl: existing.baseUrl, alreadyLoaded: true }; }
     if (loadPromises.has(key)) return loadPromises.get(key);
+    const limit = Math.max(1, Math.min(8, Number(maxInstances) || 3));
+    // Reserve the slot synchronously before any await so concurrent loads cannot exceed maxInstances.
+    if (instances.size + startingInstances.size >= limit) {
+      throw Object.assign(new Error('Limite de runtimes residentes atingido (' + limit + '). Descarregue uma instância ou aumente MULTIAI_LLAMA_MAX_INSTANCES após verificar a memória disponível.'), { status: 429 });
+    }
+    startingInstances.add(key);
     const pending = (async () => {
-      const item = await getRecord(id);
-      if (task === 'vision' && !item.projector) throw Object.assign(new Error('Importe um projetor multimodal GGUF antes de carregar visão.'), { status: 409 });
-      if (task === 'vision' && await sha256(path.join(root, item.projector.file)) !== item.projector.sha256) throw Object.assign(new Error('Integridade SHA-256 do projetor multimodal inválida.'), { status: 409 });
-      const limit = Math.max(1, Math.min(8, Number(maxInstances) || 3));
-      if (instances.size + startingInstances.size >= limit) throw Object.assign(new Error('Limite de runtimes residentes atingido (' + limit + '). Descarregue uma instância ou aumente MULTIAI_LLAMA_MAX_INSTANCES após verificar a memória disponível.'), { status: 429 });
-      const estimatedModelBytes = (await fs.stat(item.path)).size;
-      const residentBytes = [...instances.values()].reduce((total, instance) => total + Number(instance.estimatedModelBytes || 0), 0);
-      if (Number(maxResidentBytes) > 0 && residentBytes + estimatedModelBytes > Number(maxResidentBytes)) {
-        throw Object.assign(new Error('Orçamento estimado de modelos GGUF residentes excedido. Descarregue uma instância ou ajuste MULTIAI_LLAMA_MAX_RESIDENT_BYTES.'), { status: 429, code: 'MODEL_MEMORY_BUDGET_EXCEEDED' });
+      let reservationId = null;
+      let child = null;
+      let registered = false;
+      try {
+        const item = await getRecord(safeId);
+        if (task === 'vision' && !item.projector) throw Object.assign(new Error('Importe um projetor multimodal GGUF antes de carregar visão.'), { status: 409 });
+        if (task === 'vision' && await sha256(path.join(root, item.projector.file)) !== item.projector.sha256) throw Object.assign(new Error('Integridade SHA-256 do projetor multimodal inválida.'), { status: 409 });
+        const modelStat = await fs.stat(item.path);
+        const projectorBytes = task === 'vision' ? (await fs.stat(path.join(root, item.projector.file)).then(s => s.size).catch(() => Number(item.projector?.sizeBytes || 0))) : 0;
+        const rawEstimate = modelStat.size + projectorBytes;
+        const hasEstimate = Number.isSafeInteger(rawEstimate) && rawEstimate > 0;
+        const estimatedModelBytes = hasEstimate ? rawEstimate : null;
+        const residentBytes = [...instances.values()].reduce((total, instance) => total + Number(instance.estimatedModelBytes || 0), 0);
+        if (Number(maxResidentBytes) > 0 && hasEstimate && residentBytes + rawEstimate > Number(maxResidentBytes)) {
+          throw Object.assign(new Error('Orçamento estimado de modelos GGUF residentes excedido. Descarregue uma instância ou ajuste MULTIAI_LLAMA_MAX_RESIDENT_BYTES.'), { status: 429, code: 'MODEL_MEMORY_BUDGET_EXCEEDED' });
+        }
+        const normalizedDevice = String(device || 'auto').toLowerCase();
+        const targetDevice = normalizedDevice === 'cpu' || Number(gpuLayers) === 0
+          ? 'cpu'
+          : normalizedDevice === 'mps' ? 'mps' : 'gpu';
+        reservationId = 'llama.cpp:' + key;
+        if (resourceManager) {
+          await resourceManager.reserve({
+            id: reservationId,
+            runtime: 'llama.cpp',
+            modelId: item.id,
+            device: targetDevice,
+            estimatedBytes: estimatedModelBytes,
+            estimationStatus: hasEstimate ? 'file-size' : 'unavailable',
+            metadata: { task, projectorIncluded: task === 'vision', gpuLayers }
+          });
+        }
+        const port = await freePort();
+        const args = ['--model', item.path, '--host', '127.0.0.1', '--port', String(port), '--ctx-size', String(Math.max(512, Math.min(131072, Number(contextSize) || 4096)))];
+        args.push('--n-gpu-layers', targetDevice === 'cpu' ? '0' : (gpuLayers === 'auto' ? 'auto' : String(Math.max(0, Math.min(999, Number(gpuLayers) || 0)))));
+        if (task === 'vision') args.push('--mmproj', path.join(root, item.projector.file));
+        if (task === 'embeddings') args.push('--embedding', '--pooling', 'mean');
+        child = spawnImpl(executable, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+        let stderr = '', spawnError = '';
+        child.stderr?.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-4000); });
+        child.once('error', error => { spawnError = error.message || String(error); });
+        const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
+        const baseUrl = 'http://127.0.0.1:' + port, started = Date.now();
+        let ready = false;
+        while (Date.now() - started < readinessTimeoutMs) {
+          if (spawnError || child.exitCode !== null || child.signalCode) break;
+          try { const response = await fetchImpl(baseUrl + '/health', { signal: AbortSignal.timeout(1200) }); if (response.ok) { ready = true; break; } } catch {}
+          await delay(100);
+        }
+        if (!ready) {
+          throw Object.assign(new Error(spawnError || stderr || 'llama-server não iniciou. Configure MULTIAI_LLAMA_SERVER_PATH com um executável llama-server compatível.'), { status: 503 });
+        }
+        const processRssBytes = await readProcessRssBytes(child.pid);
+        if (resourceManager) {
+          resourceManager.reconcile(reservationId, {
+            allocatedBytes: null,
+            reservedBytes: null,
+            processRssBytes,
+            device: targetDevice,
+            source: processRssBytes !== null ? 'proc-vmrss' : 'unavailable'
+          });
+        }
+        const instance = { id: item.id, task, device: targetDevice, child, exited, baseUrl, estimatedModelBytes, processRssBytes, reservationId, startedAt: now(), lastUsedAt: now(), inFlight: 0 };
+        instances.set(key, instance);
+        registered = true;
+        child.once('exit', () => {
+          if (instances.get(key)?.child === child) instances.delete(key);
+          resourceManager?.release(reservationId);
+        });
+        return { loaded: true, model: item.id, task, device: targetDevice, baseUrl, quantization: item.quantization, estimatedModelBytes, processRssBytes, alreadyLoaded: false };
+      } catch (error) {
+        if (!registered) {
+          if (child && child.exitCode === null && !child.signalCode) {
+            try { child.kill('SIGTERM'); } catch {}
+          }
+          if (reservationId) resourceManager?.release(reservationId);
+        }
+        throw error;
       }
-      const reservationId = 'llama.cpp:' + key;
-      if (resourceManager) await resourceManager.reserve({ id: reservationId, runtime: 'llama.cpp', modelId: item.id, device: Number(gpuLayers) === 0 ? 'cpu' : 'gpu', estimatedBytes: estimatedModelBytes, metadata: { task } });
-      startingInstances.add(key);
-      const port = await freePort(), args = ['--model', item.path, '--host', '127.0.0.1', '--port', String(port), '--ctx-size', String(Math.max(512, Math.min(131072, Number(contextSize) || 4096)))];
-      args.push('--n-gpu-layers', gpuLayers === 'auto' ? 'auto' : String(Math.max(0, Math.min(999, Number(gpuLayers) || 0))));
-      if (task === 'vision') args.push('--mmproj', path.join(root, item.projector.file));
-      if (task === 'embeddings') args.push('--embedding', '--pooling', 'mean');
-      let child;
-      try { child = spawnImpl(executable, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true }); }
-      catch (error) { resourceManager?.release(reservationId); throw error; }
-      let stderr = '', spawnError = ''; child.stderr?.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-4000); });
-      child.once('error', error => { spawnError = error.message || String(error); });
-      const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
-      const baseUrl = 'http://127.0.0.1:' + port, started = Date.now(); let ready = false;
-      while (Date.now() - started < readinessTimeoutMs) {
-        if (spawnError || child.exitCode !== null || child.signalCode) break;
-        try { const response = await fetchImpl(baseUrl + '/health', { signal: AbortSignal.timeout(1200) }); if (response.ok) { ready = true; break; } } catch {}
-        await delay(100);
-      }
-      if (!ready) { child.kill('SIGTERM'); resourceManager?.release(reservationId); throw Object.assign(new Error(spawnError || stderr || 'llama-server não iniciou. Configure MULTIAI_LLAMA_SERVER_PATH com um executável llama-server compatível.'), { status: 503 }); }
-      const instance = { id: item.id, task, child, exited, baseUrl, estimatedModelBytes, reservationId, startedAt: now(), lastUsedAt: now(), inFlight: 0 };
-      startingInstances.delete(key); instances.set(key, instance); child.once('exit', () => { if (instances.get(key)?.child === child) instances.delete(key); resourceManager?.release(reservationId); });
-      return { loaded: true, model: item.id, task, baseUrl, quantization: item.quantization, alreadyLoaded: false };
     })();
     loadPromises.set(key, pending);
-    try { return await pending; } finally { startingInstances.delete(key); if (loadPromises.get(key) === pending) loadPromises.delete(key); }
+    try { return await pending; }
+    finally {
+      startingInstances.delete(key);
+      if (loadPromises.get(key) === pending) loadPromises.delete(key);
+    }
   }
   async function chat({ messages, temperature = 0.7, maxTokens = 512, model, tools, toolChoice, signal } = {}) {
     if (!Array.isArray(messages) || !messages.length || messages.length > 128) throw Object.assign(new Error('Informe uma lista válida de mensagens.'), { status: 400 });

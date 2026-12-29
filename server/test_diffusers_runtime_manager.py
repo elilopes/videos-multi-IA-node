@@ -300,13 +300,17 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
         diffusers_worker.PIPELINE_MANAGERS.clear()
         diffusers_worker.PIPELINE_CACHE_LIMIT = 2
         try:
-            first, hit = diffusers_worker.get_cached_pipeline_manager("first", FakeManager)
+            first, hit, evicted = diffusers_worker.get_cached_pipeline_manager("first", FakeManager)
             self.assertFalse(hit)
-            reused, hit = diffusers_worker.get_cached_pipeline_manager("first", FakeManager)
+            self.assertEqual(evicted, [])
+            reused, hit, evicted = diffusers_worker.get_cached_pipeline_manager("first", FakeManager)
             self.assertTrue(hit)
+            self.assertEqual(evicted, [])
             self.assertIs(first, reused)
-            diffusers_worker.get_cached_pipeline_manager("second", FakeManager)
-            diffusers_worker.get_cached_pipeline_manager("third", FakeManager)
+            _, _, evicted = diffusers_worker.get_cached_pipeline_manager("second", FakeManager)
+            self.assertEqual(evicted, [])
+            _, _, evicted = diffusers_worker.get_cached_pipeline_manager("third", FakeManager)
+            self.assertEqual(evicted, ["first"])
             self.assertNotIn("first", diffusers_worker.PIPELINE_MANAGERS)
             self.assertTrue(first.unloaded)
             self.assertEqual(list(diffusers_worker.PIPELINE_MANAGERS.keys()), ["second", "third"])
@@ -583,6 +587,74 @@ class DiffusersRuntimeManagerTests(unittest.TestCase):
         self.assertEqual(PIPELINE_REGISTRY["wan-vace"]["control_adapter"], "wan-vace")
         self.assertNotIn("control_adapter", PIPELINE_REGISTRY["hunyuan"])
         self.assertNotIn("control_adapter", PIPELINE_REGISTRY["ltx"])
+
+    def test_estimate_vram_marks_missing_weights_unavailable_and_counts_extra_components(self):
+        from diffusers_runtime_manager import estimate_vram
+        with tempfile.TemporaryDirectory() as folder:
+            missing = estimate_vram(str(Path(folder) / "empty"), "float16", "none", 512, 512, 8)
+            self.assertFalse(missing["estimable"])
+            self.assertIsNone(missing["estimatedModelBytes"])
+            self.assertIsNone(missing["estimatedPeakBytes"])
+            self.assertEqual(missing["confidence"], "unavailable")
+
+            model_dir = Path(folder) / "model"
+            model_dir.mkdir()
+            (model_dir / "weights.safetensors").write_bytes(b"a" * 1000)
+            lora_file = Path(folder) / "style.safetensors"
+            lora_file.write_bytes(b"b" * 200)
+            available = estimate_vram(str(model_dir), "float16", "none", 64, 64, 4, extra_paths=[str(lora_file)])
+            self.assertTrue(available["estimable"])
+            self.assertEqual(available["confidence"], "heuristic")
+            self.assertEqual(available["estimatedModelBytes"], 1000)
+            self.assertEqual(available["estimatedExtraBytes"], 200)
+            self.assertGreater(available["estimatedPeakBytes"], 1200)
+
+    def test_unload_resets_metadata_and_load_rolls_back_on_post_load_failure(self):
+        import sys
+        from types import ModuleType
+        from unittest.mock import patch
+        class FailingLoRAPipeline(FakePipeline):
+            def load_lora_weights(self, *args, **kwargs):
+                raise RuntimeError("boom")
+            @classmethod
+            def from_pretrained(cls, *args, **kwargs):
+                return cls()
+        fake_torch = ModuleType("torch")
+        fake_torch.float16 = "float16"
+        fake_torch.float32 = "float32"
+        fake_torch.bfloat16 = "bfloat16"
+        fake_torch.cuda = ModuleType("cuda")
+        fake_torch.cuda.is_available = lambda: False
+        fake_torch.backends = ModuleType("backends")
+        fake_torch.backends.mps = ModuleType("mps")
+        fake_torch.backends.mps.is_available = lambda: False
+        fake_diffusers = ModuleType("diffusers")
+        fake_diffusers.__version__ = "0.35.0"
+        with patch.dict(sys.modules, {"torch": fake_torch, "diffusers": fake_diffusers}), patch("diffusers_runtime_manager._version_ok", return_value=True), patch("diffusers_runtime_manager._resolve_class", return_value=FailingLoRAPipeline):
+            manager = DiffusersRuntimeManager()
+            with self.assertRaisesRegex(RuntimeError, "boom"):
+                manager.load("cog5", str(self.lora_root.parent), "text-to-video", {
+                    "device": "cpu", "dtype": "float32", "offload": "none", "quantization": "none",
+                    "loras": [{"name": "detail.safetensors", "weight": 0.5}]
+                })
+            self.assertIsNone(manager.pipeline)
+            self.assertIsNone(manager.model_id)
+            self.assertIsNone(manager.model_path)
+            self.assertEqual(manager.options, {})
+            self.assertEqual(manager.device, "cpu")
+
+    def test_worker_verifies_lora_sha256_and_never_mutates_sys_stdin(self):
+        import hashlib, sys
+        sys.path.insert(0, str(Path(__file__).with_name("python")))
+        import diffusers_worker
+        worker_source = (Path(__file__).with_name("python") / "diffusers_worker.py").read_text(encoding="utf-8")
+        self.assertNotIn("sys.stdin=__import__('io').StringIO", worker_source)
+        self.assertIn("finally:\n    manager.unload()", worker_source)
+        lora = self.lora_root / "detail.safetensors"
+        good = hashlib.sha256(lora.read_bytes()).hexdigest()
+        self.assertEqual(diffusers_worker.verify_file_sha256(str(lora), good), good)
+        with self.assertRaisesRegex(RuntimeError, "SHA-256"):
+            diffusers_worker.verify_file_sha256(str(lora), "0" * 64)
 
 if __name__ == '__main__':
     unittest.main()

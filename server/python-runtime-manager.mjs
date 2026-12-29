@@ -122,8 +122,52 @@ function waitForProvision(promise,signal){
  });
 }
 
-export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot=path.join(projectRoot,'data','models')}={}){
+const WEIGHT_EXT_RE=/\.(safetensors|bin|pt|pth|ckpt)$/i;
+async function sumWeightBytes(target){
+ if(!target)return 0;
+ try{
+  const stat=await fs.stat(target);
+  if(stat.isFile())return WEIGHT_EXT_RE.test(target)?stat.size:0;
+  if(!stat.isDirectory())return 0;
+ }catch{return 0;}
+ let total=0;
+ const walk=async(base,depth=0)=>{
+  if(depth>6)return;
+  let entries=[];try{entries=await fs.readdir(base,{withFileTypes:true});}catch{return;}
+  for(const entry of entries){
+   if(entry.isSymbolicLink())continue;
+   const full=path.join(base,entry.name);
+   if(entry.isDirectory())await walk(full,depth+1);
+   else if(entry.isFile()&&WEIGHT_EXT_RE.test(entry.name)){
+    try{total+=(await fs.stat(full)).size;}catch{}
+   }
+  }
+ };
+ await walk(target);
+ return total;
+}
+
+function extractDiffusersMeasurement(memory,device){
+ if(!memory||typeof memory!=='object')return {allocatedBytes:null,reservedBytes:null,processRssBytes:null,source:'unavailable'};
+ const rss=Number.isSafeInteger(Number(memory.processRssBytes))&&Number(memory.processRssBytes)>=0?Number(memory.processRssBytes):null;
+ const dev=String(device||'').toLowerCase();
+ if(dev==='cuda'&&Array.isArray(memory.cuda?.devices)&&memory.cuda.devices.length){
+  const allocated=memory.cuda.devices.reduce((sum,d)=>sum+(Number.isFinite(Number(d.allocatedBytes))?Number(d.allocatedBytes):0),0);
+  const reserved=memory.cuda.devices.reduce((sum,d)=>sum+(Number.isFinite(Number(d.reservedBytes))?Number(d.reservedBytes):0),0);
+  return {allocatedBytes:allocated,reservedBytes:reserved,processRssBytes:rss,source:'torch-cuda-process'};
+ }
+ if(dev==='mps'&&memory.mps?.available){
+  const allocated=memory.mps.allocatedBytes!==null&&memory.mps.allocatedBytes!==undefined?Number(memory.mps.allocatedBytes):null;
+  const reserved=memory.mps.reservedBytes!==null&&memory.mps.reservedBytes!==undefined?Number(memory.mps.reservedBytes):null;
+  return {allocatedBytes:Number.isSafeInteger(allocated)?allocated:null,reservedBytes:Number.isSafeInteger(reserved)?reserved:null,processRssBytes:rss,source:(allocated!==null||reserved!==null)?'torch-mps-process':(rss!==null?'psutil-rss-process':'unavailable')};
+ }
+ return {allocatedBytes:null,reservedBytes:null,processRssBytes:rss,source:rss!==null?'psutil-rss-process':'unavailable'};
+}
+
+export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot=path.join(projectRoot,'data','models'),resourceManager=null}={}){
  const cacheRoot=path.resolve(process.env.MULTIAI_MODEL_CACHE_PATH||path.join(projectRoot,'data','cache','diffusers'));
+ const diffusersReservations=new Map();
+ const cacheKeyToReservation=new Map();
  const runtimeEnv={
   HF_HOME:path.join(cacheRoot,'huggingface'),
   HF_HUB_CACHE:path.join(cacheRoot,'huggingface','hub'),
@@ -244,14 +288,105 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
   if(!state.selected?.compatible)state=await provision({signal:options.signal});
   if(!state.selected?.compatible)throw Object.assign(new Error('Nenhum ambiente Python compatível com PyTorch e Diffusers está disponível.'),{code:'DIFFUSERS_RUNTIME_UNAVAILABLE',status:503,details:state});
   const worker=path.join(projectRoot,'server','python','diffusers_worker.py');
-  return invokePersistentPythonWorker({
-   executable:state.selected.executable,
-   workerPath:worker,
-   env:runtimeEnv,
-   payload:{operation,payload:{modelsRoot,...payload}},
-   timeout:options.timeout||3600000,
-   signal:options.signal
-  });
+  const persistentOps=new Set(['load_model','sample','generate_video']);
+  const transientOps=new Set(['apply_lora','load_vae','load_controlnet']);
+  const shouldReserve=Boolean(resourceManager&&(persistentOps.has(operation)||transientOps.has(operation)));
+  let reservationId=null;
+  let reusedReservation=false;
+  if(shouldReserve){
+   const modelPath=payload.modelPath?String(payload.modelPath):'';
+   const modelId=String(payload.modelId||(modelPath?path.basename(modelPath):'unknown'));
+   const mode=String(payload.mode||(payload.imagePath?'image-to-video':'text-to-video'));
+   const requestedDevice=String(payload.device||'auto').toLowerCase();
+   const device=requestedDevice==='auto'?(state.selected?.cuda?.available?'cuda':state.selected?.mps?.available?'mps':'cpu'):requestedDevice;
+   const extraPaths=[];
+   if(payload.vaePath)extraPaths.push(String(payload.vaePath));
+   if(payload.loraPath)extraPaths.push(String(payload.loraPath));
+   if(Array.isArray(payload.loras))for(const item of payload.loras)if(item?.path)extraPaths.push(String(item.path));
+   if(payload.controlnetPath)extraPaths.push(String(payload.controlnetPath));
+   if(payload.motionAdapterPath)extraPaths.push(String(payload.motionAdapterPath));
+   let totalBytes=modelPath?await sumWeightBytes(modelPath):0;
+   const seen=new Set(modelPath?[path.resolve(modelPath)]:[]);
+   for(const extra of extraPaths){
+    const resolved=path.resolve(extra);
+    if(seen.has(resolved))continue;
+    seen.add(resolved);
+    totalBytes+=await sumWeightBytes(resolved);
+   }
+   const isTransient=transientOps.has(operation);
+   reservationId=isTransient
+    ?('diffusers:transient:'+operation+':'+modelId+':'+Date.now()+':'+Math.random().toString(36).slice(2,8))
+    :('diffusers:'+modelId+':'+mode+':'+path.basename(modelPath||'default')+':'+device);
+   const reserved=await resourceManager.reserve({
+    id:reservationId,
+    runtime:'diffusers',
+    modelId,
+    device,
+    estimatedBytes:totalBytes>0?totalBytes:null,
+    estimationStatus:totalBytes>0?'file-size':'unavailable',
+    metadata:{operation,mode,offload:String(payload.offload||'none'),quantization:String(payload.quantization||'none'),transient:isTransient}
+   });
+   reusedReservation=Boolean(reserved?.reused);
+   if(!isTransient)diffusersReservations.set(reservationId,{modelId,modelPath,device});
+  }
+  try{
+   const result=await invokePersistentPythonWorker({
+    executable:state.selected.executable,
+    workerPath:worker,
+    env:runtimeEnv,
+    payload:{operation,payload:{modelsRoot,...payload}},
+    timeout:options.timeout||3600000,
+    signal:options.signal
+   });
+   if(resourceManager&&result){
+    if(Array.isArray(result.evictedCacheKeys)){
+     for(const evictedKey of result.evictedCacheKeys){
+      const evictedId=cacheKeyToReservation.get(evictedKey);
+      if(evictedId){
+       cacheKeyToReservation.delete(evictedKey);
+       diffusersReservations.delete(evictedId);
+       resourceManager.release(evictedId);
+      }
+     }
+    }
+    if(reservationId&&persistentOps.has(operation)){
+     if(result.cacheKey)cacheKeyToReservation.set(result.cacheKey,reservationId);
+     const measured=extractDiffusersMeasurement(result.memory,result.device);
+     resourceManager.reconcile(reservationId,{...measured,device:result.device});
+    }
+    if(operation==='unload'){
+     if(Array.isArray(result.unloadedCacheKeys)){
+      for(const removedKey of result.unloadedCacheKeys){
+       const removedId=cacheKeyToReservation.get(removedKey);
+       if(removedId){
+        cacheKeyToReservation.delete(removedKey);
+        diffusersReservations.delete(removedId);
+        resourceManager.release(removedId);
+       }
+      }
+     }
+     if(!payload.cacheKey&&!payload.modelPath){
+      cacheKeyToReservation.clear();
+      diffusersReservations.clear();
+      resourceManager.releaseRuntime('diffusers');
+     }
+    }
+   }
+   return result;
+  }catch(error){
+   if(resourceManager&&reservationId&&!reusedReservation){
+    diffusersReservations.delete(reservationId);
+    resourceManager.release(reservationId);
+   }
+   throw error;
+  }finally{
+   if(resourceManager&&reservationId&&transientOps.has(operation)){
+    resourceManager.release(reservationId);
+   }
+  }
  }
- return {detect,provision,invoke,provisionProfile,getProfile,runProfile,refreshProfile,listProfiles,syncUvProfile,close:closePersistentPythonWorkers,modelsRoot,environmentPath:envPath,profilesRoot,cacheRoot};
+ async function unload(payload={},options={}){
+  return invoke('unload',payload,options);
+ }
+ return {detect,provision,invoke,unload,provisionProfile,getProfile,runProfile,refreshProfile,listProfiles,syncUvProfile,close:closePersistentPythonWorkers,modelsRoot,environmentPath:envPath,profilesRoot,cacheRoot};
 }

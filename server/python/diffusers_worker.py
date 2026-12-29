@@ -38,6 +38,7 @@ def build_pipeline_cache_key(model_id, model_path, mode, options):
  return json.dumps({'modelId':model_id,'modelPath':model_path,'mode':mode,'options':options},sort_keys=True)
 
 def get_cached_pipeline_manager(cache_key, manager_factory):
+ evicted_keys=[]
  manager=PIPELINE_MANAGERS.get(cache_key)
  cache_hit=manager is not None
  if cache_hit:
@@ -46,9 +47,23 @@ def get_cached_pipeline_manager(cache_key, manager_factory):
   manager=manager_factory()
   PIPELINE_MANAGERS[cache_key]=manager
   while len(PIPELINE_MANAGERS)>PIPELINE_CACHE_LIMIT:
-   _,evicted=PIPELINE_MANAGERS.popitem(last=False)
-   evicted.unload()
- return manager,cache_hit
+   evicted_key,evicted=PIPELINE_MANAGERS.popitem(last=False)
+   try: evicted.unload()
+   except Exception: pass
+   evicted_keys.append(evicted_key)
+ return manager,cache_hit,evicted_keys
+
+def verify_file_sha256(file_path, expected_sha256):
+ import hashlib,re
+ expected=str(expected_sha256 or '').strip().lower()
+ if not expected: return None
+ if not re.fullmatch(r'[a-f0-9]{64}',expected): raise RuntimeError('Hash SHA-256 esperado inválido para '+os.path.basename(file_path))
+ digest=hashlib.sha256()
+ with open(file_path,'rb') as handle:
+  for chunk in iter(lambda: handle.read(1024*1024), b''): digest.update(chunk)
+ actual=digest.hexdigest()
+ if actual!=expected: raise RuntimeError('Integridade SHA-256 inválida para '+os.path.basename(file_path)+'.')
+ return actual
 
 def encode_weighted_prompt(pipe,segments,negative_prompt,device,do_cfg=True):
  if not hasattr(pipe,'encode_prompt'): raise RuntimeError('Este pipeline não expõe encode_prompt para condicionamento textual ponderado.')
@@ -86,9 +101,30 @@ def encode_weighted_prompt(pipe,segments,negative_prompt,device,do_cfg=True):
 
 def respond(ok,data=None,error=None):
  print(json.dumps({'ok':ok,'data':data,'error':error},ensure_ascii=False,default=str),flush=True)
-def main():
+def main(raw_line=None):
  try:
-  request=json.loads(sys.stdin.readline());op=request.get('operation');p=request.get('payload') or {}
+  line=raw_line if raw_line is not None else sys.stdin.readline()
+  request=json.loads(line);op=request.get('operation');p=request.get('payload') or {}
+  if op=='unload':
+   target_key=p.get('cacheKey')
+   target_path=str(os.path.realpath(p['modelPath'])) if p.get('modelPath') else None
+   removed=[]
+   for key in list(PIPELINE_MANAGERS.keys()):
+    mgr=PIPELINE_MANAGERS.get(key)
+    matches=(target_key and key==target_key) or (target_path and mgr is not None and os.path.realpath(str(mgr.model_path or ''))==target_path) or (not target_key and not target_path)
+    if matches:
+     PIPELINE_MANAGERS.pop(key,None)
+     try: mgr.unload()
+     except Exception: pass
+     removed.append(key)
+   memory=None
+   try:
+    import torch
+    from diffusers_runtime_manager import memory_snapshot
+    memory=memory_snapshot(torch)
+   except Exception:
+    pass
+   respond(True,{'unloaded':len(removed),'unloadedCacheKeys':removed,'resident':len(PIPELINE_MANAGERS),'memory':memory});return
   import torch,diffusers
   device='cuda' if torch.cuda.is_available() else ('mps' if hasattr(torch.backends,'mps') and torch.backends.mps.is_available() else 'cpu')
   requested_device=str(p.get('device') or 'auto').lower()
@@ -97,7 +133,8 @@ def main():
   if device=='mps' and not (hasattr(torch.backends,'mps') and torch.backends.mps.is_available()): raise RuntimeError('MPS foi solicitado, mas não está disponível neste ambiente PyTorch.')
   dtype=torch.float16 if device in ('cuda','mps') else torch.float32
   if op=='inspect':
-   respond(True,{'torch':torch.__version__,'diffusers':diffusers.__version__,'device':device});return
+   from diffusers_runtime_manager import memory_snapshot
+   respond(True,{'torch':torch.__version__,'diffusers':diffusers.__version__,'device':device,'resident':len(PIPELINE_MANAGERS),'cacheKeys':list(PIPELINE_MANAGERS.keys()),'memory':memory_snapshot(torch)});return
   from diffusers import DiffusionPipeline
   root=os.path.realpath(p.get('modelsRoot') or 'data/models')
   def checked(value):
@@ -113,7 +150,10 @@ def main():
    if os.path.commonpath([root,target])!=root: raise RuntimeError('Caminho do modelo fora da biblioteca MultiAI.')
    manager=DiffusersRuntimeManager()
    capabilities=manager.capabilities(model_id or None)
-   estimate=estimate_vram(model_path,str(p.get('dtype') or 'float16'),str(p.get('quantization') or 'none'),int(p.get('width',1280)),int(p.get('height',720)),int(p.get('frames',49)))
+   extra_paths=[item.get('path') for item in (p.get('loras') or []) if isinstance(item,dict) and item.get('path')]
+   for key in ('vaePath','controlnetPath','motionAdapterPath'):
+    if p.get(key): extra_paths.append(p[key])
+   estimate=estimate_vram(model_path,str(p.get('dtype') or 'float16'),str(p.get('quantization') or 'none'),int(p.get('width',1280)),int(p.get('height',720)),int(p.get('frames',49)),extra_paths=extra_paths)
    respond(True,{'capabilities':capabilities,'memory':capabilities.get('memory'),'estimate':estimate});return
   output_root=os.path.realpath(p.get('outputRoot') or os.path.join(root,'..','native-workflow-results'))
   os.makedirs(output_root,exist_ok=True)
@@ -223,26 +263,35 @@ def main():
    target=os.path.join(output_root,'mask-'+uuid.uuid4().hex+'.png');result.save(target,format='PNG')
    respond(True,{'maskPath':target,'width':size[0],'height':size[1],'operation':operation});return
   if op=='load_model':
-   from diffusers_runtime_manager import DiffusersRuntimeManager
+   from diffusers_runtime_manager import DiffusersRuntimeManager, memory_snapshot
    model=checked(p['modelPath'])
-   manager=DiffusersRuntimeManager()
    model_id=str(p.get('modelId') or os.path.basename(model))
    load_options={'device':requested_device,'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'model_path':model,'lora_root':root,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none')}
    cache_key=build_pipeline_cache_key(model_id,model,str(p.get('mode') or 'text-to-video'),load_options)
-   manager,cache_hit=get_cached_pipeline_manager(cache_key,DiffusersRuntimeManager)
-   pipe=manager.load(model_id,model,str(p.get('mode') or 'text-to-video'),load_options)
-   info={'modelPath':model,'pipelineClass':pipe.__class__.__name__,'device':manager.device,'torch':torch.__version__,'diffusers':diffusers.__version__,'cacheHit':cache_hit,'compatibility':manager.compatibility_report}
+   manager,cache_hit,evicted_keys=get_cached_pipeline_manager(cache_key,DiffusersRuntimeManager)
+   try:
+    pipe=manager.load(model_id,model,str(p.get('mode') or 'text-to-video'),load_options)
+   except Exception:
+    if not cache_hit:
+     PIPELINE_MANAGERS.pop(cache_key,None)
+     manager.unload()
+    raise
+   info={'modelPath':model,'pipelineClass':pipe.__class__.__name__,'device':manager.device,'torch':torch.__version__,'diffusers':diffusers.__version__,'cacheHit':cache_hit,'cacheKey':cache_key,'evictedCacheKeys':evicted_keys,'compatibility':manager.compatibility_report,'memory':memory_snapshot(torch)}
    respond(True,info);return
   if op=='apply_lora':
-   from diffusers_runtime_manager import DiffusersRuntimeManager
+   from diffusers_runtime_manager import DiffusersRuntimeManager, memory_snapshot
    model=checked(p['modelPath']);lora=checked(p['loraPath'])
+   if p.get('expectedSha256') or p.get('sha256'):
+    verify_file_sha256(lora,p.get('expectedSha256') or p.get('sha256'))
    manager=DiffusersRuntimeManager()
    model_id=str(p.get('modelId') or os.path.basename(model))
    load_options={'device':requested_device,'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'loras':[{'path':lora,'weight':float(p.get('scale',1.0))}]}
-   manager.load(model_id,model,'text-to-video',load_options)
-   pipe=manager.pipeline
-   info={'modelPath':model,'loraPath':lora,'scale':float(p.get('scale',1.0)),'pipelineClass':pipe.__class__.__name__}
-   del pipe
+   try:
+    manager.load(model_id,model,'text-to-video',load_options)
+    pipe=manager.pipeline
+    info={'modelPath':model,'loraPath':lora,'scale':float(p.get('scale',1.0)),'pipelineClass':pipe.__class__.__name__,'device':manager.device,'memory':memory_snapshot(torch)}
+   finally:
+    manager.unload()
    respond(True,info);return
   if op=='load_vae':
    from diffusers_runtime_manager import DiffusersRuntimeManager
@@ -289,8 +338,7 @@ def main():
     prompt=str(prompt_value or '').strip()
     negative_prompt=str(p.get('negativePrompt') or '').strip()
    if not prompt: raise ValueError('O prompt do pipeline de vídeo está vazio.')
-   from diffusers_runtime_manager import DiffusersRuntimeManager
-   manager=DiffusersRuntimeManager()
+   from diffusers_runtime_manager import DiffusersRuntimeManager, memory_snapshot
    model_id='wan-vace' if wan_vace_mode else str(p.get('modelId') or os.path.basename(model))
    mode='text-to-video' if (animatediff_control_mode or wan_vace_mode) else ('image-to-video' if p.get('imagePath') or p.get('mode')=='image-to-video' else 'text-to-video')
    loras=[]
@@ -298,13 +346,25 @@ def main():
     if not isinstance(item,dict): raise RuntimeError('Entrada LoRA inválida.')
     source=item.get('path') or item.get('name')
     if not source: raise RuntimeError('Caminho LoRA ausente.')
-    loras.append({'name':item.get('name') or os.path.basename(str(source)),'path':checked(source),'weight':float(item.get('weight',1.0))})
-   if p.get('loraPath'): loras.append({'name':os.path.basename(str(p['loraPath'])),'path':checked(p['loraPath']),'weight':float(p.get('loraScale',1.0))})
+    checked_lora=checked(source)
+    if item.get('expectedSha256') or item.get('sha256'):
+     verify_file_sha256(checked_lora,item.get('expectedSha256') or item.get('sha256'))
+    loras.append({'name':item.get('name') or os.path.basename(str(source)),'path':checked_lora,'weight':float(item.get('weight',1.0))})
+   if p.get('loraPath'):
+    checked_single_lora=checked(p['loraPath'])
+    if p.get('loraSha256'): verify_file_sha256(checked_single_lora,p['loraSha256'])
+    loras.append({'name':os.path.basename(str(p['loraPath'])),'path':checked_single_lora,'weight':float(p.get('loraScale',1.0))})
    base_model_path=checked(p.get('modelPath')) if p.get('modelPath') else model
    options={'model_path':base_model_path,'lora_root':root,'offload':str(p.get('offload') or 'none'),'quantization':str(p.get('quantization') or 'none'),'dtype':str(p.get('dtype') or ('float16' if device in ('cuda','mps') else 'float32')),'device':str(p.get('device') or 'auto'),'loras':loras,'control_video':control_video_mode,'controlnet_path':checked(p['controlnetPath']) if animatediff_control_mode else None,'motion_adapter_path':checked(p['motionAdapterPath']) if animatediff_control_mode else None,'vae_path':checked(p['vaePath']) if p.get('vaePath') else None}
    cache_key=build_pipeline_cache_key(model_id,model,mode,options)
-   manager,cache_hit=get_cached_pipeline_manager(cache_key,DiffusersRuntimeManager)
-   pipe=manager.load(model_id,model,mode,options)
+   manager,cache_hit,evicted_keys=get_cached_pipeline_manager(cache_key,DiffusersRuntimeManager)
+   try:
+    pipe=manager.load(model_id,model,mode,options)
+   except Exception:
+    if not cache_hit:
+     PIPELINE_MANAGERS.pop(cache_key,None)
+     manager.unload()
+    raise
    execution_device=manager.device
    frames=max(8,min(241,int(p.get('frames',49))))
    control_frames=None
@@ -391,7 +451,7 @@ def main():
    filename='multiai-'+uuid.uuid4().hex+'.mp4';outputPath=os.path.join(outroot,filename)
    export_to_video(generated,outputPath,fps=max(1,min(60,int(p.get('fps',24)))))
    pipeline_class=pipe.__class__.__name__
-   respond(True,{'path':outputPath,'filename':filename,'frames':len(generated),'seed':actual_seed,'modelPath':model,'device':execution_device,'pipelineClass':pipeline_class,'cacheHit':cache_hit,'compatibility':manager.compatibility_report,'controlAdapter':'wan-vace' if wan_vace_mode else ('cogvideox-fun-control' if cogvideox_control_mode else ('animatediff-controlnet' if animatediff_control_mode else None))});return
+   respond(True,{'path':outputPath,'filename':filename,'frames':len(generated),'seed':actual_seed,'modelPath':model,'device':execution_device,'pipelineClass':pipeline_class,'cacheHit':cache_hit,'cacheKey':cache_key,'evictedCacheKeys':evicted_keys,'compatibility':manager.compatibility_report,'memory':memory_snapshot(torch),'controlAdapter':'wan-vace' if wan_vace_mode else ('cogvideox-fun-control' if cogvideox_control_mode else ('animatediff-controlnet' if animatediff_control_mode else None))});return
   if op=='load_image':
    from PIL import Image
    image=Image.open(checked(p['path'])).convert('RGB')
@@ -403,7 +463,6 @@ if __name__=='__main__':
  for line in sys.stdin:
   if not line.strip(): continue
   try:
-   sys.stdin=__import__('io').StringIO(line)
-   main()
+   main(line)
   except Exception as exc:
    respond(False,error=str(exc))

@@ -72,38 +72,142 @@ async function readHuggingFaceJson(response, repository) {
   }
 }
 
-async function downloadFile(url, destination, expectedSize) {
-  await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
-  const partial = destination + '.partial';
-  let offset = 0;
-  try { offset = (await fs.stat(partial)).size; } catch {}
-  if (expectedSize && offset > expectedSize) { await fs.unlink(partial); offset = 0; }
-  if (expectedSize && offset === expectedSize) { await fs.rename(partial, destination); return offset; }
-  const headers = { ...authHeaders() };
-  if (offset) headers.Range = 'bytes=' + offset + '-';
-  let response = await fetch(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(30 * 60 * 1000) });
-  if (offset && response.status === 416) {
-    await response.body?.cancel();
-    await fs.unlink(partial).catch(() => {});
-    offset = 0;
-    response = await fetch(url, { headers: authHeaders(), redirect: 'follow', signal: AbortSignal.timeout(30 * 60 * 1000) });
-  }
-  if (offset && response.status === 200) {
-    await response.body?.cancel();
-    await fs.unlink(partial).catch(() => {});
-    offset = 0;
-    response = await fetch(url, { headers: authHeaders(), redirect: 'follow', signal: AbortSignal.timeout(30 * 60 * 1000) });
-  }
-  if (!(response.ok || response.status === 206)) throw Object.assign(new Error('Download HF falhou (HTTP ' + response.status + ') em ' + path.basename(destination) + '. Verifique acesso/licença e HF_TOKEN.'), { status: response.status === 401 || response.status === 403 ? 403 : 502 });
-  const flags = offset ? 'a' : 'w';
-  await pipeline(Readable.fromWeb(response.body), (await import('node:fs')).createWriteStream(partial, { flags, mode: 0o600 }));
-  const stat = await fs.stat(partial);
-  if (expectedSize && stat.size !== expectedSize) throw new Error('Download incompleto: ' + path.basename(destination) + ' (' + stat.size + '/' + expectedSize + ' bytes). Execute novamente para retomar.');
-  await fs.rename(partial, destination);
-  return stat.size;
+function parseContentRange(header) {
+  const match = String(header || '').trim().match(/^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i);
+  if (!match) return null;
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  const total = match[3] === '*' ? null : Number(match[3]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) return null;
+  if (total !== null && (!Number.isSafeInteger(total) || total <= end)) return null;
+  return { start, end, total };
 }
 
-export function createLocalModelManager() {
+async function readPartialMeta(metaPath) {
+  try { return JSON.parse(await fs.readFile(metaPath, 'utf8')); }
+  catch { return null; }
+}
+
+async function writePartialMeta(metaPath, meta) {
+  const temp = metaPath + '.tmp';
+  await fs.writeFile(temp, JSON.stringify(meta, null, 2), { mode: 0o600 });
+  await fs.rename(temp, metaPath);
+}
+
+async function clearPartial(partial, metaPath) {
+  await fs.unlink(partial).catch(() => {});
+  await fs.unlink(metaPath).catch(() => {});
+}
+
+export async function downloadFile(url, destination, expectedSize, options = {}) {
+  const fetchImpl = options.fetchImpl || fetch;
+  const expectedSha256 = options.expectedSha256 ? String(options.expectedSha256).toLowerCase() : null;
+  const revision = options.revision ? String(options.revision) : null;
+  await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
+  const partial = destination + '.partial';
+  const metaPath = partial + '.meta.json';
+  const { createWriteStream } = await import('node:fs');
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let offset = 0;
+    let meta = await readPartialMeta(metaPath);
+    try { offset = (await fs.stat(partial)).size; } catch { offset = 0; }
+
+    // Discard stale partials if source URL, revision, size, or expected hash changed.
+    if (offset > 0 && meta && (
+      (meta.url && meta.url !== url) ||
+      (revision && meta.revision && meta.revision !== revision) ||
+      (expectedSize && meta.expectedSize && Number(meta.expectedSize) !== Number(expectedSize)) ||
+      (expectedSha256 && meta.expectedSha256 && meta.expectedSha256 !== expectedSha256)
+    )) {
+      await clearPartial(partial, metaPath);
+      offset = 0;
+      meta = null;
+    }
+
+    if (expectedSize && offset > expectedSize) {
+      await clearPartial(partial, metaPath);
+      offset = 0;
+      meta = null;
+    }
+
+    if (expectedSize && offset === expectedSize) {
+      if (expectedSha256) {
+        const digest = await hashFile(partial);
+        if (digest !== expectedSha256) {
+          await clearPartial(partial, metaPath);
+          if (attempt === 0) continue;
+          throw Object.assign(new Error('SHA-256 divergente em arquivo parcial completo: ' + path.basename(destination)), { status: 409, code: 'SHA256_MISMATCH' });
+        }
+      }
+      await fs.rename(partial, destination);
+      await fs.unlink(metaPath).catch(() => {});
+      return offset;
+    }
+
+    const headers = { ...authHeaders() };
+    if (offset > 0) {
+      headers.Range = 'bytes=' + offset + '-';
+      if (meta?.etag) headers['If-Range'] = meta.etag;
+    }
+
+    const response = await fetchImpl(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(30 * 60 * 1000) });
+
+    if (offset > 0 && (response.status === 416 || response.status === 200)) {
+      await response.body?.cancel?.();
+      await clearPartial(partial, metaPath);
+      if (attempt === 0) continue;
+      throw Object.assign(new Error('Não foi possível retomar o download de ' + path.basename(destination) + ' (HTTP ' + response.status + ').'), { status: 502, code: 'DOWNLOAD_RESUME_FAILED' });
+    }
+
+    if (!(response.ok || response.status === 206)) {
+      throw Object.assign(new Error('Download HF falhou (HTTP ' + response.status + ') em ' + path.basename(destination) + '. Verifique acesso/licença e HF_TOKEN.'), { status: response.status === 401 || response.status === 403 ? 403 : 502 });
+    }
+
+    let resuming = false;
+    if (offset > 0 && response.status === 206) {
+      const range = parseContentRange(response.headers?.get?.('content-range'));
+      if (!range || range.start !== offset || (expectedSize && range.total !== null && range.total !== expectedSize)) {
+        await response.body?.cancel?.();
+        await clearPartial(partial, metaPath);
+        if (attempt === 0) continue;
+        throw Object.assign(new Error('Cabeçalho Content-Range inválido ao retomar ' + path.basename(destination) + '.'), { status: 502, code: 'INVALID_CONTENT_RANGE' });
+      }
+      resuming = true;
+    }
+
+    const etag = response.headers?.get?.('etag') || meta?.etag || null;
+    await writePartialMeta(metaPath, {
+      url,
+      revision,
+      expectedSize: expectedSize || null,
+      expectedSha256,
+      etag,
+      updatedAt: new Date().toISOString()
+    });
+
+    const flags = resuming ? 'a' : 'w';
+    await pipeline(Readable.fromWeb(response.body), createWriteStream(partial, { flags, mode: 0o600 }));
+    const stat = await fs.stat(partial);
+    if (expectedSize && stat.size !== expectedSize) {
+      throw Object.assign(new Error('Download incompleto: ' + path.basename(destination) + ' (' + stat.size + '/' + expectedSize + ' bytes). Execute novamente para retomar.'), { status: 502, code: 'DOWNLOAD_INCOMPLETE', receivedBytes: stat.size, expectedBytes: expectedSize });
+    }
+    if (expectedSha256) {
+      const digest = await hashFile(partial);
+      if (digest !== expectedSha256) {
+        await clearPartial(partial, metaPath);
+        throw Object.assign(new Error('SHA-256 divergente da origem oficial: ' + path.basename(destination)), { status: 409, code: 'SHA256_MISMATCH', actualSha256: digest, expectedSha256 });
+      }
+    }
+    await fs.rename(partial, destination);
+    await fs.unlink(metaPath).catch(() => {});
+    return stat.size;
+  }
+  throw Object.assign(new Error('Falha ao baixar arquivo após nova tentativa: ' + path.basename(destination)), { status: 502 });
+}
+
+export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch } = {}) {
+    const modelsDir = path.resolve(modelsRoot);
     const download = async ({ modelId, revision = 'main', variant = 'default' }) => {
     if (!SAFE_ID.test(String(modelId || ''))) throw Object.assign(new Error('ID de modelo inválido.'), { status: 400 });
     const source = SOURCES[modelId];
@@ -119,7 +223,7 @@ export function createLocalModelManager() {
     if (typeof revision !== 'string' || !/^[A-Za-z0-9._/-]{1,128}$/.test(revision) || revision.includes('..')) throw Object.assign(new Error('Revisão inválida.'), { status: 400 });
     const api = new URL('https://huggingface.co/api/models/' + repository + '/revision/' + encodeURIComponent(revision));
     api.searchParams.set('blobs', 'true');
-    const metadataResponse = await fetch(api, { headers: authHeaders(), signal: AbortSignal.timeout(30000) });
+    const metadataResponse = await fetchImpl(api, { headers: authHeaders(), signal: AbortSignal.timeout(30000) });
     if (!metadataResponse.ok) throw Object.assign(new Error('Não foi possível consultar o repositório oficial ' + repository + ' (HTTP ' + metadataResponse.status + '). Modelos gated/privados exigem HF_TOKEN e aceite da licença na Hugging Face.'), { status: metadataResponse.status === 401 || metadataResponse.status === 403 ? 403 : 502 });
     const metadata = await readHuggingFaceJson(metadataResponse, repository);
     const resolvedRevision = metadata.sha;
@@ -138,7 +242,7 @@ export function createLocalModelManager() {
     for (const extra of extraRepos) {
       const extraApi = new URL('https://huggingface.co/api/models/' + extra.repo + '/revision/main');
       extraApi.searchParams.set('blobs', 'true');
-      const extraResponse = await fetch(extraApi, { headers: authHeaders(), signal: AbortSignal.timeout(30000) });
+      const extraResponse = await fetchImpl(extraApi, { headers: authHeaders(), signal: AbortSignal.timeout(30000) });
       if (!extraResponse.ok) throw Object.assign(new Error('O modelo auxiliar ' + extra.repo + ' exige acesso/aceite de licença na Hugging Face (HTTP ' + extraResponse.status + ').'), { status: extraResponse.status === 401 || extraResponse.status === 403 ? 403 : 502 });
       const extraMetadata = await readHuggingFaceJson(extraResponse, extra.repo);
       if (!/^[a-f0-9]{40}$/i.test(String(extraMetadata.sha || ''))) throw new Error('A Hugging Face não retornou um commit imutável para ' + extra.repo + '.');
@@ -150,12 +254,12 @@ export function createLocalModelManager() {
       }
     }
     if (!files.length) throw Object.assign(new Error('O repositório não retornou arquivos para download.'), { status: 404 });
-    const modelDir = path.resolve(MODELS, modelId);
-    if (!modelDir.startsWith(MODELS + path.sep)) throw new Error('Destino de instalação inválido.');
+    const modelDir = path.resolve(modelsDir, modelId);
+    if (!modelDir.startsWith(modelsDir + path.sep)) throw new Error('Destino de instalação inválido.');
     await fs.mkdir(modelDir, { recursive: true, mode: 0o700 });
     let totalBytes = files.reduce((sum, file) => sum + (Number.isFinite(file.size) ? file.size : 0), 0);
     if (totalBytes > 0 && fs.statfs) {
-      const disk = await fs.statfs(MODELS);
+      const disk = await fs.statfs(modelsDir);
       const free = Number(disk.bavail) * Number(disk.bsize);
       if (free < totalBytes * 1.05) throw Object.assign(new Error('Espaço em disco insuficiente. Necessário aproximadamente ' + Math.ceil(totalBytes / 1024 ** 3) + ' GiB; disponível ' + Math.floor(free / 1024 ** 3) + ' GiB.'), { status: 507 });
     }
@@ -175,7 +279,7 @@ export function createLocalModelManager() {
         if ((!file.size || existing.size === file.size) && (!file.lfsSha256 || currentHash === file.lfsSha256)) { size = existing.size; sha256 = currentHash; }
       } catch {}
       if (sha256 === undefined) {
-        size = await downloadFile(url, destination, file.size || undefined);
+        size = await downloadFile(url, destination, file.size || undefined, { expectedSha256: file.lfsSha256, revision: fileRevision, fetchImpl });
         sha256 = await hashFile(destination);
       }
       if (file.lfsSha256 && sha256 !== file.lfsSha256) throw new Error('SHA-256 divergente da origem oficial: ' + file.path);
@@ -190,11 +294,11 @@ export function createLocalModelManager() {
     return result;
   };
   const list = async () => {
-    await fs.mkdir(MODELS, { recursive: true, mode: 0o700 });
-    const entries = await fs.readdir(MODELS, { withFileTypes: true });
+    await fs.mkdir(modelsDir, { recursive: true, mode: 0o700 });
+    const entries = await fs.readdir(modelsDir, { withFileTypes: true });
     const models = [];
     for (const entry of entries.filter(item => item.isDirectory() && !item.name.startsWith('.'))) {
-      const modelDir = path.resolve(MODELS, entry.name);
+      const modelDir = path.resolve(modelsDir, entry.name);
       try {
         const manifest = JSON.parse(await fs.readFile(path.join(modelDir, 'multiai-model.json'), 'utf8'));
         models.push({ id: entry.name, path: entry.name, name: manifest.modelVersion || entry.name, repository: manifest.repository || '', revision: manifest.revision || '', variant: manifest.variant || 'default', files: Array.isArray(manifest.files) ? manifest.files.length : 0, totalBytes: Number(manifest.totalBytes || 0), verified: manifest.schemaVersion === 1 });
@@ -204,5 +308,5 @@ export function createLocalModelManager() {
     }
     return models.sort((a,b)=>a.name.localeCompare(b.name));
   };
-  return { download, list };
+  return { download, list, downloadFile };
 }

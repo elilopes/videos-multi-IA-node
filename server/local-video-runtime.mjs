@@ -56,21 +56,29 @@ async function verifyWeights(id){
  const dir=await modelPath(id);let entries=[];try{entries=await fs.readdir(dir,{withFileTypes:true});}catch{}
  const files=[];const walk=async(base,depth=0)=>{if(depth>5||files.length>10000)return;let list=[];try{list=await fs.readdir(base,{withFileTypes:true});}catch{return;}for(const item of list){const full=path.join(base,item.name);if(item.isDirectory())await walk(full,depth+1);else if(item.isFile())files.push(full);}};
  await walk(dir);const weightFiles=files.filter(f=>/\.(safetensors|bin|pt|pth|ckpt|gguf)$/i.test(f));
+ const partialFiles=files.filter(f=>f.endsWith('.partial')||f.endsWith('.partial.meta.json')).map(f=>path.relative(dir,f).split(path.sep).join('/'));
  let manifest=null;try{manifest=JSON.parse(await fs.readFile(path.join(dir,'multiai-model.json'),'utf8'));}catch{}
  const checksumResults=[];
  if(Array.isArray(manifest?.files))for(const item of manifest.files.slice(0,5000)){
   if(typeof item.path!=='string'||typeof item.sha256!=='string')continue;
   const target=path.resolve(dir,item.path);if(!target.startsWith(dir+path.sep))continue;
-  try{const hash=await hashFile(target);checksumResults.push({path:item.path,valid:hash.toLowerCase()===item.sha256.toLowerCase()});}catch{checksumResults.push({path:item.path,valid:false,missing:true});}
+  try{
+   const stat=await fs.stat(target);
+   const hash=await hashFile(target);
+   const hashOk=hash.toLowerCase()===item.sha256.toLowerCase();
+   const sizeOk=item.size===undefined||item.size===null||Number(stat.size)===Number(item.size);
+   const sourceOk=!item.sourceSha256||hash.toLowerCase()===String(item.sourceSha256).toLowerCase();
+   checksumResults.push({path:item.path,valid:hashOk&&sizeOk&&sourceOk,sizeBytes:stat.size,expectedSizeBytes:item.size??null,sha256:hash,sizeMismatch:!sizeOk,sourceSha256Mismatch:!sourceOk});
+  }catch{checksumResults.push({path:item.path,valid:false,missing:true});}
  }
- return {path:dir,directoryExists:entries.length>0,fileCount:files.length,weightCount:weightFiles.length,weightsPresent:weightFiles.length>0,configPresent:files.some(f=>path.basename(f)==='model_index.json'||path.basename(f)==='config.json')||((id==='skya1'&&files.some(f=>path.basename(f)==='model_index.json')&&files.some(f=>f.includes(path.join('extra_models','FLAME')))&&files.some(f=>f.includes(path.join('extra_models','mediapipe')))&&files.some(f=>f.includes(path.join('extra_models','smirk','SMIRK_em1.pt'))))||(id==='onlyflow'&&files.some(f=>f.includes(path.join('stable-diffusion-v1-5','model_index.json')))&&files.some(f=>f.includes(path.join('ip-adapter','models','ip-adapter_sd15.bin')))&&files.some(f=>f.includes(path.join('ip-adapter','models','image_encoder','model.safetensors')))&&files.some(f=>f.includes(path.join('animatediff-motion-adapter-v1-5-3','config.json')))&&files.some(f=>path.basename(f)==='weights_fp16.ckpt'))||(id==='ltx2'&&['diffusion_models/ltx-2.5-22b-distilled-transformer-bf16.safetensors','text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors','vae/ltx-2.5-video-vae-bf16.safetensors','vae/ltx-2.5-audio-vae-bf16.safetensors','latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors'].every(rel=>files.some(f=>f.includes(rel.split('/').join(path.sep)))))||(id==='ltx23'&&files.some(f=>path.basename(f)==='ltx-2.3-22b-distilled-1.1.safetensors')&&files.some(f=>path.basename(f)==='ltx-2.3-spatial-upscaler-x2-1.1.safetensors')&&files.some(f=>f.includes('gemma-3-12b')))||(id==='minimax-h3'&&(files.some(f=>path.basename(f)==='modular_model_index.json')||files.some(f=>path.basename(f)==='model_index.json'))&&files.some(f=>f.includes('transformer')))||(['pyramid','pyramid-mini'].includes(id)&&weightFiles.length>0)||(id==='opensora'&&files.some(f=>path.basename(f)==='Open_Sora_v2.safetensors')&&files.some(f=>path.basename(f)==='hunyuan_vae.safetensors')&&files.some(f=>path.basename(f)==='flux1-dev.safetensors')&&files.some(f=>path.basename(f)==='flux1-dev-ae.safetensors')&&files.some(f=>f.includes(path.join('google','t5-v1_1-xxl')))&&files.some(f=>f.includes(path.join('openai','clip-vit-large-patch14'))))||(id==='mochi'&&files.some(f=>path.basename(f)==='dit.safetensors')&&files.some(f=>path.basename(f)==='decoder.safetensors'))||(id==='ltx096'&&files.some(f=>path.basename(f)==='ltxv-2b-0.9.6-distilled-04-25.safetensors'))||(id==='ltx098'&&files.some(f=>path.basename(f)==='ltxv-13b-0.9.8-distilled.safetensors'||path.basename(f)==='ltxv-2b-0.9.8-distilled.safetensors')&&files.some(f=>path.basename(f)==='ltxv-spatial-upscaler-0.9.8.safetensors'))),manifestPresent:Boolean(manifest),manifestValid:Boolean(manifest&&typeof manifest.revision==='string'&&manifest.revision.trim()&&Array.isArray(manifest.files)&&manifest.files.length>0),revision:manifest?.revision||null,variant:manifest?.variant||'default',checksumResults,checksumsValid:checksumResults.length>0&&checksumResults.every(x=>x.valid),sample:weightFiles.slice(0,10).map(f=>path.relative(dir,f))};
+ return {path:dir,directoryExists:entries.length>0,fileCount:files.length,weightCount:weightFiles.length,weightsPresent:weightFiles.length>0,partialFiles,hasIncompleteDownloads:partialFiles.length>0,configPresent:files.some(f=>path.basename(f)==='model_index.json'||path.basename(f)==='config.json')||((id==='skya1'&&files.some(f=>path.basename(f)==='model_index.json')&&files.some(f=>f.includes(path.join('extra_models','FLAME')))&&files.some(f=>f.includes(path.join('extra_models','mediapipe')))&&files.some(f=>f.includes(path.join('extra_models','smirk','SMIRK_em1.pt'))))||(id==='onlyflow'&&files.some(f=>f.includes(path.join('stable-diffusion-v1-5','model_index.json')))&&files.some(f=>f.includes(path.join('ip-adapter','models','ip-adapter_sd15.bin')))&&files.some(f=>f.includes(path.join('ip-adapter','models','image_encoder','model.safetensors')))&&files.some(f=>f.includes(path.join('animatediff-motion-adapter-v1-5-3','config.json')))&&files.some(f=>path.basename(f)==='weights_fp16.ckpt'))||(id==='ltx2'&&['diffusion_models/ltx-2.5-22b-distilled-transformer-bf16.safetensors','text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors','vae/ltx-2.5-video-vae-bf16.safetensors','vae/ltx-2.5-audio-vae-bf16.safetensors','latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors'].every(rel=>files.some(f=>f.includes(rel.split('/').join(path.sep)))))||(id==='ltx23'&&files.some(f=>path.basename(f)==='ltx-2.3-22b-distilled-1.1.safetensors')&&files.some(f=>path.basename(f)==='ltx-2.3-spatial-upscaler-x2-1.1.safetensors')&&files.some(f=>f.includes('gemma-3-12b')))||(id==='minimax-h3'&&(files.some(f=>path.basename(f)==='modular_model_index.json')||files.some(f=>path.basename(f)==='model_index.json'))&&files.some(f=>f.includes('transformer')))||(['pyramid','pyramid-mini'].includes(id)&&weightFiles.length>0)||(id==='opensora'&&files.some(f=>path.basename(f)==='Open_Sora_v2.safetensors')&&files.some(f=>path.basename(f)==='hunyuan_vae.safetensors')&&files.some(f=>path.basename(f)==='flux1-dev.safetensors')&&files.some(f=>path.basename(f)==='flux1-dev-ae.safetensors')&&files.some(f=>f.includes(path.join('google','t5-v1_1-xxl')))&&files.some(f=>f.includes(path.join('openai','clip-vit-large-patch14'))))||(id==='mochi'&&files.some(f=>path.basename(f)==='dit.safetensors')&&files.some(f=>path.basename(f)==='decoder.safetensors'))||(id==='ltx096'&&files.some(f=>path.basename(f)==='ltxv-2b-0.9.6-distilled-04-25.safetensors'))||(id==='ltx098'&&files.some(f=>path.basename(f)==='ltxv-13b-0.9.8-distilled.safetensors'||path.basename(f)==='ltxv-2b-0.9.8-distilled.safetensors')&&files.some(f=>path.basename(f)==='ltxv-spatial-upscaler-0.9.8.safetensors'))),manifestPresent:Boolean(manifest),manifestValid:Boolean(manifest&&typeof manifest.revision==='string'&&manifest.revision.trim()&&Array.isArray(manifest.files)&&manifest.files.length>0),revision:manifest?.revision||null,variant:manifest?.variant||'default',checksumResults,checksumsValid:checksumResults.length>0&&checksumResults.every(x=>x.valid),sample:weightFiles.slice(0,10).map(f=>path.relative(dir,f))};
 }
 async function inspect(runtime,modelId,pythonRuntimeManager){
  const script=path.join(ROOT,'server','local_runtime_worker.py');if(runtime!=='native'||!pythonRuntimeManager)return {installed:false,runtime,pythonPath:legacyPythonPath(modelId)};
  const profileId='native-'+modelId;const legacyPath=legacyPythonPath(modelId);const profile=await pythonRuntimeManager.getProfile(profileId,{legacyPythonPath:legacyPath});if(!profile)return {installed:false,runtime,pythonPath:legacyPath,profileId};
  const {stdout}=await pythonRuntimeManager.runProfile(profileId,[script,'inspect'],{legacyPythonPath:legacyPath,timeout:60000});return {installed:true,runtime,pythonPath:profile.pythonPath,profileId,...JSON.parse(stdout)};
 }
-export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null}={}){
+export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,resourceManager=null}={}){
  const publishGenerated=async(result,input,outputPath)=>typeof onGenerate==='function'&&input.projectId&&!input.validationTest?await onGenerate(result,input,outputPath):result;
  const install=async(runtime,modelId)=>{
   if(runtime==='diffusers'){if(!pythonRuntimeManager)throw Object.assign(new Error('O gerenciador central Python/PyTorch/Diffusers não foi configurado.'),{status:503,code:'DIFFUSERS_RUNTIME_MANAGER_REQUIRED'});return pythonRuntimeManager.provision();}
@@ -260,24 +268,51 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null}={
   for(const stale of tests.slice(0,Math.max(0,tests.length-3)))await fs.unlink(path.join(DATA,'outputs',stale)).catch(()=>{});
   return report;
  };
+ const readLoraManifest=async dir=>{
+  try{const parsed=JSON.parse(await fs.readFile(path.join(dir,'multiai-loras.json'),'utf8'));return parsed&&typeof parsed.files==='object'?parsed:{schemaVersion:1,files:{}};}
+  catch{return {schemaVersion:1,files:{}};}
+ };
+ const writeLoraManifest=async(dir,modelId,manifest)=>{
+  const manifestPath=path.join(dir,'multiai-loras.json');
+  const temp=manifestPath+'.'+process.pid+'.'+Date.now()+'.tmp';
+  await fs.writeFile(temp,JSON.stringify({schemaVersion:1,modelId,updatedAt:new Date().toISOString(),files:manifest.files||{}},null,2),{mode:0o600});
+  await fs.rename(temp,manifestPath);
+ };
  const listLoras=async modelId=>{
   if(!SAFE_ID.test(String(modelId||''))||!registry[modelId]?.runtime.includes('diffusers'))throw Object.assign(new Error('Modelo Diffusers inválido.'),{status:400});
   const dir=path.join(await modelPath(modelId),'loras');let entries=[];try{entries=await fs.readdir(dir,{withFileTypes:true});}catch(error){if(error.code!=='ENOENT')throw error;}
-  const files=[];for(const entry of entries){if(!entry.isFile()||!/^[-A-Za-z0-9_.]+\.(safetensors|bin)$/i.test(entry.name))continue;const full=path.join(dir,entry.name);const stat=await fs.stat(full);files.push({name:entry.name,sizeBytes:stat.size,sha256:await hashFile(full)});}
+  const manifest=await readLoraManifest(dir);
+  const files=[];for(const entry of entries){
+   if(!entry.isFile()||entry.name.startsWith('.')||entry.name.includes('..')||!/^[-A-Za-z0-9_.]+\.(safetensors|bin)$/i.test(entry.name))continue;
+   const full=path.join(dir,entry.name);const stat=await fs.stat(full);const digest=await hashFile(full);
+   const record=manifest.files?.[entry.name];
+   const expectedSha256=record?.sha256&&/^[a-f0-9]{64}$/i.test(String(record.sha256))?String(record.sha256).toLowerCase():null;
+   const valid=expectedSha256?digest===expectedSha256&&Number(stat.size)===Number(record.sizeBytes??stat.size):true;
+   const integrity=expectedSha256?(valid?'verified':'tampered'):'untracked';
+   files.push({name:entry.name,sizeBytes:stat.size,sha256:digest,expectedSha256,valid,integrity});
+  }
   return {modelId,files};
  };
  const saveLora=async input=>{
   const modelId=String(input.modelId||'');const filename=String(input.filename||'');const data=String(input.data||'');
+  const expectedRaw=input.expectedSha256?String(input.expectedSha256).trim().toLowerCase():null;
   if(!SAFE_ID.test(modelId)||!registry[modelId]?.runtime.includes('diffusers'))throw Object.assign(new Error('Modelo Diffusers inválido.'),{status:400});
-  if(!/^[-A-Za-z0-9_.]+\.(safetensors|bin)$/i.test(filename)||filename==='.'||filename==='..')throw Object.assign(new Error('Nome de LoRA inválido. Use .safetensors ou .bin.'),{status:400});
+  if(!/^[-A-Za-z0-9_.]+\.(safetensors|bin)$/i.test(filename)||filename.startsWith('.')||filename.includes('..'))throw Object.assign(new Error('Nome de LoRA inválido. Use .safetensors ou .bin.'),{status:400});
+  if(expectedRaw&&!/^[a-f0-9]{64}$/.test(expectedRaw))throw Object.assign(new Error('Hash SHA-256 esperado inválido para LoRA.'),{status:400});
   const match=data.match(/^data:application\/(?:octet-stream|x-pytorch|x-safetensors);base64,([A-Za-z0-9+/=]+)$/)||data.match(/^data:application\/vnd\.safetensors;base64,([A-Za-z0-9+/=]+)$/)||data.match(/^data:;base64,([A-Za-z0-9+/=]+)$/);
   if(!match)throw Object.assign(new Error('Arquivo LoRA deve ser enviado em base64 com MIME binário válido.'),{status:400});
   const bytes=Buffer.from(match[1],'base64');if(!bytes.length||bytes.length>128*1024*1024)throw Object.assign(new Error('LoRA deve ter entre 1 byte e 128 MiB neste upload.'),{status:413});
   if(bytes.toString('base64').replace(/=+$/,'')!==match[1].replace(/=+$/,''))throw Object.assign(new Error('Base64 de LoRA inválido.'),{status:400});
+  const digest=createHash('sha256').update(bytes).digest('hex');
+  if(expectedRaw&&digest!==expectedRaw)throw Object.assign(new Error('Integridade SHA-256 da LoRA não confere com o hash esperado.'),{status:409,code:'LORA_SHA256_MISMATCH',actualSha256:digest,expectedSha256:expectedRaw});
   const dir=path.join(await modelPath(modelId),'loras');await fs.mkdir(dir,{recursive:true,mode:0o700});
   const target=path.join(dir,filename);const temp=target+'.'+process.pid+'.'+Date.now()+'.tmp';
-  await fs.writeFile(temp,bytes,{flag:'wx',mode:0o600});await fs.rename(temp,target);
-  return {modelId,name:filename,sizeBytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};
+  await fs.writeFile(temp,bytes,{flag:'wx',mode:0o600});
+  try{await fs.rename(temp,target);}catch(error){await fs.unlink(temp).catch(()=>{});throw error;}
+  const manifest=await readLoraManifest(dir);
+  manifest.files={...(manifest.files||{}),[filename]:{sizeBytes:bytes.length,sha256:digest,sourceSha256:expectedRaw,updatedAt:new Date().toISOString()}};
+  await writeLoraManifest(dir,modelId,manifest);
+  return {modelId,name:filename,sizeBytes:bytes.length,sha256:digest,integrity:'verified'};
  };
 
  const diffusersConfigPath=()=>path.join(DATA,'diffusers-project-configs');
@@ -318,7 +353,7 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null}={
   if(url.pathname==='/api/local-ai/diffusers/config'&&req.method==='PUT'){try{return io.send(res,200,{result:await saveDiffusersConfig(await io.readJson(req,32768))});}catch(e){return io.send(res,e.status||500,{error:e.message||'Falha ao salvar configuração Diffusers.'});}}
   if(url.pathname==='/api/local-ai/loras'&&req.method==='GET'){try{return io.send(res,200,await listLoras(url.searchParams.get('modelId')));}catch(e){return io.send(res,e.status||500,{error:e.message||'Falha ao listar LoRAs.'});}}
   if(url.pathname==='/api/local-ai/loras'&&req.method==='POST'){try{return io.send(res,201,{result:await saveLora(await io.readJson(req,180*1024*1024))});}catch(e){return io.send(res,e.status||500,{error:e.message||'Falha ao salvar LoRA.'});}}
-  if(url.pathname==='/api/local-ai/status'&&req.method==='GET'){await ensureDirs();const runtimeState=pythonRuntimeManager?await pythonRuntimeManager.detect():null;const runtimes=[{runtime:'diffusers',installed:Boolean(runtimeState?.selected?.available),ready:Boolean(runtimeState?.compatible),...(runtimeState||{}),reason:runtimeState?.compatible?'Ambiente central validado.':'Ambiente central indisponível ou incompatível.'}];const nativeProfiles=pythonRuntimeManager?await pythonRuntimeManager.listProfiles():[];const nativeModels=await Promise.all(Object.keys(registry).filter(id=>registry[id].native).map(async modelId=>({modelId,...await inspect('native',modelId,pythonRuntimeManager)})));return io.send(res,200,{runtimes,nativeProfiles,nativeModels,models:registry});}
+  if(url.pathname==='/api/local-ai/status'&&req.method==='GET'){await ensureDirs();const runtimeState=pythonRuntimeManager?await pythonRuntimeManager.detect():null;const runtimes=[{runtime:'diffusers',installed:Boolean(runtimeState?.selected?.available),ready:Boolean(runtimeState?.compatible),...(runtimeState||{}),reason:runtimeState?.compatible?'Ambiente central validado.':'Ambiente central indisponível ou incompatível.'}];const nativeProfiles=pythonRuntimeManager?await pythonRuntimeManager.listProfiles():[];const nativeModels=await Promise.all(Object.keys(registry).filter(id=>registry[id].native).map(async modelId=>({modelId,...await inspect('native',modelId,pythonRuntimeManager)})));const resources=resourceManager?await resourceManager.snapshot():null;return io.send(res,200,{runtimes,nativeProfiles,nativeModels,models:registry,resourceManager:resources});}
   if(url.pathname==='/api/local-ai/install'&&req.method==='POST'){const input=await io.readJson(req,4096);try{return io.send(res,200,{result:await install(input.runtime,input.modelId)});}catch(e){return io.send(res,e.status||500,{error:e.message||'Instalação falhou.'});}}
   if(url.pathname==='/api/local-ai/test-generation'&&req.method==='POST'){const input=await io.readJson(req,36*1024*1024);try{return io.send(res,200,{result:await testGeneration(input)});}catch(e){return io.send(res,e.status||500,{error:e.message||'Geração real de validação falhou.'});}}
   if(url.pathname==='/api/local-ai/validate'&&req.method==='POST'){const input=await io.readJson(req,4096);try{return io.send(res,200,{result:await validate(input)});}catch(e){return io.send(res,e.status||500,{error:e.message||'Validação falhou.'});}}

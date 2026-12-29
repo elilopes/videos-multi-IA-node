@@ -238,14 +238,32 @@ def _has_module(name: str) -> bool:
 
 
 def memory_snapshot(torch=None) -> dict[str, Any]:
+    process_rss_bytes = None
     try:
         import psutil
         vm = psutil.virtual_memory()
         ram = {"available": True, "totalBytes": int(vm.total), "availableBytes": int(vm.available),
                "usedBytes": int(vm.used), "percent": float(vm.percent)}
+        try:
+            process_rss_bytes = int(psutil.Process().memory_info().rss)
+        except Exception:
+            process_rss_bytes = None
     except Exception as exc:
         ram = {"available": False, "reason": str(exc)[:300]}
-    result = {"ram": ram, "cuda": {"available": False, "devices": []}, "mps": {"available": bool(torch is not None and hasattr(torch.backends, 'mps') and torch.backends.mps.is_available())}}
+    mps_available = bool(torch is not None and hasattr(torch.backends, 'mps') and torch.backends.mps.is_available())
+    mps_info: dict[str, Any] = {"available": mps_available, "allocatedBytes": None, "reservedBytes": None}
+    if mps_available and hasattr(torch, 'mps'):
+        try:
+            if hasattr(torch.mps, 'current_allocated_memory'):
+                mps_info["allocatedBytes"] = int(torch.mps.current_allocated_memory())
+        except Exception:
+            mps_info["allocatedBytes"] = None
+        try:
+            if hasattr(torch.mps, 'driver_allocated_memory'):
+                mps_info["reservedBytes"] = int(torch.mps.driver_allocated_memory())
+        except Exception:
+            mps_info["reservedBytes"] = None
+    result = {"ram": ram, "processRssBytes": process_rss_bytes, "cuda": {"available": False, "devices": []}, "mps": mps_info}
     if torch is not None and torch.cuda.is_available():
         result["cuda"]["available"] = True
         for index in range(torch.cuda.device_count()):
@@ -261,17 +279,56 @@ def memory_snapshot(torch=None) -> dict[str, Any]:
     return result
 
 
+def _sum_weight_bytes(target: Path) -> int:
+    total = 0
+    if not target.exists():
+        return 0
+    if target.is_file():
+        if target.suffix.lower() in {".safetensors", ".bin", ".pt", ".pth", ".ckpt"}:
+            try:
+                return int(target.stat().st_size)
+            except OSError:
+                return 0
+        return 0
+    for item in target.rglob("*"):
+        if item.is_file() and item.suffix.lower() in {".safetensors", ".bin", ".pt", ".pth", ".ckpt"}:
+            try:
+                total += int(item.stat().st_size)
+            except OSError:
+                pass
+    return total
+
+
 def estimate_vram(model_path: str, dtype_name: str, quantization: str = "none",
-                  width: int = 1280, height: int = 720, frames: int = 49) -> dict[str, Any]:
+                  width: int = 1280, height: int = 720, frames: int = 49,
+                  extra_paths: list[str] | None = None) -> dict[str, Any]:
     root = Path(model_path)
-    weight_bytes = 0
-    if root.exists():
-        for item in root.rglob("*"):
-            if item.is_file() and item.suffix.lower() in {".safetensors", ".bin", ".pt", ".pth"}:
-                try:
-                    weight_bytes += item.stat().st_size
-                except OSError:
-                    pass
+    weight_bytes = _sum_weight_bytes(root)
+    extra_bytes = 0
+    if extra_paths:
+        seen = {str(root.resolve())} if root.exists() else set()
+        for raw_path in extra_paths:
+            if not raw_path:
+                continue
+            candidate = Path(raw_path)
+            try:
+                resolved = str(candidate.resolve())
+            except OSError:
+                continue
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            extra_bytes += _sum_weight_bytes(candidate)
+    if weight_bytes <= 0:
+        return {
+            "estimable": False,
+            "estimatedModelBytes": None,
+            "estimatedExtraBytes": extra_bytes if extra_bytes > 0 else None,
+            "estimatedActivationBytes": None,
+            "estimatedPeakBytes": None,
+            "confidence": "unavailable",
+            "note": "Não foi possível estimar a memória: nenhum arquivo de peso encontrado ou legível no caminho informado."
+        }
     multiplier = {"float16": 1.0, "bfloat16": 1.0, "float32": 2.0}.get(dtype_name, 1.0)
     if quantization == "int8":
         multiplier *= 0.62
@@ -281,10 +338,18 @@ def estimate_vram(model_path: str, dtype_name: str, quantization: str = "none",
         multiplier *= 0.55
     # A heuristic, deliberately labelled as an estimate: activations vary by architecture.
     activation = int(max(1, width * height * max(1, frames)) * 1.6)
-    estimated = int(weight_bytes * multiplier + activation)
-    return {"estimatedModelBytes": int(weight_bytes * multiplier),
-            "estimatedActivationBytes": activation, "estimatedPeakBytes": estimated,
-            "confidence": "heuristic", "note": "Estimativa aproximada; resolução, frames, atenção, VAE e arquitetura alteram o pico real."}
+    model_bytes = int(weight_bytes * multiplier)
+    estimated_extra = int(extra_bytes * multiplier) if extra_bytes > 0 else 0
+    estimated = model_bytes + estimated_extra + activation
+    return {
+        "estimable": True,
+        "estimatedModelBytes": model_bytes,
+        "estimatedExtraBytes": estimated_extra,
+        "estimatedActivationBytes": activation,
+        "estimatedPeakBytes": estimated,
+        "confidence": "heuristic",
+        "note": "Estimativa aproximada; resolução, frames, atenção, VAE, LoRAs e arquitetura alteram o pico real."
+    }
 
 
 class DiffusersRuntimeManager:
@@ -407,22 +472,26 @@ class DiffusersRuntimeManager:
                 {"kind": "motion_adapter", **motion_compatibility, "status": "runtime-validated"},
             ])
             self.pipeline = pipeline_class.from_pretrained(model_path, controlnet=control, motion_adapter=motion, **load_kwargs)
-            import inspect
-            if "control_image" not in inspect.signature(self.pipeline.__call__).parameters:
-                raise RuntimeError("AnimateDiff ControlNet carregado, mas não declara o parâmetro control_image.")
-            self.model_id, self.model_path, self.spec, self.options = model_id, str(model_path), spec, options
-            self.device = resolved
-            if options.get("vae_path"):
-                if not hasattr(self.pipeline, "vae"): raise RuntimeError("Este pipeline não expõe VAE substituível.")
-                self.pipeline.vae = self.load_vae_component(options["vae_path"])
-            self._apply_loras(options.get("loras", []))
-            if resolved == "cuda":
-                if offload == "model": self.pipeline.enable_model_cpu_offload()
-                elif offload == "sequential": self.pipeline.enable_sequential_cpu_offload()
-                else: self.pipeline.to("cuda")
-            elif resolved == "mps": self.pipeline.to("mps")
-            else: self.pipeline.to("cpu")
-            return self.pipeline
+            try:
+                import inspect
+                if "control_image" not in inspect.signature(self.pipeline.__call__).parameters:
+                    raise RuntimeError("AnimateDiff ControlNet carregado, mas não declara o parâmetro control_image.")
+                self.model_id, self.model_path, self.spec, self.options = model_id, str(model_path), spec, options
+                self.device = resolved
+                if options.get("vae_path"):
+                    if not hasattr(self.pipeline, "vae"): raise RuntimeError("Este pipeline não expõe VAE substituível.")
+                    self.pipeline.vae = self.load_vae_component(options["vae_path"])
+                self._apply_loras(options.get("loras", []))
+                if resolved == "cuda":
+                    if offload == "model": self.pipeline.enable_model_cpu_offload()
+                    elif offload == "sequential": self.pipeline.enable_sequential_cpu_offload()
+                    else: self.pipeline.to("cuda")
+                elif resolved == "mps": self.pipeline.to("mps")
+                else: self.pipeline.to("cpu")
+                return self.pipeline
+            except Exception:
+                self.unload()
+                raise
         if control_video:
             if mode not in spec.get("control_video_tasks", []):
                 raise RuntimeError("O adaptador não declara condicionamento de vídeo para " + mode + ".")
@@ -481,21 +550,27 @@ class DiffusersRuntimeManager:
             self.pipeline = pipeline_class.from_pretrained(model_path, **load_kwargs)
         self.model_id, self.model_path, self.spec, self.options = model_id, str(model_path), spec, options
         self.device = resolved_device
-        if options.get("vae_path"):
-            if not hasattr(self.pipeline, "vae"):
-                raise RuntimeError("Este pipeline não expõe um componente VAE substituível.")
-            self.pipeline.vae = self.load_vae_component(options["vae_path"])
-        self._apply_loras(options.get("loras", []))
-        if self.device == "cuda":
-            if offload == "model":
-                self.pipeline.enable_model_cpu_offload()
-            elif offload == "sequential":
-                self.pipeline.enable_sequential_cpu_offload()
-            elif quant_config is None:
-                self.pipeline.to("cuda")
-        elif self.device == "mps" and quant_config is None:
-            self.pipeline.to("mps")
-        return self.pipeline
+        try:
+            if options.get("vae_path"):
+                if not hasattr(self.pipeline, "vae"):
+                    raise RuntimeError("Este pipeline não expõe um componente VAE substituível.")
+                self.pipeline.vae = self.load_vae_component(options["vae_path"])
+            self._apply_loras(options.get("loras", []))
+            if self.device == "cuda":
+                if offload == "model":
+                    self.pipeline.enable_model_cpu_offload()
+                elif offload == "sequential":
+                    self.pipeline.enable_sequential_cpu_offload()
+                elif quant_config is None:
+                    self.pipeline.to("cuda")
+            elif self.device == "mps" and quant_config is None:
+                self.pipeline.to("mps")
+            elif self.device == "cpu" and quant_config is None and hasattr(self.pipeline, "to"):
+                self.pipeline.to("cpu")
+            return self.pipeline
+        except Exception:
+            self.unload()
+            raise
 
     def _load_generic(self, model_id: str, model_path: str, mode: str = "text-to-video",
                       options: dict[str, Any] | None = None):
@@ -532,23 +607,27 @@ class DiffusersRuntimeManager:
         self.spec = {"lora": True, "family": infer_model_family(model_id), "tasks": [mode]}
         self.options = {**options, "model_path": str(target)}
         self.device = resolved
-        if options.get("vae_path"):
-            if not hasattr(pipeline, "vae"):
-                raise RuntimeError("Este pipeline não expõe um componente VAE substituível.")
-            pipeline.vae = self.load_vae_component(options["vae_path"])
-        self._apply_loras(options.get("loras", []))
-        if resolved == "cuda":
-            if offload == "model":
-                pipeline.enable_model_cpu_offload()
-            elif offload == "sequential":
-                pipeline.enable_sequential_cpu_offload()
+        try:
+            if options.get("vae_path"):
+                if not hasattr(pipeline, "vae"):
+                    raise RuntimeError("Este pipeline não expõe um componente VAE substituível.")
+                pipeline.vae = self.load_vae_component(options["vae_path"])
+            self._apply_loras(options.get("loras", []))
+            if resolved == "cuda":
+                if offload == "model":
+                    pipeline.enable_model_cpu_offload()
+                elif offload == "sequential":
+                    pipeline.enable_sequential_cpu_offload()
+                else:
+                    pipeline.to("cuda")
+            elif resolved == "mps":
+                pipeline.to("mps")
             else:
-                pipeline.to("cuda")
-        elif resolved == "mps":
-            pipeline.to("mps")
-        else:
-            pipeline.to("cpu")
-        return pipeline
+                pipeline.to("cpu")
+            return pipeline
+        except Exception:
+            self.unload()
+            raise
 
     def load_vae_component(self, vae_path: str):
         """Load a VAE using the class declared by the active model adapter."""
@@ -700,7 +779,9 @@ class DiffusersRuntimeManager:
         self.pipeline = None
         self.adapter_names = []
         self.compatibility_report = []
-        self.model_id = self.spec = None
+        self.model_id = self.spec = self.model_path = None
+        self.options = {}
+        self.device = "cpu"
         if old is not None:
             try:
                 if hasattr(old, "maybe_free_model_hooks"):
@@ -716,7 +797,13 @@ class DiffusersRuntimeManager:
                 torch.cuda.empty_cache()
                 if hasattr(torch.cuda, "ipc_collect"):
                     torch.cuda.ipc_collect()
+            if hasattr(torch, "xpu") and torch.xpu.is_available():
+                if hasattr(torch.xpu, "synchronize"):
+                    torch.xpu.synchronize()
+                torch.xpu.empty_cache()
             if hasattr(torch.backends, 'mps') and torch.backends.mps.is_available() and hasattr(torch, 'mps'):
+                if hasattr(torch.mps, "synchronize"):
+                    torch.mps.synchronize()
                 torch.mps.empty_cache()
         except Exception:
             pass

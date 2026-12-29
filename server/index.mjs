@@ -553,10 +553,10 @@ const { createWorkflow } = await import('./workflow-engine.mjs');
 const { convertWorkflowForImport } = await import('./workflow-import.mjs');
 const { createPythonRuntimeManager } = await import('./python-runtime-manager.mjs');
 const { createNativeNodeLibrary } = await import('./native-node-library.mjs');
-const pythonRuntimeManager = createPythonRuntimeManager({ projectRoot: ROOT, modelsRoot: path.resolve(process.env.MULTIAI_MODELS_PATH || path.join(ROOT, 'data', 'models')) });
+const pythonRuntimeManager = createPythonRuntimeManager({ projectRoot: ROOT, modelsRoot: path.resolve(process.env.MULTIAI_MODELS_PATH || path.join(ROOT, 'data', 'models')), resourceManager });
 const { createTransformersRuntime } = await import('./transformers-runtime.mjs');
 const transformersRuntime = createTransformersRuntime({ pythonRuntimeManager, resourceManager });
-const nativeNodeLibrary = createNativeNodeLibrary({ pythonRuntime: pythonRuntimeManager, modelsRoot: pythonRuntimeManager.modelsRoot });
+const nativeNodeLibrary = createNativeNodeLibrary({ pythonRuntime: pythonRuntimeManager, modelsRoot: pythonRuntimeManager.modelsRoot, resourceManager });
 const nativeWorkflowService = createNativeWorkflowService({
   nodeTypes: nativeNodeLibrary.nodeTypes,
   onResult: async ({ job, result, context }) => {
@@ -662,7 +662,7 @@ const lastFrameCapture = createLastFrameCaptureService({ objectStorage, projectD
 const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
 const videoAIUpscaling = createVideoAIUpscalingService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_AI_UPSCALE_PATH || path.join(ROOT, 'data', 'ai-upscales')) });
 const videoAIEnhancement = createVideoAIEnhancementService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_AI_ENHANCEMENT_PATH || path.join(ROOT, 'data', 'ai-enhancements')) });
-const localVideoRuntime = createLocalVideoRuntime({pythonRuntimeManager,onGenerate:async(result,input,outputPath)=>{
+const localVideoRuntime = createLocalVideoRuntime({pythonRuntimeManager,resourceManager,onGenerate:async(result,input,outputPath)=>{
   const projectId=String(input.projectId||'');
   if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!outputPath)return result;
   const filename=path.basename(outputPath);
