@@ -87,6 +87,7 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
   if(runtime!=='native')throw Object.assign(new Error('Somente adaptadores locais nativos possuem ambiente Python específico; Diffusers usa o gerenciador central.'),{status:400});
   if(runtime==='native'&&(!modelId||!registry[modelId]?.native||!registry[modelId]?.nativeSource))throw Object.assign(new Error('Este modelo ainda não possui adaptador nativo oficial integrado.'),{status:409});
   if(!pythonRuntimeManager)throw Object.assign(new Error('O gerenciador unificado de runtimes Python é obrigatório para adaptadores nativos.'),{status:503,code:'PYTHON_RUNTIME_MANAGER_REQUIRED'});
+  report('preflight','Conferindo requisitos específicos do modelo',{modelId,platform:process.platform,architecture:process.arch});
   report('directories','Preparando diretórios locais');
   await ensureDirs();
   report('python-detect','Detectando Python e perfil compatível');
@@ -98,6 +99,7 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
   const baseRequirements=['mochi','ltx2','ltx23','minimax-h3'].includes(modelId)?[]:(registry[modelId].nativeTorch||requirements.native);
   const torchPackages=baseRequirements.filter(item=>/^(torch|torchvision|torchaudio)(?:[<=>!~]|$)/i.test(item));const sharedPackages=baseRequirements.filter(item=>!torchPackages.includes(item));
   report('python-environment','Criando ou reutilizando ambiente Python',{pythonVersion,profileId,existingProfile:Boolean(existingProfile)});
+  report('python-profile','Configurando perfil isolado de dependências do modelo',{profileId,pythonVersion});
   const profile=await pythonRuntimeManager.provisionProfile({onProgress:report,profileId,pythonVersion,basePython:['pyramid','pyramid-mini'].includes(modelId)?(process.env.MULTIAI_PYTHON_PYRAMID||process.env.MULTIAI_PYTHON||'python3'):undefined,legacyPythonPath:legacyPath,torchPackages,packages:sharedPackages,torchIndexUrl:process.env.MULTIAI_TORCH_INDEX_URL||''});
   const py=profile.pythonPath;const runPython=(args,options={})=>pythonRuntimeManager.runProfile(profileId,args,{...options,legacyPythonPath:legacyPath});
   let adapterRequirements=null;let sourceCommit=null;let sourceDir=null;
@@ -156,14 +158,17 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
       await pythonRuntimeManager.syncUvProfile(profileId,sourceDir,{legacyPythonPath:legacyPath});
       adapterRequirements='official uv sync --locked --active';
     }
+    report('adapter-config','Registrando código e versão do adaptador',{repository:sourceSpec.repo,commit:sourceCommit});
     await fs.writeFile(path.join(sourceDir,'multiai-source-lock.json'),JSON.stringify({repository:sourceSpec.repo,branch:sourceSpec.branch,commit:sourceCommit,installedAt:new Date().toISOString()},null,2),{mode:0o600});
 
   }
+  report('adapter-validation','Validando os requisitos do adaptador para o modelo',{modelId,runtime});
   report('runtime-diagnostics','Verificando PyTorch, Diffusers, aceleradores e módulos');
   const result=await inspect(runtime,modelId,pythonRuntimeManager);
-  report('runtime-lock','Registrando manifesto do ambiente e versões instaladas');
+  report('runtime-lock','Coletando versões e registrando manifesto do ambiente');
   const frozen=await runPython(['-m','pip','freeze']);
   const lock={runtime,modelId:modelId||null,python:result.python||null,requirements:baseRequirements,adapterRequirements,sourceRepository:runtime==='native'?registry[modelId].nativeSource.repo:null,sourceCommit,installedPackages:frozen.stdout.split(/\r?\n/).filter(Boolean),installedAt:new Date().toISOString()};
+  report('profile-refresh','Atualizando diagnóstico do perfil Python');
   await pythonRuntimeManager.refreshProfile(profileId,{legacyPythonPath:legacyPath});await fs.mkdir(profile.envPath,{recursive:true});await fs.writeFile(path.join(profile.envPath,'multiai-runtime-lock.json'),JSON.stringify(lock,null,2),{mode:0o600});
   report('completed','Runtime preparado e diagnóstico concluído',{python:result.python,torch:result.torch,diffusers:result.diffusers});
   return {runtime,installed:true,modelId,sourceCommit,sourceDir,lock,diagnostics:result};
