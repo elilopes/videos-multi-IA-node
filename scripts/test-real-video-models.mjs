@@ -1,11 +1,23 @@
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
 import { VIDEO_MODEL_COMPATIBILITY_MATRIX, evaluateHostCompatibility } from '../server/hardware-compatibility-matrix.mjs';
 import { createResourceManager } from '../server/resource-manager.mjs';
 import { createLocalVideoRuntime } from '../server/local-video-runtime.mjs';
 import { createPythonRuntimeManager } from '../server/python-runtime-manager.mjs';
 import { collectHostMemoryTelemetry } from '../server/memory-telemetry.mjs';
 import { verifyMediaWithFfprobe } from './test-integrated-production.mjs';
+
+async function sha256File(targetPath) {
+  if (!targetPath) return null;
+  try {
+    const stat = await fs.stat(targetPath);
+    if (!stat.isFile()) return null;
+    return createHash('sha256').update(await fs.readFile(targetPath)).digest('hex');
+  } catch {
+    return null;
+  }
+}
 
 export function taskToModelVariant(modelId, task) {
   const id = String(modelId || '').toLowerCase();
@@ -44,10 +56,12 @@ export async function runVideoModelsHomologation({
   sourceVideo = null,
   sourceAudio = null,
   referenceImages = null,
+  requireDeviceReport = false,
   minPassed = Number(process.env.MULTIAI_MIN_PASSED_TESTS ?? 1),
   requiredFamilies = [],
 } = {}) {
   if (!resourceManager) throw new Error('resourceManager é obrigatório.');
+  const executionId = randomUUID();
   const requiredMinPassed = Number.isFinite(Number(minPassed)) ? Math.max(0, Number(minPassed)) : 1;
   const requiredFamilyList = (Array.isArray(requiredFamilies) && requiredFamilies.length
     ? requiredFamilies
@@ -175,12 +189,30 @@ export async function runVideoModelsHomologation({
         if (!verification?.valid) {
           throw new Error(`Validação de vídeo falhou para ${modelId}/${task}: ${verification?.reason || 'arquivo inválido'}.`);
         }
+        const reportedDevice = typeof generated?.device === 'string' ? generated.device.trim().toLowerCase() : '';
+        if (requireDeviceReport && (!reportedDevice || reportedDevice === 'auto')) {
+          throw new Error(`Execução de ${modelId}/${task} não informou o dispositivo físico efetivamente utilizado.`);
+        }
+        const outputPath = generated?.outputPath || generated?.resultStorageUri || null;
+        const outputSha256 = generated?.outputSha256 || await sha256File(outputPath);
         results.push({
+          executionId: generated?.executionId || randomUUID(),
+          suiteExecutionId: executionId,
           modelId,
           family: spec.family,
           runtime: spec.runtime[0],
           task,
           modelVariant,
+          device: reportedDevice || null,
+          dtype: generated?.dtype || null,
+          quantization: generated?.quantization || 'none',
+          torchVersion: generated?.torchVersion || hostCapabilities.torchVersion || null,
+          driverVersion: generated?.driverVersion || hostCapabilities.driverVersion || null,
+          cudaVersion: generated?.cudaVersion || hostCapabilities.cudaVersion || null,
+          checkpointHash: generated?.checkpointHash || validation?.weights?.manifestSha256 || null,
+          seed: generated?.seed ?? null,
+          outputPath,
+          outputSha256,
           status: 'passed',
           verified: true,
           durationMs: Date.now() - startedAt,
@@ -192,6 +224,8 @@ export async function runVideoModelsHomologation({
       } catch (error) {
         const after = await resourceManager.snapshot();
         const record = {
+          executionId: randomUUID(),
+          suiteExecutionId: executionId,
           modelId,
           family: spec.family,
           runtime: spec.runtime[0],
@@ -245,17 +279,23 @@ export async function runVideoModelsHomologation({
   if (missingRequiredFamilies.length > 0) rejectionReasons.push(`Famílias obrigatórias sem aprovação real: ${missingRequiredFamilies.join(', ')}.`);
 
   return {
+    schemaVersion: 2,
     suite: 'real-video-models',
+    executionId,
     executedAt: new Date().toISOString(),
     homologationPolicy: 'Nenhum modelo é marcado como homologado apenas por constar no inventário ou passar em teste de contrato.',
     host: {
       platform: hostCapabilities.platform || process.platform,
+      arch: hostCapabilities.arch || process.arch,
       cudaAvailable: Boolean(hostCapabilities.cudaAvailable),
       rocmAvailable: Boolean(hostCapabilities.rocmAvailable),
       xpuAvailable: Boolean(hostCapabilities.xpuAvailable),
       directmlAvailable: Boolean(hostCapabilities.directmlAvailable),
       mpsAvailable: Boolean(hostCapabilities.mpsAvailable),
       pythonVersion: hostCapabilities.pythonVersion || null,
+      torchVersion: hostCapabilities.torchVersion || null,
+      driverVersion: hostCapabilities.driverVersion || null,
+      cudaVersion: hostCapabilities.cudaVersion || null,
     },
     passed,
     failed,
@@ -292,6 +332,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     modelIds: selectedIds,
     hostCapabilities: {
       platform: process.platform,
+      arch: process.arch,
       cudaAvailable: Boolean(pyState?.selected?.cuda?.available),
       rocmAvailable: Boolean(pyState?.selected?.rocm?.available),
       xpuAvailable: Boolean(pyState?.selected?.xpu?.available),
@@ -299,10 +340,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       mpsAvailable: Boolean(pyState?.selected?.mps?.available),
       bitsandbytesAvailable: Boolean(pyState?.selected?.modules?.bitsandbytes),
       pythonVersion: pyState?.selected?.python || null,
+      torchVersion: pyState?.selected?.torch || null,
     },
     resourceManager,
     validateModel: ({ modelId, runtime }) => localVideoRuntime.validate({ modelId, runtime }),
     runGeneration: input => localVideoRuntime.testGeneration(input),
+    requireDeviceReport: true,
     sourceImage: process.env.MULTIAI_TEST_IMAGE || null,
     sourceVideo: process.env.MULTIAI_TEST_VIDEO || null,
     sourceAudio: process.env.MULTIAI_TEST_AUDIO || null,

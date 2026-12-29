@@ -405,13 +405,21 @@ const LOCAL_MODELS=[
  {id:'one2345',name:'One-2-3-45 · código e pesos',repo:'One-2-3-45/code',kind:'Reconstrução de imagem para malha 3D · não gera vídeo',detail:'Repositório de código e pesos de reconstrução 3D (aprox. 18,1 GB). Não é um modelo de vídeo; download é opcional para fluxos de imagem-para-3D.',url:'https://huggingface.co/One-2-3-45/code'}
 ];
 type ProviderCreditSnapshot={provider_id:string;state:'ok'|'unsupported'|'unconfigured';balance:number|null;unit:string;label:string;used:number|null;total:number|null;checked_at:string;message:string|null};
+let webCreditRequest:Promise<{providers:any[]}>|null=null;
+let webCreditTimestamp=0;
+async function fetchWebProviderStatuses(force=false){
+ if(!force&&webCreditRequest&&Date.now()-webCreditTimestamp<5000)return webCreditRequest;
+ webCreditTimestamp=Date.now();
+ webCreditRequest=fetch('/api/provider-accounts/status',{credentials:'same-origin'}).then(async r=>{const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Sessão backend não autenticada para consulta de saldo.');return {providers:Array.isArray(d.providers)?d.providers:[]};});
+ return webCreditRequest;
+}
 function ProviderCredits({providerId}:{providerId:string}){
  const [snapshot,setSnapshot]=useState<ProviderCreditSnapshot|null>(null);const [busy,setBusy]=useState(false);const [error,setError]=useState('');
- const refreshCredits=async()=>{if(!isDesktopNative()){setError('Consulta segura disponível no aplicativo desktop.');return;}setBusy(true);setError('');try{setSnapshot(await invokeDesktop<ProviderCreditSnapshot>('get_provider_credits',{providerId}));}catch(e){setError(String(e));}finally{setBusy(false);}};
- useEffect(()=>{void refreshCredits();},[providerId]);
+ const refreshCredits=async(force=false)=>{setBusy(true);setError('');try{if(isDesktopNative()){setSnapshot(await invokeDesktop<ProviderCreditSnapshot>('get_provider_credits',{providerId}));}else{const data=await fetchWebProviderStatuses(force);const entry=data.providers.find((item:any)=>item.providerId===providerId);if(!entry){setSnapshot({provider_id:providerId,state:'unsupported',balance:null,unit:'',label:'Consulta via adaptador de vídeo',used:null,total:null,checked_at:String(Math.floor(Date.now()/1000)),message:'Saldo automático disponível para provedores de vídeo com API de conta (Kling/Runway).'});}else{const state:ProviderCreditSnapshot['state']=entry.status==='available'?'ok':entry.status==='not_configured'?'unconfigured':'unsupported';setSnapshot({provider_id:providerId,state,balance:typeof entry.balance==='number'?entry.balance:null,unit:String(entry.unit||''),label:entry.packageCount!==undefined?entry.packageCount+' pacote(s)':String(entry.note||'Saldo consultado no backend'),used:null,total:null,checked_at:entry.checkedAt?String(Math.floor(Date.parse(entry.checkedAt)/1000)):String(Math.floor(Date.now()/1000)),message:entry.note||entry.error||null});}}}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
+ useEffect(()=>{void refreshCredits(false);},[providerId]);
  const value=snapshot?.state==='ok'&&snapshot.balance!==null?new Intl.NumberFormat('pt-BR',{maximumFractionDigits:2}).format(snapshot.balance)+' '+snapshot.unit:snapshot?.state==='unsupported'?'Não disponibilizado':snapshot?.state==='unconfigured'?'Chave não cadastrada':'Aguardando consulta';
  const detail=snapshot?.state==='ok'?snapshot.label:snapshot?.message||error;
- return <div className="provider-credits"><div><span>Saldo / créditos</span><strong>{busy?'Consultando…':value}</strong><small>{detail||''}</small>{snapshot?.checked_at&&<small>Atualizado: {new Date(Number(snapshot.checked_at)*1000).toLocaleString('pt-BR')}</small>}{error&&<small className="credit-error">{error}</small>}</div><button type="button" className="credit-refresh" disabled={busy} title="Consultar saldo real agora" aria-label="Consultar saldo real agora" onClick={()=>void refreshCredits()}>{busy?<LoaderCircle size={14} className="spin"/>:'Atualizar'}</button></div>;
+ return <div className="provider-credits"><div><span>Saldo / créditos</span><strong>{busy?'Consultando…':value}</strong><small>{detail||''}</small>{snapshot?.checked_at&&<small>Atualizado: {new Date(Number(snapshot.checked_at)*1000).toLocaleString('pt-BR')}</small>}{error&&<small className="credit-error">{error}</small>}</div><button type="button" className="credit-refresh" disabled={busy} title="Consultar saldo real agora" aria-label="Consultar saldo real agora" onClick={()=>void refreshCredits(true)}>{busy?<LoaderCircle size={14} className="spin"/>:'Atualizar'}</button></div>;
 }
 function VideoHistory({videos,onConfigure,onAddToTimeline,onEditVideo}:{videos:GeneratedVideo[];onConfigure:()=>void;onAddToTimeline:(video:GeneratedVideo)=>void;onEditVideo:(video:GeneratedVideo)=>void}){
  const [filter,setFilter]=useState<'all'|'ready'|'active'|'failed'|'draft'>('all');

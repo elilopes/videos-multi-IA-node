@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { buildExternalProviderCatalog, sanitizeProviderAccountStatuses, sanitizeCredentialMetadata } from './external-api-providers.mjs';
+import { pickModelsForProvider } from './video-capabilities.mjs';
 const validProjectId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 
 function json(res, status, value, headers = {}) {
@@ -32,7 +33,7 @@ function normalizedJob(job) {
     finishedAt: job.finishedAt || null,
     resultUrl: job.resultUrl || null,
     error: job.error || job.providerError || null,
-    cancellable: job.status === 'queued',
+    cancellable: ['queued', 'submitting', 'submitted', 'running', 'cancel_requested'].includes(job.status),
   };
 }
 
@@ -390,9 +391,12 @@ export function createExternalApiFacade({
         };
         if (input.providerId === 'automatic') {
           const allowed = Array.isArray(input.allowedProviders) ? input.allowedProviders : [];
-          const defaults = { kling: Number(common.durationSeconds) > 30 ? 'kling-4.5-preview' : 'kling-4.0', veo: 'veo-3.1-fast-generate-001', runway: 'Gen-4.5' };
-          const estimates = allowed.filter(id => ['kling', 'veo', 'runway', 'replicate', 'fal'].includes(id)).map(providerId =>
-            estimateVideoGeneration({ ...common, providerId, model: input.models?.[providerId] || defaults[providerId] || input.model || '' }));
+          const onlineIds = ['kling', 'veo', 'runway', 'openai', 'byteplus', 'minimax', 'replicate', 'fal'];
+          const defaults = { kling: Number(common.durationSeconds) > 30 ? 'kling-4.5-preview' : 'kling-4.0', veo: 'veo-3.1-fast-generate-001', runway: 'Gen-4.5', openai: 'sora-2', byteplus: 'seedance-1-0-pro', minimax: 'MiniMax-Hailuo-2.3' };
+          const estimates = allowed.filter(id => onlineIds.includes(id)).map(providerId => {
+            const picked = pickModelsForProvider(providerId, common)[0];
+            return estimateVideoGeneration({ ...common, providerId, model: input.models?.[providerId] || picked || defaults[providerId] || input.model || '' });
+          });
           return json(res, 200, { estimates });
         }
         return json(res, 200, { estimate: estimateVideoGeneration({ ...common, providerId: String(input.providerId || ''), model: String(input.model || '') }) });

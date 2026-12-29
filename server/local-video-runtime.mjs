@@ -4,7 +4,7 @@ import os from 'node:os';
 import { spawn, execFileSync } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const DATA=path.resolve(process.env.MULTIAI_LOCAL_AI_PATH||path.join(ROOT,'data','local-ai'));
@@ -281,9 +281,13 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
   const {stdout}=await pythonRuntimeManager.runProfile('native-'+modelId,[path.join(ROOT,'server','local_runtime_worker.py'),'verify-video','--video',outputPath],{legacyPythonPath:legacyPythonPath(modelId),timeout:60000});
   const verification=JSON.parse(stdout);const {path:verifiedPath,...verificationSummary}=verification;
   const validationState=await validate({modelId,runtime});
-  const report={suite:'real-video-models',status:'passed',verified:Boolean(verificationSummary?.valid),modelId,runtime,task:task||input.mode,modelVariant:modelVariant||'default',platform:process.platform,arch:process.arch,device:device||(registry[modelId]?.nativeRequiresCuda?'cuda':'auto'),dtype:dtype||null,torchVersion:validationState.environment?.torch?.version||null,driverVersion:validationState.cudaValidation?.driver?.version||null,cudaVersion:validationState.cudaValidation?.driver?.cudaVersion||null,generatedAt:new Date().toISOString(),executedAt:new Date().toISOString(),installationCheck:validationState.installationCheck,verification:verificationSummary,resultUrl,outputPath};
+  const weightsSummary=await verifyWeights(modelId).catch(()=>null);
+  const outputSha256=await hashFile(outputPath).catch(()=>null);
+  const checkpointFingerprint=weightsSummary?.checksumResults?.length?createHash('sha256').update(JSON.stringify(weightsSummary.checksumResults.map(c=>({path:c.path,sha256:c.sha256||null})))).digest('hex'):null;
+  const reportedDevice=(generated.device&&String(generated.device).toLowerCase()!=='auto')?String(generated.device).toLowerCase():(device&&String(device).toLowerCase()!=='auto'?String(device).toLowerCase():(validationState.environment?.selected?.cuda?.available?'cuda':validationState.environment?.selected?.rocm?.available?'rocm':validationState.environment?.selected?.xpu?.available?'xpu':validationState.environment?.selected?.directml?.available?'directml':validationState.environment?.selected?.mps?.available?'mps':null));
+  const report={schemaVersion:2,suite:'real-video-models',executionId:randomUUID(),status:'passed',verified:Boolean(verificationSummary?.valid),modelId,runtime,task:task||input.mode,modelVariant:modelVariant||'default',platform:process.platform,arch:process.arch,device:reportedDevice,deviceReported:Boolean(reportedDevice&&reportedDevice!=='auto'),dtype:dtype||null,seed:input.seed,checkpointHash:checkpointFingerprint,outputSha256,torchVersion:validationState.environment?.torch?.version||null,driverVersion:validationState.cudaValidation?.driver?.version||null,cudaVersion:validationState.cudaValidation?.driver?.cudaVersion||null,generatedAt:new Date().toISOString(),executedAt:new Date().toISOString(),installationCheck:validationState.installationCheck,verification:verificationSummary,resultUrl,outputPath};
   const reportDir=path.join(DATA,'outputs','validation-reports');await fs.mkdir(reportDir,{recursive:true});
-  await fs.writeFile(path.join(reportDir,modelId+'-latest-validation.json'),JSON.stringify(report,null,2),{mode:0o600});
+  await fs.writeFile(path.join(reportDir,modelId+'-'+(task||input.mode)+'-latest-validation.json'),JSON.stringify(report,null,2),{mode:0o600});
   const tests=(await fs.readdir(path.join(DATA,'outputs'))).filter(name=>name.startsWith('validation-'+modelId+'-')&&name.endsWith('.mp4')).sort();
   for(const stale of tests.slice(0,Math.max(0,tests.length-3)))await fs.unlink(path.join(DATA,'outputs',stale)).catch(()=>{});
   return report;

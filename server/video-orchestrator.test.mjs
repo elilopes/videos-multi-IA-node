@@ -42,7 +42,7 @@ test('automatic routing compares configured prices and enforces global/project c
 test('fallback is attempted after primary provider submission fails',async()=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-fallback-'));
  try{
-  const calls=[];const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>true,maxConcurrent:1,pricing:{kling:{'kling-4.0':0.1},veo:{'veo-3.1-fast-generate-001':0.2}},submitVideo:async input=>{calls.push(input.providerId);if(input.providerId==='kling')throw new Error('provider unavailable');return {id:'remote-ok'};}});
+  const calls=[];const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:id=>['kling','veo'].includes(id),maxConcurrent:1,pricing:{kling:{'kling-4.0':0.1},veo:{'veo-3.1-fast-generate-001':0.2}},submitVideo:async input=>{calls.push(input.providerId);if(input.providerId==='kling')throw new Error('provider unavailable');return {id:'remote-ok'};}});
   await orchestrator.recover();
   await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_b',videoId:'video_b',durationSeconds:8,outputGcsUri:'gs://bucket/out'}),send:(res,status,data)=>({status,data})});
   const deadline=Date.now()+2000;
@@ -87,7 +87,7 @@ test('project budget blocks a batch of variants before enqueue',async()=>{
 test('an accepted provider job that fails is automatically resubmitted to its fallback',async()=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-remote-fallback-'));
  try{
-  const calls=[];const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>true,maxConcurrent:1,pricing:{kling:{'kling-4.0':0.1},veo:{'veo-3.1-fast-generate-001':0.2}},getVideoJobs:()=>calls.map((_,i)=>({id:'remote-'+(i+1),status:i===0?'failed':'succeeded',error:i===0?'render failed':null})),submitVideo:async input=>{calls.push(input.providerId);return {id:'remote-'+calls.length};}});
+  const calls=[];const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:id=>['kling','veo'].includes(id),maxConcurrent:1,pricing:{kling:{'kling-4.0':0.1},veo:{'veo-3.1-fast-generate-001':0.2}},getVideoJobs:()=>calls.map((_,i)=>({id:'remote-'+(i+1),status:i===0?'failed':'succeeded',error:i===0?'render failed':null})),submitVideo:async input=>{calls.push(input.providerId);return {id:'remote-'+calls.length};}});
   await orchestrator.recover();
   const waitFor = async predicate => {
    const deadline = Date.now() + 2000;
@@ -111,7 +111,7 @@ test('automatic routing keeps start/end transitions on Kling and disables Veo fa
  const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-start-end-'));
  try{
   let submitted;
-  const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>true,maxConcurrent:1,pricing:{kling:{'kling-4.0':0.12},veo:{'veo-3.1-fast-generate-001':0.05}},submitVideo:async input=>{submitted=input;return {id:'remote-transition'};}});
+  const orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:id=>['kling','veo'].includes(id),maxConcurrent:1,pricing:{kling:{'kling-4.0':0.12},veo:{'veo-3.1-fast-generate-001':0.05}},submitVideo:async input=>{submitted=input;return {id:'remote-transition'};}});
   await orchestrator.recover();
   const image='data:image/png;base64,ZmFrZQ==';
   const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_transition',videoId:'video_transition',mode:'image-to-video',transitionMode:true,model:'kling-4.0',durationSeconds:5,referenceImages:[{dataUrl:image,role:'first_frame',id:'start_frame'},{dataUrl:image,role:'last_frame',id:'end_frame'}]}),send:(res,status,data)=>({status,data})});

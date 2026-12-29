@@ -1,6 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createResourceManager } from '../server/resource-manager.mjs';
@@ -152,6 +153,8 @@ export async function unloadTargetRuntime({
 export async function runIntegratedProductionFlow({
   modelId,
   runtime = 'diffusers',
+  task = null,
+  device = null,
   resourceManager,
   getInventory,
   verifyChecksums,
@@ -163,6 +166,7 @@ export async function runIntegratedProductionFlow({
   getServerResources = null,
 } = {}) {
   if (!modelId || !resourceManager) throw new Error('modelId e resourceManager são obrigatórios.');
+  const executionId = randomUUID();
   const stages = [];
   const startedAt = Date.now();
   let generationOutput = null;
@@ -305,10 +309,18 @@ export async function runIntegratedProductionFlow({
   }).catch(() => { cleanupOk = false; });
 
   const failed = stages.filter(stage => stage.status === 'failed').length;
+  const resolvedTask = task || generationOutput?.task || null;
+  const resolvedDevice = device || generationOutput?.device || null;
   return {
+    schemaVersion: 2,
     suite: 'integrated-production-flow',
+    executionId,
     modelId,
     runtime,
+    task: resolvedTask,
+    device: resolvedDevice,
+    outputPath: generationOutput?.outputPath || null,
+    verified: failed === 0 && cleanupOk,
     executedAt: new Date().toISOString(),
     durationMs: Date.now() - startedAt,
     ok: failed === 0 && cleanupOk,
@@ -417,6 +429,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     process.stderr.write('Configure MULTIAI_INTEGRATED_MODEL_ID (e opcionalmente MULTIAI_SERVER_URL, MULTIAI_INTEGRATED_PROJECT_ID, MULTIAI_SESSION_COOKIE) para executar a homologação integrada de produção.\n');
     process.exit(2);
   }
+  const sourceImage = process.env.MULTIAI_TEST_IMAGE || process.env.MULTIAI_REAL_INFERENCE_IMAGE_PATH || '';
+  const task = sourceImage ? 'image-to-video' : 'text-to-video';
   const cookieHeader = await resolveSessionCookie(baseUrl).catch(err => {
     process.stderr.write(`${err.message}\n`);
     process.exit(1);
@@ -426,6 +440,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const report = await runIntegratedProductionFlow({
     modelId,
     runtime,
+    task,
+    device: process.env.MULTIAI_EXPECTED_DEVICE || null,
     resourceManager,
     getInventory: async () => {
       const res = await fetch(`${baseUrl}/api/local-ai/inventory`, { headers: authHeaders() });

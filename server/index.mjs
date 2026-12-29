@@ -7,7 +7,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCipheriv, createDecipheriv, createHmac, createSign, createPrivateKey, createHash, randomBytes, timingSafeEqual, scryptSync } from 'node:crypto';
-import { estimateVideoGeneration, listVideoModelCapabilities } from './video-capabilities.mjs';
+import { estimateVideoGeneration, listVideoModelCapabilities, pickModelsForProvider } from './video-capabilities.mjs';
 import { getProviderAccountStatuses } from './provider-account-status.mjs';
 import { createExternalApiSecurity } from './external-api-security.mjs';
 import { createExternalApiFacade } from './external-api.mjs';
@@ -412,7 +412,7 @@ async function providerCall(id, endpointValue, method, body, credentialOverride 
   if (id === 'claude') headers.set('anthropic-version', '2023-06-01');
   if (id === 'runway') headers.set('X-Runway-Version', '2024-11-06');
   const payload = body === undefined || method === 'GET' ? undefined : JSON.stringify(body);
-  const limit = ['kling','veo','openai','gemini','claude','replicate','fal'].includes(id) ? 12 * 1024 * 1024 : MAX_BODY;
+  const limit = ['kling','veo','runway','openai','byteplus','minimax','gemini','claude','replicate','fal'].includes(id) ? 12 * 1024 * 1024 : MAX_BODY;
   if (payload && Buffer.byteLength(payload) > limit) throw Object.assign(new Error('Payload excede o limite permitido.'), { status: 413 });
   if (payload) headers.set('content-type', 'application/json');
   const target = new URL(finalPath + endpoint.search, origin);
@@ -623,7 +623,8 @@ const videoJobStore = createPersistentVideoJobStore({
 const videoJobs = createVideoJobService({ jobsPath: legacyVideoJobsPath, jobStore: videoJobStore, callProvider: providerCall });
 await videoJobs.recover().catch(error => process.stderr.write('Video job recovery failed: ' + error.message + '\n'));
 const orchestratorVault = await readVault();
-const configuredVideoProviders = new Set(['kling','veo','runway','replicate','fal'].filter(id=>Boolean(orchestratorVault[id])));
+const VIDEO_ONLINE_PROVIDER_IDS = ['kling','veo','runway','openai','byteplus','minimax','replicate','fal'];
+const configuredVideoProviders = new Set(VIDEO_ONLINE_PROVIDER_IDS.filter(id=>Boolean(orchestratorVault[id])));
 let vectorIndex = null;
 const vectorEmbeddingsEnabled = Boolean(process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL || process.env.MULTIAI_GGUF_EMBEDDING_MODEL || (process.env.MULTIAI_ALLOW_REMOTE_EMBEDDINGS === 'true' && orchestratorVault.openai));
 const projectData = await createProjectDataService({
@@ -665,6 +666,42 @@ const fetchVeoVideo = async uri => {
   const target = new URL('https://storage.googleapis.com/storage/v1/b/' + encodeURIComponent(match[1]) + '/o/' + encodeURIComponent(match[2]) + '?alt=media');
   return fetch(target, { headers: { authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(60000), redirect: 'error' });
 };
+const { createVideoMediaIngestService } = await import('./video-media-ingest.mjs');
+const fetchOpenAiVideoContent = async endpoint => {
+  const vault = await readVault();
+  if (!vault.openai) throw Object.assign(new Error('Credencial OpenAI indisponível para baixar o vídeo do Sora.'), { status: 503 });
+  const raw = decrypt(vault.openai);
+  const credential = raw.startsWith('{') ? JSON.parse(raw) : { kind: 'api-key', apiKey: raw };
+  const pathUrl = endpointPath(endpoint);
+  let baseOrigin = PROVIDERS.openai.origin;
+  let finalPath = pathUrl.pathname + pathUrl.search;
+  if (typeof credential.baseUrl === 'string' && credential.baseUrl.trim()) {
+    const parsedBase = new URL(credential.baseUrl);
+    const expected = new URL(PROVIDERS.openai.origin);
+    if (parsedBase.protocol === 'https:' && parsedBase.origin === expected.origin) {
+      const prefix = parsedBase.pathname.endsWith('/') ? parsedBase.pathname.slice(0, -1) : parsedBase.pathname;
+      if (prefix && !pathUrl.pathname.startsWith(prefix + '/')) finalPath = prefix + finalPath;
+    }
+  }
+  const initialUrl = new URL(finalPath, baseOrigin);
+  let response = await fetch(initialUrl, {
+    headers: { authorization: 'Bearer ' + credential.apiKey },
+    signal: AbortSignal.timeout(120000),
+    redirect: 'manual',
+  });
+  if (response.status >= 300 && response.status < 400) {
+    const location = response.headers.get('location');
+    await response.body?.cancel().catch(() => {});
+    if (location) {
+      const redirectUrl = new URL(location, initialUrl);
+      if (redirectUrl.protocol === 'https:') {
+        response = await fetch(redirectUrl, { signal: AbortSignal.timeout(120000), redirect: 'error' });
+      }
+    }
+  }
+  return response;
+};
+const videoMediaIngest = createVideoMediaIngestService({ objectStorage, projectData, fetchVideo: fetchVeoVideo, fetchOpenAiContent: fetchOpenAiVideoContent });
 const lastFrameCapture = createLastFrameCaptureService({ objectStorage, projectData, fetchVideo: fetchVeoVideo });
 const videoPostProduction = createVideoPostProductionService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_EXPORT_PATH || path.join(ROOT, 'data', 'exports')) });
 const videoAIUpscaling = createVideoAIUpscalingService({ objectStorage, outputDir: path.resolve(process.env.MULTIAI_AI_UPSCALE_PATH || path.join(ROOT, 'data', 'ai-upscales')) });
@@ -691,8 +728,10 @@ await faceFusionRuntime.recover().catch(error => process.stderr.write('FaceFusio
 const videoRestorationDependencies=createVideoRestorationDependencyManager();
 const submitWithContinuity=async input=>{
   const prompt=String(input.prompt||input.promptText||'');
+  const snapshot=projectData.snapshot(input.projectId);
+  const linkedScene=input.sceneId?(snapshot.collections?.scenes||[]).find(item=>item?.id===input.sceneId):null;
   const context=await buildContextWithSemantic({projectId:input.projectId,sceneId:input.sceneId,characterIds:input.characterIds||[],environmentId:input.environmentId||'',query:prompt,maxContextTokens:500});
-  const continuityRequested=input.useLastFrame===true||/\b(continue|continuação|continuar|último frame|ultimo frame|último quadro|ultimo quadro|quadro anterior|cena anterior|sequência|sequencia|de onde parou)\b/i.test(prompt);
+  const continuityRequested=input.useLastFrame===true||(input.useLastFrame!==false&&Boolean(linkedScene?.continuitySourceSceneId))||/\b(continue|continuação|continuar|último frame|ultimo frame|último quadro|ultimo quadro|quadro anterior|cena anterior|sequência|sequencia|de onde parou)\b/i.test(prompt);
   if(!continuityRequested)context.referenceImages.sceneContinuity=[];
   return videoJobs.submit(prepareProviderContinuity(input,context));
 };
@@ -764,7 +803,23 @@ const runNativeWorkflow=async input=>{
   const asset=result?.assets?.[0];if(!asset)throw Object.assign(new Error('O workflow não publicou um vídeo na biblioteca do projeto.'),{status:422});
   return {resultUrl:asset.sourceUrl,resultStorageUri:asset.sourceUrl,assetId:asset.id,asset,workflowId};
 };
-const videoOrchestrator = createVideoOrchestrator({ statePath: legacyOrchestratorPath, jobStore: videoJobStore, submitVideo: submitWithContinuity, runLocalVideo: input => input.runtime==='workflow'?runNativeWorkflow(input):input.runtime==='diffusers'?runNativeDiffusersVideo(input):localVideoRuntime.generate(input), getVideoJobs: () => videoJobs.list(), isConfigured: id => configuredVideoProviders.has(id), onVideoCompleted: ({job,remote}) => lastFrameCapture.capture({job,remote}) });
+const videoOrchestrator = createVideoOrchestrator({
+  statePath: legacyOrchestratorPath,
+  jobStore: videoJobStore,
+  submitVideo: submitWithContinuity,
+  cancelVideo: id => videoJobs.cancel(id),
+  runLocalVideo: input => input.runtime==='workflow'?runNativeWorkflow(input):input.runtime==='diffusers'?runNativeDiffusersVideo(input):localVideoRuntime.generate(input),
+  getVideoJobs: () => videoJobs.list(),
+  isConfigured: id => configuredVideoProviders.has(id),
+  onVideoCompleted: async ({job,remote}) => {
+    const mediaIngest = await videoMediaIngest.ingest({job,remote}).catch(error => ({ status: 'failed', error: String(error.message || error) }));
+    const localUrl = mediaIngest?.videoAsset?.sourceUrl || '';
+    const effectiveJob = localUrl ? { ...job, remoteResultUrl: job.resultUrl, resultUrl: localUrl, resultAssetId: mediaIngest.videoAsset.id } : job;
+    const effectiveRemote = localUrl ? { ...remote, resultUrl: localUrl } : remote;
+    const frameOutcome = await lastFrameCapture.capture({job: effectiveJob, remote: effectiveRemote});
+    return { ...frameOutcome, videoAsset: mediaIngest?.videoAsset || null, mediaIngest };
+  }
+});
 await videoOrchestrator.recover().catch(error => process.stderr.write('Video orchestrator recovery failed: ' + error.message + '\n'));
 const externalApiSecurity = createExternalApiSecurity({
   storePath: path.resolve(process.env.MULTIAI_EXTERNAL_CLIENTS_PATH || path.join(ROOT, 'data', 'external-api-clients.json')),
@@ -800,6 +855,7 @@ async function testProviderConnection(providerId, credential) {
     kling: '/account/costs?start_time=' + (Date.now() - 60_000) + '&end_time=' + Date.now(),
     runway: '/v1/organization',
     openai: '/v1/models',
+    replicate: '/v1/account',
     'openai-compatible': '/v1/models',
     gemini: '/v1beta/models',
     claude: '/v1/models',
@@ -850,7 +906,7 @@ const externalApiFacade = createExternalApiFacade({
   saveProviderCredential: async ({ providerId, credential: input }) => {
     const normalized = normalizeProviderCredential(providerId, input, { providerOrigins, validateServiceAccount });
     await mutateVault(vault => { vault[providerId] = encrypt(JSON.stringify(normalized)); });
-    if (['kling', 'veo', 'runway', 'replicate', 'fal'].includes(providerId)) configuredVideoProviders.add(providerId);
+    if (VIDEO_ONLINE_PROVIDER_IDS.includes(providerId)) configuredVideoProviders.add(providerId);
     if (providerId === 'veo') googleTokenCache.clear();
     return { configured: true };
   },
@@ -1248,7 +1304,7 @@ server.headersTimeout = 60 * 1000;
           const input=await bodyJson(req,65536);
           const normalized=normalizeProviderCredential(providerId,input,{providerOrigins,validateServiceAccount});
           await mutateVault(vault=>{vault[providerId]=encrypt(JSON.stringify(normalized));});
-          if(['kling','veo','runway','replicate','fal'].includes(providerId))configuredVideoProviders.add(providerId);
+          if(VIDEO_ONLINE_PROVIDER_IDS.includes(providerId))configuredVideoProviders.add(providerId);
           if(providerId==='veo')googleTokenCache.clear();
           return send(res,200,{configured:true});
         }catch(error){return send(res,error.status||400,{error:error.message||'Credencial inválida.',code:error.code||'invalid_credential'});}
@@ -1523,7 +1579,7 @@ server.headersTimeout = 60 * 1000;
     if(memoryMatch&&req.method==='POST'){const input=await bodyJson(req,256*1024);return send(res,200,{suggestion:await suggestCharacterMemory({projectId:String(input.projectId||''),characterId:memoryMatch[1],providerId:input.providerId,model:input.model})});}
     const objectMatch=url.pathname.match(/^\/api\/storage\/objects\/([a-zA-Z0-9_-]{1,128})$/);
     if(objectMatch&&req.method==='PUT'){const metadata=await objectStorage.put(req,{projectId:url.searchParams.get('projectId')||'',objectId:objectMatch[1],filename:url.searchParams.get('filename')||'arquivo',mimeType:req.headers['content-type']||'application/octet-stream'});return send(res,201,{object:metadata});}
-    if(objectMatch&&req.method==='GET'){const item=await objectStorage.get(url.searchParams.get('projectId')||'',objectMatch[1]);res.writeHead(200,{'content-type':item.metadata.mimeType,'content-length':item.metadata.size,'content-disposition':'inline; filename="'+item.metadata.filename.replace(/"/g,'')+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
+    if(objectMatch&&req.method==='GET'){const item=await objectStorage.get(url.searchParams.get('projectId')||'',objectMatch[1]);const disposition=url.searchParams.get('download')==='1'?'attachment':'inline';res.writeHead(200,{'content-type':item.metadata.mimeType,'content-length':item.metadata.size,'content-disposition':disposition+'; filename="'+item.metadata.filename.replace(/"/g,'')+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}
     if(objectMatch&&req.method==='DELETE')return send(res,200,await objectStorage.remove(url.searchParams.get('projectId')||'',objectMatch[1]));
     if(url.pathname==='/api/libras/central'&&req.method==='GET'){
       try{
@@ -1786,7 +1842,7 @@ server.headersTimeout = 60 * 1000;
     }
     if(url.pathname==='/api/video-orchestrator/capabilities'&&req.method==='GET')return send(res,200,{models:listVideoModelCapabilities()});
     if(url.pathname==='/api/provider-accounts/status'&&req.method==='GET'){try{return send(res,200,await getProviderAccountStatuses({providerCall,configuredProviders:[...configuredVideoProviders]}));}catch(error){return send(res,error.status||502,{error:error.message||'Falha ao consultar saldos dos provedores.'});}}
-    if(url.pathname==='/api/video-orchestrator/estimate'&&req.method==='POST'){try{const input=await bodyJson(req,65536);const common={durationSeconds:input.durationSeconds,resolution:input.resolution,mode:input.mode,transitionMode:input.transitionMode,audioMode:input.audioMode,variantsCount:input.variantsCount};if(input.providerId==='automatic'){const ids=['kling','veo','runway','replicate','fal'].filter(id=>configuredVideoProviders.has(id)&&(!Array.isArray(input.allowedProviders)||input.allowedProviders.includes(id)));const defaults={kling:Number(common.durationSeconds)>30?'kling-4.5-preview':'kling-4.0',veo:'veo-3.1-fast-generate-001',runway:'Gen-4.5'};const estimates=ids.map(providerId=>estimateVideoGeneration({...common,providerId,model:input.models?.[providerId]||defaults[providerId]||input.model||''}));return send(res,200,{estimates});}return send(res,200,{estimate:estimateVideoGeneration({...common,providerId:String(input.providerId||''),model:String(input.model||'')})});}catch(error){return send(res,error.status||400,{error:error.message||'Falha ao estimar geração de vídeo.'});}}
+    if(url.pathname==='/api/video-orchestrator/estimate'&&req.method==='POST'){try{const input=await bodyJson(req,65536);const common={durationSeconds:input.durationSeconds,resolution:input.resolution,mode:input.mode,transitionMode:input.transitionMode,audioMode:input.audioMode,variantsCount:input.variantsCount};if(input.providerId==='automatic'){const ids=VIDEO_ONLINE_PROVIDER_IDS.filter(id=>configuredVideoProviders.has(id)&&(!Array.isArray(input.allowedProviders)||input.allowedProviders.includes(id)));const defaults={kling:Number(common.durationSeconds)>30?'kling-4.5-preview':'kling-4.0',veo:'veo-3.1-fast-generate-001',runway:'Gen-4.5',openai:'sora-2',byteplus:'seedance-1-0-pro',minimax:'MiniMax-Hailuo-2.3'};const estimates=ids.map(providerId=>{const picked=pickModelsForProvider(providerId,common)[0];return estimateVideoGeneration({...common,providerId,model:input.models?.[providerId]||picked||defaults[providerId]||input.model||''});});return send(res,200,{estimates});}return send(res,200,{estimate:estimateVideoGeneration({...common,providerId:String(input.providerId||''),model:String(input.model||'')})});}catch(error){return send(res,error.status||400,{error:error.message||'Falha ao estimar geração de vídeo.'});}}
     if(url.pathname==='/api/video-restoration-dependencies/catalog'&&req.method==='GET')return send(res,200,{components:videoRestorationDependencies.catalog()});
     if(url.pathname==='/api/video-restoration-dependencies/status'&&req.method==='GET')return send(res,200,await videoRestorationDependencies.inspect());
     if(url.pathname==='/api/video-restoration-dependencies/install'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,200,{installation:await videoRestorationDependencies.install(String(input.component||''))});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao preparar dependência de restauração.'});}}

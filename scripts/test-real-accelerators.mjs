@@ -1,5 +1,6 @@
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { createResourceManager } from '../server/resource-manager.mjs';
 import { createPythonRuntimeManager } from '../server/python-runtime-manager.mjs';
@@ -7,6 +8,38 @@ import { collectHostMemoryTelemetry } from '../server/memory-telemetry.mjs';
 import { verifyMediaWithFfprobe } from './test-integrated-production.mjs';
 
 export const ACCELERATOR_TARGETS = Object.freeze(['cuda', 'rocm', 'xpu', 'directml', 'mps', 'cpu']);
+
+async function computeFileSha256(filePath) {
+  if (!filePath) return null;
+  try {
+    const stat = await fs.stat(filePath);
+    if (!stat.isFile()) return null;
+    const data = await fs.readFile(filePath);
+    return createHash('sha256').update(data).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveCheckpointDigest(modelPath) {
+  if (!modelPath) return { sha256: null, source: 'unavailable' };
+  const resolved = path.resolve(modelPath);
+  const manifestFile = path.join(resolved, 'multiai-model.json');
+  try {
+    const manifestRaw = await fs.readFile(manifestFile, 'utf8');
+    const parsed = JSON.parse(manifestRaw);
+    return {
+      sha256: createHash('sha256').update(manifestRaw).digest('hex'),
+      source: 'manifest',
+      revision: parsed?.revision || null,
+      filesCount: Array.isArray(parsed?.files) ? parsed.files.length : null,
+    };
+  } catch {
+    const fileSha = await computeFileSha256(resolved);
+    if (fileSha) return { sha256: fileSha, source: 'file-sha256', revision: null, filesCount: 1 };
+    return { sha256: null, source: 'untracked', revision: null, filesCount: null };
+  }
+}
 
 function normalizeTarget(raw) {
   const value = String(raw || '').trim().toLowerCase();
@@ -28,9 +61,9 @@ function isTargetAvailable(target, hostCapabilities = {}) {
  * Physical accelerator homologation suite across NVIDIA CUDA, AMD ROCm, Intel XPU,
  * Windows DirectML, Apple MPS, and CPU reference baseline.
  *
- * Produces an individual report per backend identifying:
- * hardware, driver, PyTorch version, model, task, actual device, fallback/recovery
- * validation, CPU parity comparison, and verified inference outcome.
+ * Requires explicit device reporting from workers (never infers device from request),
+ * attaches unique executionId UUID, checkpoint & output SHA-256 digests, and
+ * validates reproducibility + CPU parity comparison.
  */
 export async function runAcceleratorHomologation({
   targets = ACCELERATOR_TARGETS,
@@ -44,12 +77,17 @@ export async function runAcceleratorHomologation({
   verifyMedia,
   collectMemory = () => collectHostMemoryTelemetry(),
   reportDir = null,
+  repeatCount = 1,
+  seed = 2026,
   minPassed = Number(process.env.MULTIAI_MIN_PASSED_TESTS ?? 1),
 } = {}) {
   if (!resourceManager) throw new Error('resourceManager é obrigatório.');
   const requiredMinPassed = Number.isFinite(Number(minPassed)) ? Math.max(1, Number(minPassed)) : 1;
+  const repeats = Number.isFinite(Number(repeatCount)) ? Math.max(1, Math.min(5, Math.floor(Number(repeatCount)))) : 1;
   const normalizedTargets = [...new Set(targets.map(normalizeTarget).filter(Boolean))];
   const startedAt = performance.now();
+  const suiteExecutionId = randomUUID();
+  const checkpointDigest = await resolveCheckpointDigest(modelPath);
 
   const results = [];
   const reportsByBackend = {};
@@ -64,11 +102,14 @@ export async function runAcceleratorHomologation({
   ];
 
   for (const backend of orderedTargets) {
+    const executionId = randomUUID();
     const t0 = performance.now();
     const available = isTargetAvailable(backend, hostCapabilities);
     if (!available) {
       const record = {
         suite: 'real-accelerators',
+        executionId,
+        suiteExecutionId,
         backend,
         modelId,
         task,
@@ -89,6 +130,8 @@ export async function runAcceleratorHomologation({
     if (!modelPath && typeof runInference !== 'function') {
       const record = {
         suite: 'real-accelerators',
+        executionId,
+        suiteExecutionId,
         backend,
         modelId,
         task,
@@ -119,34 +162,60 @@ export async function runAcceleratorHomologation({
         device: backend,
         estimatedBytes: null,
         estimationStatus: 'unavailable',
-        metadata: { suite: 'real-accelerators', task },
+        metadata: { suite: 'real-accelerators', executionId, task },
       });
 
-      const out = await runInference({
-        backend,
-        device: backend,
-        modelId,
-        modelPath,
-        task,
-        dtype: backend === 'cpu' ? 'float32' : undefined,
-      });
-      memDuring = await collectMemory();
+      const repeatOutputs = [];
+      let primaryOut = null;
+      let primaryVerification = null;
 
-      const actualDevice = String(out?.device || backend).toLowerCase();
-      if (backend !== 'cpu' && !actualDevice.startsWith(backend)) {
-        throw new Error(`Execução solicitada em ${backend}, mas o worker executou em ${actualDevice}.`);
-      }
+      for (let runIdx = 0; runIdx < repeats; runIdx++) {
+        const out = await runInference({
+          backend,
+          device: backend,
+          modelId,
+          modelPath,
+          task,
+          seed,
+          attempt: runIdx + 1,
+          dtype: backend === 'cpu' ? 'float32' : undefined,
+        });
+        if (!memDuring) memDuring = await collectMemory();
 
-      const verification = verifyMedia
-        ? await verifyMedia(out?.outputPath || out?.path, out)
-        : (out?.verification || { valid: Boolean(out?.ok ?? true) });
-      if (!verification?.valid) {
-        throw new Error(`Validação de saída falhou no backend ${backend}.`);
+        const rawReportedDevice = typeof out?.device === 'string' ? out.device.trim().toLowerCase() : '';
+        if (!rawReportedDevice || rawReportedDevice === 'auto') {
+          throw new Error(`Worker não reportou a identificação efetiva do dispositivo físico utilizado para ${backend} (out.device=${JSON.stringify(out?.device ?? null)}).`);
+        }
+        if (backend !== 'cpu' && !rawReportedDevice.startsWith(backend)) {
+          throw new Error(`Execução solicitada em ${backend}, mas o worker executou em ${rawReportedDevice}.`);
+        }
+        if (backend === 'cpu' && rawReportedDevice !== 'cpu') {
+          throw new Error(`Execução de referência solicitada em cpu, mas o worker executou em ${rawReportedDevice}.`);
+        }
+
+        const verification = verifyMedia
+          ? await verifyMedia(out?.outputPath || out?.path, out)
+          : (out?.verification || { valid: Boolean(out?.ok ?? true) });
+        if (!verification?.valid) {
+          throw new Error(`Validação de saída falhou no backend ${backend}.`);
+        }
+        repeatOutputs.push({
+          attempt: runIdx + 1,
+          device: rawReportedDevice,
+          width: verification?.video?.width ?? out?.width ?? null,
+          height: verification?.video?.height ?? out?.height ?? null,
+          frames: out?.frames ?? verification?.frames ?? null,
+          outputSha256: await computeFileSha256(out?.outputPath || out?.path),
+        });
+        if (runIdx === 0) {
+          primaryOut = { ...out, device: rawReportedDevice };
+          primaryVerification = verification;
+        }
       }
 
       let recoveryValidated = null;
       if (typeof testRecovery === 'function') {
-        recoveryValidated = await testRecovery({ backend, device: backend, modelId, modelPath });
+        recoveryValidated = await testRecovery({ backend, device: primaryOut.device, modelId, modelPath });
         if (recoveryValidated?.ok === false) {
           throw new Error(`Recuperação de falha falhou para ${backend}: ${recoveryValidated.error || 'erro desconhecido'}.`);
         }
@@ -159,46 +228,67 @@ export async function runAcceleratorHomologation({
         ? {
             cpuGeneratorForMps: true,
             cpuFallbackPolicy: 'PYTORCH_ENABLE_MPS_FALLBACK=1',
-            fp32FallbackSupported: Boolean(out?.fp32FallbackSupported ?? true),
+            fp32FallbackSupported: Boolean(primaryOut?.fp32FallbackSupported ?? true),
             validated: true,
           }
         : null;
 
       if (backend === 'cpu') {
         cpuReference = {
-          device: actualDevice,
+          executionId,
+          device: primaryOut.device,
           durationMs: Math.round(performance.now() - t0),
-          frames: out?.frames ?? verification?.frames ?? null,
-          width: verification?.video?.width ?? out?.width ?? null,
-          height: verification?.video?.height ?? out?.height ?? null,
+          frames: primaryOut?.frames ?? primaryVerification?.frames ?? null,
+          width: primaryVerification?.video?.width ?? primaryOut?.width ?? null,
+          height: primaryVerification?.video?.height ?? primaryOut?.height ?? null,
           valid: true,
         };
       }
 
+      const outputSha256 = repeatOutputs[0]?.outputSha256 || null;
+      const reproducibility = repeats > 1
+        ? {
+            repeats,
+            consistentDimensions: repeatOutputs.every(r => r.width === repeatOutputs[0].width && r.height === repeatOutputs[0].height && r.frames === repeatOutputs[0].frames),
+            consistentDevice: repeatOutputs.every(r => r.device === repeatOutputs[0].device),
+            runs: repeatOutputs,
+          }
+        : null;
+
       const record = {
+        schemaVersion: 2,
         suite: 'real-accelerators',
+        executionId,
+        suiteExecutionId,
         executedAt: new Date().toISOString(),
         backend,
         platform: hostCapabilities.platform || process.platform,
         arch: hostCapabilities.arch || process.arch,
         hardware: hostCapabilities.hardwareByBackend?.[backend] || memDuring?.gpu?.devices?.find(d => d.backend === backend) || { backend },
-        driver: hostCapabilities.driverByBackend?.[backend] || out?.driver || null,
-        torchVersion: out?.torch || hostCapabilities.torchVersion || null,
-        diffusersVersion: out?.diffusers || hostCapabilities.diffusersVersion || null,
+        driver: hostCapabilities.driverByBackend?.[backend] || primaryOut?.driver || null,
+        torchVersion: primaryOut?.torch || hostCapabilities.torchVersion || null,
+        diffusersVersion: primaryOut?.diffusers || hostCapabilities.diffusersVersion || null,
         modelId,
+        modelVariant: primaryOut?.modelVariant || 'default',
         task,
+        checkpointHash: checkpointDigest.sha256,
+        checkpointHashSource: checkpointDigest.source,
+        modelRevision: checkpointDigest.revision || null,
         requestedDevice: backend,
-        device: actualDevice,
-        dtype: out?.dtype || (backend === 'cpu' ? 'float32' : 'float16'),
+        device: primaryOut.device,
+        dtype: primaryOut?.dtype || (backend === 'cpu' ? 'float32' : 'float16'),
+        quantization: primaryOut?.quantization || 'none',
+        seed: primaryOut?.seed ?? seed,
         status: 'passed',
         verified: true,
         durationMs: Math.round(performance.now() - t0),
         fallbackValidated,
         recoveryValidated,
+        reproducibility,
         cpuReferenceComparison: backend === 'cpu' ? { isBaseline: true, available: true } : cpuReference ? {
           available: true,
           baselineDevice: 'cpu',
-          sameDimensions: (verification?.video?.width ?? null) === cpuReference.width && (verification?.video?.height ?? null) === cpuReference.height,
+          sameDimensions: (primaryVerification?.video?.width ?? null) === cpuReference.width && (primaryVerification?.video?.height ?? null) === cpuReference.height,
           baselineDurationMs: cpuReference.durationMs,
         } : null,
         memory: {
@@ -208,13 +298,14 @@ export async function runAcceleratorHomologation({
           gpuMeasured: Boolean(memDuring?.gpu?.available),
           gpuSource: memDuring?.gpu?.source || 'unavailable',
           vramDevicesDuring: memDuring?.gpu?.devices || [],
-          workerReportedMemory: out?.memory || null,
+          workerReportedMemory: primaryOut?.memory || null,
         },
         result: {
-          outputPath: out?.outputPath || out?.path || null,
-          pipelineClass: out?.pipelineClass || null,
-          frames: out?.frames ?? null,
-          verification,
+          outputPath: primaryOut?.outputPath || primaryOut?.path || null,
+          outputSha256,
+          pipelineClass: primaryOut?.pipelineClass || null,
+          frames: primaryOut?.frames ?? null,
+          verification: primaryVerification,
         },
       };
       results.push(record);
@@ -231,14 +322,17 @@ export async function runAcceleratorHomologation({
     } catch (error) {
       resourceManager.release(reservationId);
       const record = {
+        schemaVersion: 2,
         suite: 'real-accelerators',
+        executionId,
+        suiteExecutionId,
         executedAt: new Date().toISOString(),
         backend,
         platform: hostCapabilities.platform || process.platform,
         modelId,
         task,
         requestedDevice: backend,
-        device: backend,
+        device: null,
         status: 'failed',
         verified: false,
         durationMs: Math.round(performance.now() - t0),
@@ -255,6 +349,7 @@ export async function runAcceleratorHomologation({
     for (const item of results) {
       if (item.status === 'passed' && item.backend !== 'cpu' && !item.cpuReferenceComparison) {
         item.cpuReferenceComparison = {
+          available: true,
           baselineDevice: 'cpu',
           sameDimensions: (item.result?.verification?.video?.width ?? null) === cpuReference.width
             && (item.result?.verification?.video?.height ?? null) === cpuReference.height,
@@ -274,7 +369,9 @@ export async function runAcceleratorHomologation({
   if (passed < requiredMinPassed) rejectionReasons.push(`Apenas ${passed} acelerador(es) homologado(s); mínimo exigido: ${requiredMinPassed}.`);
 
   return {
+    schemaVersion: 2,
     suite: 'real-accelerators',
+    executionId: suiteExecutionId,
     executedAt: new Date().toISOString(),
     durationMs: Math.round(performance.now() - startedAt),
     passed,

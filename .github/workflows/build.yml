@@ -47,6 +47,7 @@ jobs:
           node --check scripts/test-real-concurrency-stress.mjs
           node --check scripts/test-real-multi-gpu.mjs
           node --check scripts/benchmark-runtimes.mjs
+          node --check scripts/ci-homologation-preflight.mjs
           node --check server/certification-matrix.mjs
           node --check server/hardware-compatibility-matrix.mjs
           node --check server/memory-telemetry.mjs
@@ -59,11 +60,20 @@ jobs:
       - run: npm run test:server
       - name: Validate native workflow engine, inventory, runtimes and homologation contracts
         run: npm run test:workflow
+      - name: Export consolidated compatibility & certification snapshot
+        run: node scripts/ci-homologation-preflight.mjs --certification-out artifacts/certification-matrix.json
       - name: Test TypeScript API SDK
         run: npm run test:sdk:typescript
       - name: Validate external API OpenAPI contract
         run: npx --yes @redocly/cli lint docs/openapi/openapi.yaml
       - run: npm run build
+      - name: Upload Stage-4 certification snapshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: certification-matrix-linux
+          path: artifacts/certification-matrix.json
+          if-no-files-found: ignore
 
   desktop-check:
     runs-on: windows-latest
@@ -137,6 +147,7 @@ jobs:
             'scripts/test-real-concurrency-stress.mjs',
             'scripts/test-real-multi-gpu.mjs',
             'scripts/benchmark-runtimes.mjs',
+            'scripts/ci-homologation-preflight.mjs',
             'scripts/check-windows-runtime.mjs'
           )
           foreach ($file in $files) {
@@ -203,6 +214,7 @@ jobs:
             scripts/test-real-concurrency-stress.mjs \
             scripts/test-real-multi-gpu.mjs \
             scripts/benchmark-runtimes.mjs \
+            scripts/ci-homologation-preflight.mjs \
             scripts/check-windows-runtime.mjs; do
             node --check "$file"
           done

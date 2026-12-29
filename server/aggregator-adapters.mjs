@@ -5,7 +5,7 @@ const validModelInput = value => {
   if (!safeObject(value)) throw fail('modelInput deve ser um objeto JSON com os campos exigidos pelo modelo.');
   const serialized = JSON.stringify(value);
   if (Buffer.byteLength(serialized, 'utf8') > 1024 * 1024) throw fail('modelInput excede 1 MiB.');
-  return value;
+  return { ...value };
 };
 const safeSlug = (value, pattern, label) => {
   const text = String(value || '').trim();
@@ -40,20 +40,76 @@ const falStatus = status => ({
   IN_QUEUE: 'queued', IN_PROGRESS: 'running', COMPLETED: 'succeeded',
 })[String(status || '').toUpperCase()] || 'running';
 
+const setIfEmpty = (input, key, value) => {
+  if (input[key] === undefined || input[key] === null || input[key] === '') {
+    input[key] = value;
+    return true;
+  }
+  return false;
+};
+
 /** Provider-neutral lifecycle contract for asynchronous model aggregators. */
-export async function submitAggregatorJob({ providerId, model, prompt, mode, modelInput, images = [], callProvider }) {
+export async function submitAggregatorJob({
+  providerId,
+  model,
+  prompt,
+  mode,
+  transitionMode = false,
+  modelInput,
+  images = [],
+  referenceVideoUrl = '',
+  callProvider,
+}) {
   if (!['replicate', 'fal'].includes(providerId)) throw fail('Agregador não suportado por esta camada.');
   if (typeof callProvider !== 'function') throw new TypeError('callProvider é obrigatório.');
   const input = validModelInput(modelInput);
   if (!Object.keys(input).length) input.prompt = prompt;
   else if (!Object.prototype.hasOwnProperty.call(input, 'prompt') && prompt) input.prompt = prompt;
-  if (images.length) {
-    const imageKey = Object.keys(input).find(key => /image|frame|video/i.test(key));
-    if (!imageKey) input[providerId === 'replicate' ? 'image' : 'image_url'] = images[0].dataUrl;
-    else if (input[imageKey] === null || input[imageKey] === '') input[imageKey] = images[0].dataUrl;
+
+  const firstFrame = images.find(img => img?.role === 'first_frame') || images[0] || null;
+  const lastFrame = images.find(img => img?.role === 'last_frame') || null;
+  const extraRefs = images.filter(img => img !== firstFrame && img !== lastFrame);
+
+  if (firstFrame) {
+    const firstKey = Object.keys(input).find(key => /^(?:image|image_url|first_frame|first_frame_image|start_image|start_image_url|input_image)$/i.test(key))
+      || Object.keys(input).find(key => /image|frame/i.test(key) && !/last|end|tail|reference_images|image_urls/i.test(key));
+    if (!firstKey) {
+      setIfEmpty(input, providerId === 'replicate' ? 'image' : 'image_url', firstFrame.dataUrl);
+    } else {
+      setIfEmpty(input, firstKey, firstFrame.dataUrl);
+    }
   }
+
+  if (lastFrame) {
+    const lastKey = Object.keys(input).find(key => /last_frame|end_image|tail_image/i.test(key));
+    setIfEmpty(input, lastKey || (providerId === 'replicate' ? 'last_frame' : 'end_image_url'), lastFrame.dataUrl);
+  }
+
+  if (extraRefs.length) {
+    const listKey = Object.keys(input).find(key => /reference_images|image_urls|images/i.test(key));
+    const targetListKey = listKey || (providerId === 'replicate' ? 'reference_images' : 'image_urls');
+    if (Array.isArray(input[targetListKey])) {
+      input[targetListKey] = [...input[targetListKey], ...extraRefs.map(x => x.dataUrl)];
+    } else if (input[targetListKey] === undefined || input[targetListKey] === null) {
+      input[targetListKey] = extraRefs.map(x => x.dataUrl);
+    }
+  }
+
+  const videoRef = typeof referenceVideoUrl === 'string' ? referenceVideoUrl.trim() : '';
+  if (videoRef) {
+    if (!/^https:\/\//i.test(videoRef)) throw fail('Referência de vídeo para agregadores exige URL HTTPS.');
+    const videoKey = Object.keys(input).find(key => /video/i.test(key));
+    setIfEmpty(input, videoKey || (providerId === 'replicate' ? 'video' : 'video_url'), videoRef);
+  }
+
   if (mode === 'image-to-video' && !images.length && !Object.keys(modelInput || {}).some(key => /image|frame|video/i.test(key))) {
     throw fail('Imagem-para-vídeo exige uma imagem de referência ou um campo de imagem em modelInput.');
+  }
+  if (transitionMode && !lastFrame && !Object.keys(modelInput || {}).some(key => /last|end|tail/i.test(key))) {
+    throw fail('Transição exige quadro final (last_frame) ou campo equivalente em modelInput.');
+  }
+  if (mode === 'video-to-video' && !videoRef && !Object.keys(modelInput || {}).some(key => /video/i.test(key))) {
+    throw fail('Video-to-video exige referenceVideoUrl ou campo de vídeo em modelInput.');
   }
 
   if (providerId === 'replicate') {
@@ -74,6 +130,7 @@ export async function submitAggregatorJob({ providerId, model, prompt, mode, mod
       status: replicateStatus(result.body.status),
       progress: result.body.status === 'succeeded' ? 100 : 0,
       resultUrl: firstVideoUrl(result.body.output),
+      providerMetrics: result.body.metrics || null,
     };
   }
 
@@ -112,6 +169,7 @@ export async function pollAggregatorJob(job, callProvider) {
       resultUrl: status === 'succeeded' ? firstVideoUrl(prediction.output) : null,
       error: status === 'failed' ? String(prediction.error || 'Replicate informou falha na prediction.') : status === 'succeeded' && !firstVideoUrl(prediction.output) ? 'Replicate concluiu sem retornar uma URL de vídeo reconhecível.' : null,
       providerStatus: prediction.status || null,
+      providerMetrics: prediction.metrics || job.providerMetrics || null,
       nextPollAt: new Date(Date.now() + 5000).toISOString(),
     };
   }
@@ -138,6 +196,7 @@ export async function pollAggregatorJob(job, callProvider) {
       resultUrl: failed ? null : firstVideoUrl(body),
       error: failed ? String(body.error || body.error_type || 'fal.ai informou falha na execução.') : !firstVideoUrl(body) ? 'fal.ai concluiu sem retornar uma URL de vídeo reconhecível.' : null,
       providerStatus: 'COMPLETED',
+      providerMetrics: body.timings || body.metrics || job.providerMetrics || null,
       nextPollAt: new Date(Date.now() + 5000).toISOString(),
     };
   }

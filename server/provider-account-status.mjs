@@ -58,12 +58,18 @@ export async function getProviderAccountStatuses({ providerCall, configuredProvi
     }
   }
 
-  for (const providerId of ['veo', 'replicate', 'fal']) {
+  const notes = {
+    veo: 'A API de geração Veo não fornece saldo monetário da conta. Consulte o Google Cloud Billing; custos e orçamento dependem do projeto.',
+    openai: 'A API OpenAI (/v1/videos) cobra por segundo conforme o uso da organização no Platform Billing; não há endpoint padrão de saldo pré-pago neste fluxo.',
+    byteplus: 'A API BytePlus ModelArk registra consumo em tokens/segundos no console de faturamento BytePlus; não há endpoint de saldo em conta nesta integração.',
+    minimax: 'Consulte o saldo e pacotes Hailuo diretamente no painel MiniMax Platform; o orçamento por projeto do orquestrador estima o consumo por geração.',
+    replicate: 'A integração atual não possui endpoint oficial de saldo habilitado para esta conta. O custo por execução permanece separado do saldo.',
+    fal: 'A integração atual não possui endpoint oficial de saldo habilitado para esta conta. O custo por execução permanece separado do saldo.',
+  };
+
+  for (const providerId of ['veo', 'openai', 'byteplus', 'minimax', 'replicate', 'fal']) {
     if (!configured.has(providerId)) continue;
-    const note = providerId === 'veo'
-      ? 'A API de geração Veo não fornece saldo monetário da conta. Consulte o Google Cloud Billing; custos e orçamento dependem do projeto.'
-      : 'A integração atual não possui endpoint oficial de saldo habilitado para esta conta. O custo por execução permanece separado do saldo.';
-    results.push({ providerId, status: 'not_supported', note });
+    results.push({ providerId, status: 'not_supported', note: notes[providerId] });
   }
 
   return { providers: results, checkedAt: new Date(now).toISOString() };

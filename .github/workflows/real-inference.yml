@@ -33,7 +33,72 @@ on:
         options: ["cuda-mps", "rocm", "xpu", "directml", "multi-gpu", "all"]
         default: "cuda-mps"
 jobs:
+  preflight:
+    name: Orchestrate CI targets & preflight diagnostics
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      suite: ${{ steps.resolve.outputs.suite }}
+      device: ${{ steps.resolve.outputs.device }}
+      target: ${{ steps.resolve.outputs.target }}
+      online_runners: ${{ steps.runners.outputs.online_count }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies cleanly
+        run: npm install --ignore-scripts
+      - name: Validate homologation contracts and syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check scripts/ci-homologation-preflight.mjs
+          node --check scripts/test-real-accelerators.mjs
+          node --check scripts/test-real-video-models.mjs
+          node --check server/certification-matrix.mjs
+          node --test server/homologation-runners.test.mjs
+      - name: Resolve CI target parameters & audit environment
+        id: resolve
+        shell: bash
+        run: |
+          set -euo pipefail
+          SUITE="${{ inputs.suite || 'real-video' }}"
+          DEVICE="${{ inputs.device || 'auto' }}"
+          TARGET="${{ inputs.accelerator_target || 'cuda-mps' }}"
+          mkdir -p artifacts
+          node scripts/ci-homologation-preflight.mjs \
+            --suite "$SUITE" \
+            --device "$DEVICE" \
+            --target "$TARGET" \
+            --preflight-out artifacts/preflight-report.json \
+            --certification-out artifacts/preflight-certification.json
+          echo "suite=$SUITE" >> "$GITHUB_OUTPUT"
+          echo "device=$DEVICE" >> "$GITHUB_OUTPUT"
+          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
+      - name: Check registered self-hosted runners availability (diagnostic)
+        id: runners
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ONLINE=$(gh api "repos/${{ github.repository }}/actions/runners" --jq '[.runners[] | select(.status == "online")] | length' 2>/dev/null || echo "unknown")
+          echo "online_count=$ONLINE" >> "$GITHUB_OUTPUT"
+          echo "Online self-hosted runners detected via API: $ONLINE"
+      - name: Upload preflight & certification snapshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-homologation-preflight-${{ inputs.suite || 'real-video' }}
+          path: |
+            artifacts/preflight-report.json
+            artifacts/preflight-certification.json
+          if-no-files-found: ignore
+
   real-inference:
+    needs: preflight
     strategy:
       fail-fast: false
       matrix:
@@ -66,7 +131,7 @@ jobs:
             platform: linux-multi-gpu
             target_group: multi-gpu
             expected_device: cuda
-    if: ${{ inputs.accelerator_target == 'all' || inputs.accelerator_target == matrix.target_group }}
+    if: ${{ needs.preflight.result == 'success' && (needs.preflight.outputs.target == 'all' || needs.preflight.outputs.target == matrix.target_group) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
     steps:
@@ -74,14 +139,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Verify hardware tools and accelerator telemetry on runner
+      - name: Verify hardware tools, compatibility & recovery state on runner
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p artifacts
           ffmpeg -version
           ffprobe -version
           npm install --ignore-scripts || npm ci --ignore-scripts || true
-          node scripts/check-windows-runtime.mjs --json || true
+          node scripts/check-windows-runtime.mjs --json > "artifacts/runtime-probe-${{ matrix.platform }}.json" || true
+          node scripts/ci-homologation-preflight.mjs \
+            --suite "${{ needs.preflight.outputs.suite }}" \
+            --device "${{ needs.preflight.outputs.device }}" \
+            --target "${{ needs.preflight.outputs.target }}" \
+            --preflight-out "artifacts/runner-preflight-${{ matrix.platform }}.json" || true
           command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader || true
           command -v rocm-smi >/dev/null 2>&1 && rocm-smi --showproductname --showdriverversion || true
           command -v xpu-smi >/dev/null 2>&1 && xpu-smi discovery || true
@@ -92,10 +163,10 @@ jobs:
           MULTIAI_REAL_INFERENCE_MODEL_ID: ${{ vars.MULTIAI_REAL_INFERENCE_MODEL_ID }}
           MULTIAI_REAL_INFERENCE_PROMPT: ${{ vars.MULTIAI_REAL_INFERENCE_PROMPT }}
           MULTIAI_REAL_INFERENCE_IMAGE_PATH: ${{ vars.MULTIAI_REAL_INFERENCE_IMAGE_PATH }}
-          MULTIAI_REAL_INFERENCE_DEVICE: ${{ inputs.device }}
-          MULTIAI_EXPECTED_DEVICE: ${{ inputs.device == 'auto' && matrix.expected_device || inputs.device }}
-          MULTIAI_ACCELERATOR_TARGETS: ${{ inputs.device == 'auto' && matrix.expected_device || inputs.device }}
-          MULTIAI_ACCELERATOR_REPORT_DIR: artifacts/accelerators-${{ matrix.platform }}
+          MULTIAI_REAL_INFERENCE_DEVICE: ${{ needs.preflight.outputs.device }}
+          MULTIAI_EXPECTED_DEVICE: ${{ needs.preflight.outputs.device == 'auto' && matrix.expected_device || needs.preflight.outputs.device }}
+          MULTIAI_ACCELERATOR_TARGETS: ${{ needs.preflight.outputs.device == 'auto' && matrix.expected_device || needs.preflight.outputs.device }}
+          MULTIAI_VALIDATION_REPORT_DIR: artifacts/accelerators-${{ matrix.platform }}
           MULTIAI_VIDEO_TEST_MODELS: ${{ vars.MULTIAI_VIDEO_TEST_MODELS }}
           MULTIAI_VIDEO_REPORT_PATH: artifacts/real-video-${{ matrix.platform }}-report.json
           MULTIAI_WRITE_VALIDATION_REPORT: "1"
@@ -129,7 +200,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts
-          case "${{ inputs.suite }}" in
+          case "${{ needs.preflight.outputs.suite }}" in
             gguf) npm run test:real-multimodal | tee "artifacts/gguf-${{ matrix.platform }}.json" ;;
             transformers) npm run test:real-transformers | tee "artifacts/transformers-${{ matrix.platform }}.json" ;;
             residency) npm run test:real-residency | tee "artifacts/residency-${{ matrix.platform }}.json" ;;
@@ -143,11 +214,17 @@ jobs:
             benchmark) npm run benchmark:runtimes ;;
             *) npm run test:real-inference | tee "artifacts/diffusers-${{ matrix.platform }}.json" ;;
           esac
+      - name: Consolidate Stage-4 certification matrix on runner
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/ci-homologation-preflight.mjs --certification-out "artifacts/certification-${{ matrix.platform }}.json" || true
       - name: Upload real inference artifact
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: real-homologation-${{ inputs.suite }}-${{ matrix.platform }}
+          name: real-homologation-${{ needs.preflight.outputs.suite }}-${{ matrix.platform }}
           path: |
             data/native-workflow-results/*.mp4
             data/local-ai/outputs/validation-reports/*.json

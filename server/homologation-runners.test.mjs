@@ -461,6 +461,7 @@ test('concurrency stress, comparative benchmark, multi-gpu, certification matrix
       dtype: 'float16',
       platform: 'linux',
       torchVersion: '2.5.1+rocm6.2',
+      executedAt: '2026-12-29T00:00:00.000Z',
       driver: { version: '6.2.0', rocmVersion: '6.2' },
     }));
 
@@ -673,6 +674,184 @@ test('unloadTargetRuntime routes strictly per runtime and orchestrator cancel ro
     await rmDir(dir, { recursive: true, force: true });
   }
 });
+
+test('evidence integrity rejects missing/auto device inference, wildcard task certification, and benchmarks; preserves task history', async () => {
+  const { mkdtemp, mkdir, writeFile, rm: rmDir } = await import('node:fs/promises');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { runAcceleratorHomologation } = await import('../scripts/test-real-accelerators.mjs');
+  const { buildCertificationMatrix } = await import('./certification-matrix.mjs');
+
+  // 4.24: runAcceleratorHomologation MUST fail when worker omits actual device or returns 'auto'
+  const rm = createResourceManager({ budgets: { ramBytes: 100000, vramBytes: 100000, mpsBytes: 0 } });
+  const missingDeviceReport = await runAcceleratorHomologation({
+    targets: ['cuda'],
+    modelId: 'cog5',
+    modelPath: '/models/cog5',
+    resourceManager: rm,
+    hostCapabilities: { cudaAvailable: true },
+    runInference: async () => ({ outputPath: '/tmp/no-device.mp4', ok: true }),
+    verifyMedia: async () => ({ valid: true }),
+    minPassed: 1,
+  });
+  assert.equal(missingDeviceReport.ok, false);
+  assert.equal(missingDeviceReport.failed, 1);
+  assert.equal(missingDeviceReport.reportsByBackend.cuda.device, null);
+  assert.match(missingDeviceReport.failures[0].error, /dispositivo físico/i);
+
+  // 4.27: repeatCount validates reproducibility and generates unique executionId + outputSha256
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-424-430-'));
+  try {
+    const sampleOut = path.join(dir, 'sample.mp4');
+    await writeFile(sampleOut, Buffer.from('deterministic-mp4-bytes'));
+    await writeFile(path.join(dir, 'multiai-model.json'), JSON.stringify({ revision: 'rev-1', files: [{ path: 'model.safetensors', size: 10 }] }));
+
+    const reproducible = await runAcceleratorHomologation({
+      targets: ['cpu'],
+      modelId: 'cog5',
+      modelPath: dir,
+      resourceManager: rm,
+      repeatCount: 2,
+      runInference: async () => ({ device: 'cpu', outputPath: sampleOut, frames: 8 }),
+      verifyMedia: async () => ({ valid: true, video: { width: 512, height: 320 } }),
+      minPassed: 1,
+    });
+    assert.equal(reproducible.ok, true);
+    assert.ok(reproducible.executionId);
+    assert.ok(reproducible.reportsByBackend.cpu.executionId);
+    assert.ok(reproducible.reportsByBackend.cpu.checkpointHash);
+    assert.ok(reproducible.reportsByBackend.cpu.result.outputSha256);
+    assert.equal(reproducible.reportsByBackend.cpu.reproducibility.consistentDimensions, true);
+    assert.equal(reproducible.reportsByBackend.cpu.reproducibility.consistentDevice, true);
+
+    // 4.25: Granular certification matrix rejects wildcard/no-task integrated flow, rejects auto/missing device, ignores benchmarks, and keeps task history
+    const reportsDir = path.join(dir, 'reports');
+    await mkdir(reportsDir, { recursive: true });
+    // Integrated report missing task -> must be rejected, NEVER certify both T2V and I2V!
+    await writeFile(path.join(reportsDir, 'integrated-no-task.json'), JSON.stringify({
+      suite: 'integrated-production-flow',
+      ok: true,
+      verified: true,
+      modelId: 'cog5',
+      device: 'cuda:0',
+      executedAt: '2026-12-28T10:00:00.000Z',
+    }));
+    // Accelerator report missing timestamp / with 'auto' device -> rejected
+    await writeFile(path.join(reportsDir, 'bad-accel.json'), JSON.stringify({
+      suite: 'real-accelerators',
+      backend: 'cuda',
+      status: 'passed',
+      verified: true,
+      modelId: 'cog5',
+      task: 'image-to-video',
+      device: 'auto',
+      executedAt: '2026-12-28T10:05:00.000Z',
+    }));
+    // Benchmark -> never certifies tasks
+    await writeFile(path.join(reportsDir, 'benchmark.json'), JSON.stringify({
+      suite: 'benchmark-runtimes',
+      executedAt: '2026-12-28T11:00:00.000Z',
+      results: [{ modelId: 'cog5', runtime: 'diffusers', device: 'cuda:0', status: 'passed', verification: { valid: true } }],
+    }));
+    // Two valid chronological runs strictly for cog5 text-to-video
+    await writeFile(path.join(reportsDir, 't2v-run-1.json'), JSON.stringify({
+      suite: 'real-video-models',
+      executionId: 'exec-1',
+      executedAt: '2026-12-28T12:00:00.000Z',
+      host: { platform: 'linux' },
+      results: [{ modelId: 'cog5', task: 'text-to-video', runtime: 'diffusers', device: 'cuda:0', status: 'passed', verified: true }],
+    }));
+    await writeFile(path.join(reportsDir, 't2v-run-2.json'), JSON.stringify({
+      suite: 'real-video-models',
+      executionId: 'exec-2',
+      executedAt: '2026-12-29T12:00:00.000Z',
+      host: { platform: 'linux' },
+      results: [{ modelId: 'cog5', task: 'text-to-video', runtime: 'diffusers', device: 'cuda:1', status: 'passed', verified: true }],
+    }));
+
+    const cert = await buildCertificationMatrix({ reportDirs: [reportsDir] });
+    const cog5 = cert.models.find(m => m.modelId === 'cog5');
+    assert.equal(cog5.taskEvidence['text-to-video'].tier, 'hardware-certified');
+    assert.equal(cog5.taskEvidence['text-to-video'].history.length, 2);
+    assert.equal(cog5.taskEvidence['text-to-video'].latestExecutionId, 'exec-2');
+    assert.equal(cog5.taskEvidence['image-to-video'].tier, 'contract-tested');
+    assert.equal(cog5.taskEvidence['image-to-video'].evidenceCount, 0);
+    assert.equal(cert.rejectedEvidence.length, 2);
+    assert.ok(cert.byOs.linux);
+    assert.ok(cert.byRuntime.diffusers);
+    assert.ok(Array.isArray(cert.limitations) && cert.limitations.length > 0);
+    assert.equal(cert.approvalChecklist.all11VideoFamiliesCertified, false);
+  } finally {
+    await rmDir(dir, { recursive: true, force: true });
+  }
+});
+
+test('CI preflight orchestrator validates target dispatch, runtime compatibility evolution, and recovery diagnostics', async () => {
+  const { mkdtemp, mkdir, writeFile, rm: rmDir } = await import('node:fs/promises');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { resolveCiTargets, auditRuntimeCompatibility, auditOperationalRecovery } = await import('../scripts/ci-homologation-preflight.mjs');
+
+  const resolved = resolveCiTargets({ suite: 'accelerators', device: 'auto', target: 'all' });
+  assert.equal(resolved.suite, 'accelerators');
+  assert.equal(resolved.selectedGroups.length, 5);
+  assert.throws(() => resolveCiTargets({ suite: 'invalid-suite' }), /desconhecida/i);
+
+  const compatBad = auditRuntimeCompatibility({
+    pythonState: {
+      selected: {
+        available: true,
+        python: '3.9.18',
+        torch: '2.5.1',
+        diffusers: '0.29.0',
+        modules: { torch: '2.5.1', diffusers: '0.29.0' },
+        cuda: { available: true },
+      },
+    },
+  });
+  assert.equal(compatBad.compatible, false);
+  assert.equal(compatBad.incompatibilities.length, 2);
+
+  const compatGood = auditRuntimeCompatibility({
+    platform: 'linux',
+    pythonState: {
+      selected: {
+        available: true,
+        python: '3.11.9',
+        torch: '2.5.1',
+        diffusers: '0.32.2',
+        modules: { torch: '2.5.1', diffusers: '0.32.2' },
+        cuda: { available: true },
+      },
+    },
+  });
+  assert.equal(compatGood.compatible, true);
+
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-recovery-audit-'));
+  try {
+    const dataDir = path.join(dir, 'data');
+    const modelsDir = path.join(dir, 'models', 'cog5');
+    await mkdir(dataDir, { recursive: true });
+    await mkdir(modelsDir, { recursive: true });
+    await writeFile(path.join(dataDir, 'video-orchestrator.json'), JSON.stringify({
+      jobs: [{ id: 'j1', status: 'interrupted' }, { id: 'j2', status: 'succeeded' }],
+    }));
+    await writeFile(path.join(modelsDir, 'weights.safetensors.partial'), Buffer.from('half'));
+
+    const dirtyAudit = await auditOperationalRecovery({
+      dataDir,
+      modelsDir: path.join(dir, 'models'),
+      activeWorkers: [{ pid: 4242, workerPath: 'diffusers_worker.py' }],
+    });
+    assert.equal(dirtyAudit.clean, false);
+    assert.equal(dirtyAudit.orchestrator.interruptedJobs, 1);
+    assert.equal(dirtyAudit.partialFilesCount, 1);
+    assert.equal(dirtyAudit.orphanWorkersCount, 1);
+  } finally {
+    await rmDir(dir, { recursive: true, force: true });
+  }
+});
+
 
 
 
