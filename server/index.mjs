@@ -1374,7 +1374,22 @@ server.headersTimeout = 60 * 1000;
         setImmediate(async () => {
           Object.assign(job, { status: 'running', phase: 'inspecting', updatedAt: new Date().toISOString() });
           try {
-            const result = await localModelManager.download({ modelId: input.modelId, revision: input.revision, variant: input.variant, onProgress: progress => Object.assign(job, progress, { status: 'running', updatedAt: new Date().toISOString() }) });
+            let sampleAt = Date.now();
+            let sampleBytes = 0;
+            const result = await localModelManager.download({
+              modelId: input.modelId, revision: input.revision, variant: input.variant,
+              onProgress: progress => {
+                const now = Date.now();
+                const bytes = Number(progress.completedBytes || 0);
+                const elapsed = now - sampleAt;
+                if (elapsed >= 1000) {
+                  job.bytesPerSecond = Math.max(0, Math.round((bytes - sampleBytes) * 1000 / elapsed));
+                  sampleAt = now;
+                  sampleBytes = bytes;
+                }
+                Object.assign(job, progress, { status: 'running', updatedAt: new Date().toISOString() });
+              }
+            });
             Object.assign(job, { status: 'completed', phase: 'completed', percent: 100, result, updatedAt: new Date().toISOString() });
           } catch (error) {
             Object.assign(job, { status: 'failed', phase: 'failed', error: error.message || 'Falha ao baixar modelo.', code: error.code || 'MODEL_DOWNLOAD_FAILED', updatedAt: new Date().toISOString() });
@@ -1390,6 +1405,10 @@ server.headersTimeout = 60 * 1000;
       return send(res, 200, { job });
     }
     if (url.pathname === '/api/local/models' && req.method === 'GET') { try { return send(res, 200, { models: await localModelManager.list() }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao listar modelos locais.' }); } }
+    if (url.pathname === '/api/local/models/sizes' && req.method === 'GET') {
+      try { return send(res, 200, { sizes: await localModelManager.estimateSizes() }); }
+      catch (error) { return send(res, error.status || 502, { error: error.message || 'Falha ao consultar tamanhos oficiais dos modelos.' }); }
+    }
     const localModelRoute = url.pathname.match(/^\/api\/local\/models\/([a-z0-9][a-z0-9-]{0,63})(?:\/(verify|cleanup-partials|restore))?$/);
     if (localModelRoute) {
       const modelId = localModelRoute[1];
