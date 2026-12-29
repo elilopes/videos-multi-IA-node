@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const base = String(process.env.MULTIAI_TEST_BASE_URL || 'http://127.0.0.1:3000').replace(/\\/$/, '');
+const base = String(process.env.MULTIAI_TEST_BASE_URL || 'http://127.0.0.1:3000').replace(/\/$/, '');
 const textModel = String(process.env.MULTIAI_TRANSFORMERS_TEXT_MODEL || '');
 const visionModel = String(process.env.MULTIAI_TRANSFORMERS_VISION_MODEL || '');
 const embeddingModel = String(process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL || '');
