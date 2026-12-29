@@ -35,7 +35,7 @@ type Hardware={platform?:string;arch?:string;cpuCount?:number;ramTotalGB?:number
 const STORAGE='multiai-native-offline-runtime-v2';
 const readApiJson=async(response:Response)=>{const body=await response.text();let data:any;try{data=body?JSON.parse(body):null;}catch{throw new Error('Resposta inválida do backend (HTTP '+response.status+').');}if(!response.ok)throw new Error(data?.error||'Falha na operação local (HTTP '+response.status+').');return data;};
 export default function OfflineVideoModelsPanel({onNotice}:{onNotice:(message:string)=>void}){
- const [selected,setSelected]=useState<Model|null>(null),[runtime,setRuntime]=useState<Runtime>('native'),[variant,setVariant]=useState('default'),[hardware,setHardware]=useState<Hardware|null>(null),[python,setPython]=useState<any>(null),[installedModels,setInstalledModels]=useState<any[]>([]),[busy,setBusy]=useState(''),[error,setError]=useState(''),[downloadProgress,setDownloadProgress]=useState<any>(null);
+ const [selected,setSelected]=useState<Model|null>(null),[runtime,setRuntime]=useState<Runtime>('native'),[variant,setVariant]=useState('default'),[hardware,setHardware]=useState<Hardware|null>(null),[python,setPython]=useState<any>(null),[installedModels,setInstalledModels]=useState<any[]>([]),[busy,setBusy]=useState(''),[error,setError]=useState(''),[downloadProgress,setDownloadProgress]=useState<any>(null),[runtimeProgress,setRuntimeProgress]=useState<any>(null);
  const [choices,setChoices]=useState<Record<string,Runtime>>(()=>{try{return JSON.parse(localStorage.getItem(STORAGE)||'{}')}catch{return {}}});
  const runtimeOf=(model:Model):Runtime=>{const saved=choices[model.id];return saved&&model.runtimes.includes(saved)?saved:model.runtimes[0]||'native';};
  const refresh=async()=>{const [hardwareResult,pythonResult,modelsResult]=await Promise.all([fetch('/api/local/hardware',{credentials:'same-origin'}).then(readApiJson).catch(()=>null),fetch('/api/local/python-runtime',{credentials:'same-origin'}).then(readApiJson).catch(()=>null),fetch('/api/local/models',{credentials:'same-origin'}).then(readApiJson).catch(()=>({models:[]}))]);setHardware(hardwareResult);setPython(pythonResult);setInstalledModels(modelsResult.models||[]);};
@@ -62,9 +62,26 @@ export default function OfflineVideoModelsPanel({onNotice}:{onNotice:(message:st
     return;
    }
    if(action==='prepare'){
-    if(runtime==='diffusers'){const response=await fetch('/api/local/python-runtime/provision',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:'{}'});const data=await readApiJson(response);setPython(data);onNotice('Ambiente PyTorch/Diffusers pronto: '+(data.selected?.executable||'ambiente gerenciado'));}
-    else{const response=await fetch('/api/local-ai/install',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({runtime:'native',modelId:target.id})});await readApiJson(response);onNotice('Adaptador nativo preparado para '+target.id+'.');}
-    await refresh();return;
+    setRuntimeProgress({modelId:target.id,status:'queued',phase:'queued',label:'Preparação aguardando execução',history:[]});
+    const response=await fetch('/api/local-ai/install',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({runtime,modelId:target.id})});
+    const started=await readApiJson(response);
+    const jobId=started.job?.id;
+    if(!jobId)throw new Error('O backend não retornou o identificador da preparação.');
+    let finished=false;
+    while(!finished){
+      const status=await fetch('/api/local-ai/install/jobs/'+encodeURIComponent(jobId),{credentials:'same-origin'}).then(readApiJson);
+      const job=status.job;
+      setRuntimeProgress({modelId:target.id,...job});
+      if(job.status==='completed'){
+        finished=true;
+        if(runtime==='diffusers')setPython(job.result);
+        onNotice('Runtime preparado com sucesso para '+target.id+'.');
+        await refresh();
+      }else if(job.status==='failed'){
+        throw new Error(job.error||'Falha ao preparar runtime.');
+      }else await new Promise(resolve=>window.setTimeout(resolve,1200));
+    }
+    return;
    }
    if(action==='validate'){
     if(runtime==='diffusers'){const result=await fetch('/api/local/python-runtime?refresh=1',{credentials:'same-origin'}).then(readApiJson);setPython(result);if(!result.compatible)throw new Error('PyTorch e Diffusers ainda não estão disponíveis.');}
@@ -91,6 +108,7 @@ export default function OfflineVideoModelsPanel({onNotice}:{onNotice:(message:st
    <label>Runtime<select value={runtime} onChange={event=>chooseRuntime(selected,event.target.value as Runtime)}>{selected.runtimes.map(item=><option key={item} value={item}>{item==='diffusers'?'PyTorch + Diffusers':'Adaptador nativo do modelo'}</option>)}</select></label>
    <label>Variante<input value={variant} onChange={event=>setVariant(event.target.value)} placeholder="default, t2v, i2v…"/></label>
    <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button className="primary-button" disabled={!!busy} onClick={()=>void request('download')}>{busy==='download:'+selected.id?<LoaderCircle size={14}/> :<Download size={14}/>} Baixar pesos oficiais</button><button className="secondary-button" disabled={!!busy} onClick={()=>void request('prepare')}>{busy==='prepare:'+selected.id?<LoaderCircle size={14}/>:<Cpu size={14}/>} Preparar runtime</button><button className="secondary-button" disabled={!!busy} onClick={()=>void request('validate')}>{busy==='validate:'+selected.id?<LoaderCircle size={14}/>:<CheckCircle2 size={14}/>} Validar</button></div>
+   {runtimeProgress?.modelId===selected.id&&<div className="studio-panel" style={{display:'grid',gap:8}}><div style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}><strong>{runtimeProgress.status==='completed'?'Runtime preparado':runtimeProgress.status==='failed'?'Falha ao preparar runtime':'Preparando runtime · '+(runtimeProgress.history?.length||0)+' etapas registradas'}</strong><span>{runtimeProgress.status==='running'?'Em execução':runtimeProgress.status==='completed'?'Concluído':runtimeProgress.status==='failed'?'Falhou':'Aguardando'}</span></div><strong>{runtimeProgress.label||'Aguardando início…'}</strong>{runtimeProgress.details&&Object.keys(runtimeProgress.details).length>0&&<span style={{fontSize:11,color:'var(--muted)',overflowWrap:'anywhere'}}>{Object.entries(runtimeProgress.details).map(([key,value])=>key+': '+(typeof value==='string'?value:JSON.stringify(value))).join(' · ')}</span>}<div style={{display:'grid',gap:5}}>{(runtimeProgress.history||[]).map((item:any,index:number)=><div key={item.phase+'-'+index} style={{display:'flex',gap:8,alignItems:'flex-start',fontSize:12}}><span style={{color:index===(runtimeProgress.history.length-1)&&runtimeProgress.status==='running'?'var(--accent)':'var(--muted)'}}>{runtimeProgress.status==='completed'||index<runtimeProgress.history.length-1?'✓':runtimeProgress.status==='failed'&&index===runtimeProgress.history.length-1?'!':'•'}</span><span>{item.label}</span></div>)}</div>{runtimeProgress.error&&<div className="studio-error"><AlertTriangle size={14}/>{runtimeProgress.error}</div>}</div>}
    {downloadProgress?.modelId===selected.id&&<div className="studio-panel" style={{display:'grid',gap:6}}><div style={{display:'flex',justifyContent:'space-between',gap:8}}><strong>{downloadProgress.status==='completed'?'Download concluído':downloadProgress.status==='failed'?'Falha no download':'Download dos pesos oficiais'}</strong><strong>{Math.round(downloadProgress.percent||0)}%</strong></div><div style={{height:8,background:'var(--border)',borderRadius:8,overflow:'hidden'}}><div style={{height:'100%',width:Math.max(0,Math.min(100,downloadProgress.percent||0))+'%',background:'var(--accent)',transition:'width .25s'}}/></div><span>{downloadProgress.phase==='verifying'?'Verificando integridade SHA-256…':downloadProgress.phase==='inspecting'?'Consultando arquivos oficiais na Hugging Face…':downloadProgress.phase==='completed'?'Manifesto verificado e salvo.':'Baixando arquivos: '+(downloadProgress.completedFiles||0)+' / '+(downloadProgress.totalFiles||'…')}</span>{downloadProgress.currentFile&&<span style={{fontSize:11,color:'var(--muted)',overflowWrap:'anywhere'}}>Arquivo: {downloadProgress.currentFile}</span>}{downloadProgress.totalBytes>0&&<span style={{fontSize:11,color:'var(--muted)'}}>{(downloadProgress.completedBytes/1024/1024/1024).toFixed(2)} / {(downloadProgress.totalBytes/1024/1024/1024).toFixed(2)} GiB contabilizados</span>}</div>}
    <div><strong>Requisitos</strong><p>{selected.limitations.join(' ')}</p></div>
    <div><strong>Downloads oficiais</strong>{selected.downloads.map(item=><p key={item.url}><a href={item.url} target="_blank" rel="noreferrer">{item.label} <ExternalLink size={12}/></a></p>)}</div>
