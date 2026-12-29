@@ -33,7 +33,16 @@ try {
 }
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
-const APP_ORIGIN = new URL(process.env.APP_ORIGIN || 'http://localhost:3000').origin;
+const APP_ORIGIN = new URL(process.env.APP_ORIGIN || process.env.APP_URL || 'http://localhost:3000').origin;
+const ALLOWED_ORIGINS = new Set([APP_ORIGIN]);
+if (process.env.APP_URL) {
+  try { ALLOWED_ORIGINS.add(new URL(process.env.APP_URL).origin); } catch {}
+}
+if (process.env.NODE_ENV !== 'production') {
+  ALLOWED_ORIGINS.add('http://localhost:3000');
+  ALLOWED_ORIGINS.add('http://127.0.0.1:3000');
+}
+const ALLOWED_HOSTS = new Set([...ALLOWED_ORIGINS].map(origin => new URL(origin).host));
 const LOGIN_PASSWORD = process.env.MULTIAI_LOGIN_PASSWORD || '';
 const ADMIN_EMAILS = normalizeAdminEmails(process.env.MULTIAI_ADMIN_EMAILS || 'liclopes@gmail.com');
 const LOGIN_CONFIG_PATH = path.resolve(process.env.MULTIAI_LOGIN_CONFIG_PATH || path.join(ROOT, 'data', 'login-password.json'));
@@ -228,10 +237,19 @@ function authenticated(req) {
 }
 function sameOrigin(req) {
   const site = req.headers['sec-fetch-site'];
-  const expectedHost = new URL(APP_ORIGIN).host;
-  const originOk = !req.headers.origin || req.headers.origin === APP_ORIGIN;
+  const host = String(req.headers.host || '');
+  const hostOk = ALLOWED_HOSTS.has(host);
+  let originOk = !req.headers.origin;
+  if (req.headers.origin) {
+    try {
+      const originUrl = new URL(String(req.headers.origin));
+      originOk = ALLOWED_ORIGINS.has(originUrl.origin) && originUrl.host === host;
+    } catch {
+      originOk = false;
+    }
+  }
   const siteOk = !site || site === 'same-origin' || site === 'same-site';
-  return req.headers.host === expectedHost && originOk && siteOk;
+  return hostOk && originOk && siteOk;
 }
 async function bodyJson(req, limit = MAX_BODY) {
   const chunks = []; let size = 0;
