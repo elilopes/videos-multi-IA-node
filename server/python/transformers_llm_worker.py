@@ -3,6 +3,21 @@ from pathlib import Path
 
 CACHE = {}
 MAX_RESIDENT = max(1, min(4, int(os.environ.get("MULTIAI_TRANSFORMERS_MAX_RESIDENT", "2"))))
+MAX_RESIDENT_BYTES = max(0, int(os.environ.get("MULTIAI_TRANSFORMERS_MAX_RESIDENT_BYTES", "0")))
+
+def estimate_weight_bytes(model_path):
+    total = 0
+    for root, _, files in os.walk(model_path):
+        for filename in files:
+            if filename.lower().endswith((".safetensors", ".bin", ".pt", ".pth")):
+                try:
+                    total += os.path.getsize(os.path.join(root, filename))
+                except OSError:
+                    pass
+    return total
+
+def resident_weight_bytes():
+    return sum(int(record.get("estimatedWeightBytes", 0)) for record in CACHE.values())
 
 def emit(ok, data=None, error=None):
     print(json.dumps({"ok": ok, "data": data, "error": error}, ensure_ascii=False), flush=True)
@@ -40,6 +55,9 @@ def load_model(payload):
         return {"loaded": True, "alreadyLoaded": True, "modelPath": model_path, "task": task, "resident": len(CACHE)}
     if len(CACHE) >= MAX_RESIDENT:
         raise RuntimeError("Limite de modelos Transformers residentes atingido; descarregue um modelo antes de carregar outro.")
+    estimated_bytes = estimate_weight_bytes(model_path)
+    if MAX_RESIDENT_BYTES and resident_weight_bytes() + estimated_bytes > MAX_RESIDENT_BYTES:
+        raise RuntimeError("Orçamento estimado de pesos residentes excedido; descarregue um modelo ou ajuste MULTIAI_TRANSFORMERS_MAX_RESIDENT_BYTES.")
     device = payload.get("device", "auto")
     dtype_name = payload.get("dtype", "auto")
     dtype = torch.float16 if dtype_name == "float16" else torch.bfloat16 if dtype_name == "bfloat16" else torch.float32
@@ -59,7 +77,7 @@ def load_model(payload):
         from sentence_transformers import SentenceTransformer
         sentence_device = None if device == "auto" else ("cuda" if device == "cuda" else ("xpu" if device == "xpu" else device))
         model = SentenceTransformer(model_path, device=sentence_device, trust_remote_code=False)
-        CACHE[key] = {"model": model, "tokenizer": None, "task": task, "sentenceTransformer": True, "lastUsed": __import__("time").time()}
+        CACHE[key] = {"model": model, "tokenizer": None, "task": task, "sentenceTransformer": True, "estimatedWeightBytes": estimated_bytes, "lastUsed": __import__("time").time()}
         return {"loaded": True, "alreadyLoaded": False, "modelPath": model_path, "task": task, "device": str(model.device), "sentenceTransformer": True, "resident": len(CACHE)}
     elif task == "embeddings":
         model = AutoModel.from_pretrained(model_path, **kwargs)
@@ -73,7 +91,7 @@ def load_model(payload):
             from transformers import AutoModelForVision2Seq
             model = AutoModelForVision2Seq.from_pretrained(model_path, **kwargs)
         if device in ("cpu", "mps", "xpu"): model.to(device)
-        CACHE[key] = {"model": model, "tokenizer": tokenizer, "processor": processor, "task": task, "lastUsed": __import__("time").time()}
+        CACHE[key] = {"model": model, "tokenizer": tokenizer, "processor": processor, "task": task, "estimatedWeightBytes": estimated_bytes, "lastUsed": __import__("time").time()}
         return {"loaded": True, "alreadyLoaded": False, "modelPath": model_path, "task": task, "device": str(model.device), "resident": len(CACHE)}
     else:
         raise ValueError("Tarefa Transformers não suportada: " + str(task))
@@ -174,7 +192,8 @@ def resident_snapshot():
             "task": record.get("task"),
             "lastUsed": record.get("lastUsed"),
             "device": str(getattr(model, "device", "managed/offloaded")) if model is not None else "unknown",
-            "deviceMap": device_map
+            "deviceMap": device_map,
+            "estimatedWeightBytes": int(record.get("estimatedWeightBytes", 0))
         })
     return items
 
@@ -190,7 +209,9 @@ def run(payload):
             **hardware_snapshot(torch),
             "maxResident": MAX_RESIDENT,
             "resident": len(CACHE),
-            "residentModels": resident_snapshot()
+            "residentModels": resident_snapshot(),
+            "maxResidentWeightBytes": MAX_RESIDENT_BYTES,
+            "estimatedResidentWeightBytes": resident_weight_bytes()
         }
     if op == "download":
         from huggingface_hub import snapshot_download
