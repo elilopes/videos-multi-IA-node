@@ -78,6 +78,21 @@ const versionAtLeast=(value,minimum)=>{
  return true;
 };
 
+export function normalizeAcceleratorInventory(data={}) {
+ const devices=Array.isArray(data.accelerators)?data.accelerators:[];
+ const backends=[...new Set(devices.map(item=>String(item.backend||'').toLowerCase()).filter(Boolean))];
+ return {
+  acceleratorDevices:devices,
+  acceleratorBackends:backends,
+  hasGpu:devices.length>0,
+  cudaAvailable:Boolean(data.cuda?.available),
+  rocmAvailable:Boolean(data.rocm?.available),
+  xpuAvailable:Boolean(data.xpu?.available),
+  mpsAvailable:Boolean(data.mps?.available),
+  directmlAvailable:Boolean(data.directml?.available)
+ };
+}
+
 export const isSupportedPythonVersion=value=>versionAtLeast(value,'3.10')&&!versionAtLeast(value,'3.13');
 
 export function selectPythonCandidate(results, preference='auto'){
@@ -142,7 +157,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
     if(!versionAtLeast(data.versions?.accelerate,'1.0'))incompatible.push('Accelerate >=1.0');
     if(!versionAtLeast(data.versions?.safetensors,'0.4'))incompatible.push('Safetensors >=0.4');
     if(!versionAtLeast(data.versions?.peft,'0.13'))incompatible.push('PEFT >=0.13');
-    results.push({...data,available:true,compatible:missing.length===0&&incompatible.length===0,missing,incompatible,managedEnvironment:path.resolve(data.executable)===path.resolve(envPython)});
+    results.push({...data,...normalizeAcceleratorInventory(data),available:true,compatible:missing.length===0&&incompatible.length===0,missing,incompatible,managedEnvironment:path.resolve(data.executable)===path.resolve(envPython)});
    }catch(error){results.push({executable,available:false,compatible:false,error:String(error.message||error)});}
   }
   const preference=String(process.env.MULTIAI_PYTHON_PREFERENCE||'auto');
