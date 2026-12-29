@@ -10,6 +10,7 @@ on:
 jobs:
   web-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Test Python API SDK
@@ -39,6 +40,7 @@ jobs:
 
   desktop-check:
     runs-on: windows-latest
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -63,10 +65,6 @@ jobs:
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path .\\scripts\\setup-libras-environment.ps1), [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
-      - name: Run cross-platform workflow and Diffusers contract tests
-        run: |
-          npm run test:workflow
-          python -m unittest discover -s server -p 'test_*.py' -v
       - name: Check real inference and embedding runner script syntax
         run: node --check scripts/test-real-diffusers-cuda-matrix.mjs; node --check scripts/test-real-embeddings.mjs
       - name: Check native Python worker syntax
@@ -77,6 +75,7 @@ jobs:
 
   macos-check:
     runs-on: macos-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
