@@ -74,12 +74,80 @@ def load_model(payload):
     CACHE[key] = {"model": model, "tokenizer": tokenizer, "task": task, "lastUsed": __import__("time").time()}
     return {"loaded": True, "alreadyLoaded": False, "modelPath": model_path, "task": task, "device": str(model.device), "resident": len(CACHE)}
 
+def hardware_snapshot(torch):
+    import platform
+    memory = {"totalBytes": None, "availableBytes": None}
+    try:
+        import psutil
+        vm = psutil.virtual_memory()
+        memory = {"totalBytes": int(vm.total), "availableBytes": int(vm.available)}
+    except Exception:
+        if os.name != "nt" and hasattr(os, "sysconf"):
+            try:
+                page = os.sysconf("SC_PAGE_SIZE")
+                memory = {
+                    "totalBytes": int(os.sysconf("SC_PHYS_PAGES") * page),
+                    "availableBytes": int(os.sysconf("SC_AVPHYS_PAGES") * page)
+                }
+            except Exception:
+                pass
+    devices = []
+    if torch.cuda.is_available():
+        for index in range(torch.cuda.device_count()):
+            props = torch.cuda.get_device_properties(index)
+            try:
+                free_bytes, total_bytes = torch.cuda.mem_get_info(index)
+            except Exception:
+                free_bytes, total_bytes = None, int(props.total_memory)
+            devices.append({
+                "index": index,
+                "name": torch.cuda.get_device_name(index),
+                "totalBytes": int(total_bytes or props.total_memory),
+                "freeBytes": int(free_bytes) if free_bytes is not None else None,
+                "allocatedBytes": int(torch.cuda.memory_allocated(index)),
+                "reservedBytes": int(torch.cuda.memory_reserved(index)),
+                "capability": list(torch.cuda.get_device_capability(index))
+            })
+    return {
+        "platform": platform.platform(),
+        "architecture": platform.machine(),
+        "cpuCount": os.cpu_count(),
+        "ram": memory,
+        "cudaAvailable": bool(torch.cuda.is_available()),
+        "cudaVersion": torch.version.cuda,
+        "cudaDevices": devices,
+        "mpsAvailable": bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available())
+    }
+
+
+def resident_snapshot():
+    items = []
+    for key, record in CACHE.items():
+        model = record.get("model")
+        device_map = getattr(model, "hf_device_map", None) if model is not None else None
+        items.append({
+            "key": key,
+            "task": record.get("task"),
+            "lastUsed": record.get("lastUsed"),
+            "device": str(getattr(model, "device", "managed/offloaded")) if model is not None else "unknown",
+            "deviceMap": device_map
+        })
+    return items
+
+
 def run(payload):
     op = payload.get("operation")
     p = payload.get("payload") or {}
     if op == "inspect":
         import torch, transformers
-        return {"torch": torch.__version__, "transformers": transformers.__version__, "cudaAvailable": torch.cuda.is_available(), "cudaDevices": [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())], "mpsAvailable": bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available()), "maxResident": MAX_RESIDENT, "resident": len(CACHE)}
+        return {
+            "torch": torch.__version__,
+            "transformers": transformers.__version__,
+            **hardware_snapshot(torch),
+            "maxResident": MAX_RESIDENT,
+            "resident": len(CACHE),
+            "residentModels": resident_snapshot()
+        }
     if op == "download":
         from huggingface_hub import snapshot_download
         repo_id = str(p.get("repoId", ""))
