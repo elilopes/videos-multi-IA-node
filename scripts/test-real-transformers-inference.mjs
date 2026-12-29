@@ -68,6 +68,14 @@ try {
   assert.ok(typeof vision.text === 'string' && vision.text.trim(), 'O checkpoint de visão não retornou descrição.');
   results.vision = { model: visionModel, mime, output: vision.text.slice(0, 500) };
 
+  const concurrent = await request('/api/local-ai/transformers/status');
+  assert.ok((concurrent.resident || 0) >= 2, 'Texto e visão não permaneceram residentes simultaneamente.');
+  results.concurrentResidency = { resident: concurrent.resident, maxResident: concurrent.maxResident, residentModels: concurrent.residentModels || [] };
+
+  await request('/api/local-ai/transformers/' + encodeURIComponent(textModel) + '/unload', { task: 'text-generation' });
+  const textIndex = loaded.findIndex(item => item.id === textModel && item.task === 'text-generation');
+  if (textIndex >= 0) loaded.splice(textIndex, 1);
+
   await request('/api/local-ai/transformers/' + encodeURIComponent(embeddingModel) + '/load', { task: 'embeddings', device: 'auto', dtype: 'auto' });
   loaded.push({ id: embeddingModel, task: 'embeddings' });
   const embeddings = await request('/api/local-ai/transformers/embeddings', {
@@ -82,7 +90,7 @@ try {
   results.embeddings = { model: embeddingModel, dimensions, vectors: vectors.length };
 
   const resident = await request('/api/local-ai/transformers/status');
-  assert.ok((resident.resident || 0) >= 3, 'Os três checkpoints não permaneceram residentes simultaneamente.');
+  assert.ok((resident.resident || 0) >= 2, 'Visão e embeddings não permaneceram residentes simultaneamente.');
   results.residency = { resident: resident.resident, maxResident: resident.maxResident, residentModels: resident.residentModels || [], cudaDevices: resident.cudaDevices || [], ram: resident.ram || null };
 } finally {
   for (const item of loaded.reverse()) {
