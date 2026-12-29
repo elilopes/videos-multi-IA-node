@@ -80,12 +80,16 @@ async function inspect(runtime,modelId,pythonRuntimeManager){
 }
 export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,resourceManager=null}={}){
  const publishGenerated=async(result,input,outputPath)=>typeof onGenerate==='function'&&input.projectId&&!input.validationTest?await onGenerate(result,input,outputPath):result;
- const install=async(runtime,modelId)=>{
-  if(runtime==='diffusers'){if(!pythonRuntimeManager)throw Object.assign(new Error('O gerenciador central Python/PyTorch/Diffusers não foi configurado.'),{status:503,code:'DIFFUSERS_RUNTIME_MANAGER_REQUIRED'});return pythonRuntimeManager.provision();}
+ const install=async(runtime,modelId,{onProgress=()=>{}}={})=>{
+  const report=(phase,label,details={})=>onProgress({phase,label,details,updatedAt:new Date().toISOString()});
+  report('inspect','Verificando configuração do runtime');
+  if(runtime==='diffusers'){if(!pythonRuntimeManager)throw Object.assign(new Error('O gerenciador central Python/PyTorch/Diffusers não foi configurado.'),{status:503,code:'DIFFUSERS_RUNTIME_MANAGER_REQUIRED'});return pythonRuntimeManager.provision({onProgress:report});}
   if(runtime!=='native')throw Object.assign(new Error('Somente adaptadores locais nativos possuem ambiente Python específico; Diffusers usa o gerenciador central.'),{status:400});
   if(runtime==='native'&&(!modelId||!registry[modelId]?.native||!registry[modelId]?.nativeSource))throw Object.assign(new Error('Este modelo ainda não possui adaptador nativo oficial integrado.'),{status:409});
   if(!pythonRuntimeManager)throw Object.assign(new Error('O gerenciador unificado de runtimes Python é obrigatório para adaptadores nativos.'),{status:503,code:'PYTHON_RUNTIME_MANAGER_REQUIRED'});
+  report('directories','Preparando diretórios locais');
   await ensureDirs();
+  report('python-detect','Detectando Python e perfil compatível');
   const profileId='native-'+modelId;const legacyPath=legacyPythonPath(modelId);const existingProfile=await pythonRuntimeManager.getProfile(profileId,{legacyPythonPath:legacyPath});
   const pythonVersion=registry[modelId].nativePythonVersion||(existingProfile?.pythonVersion?.match(/^3\.(10|11|12)(?:\.|$)/)?.[0]||'3.12');
   if(registry[modelId].nativeLinuxOnly&&process.platform!=='linux')throw Object.assign(new Error('O pipeline oficial deste modelo requer Linux. Em Windows, execute o backend local em WSL2/Linux e conecte a interface a esse backend.'),{status:400});
@@ -93,63 +97,54 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
   if(modelId==='skyv3'&&!pythonVersion.startsWith('3.12'))throw Object.assign(new Error('SkyReels-V3 oficial exige Python 3.12.'),{status:400});
   const baseRequirements=['mochi','ltx2','ltx23','minimax-h3'].includes(modelId)?[]:(registry[modelId].nativeTorch||requirements.native);
   const torchPackages=baseRequirements.filter(item=>/^(torch|torchvision|torchaudio)(?:[<=>!~]|$)/i.test(item));const sharedPackages=baseRequirements.filter(item=>!torchPackages.includes(item));
-  const profile=await pythonRuntimeManager.provisionProfile({profileId,pythonVersion,basePython:['pyramid','pyramid-mini'].includes(modelId)?(process.env.MULTIAI_PYTHON_PYRAMID||process.env.MULTIAI_PYTHON||'python3'):undefined,legacyPythonPath:legacyPath,torchPackages,packages:sharedPackages,torchIndexUrl:process.env.MULTIAI_TORCH_INDEX_URL||''});
+  report('python-environment','Criando ou reutilizando ambiente Python',{pythonVersion,profileId,existingProfile:Boolean(existingProfile)});\n  const profile=await pythonRuntimeManager.provisionProfile({onProgress:report,profileId,pythonVersion,basePython:['pyramid','pyramid-mini'].includes(modelId)?(process.env.MULTIAI_PYTHON_PYRAMID||process.env.MULTIAI_PYTHON||'python3'):undefined,legacyPythonPath:legacyPath,torchPackages,packages:sharedPackages,torchIndexUrl:process.env.MULTIAI_TORCH_INDEX_URL||''});
   const py=profile.pythonPath;const runPython=(args,options={})=>pythonRuntimeManager.runProfile(profileId,args,{...options,legacyPythonPath:legacyPath});
   let adapterRequirements=null;let sourceCommit=null;let sourceDir=null;
   if(runtime==='native'){
-    const sourceSpec=registry[modelId].nativeSource;
-    sourceDir=path.join(DATA,'sources',modelId);
+    const sourceSpec=registry[modelId].nativeSource;\n    report('adapter-source','Obtendo código oficial do adaptador',{repository:sourceSpec.repo,branch:sourceSpec.branch});\n    sourceDir=path.join(DATA,'sources',modelId);
     await fs.mkdir(path.dirname(sourceDir),{recursive:true,mode:0o700});
     try{await fs.access(path.join(sourceDir,'.git'));}
     catch{await run('git',['clone','--depth','1','--branch',sourceSpec.branch,sourceSpec.repo,sourceDir],{timeout:0});}
-    const commit=await run('git',['-C',sourceDir,'rev-parse','HEAD']);sourceCommit=commit.stdout.trim();
+    report('adapter-source-verify','Verificando revisão do código oficial');\n    const commit=await run('git',['-C',sourceDir,'rev-parse','HEAD']);sourceCommit=commit.stdout.trim();
     const upstreamRequirements=path.join(sourceDir,'requirements.txt');
     try{
       if(['mochi','ltx2'].includes(modelId))throw Object.assign(new Error('Use official uv.lock'),{code:'OFFICIAL_UV_LOCK'});
       const raw=await fs.readFile(upstreamRequirements,'utf8');
       const lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(x=>x&&!x.startsWith('#'));
       const filtered=lines.filter(x=>!/^(-e\s+)?(git\+|torch(?:vision|audio)?(?:[<=>!~].*)?|flash[-_]attn(?:[<=>!~].*)?|gradio(?:[<=>!~].*)?|dashscope(?:[<=>!~].*)?)$/i.test(x)&&!/^--(index-url|extra-index-url)/i.test(x));
-      if(filtered.length){
-        const reqFile=path.join(sourceDir,'.multiai-requirements.txt');
+      if(filtered.length){\n        report('adapter-dependencies','Instalando dependências declaradas pelo adaptador',{count:filtered.length});\n        const reqFile=path.join(sourceDir,'.multiai-requirements.txt');
         await fs.writeFile(reqFile,filtered.join('\n')+'\n',{mode:0o600});
         try{await runPython(['-m','pip','install','-r',reqFile],{timeout:0});adapterRequirements=reqFile;}
         finally{await fs.unlink(reqFile).catch(()=>{});}
       }
     }catch(error){if(error.code!=='ENOENT'&&error.code!=='OFFICIAL_UV_LOCK')throw error;}
-    if(modelId==='skyv1'){
-      await runPython(['-m','pip','install','git+https://github.com/huggingface/diffusers.git@464374fb87610c53b2cf81e08d3df628fada3ce4'],{timeout:0});
+    if(modelId==='skyv1'){\n      report('adapter-dependencies','Instalando versão compatível do Diffusers');\n      await runPython(['-m','pip','install','git+https://github.com/huggingface/diffusers.git@464374fb87610c53b2cf81e08d3df628fada3ce4'],{timeout:0});
       adapterRequirements='official SkyReels-V1 Diffusers commit';
     }
-    if(modelId==='onlyflow'){
-      await runPython(['-m','pip','install','git+https://github.com/obvious-research/diffusers.git@d1b988b08f51110670a0a187f998470d913fb85a'],{timeout:0});
+    if(modelId==='onlyflow'){\n      report('adapter-dependencies','Instalando dependências específicas do OnlyFlow');\n      await runPython(['-m','pip','install','git+https://github.com/obvious-research/diffusers.git@d1b988b08f51110670a0a187f998470d913fb85a'],{timeout:0});
       await runPython(['-m','pip','install','transformers','einops','safetensors','webdataset','peft','hydra-core','termcolor','imageio[ffmpeg]','av','numpy>=2.0.0','accelerate','pytorch-ignite','torchmetrics'],{timeout:0});
       await runPython(['-c','from torchvision.models.optical_flow import raft_large, Raft_Large_Weights; raft_large(weights=Raft_Large_Weights.DEFAULT)'],{timeout:0});
       adapterRequirements='official OnlyFlow custom Diffusers, inference dependencies and cached RAFT weights';
     }
-    if(modelId==='skya'){
-      await runPython(['-m','pip','install','git+https://github.com/huggingface/diffusers.git@3c093786ccc9ec4edcd57e59abbb112b3ca8cd2f'],{timeout:0});
+    if(modelId==='skya'){\n      report('adapter-dependencies','Instalando versão compatível do Diffusers');\n      await runPython(['-m','pip','install','git+https://github.com/huggingface/diffusers.git@3c093786ccc9ec4edcd57e59abbb112b3ca8cd2f'],{timeout:0});
       adapterRequirements='pinned official Diffusers commit required by SkyReels-A2';
     }
-    if(modelId==='minimax-h3'){
-      await runPython(['-m','pip','install','-r',path.join(sourceDir,'requirements.txt')],{timeout:0});
+    if(modelId==='minimax-h3'){\n      report('adapter-dependencies','Instalando dependências oficiais do MiniMax');\n      await runPython(['-m','pip','install','-r',path.join(sourceDir,'requirements.txt')],{timeout:0});
       adapterRequirements='official MiniMax H3 requirements.txt';
     }
-    if(['ltx096','ltx098'].includes(modelId)){
-      await runPython(['-m','pip','install','-e','.[inference]'],{cwd:sourceDir,timeout:0});
+    if(['ltx096','ltx098'].includes(modelId)){\n      report('adapter-dependencies','Instalando pacote de inferência LTX');\n      await runPython(['-m','pip','install','-e','.[inference]'],{cwd:sourceDir,timeout:0});
       adapterRequirements='official LTX-Video inference extra';
     }
-    if(['mochi','ltx2','ltx23'].includes(modelId)){
-      await pythonRuntimeManager.syncUvProfile(profileId,sourceDir,{legacyPythonPath:legacyPath});
+    if(['mochi','ltx2','ltx23'].includes(modelId)){\n      report('adapter-dependencies','Sincronizando dependências oficiais com uv');\n      await pythonRuntimeManager.syncUvProfile(profileId,sourceDir,{legacyPythonPath:legacyPath});
       adapterRequirements='official uv sync --locked --active';
     }
     await fs.writeFile(path.join(sourceDir,'multiai-source-lock.json'),JSON.stringify({repository:sourceSpec.repo,branch:sourceSpec.branch,commit:sourceCommit,installedAt:new Date().toISOString()},null,2),{mode:0o600});
 
   }
-  const result=await inspect(runtime,modelId,pythonRuntimeManager);
-  const frozen=await runPython(['-m','pip','freeze']);
+  report('runtime-diagnostics','Verificando PyTorch, Diffusers, aceleradores e módulos');\n  const result=await inspect(runtime,modelId,pythonRuntimeManager);\n  report('runtime-lock','Registrando manifesto do ambiente e versões instaladas');\n  const frozen=await runPython(['-m','pip','freeze']);
   const lock={runtime,modelId:modelId||null,python:result.python||null,requirements:baseRequirements,adapterRequirements,sourceRepository:runtime==='native'?registry[modelId].nativeSource.repo:null,sourceCommit,installedPackages:frozen.stdout.split(/\r?\n/).filter(Boolean),installedAt:new Date().toISOString()};
   await pythonRuntimeManager.refreshProfile(profileId,{legacyPythonPath:legacyPath});await fs.mkdir(profile.envPath,{recursive:true});await fs.writeFile(path.join(profile.envPath,'multiai-runtime-lock.json'),JSON.stringify(lock,null,2),{mode:0o600});
-  return {runtime,installed:true,modelId,sourceCommit,sourceDir,lock,diagnostics:result};
+  report('completed','Runtime preparado e diagnóstico concluído',{python:result.python,torch:result.torch,diffusers:result.diffusers});\n  return {runtime,installed:true,modelId,sourceCommit,sourceDir,lock,diagnostics:result};
  };
  const validate=async({modelId,runtime})=>{
   if(runtime==='diffusers'){
