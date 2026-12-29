@@ -151,7 +151,14 @@ export async function downloadFile(url, destination, expectedSize, options = {})
       if (meta?.etag) headers['If-Range'] = meta.etag;
     }
 
-    const response = await fetchImpl(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(30 * 60 * 1000) });
+    const timeoutSignal = AbortSignal.timeout(30 * 60 * 1000);
+    const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
+    let response;
+    try { response = await fetchImpl(url, { headers, redirect: 'follow', signal }); }
+    catch (error) {
+      if (options.signal?.aborted) throw Object.assign(new Error('Download cancelado pelo usuário. O arquivo parcial foi preservado para retomada.'), { status: 409, code: 'DOWNLOAD_CANCELLED' });
+      throw error;
+    }
 
     if (offset > 0 && (response.status === 416 || response.status === 200)) {
       await response.body?.cancel?.();
@@ -201,7 +208,14 @@ export async function downloadFile(url, destination, expectedSize, options = {})
       }
     });
     options.onProgress?.({ downloadedBytes: offset, receivedBytes: 0, expectedBytes: expectedSize || null });
-    await pipeline(Readable.fromWeb(response.body), progressStream, createWriteStream(partial, { flags, mode: 0o600 }));
+    try {
+      await pipeline(Readable.fromWeb(response.body), progressStream, createWriteStream(partial, { flags, mode: 0o600 }), { signal: options.signal });
+    } catch (error) {
+      if (options.signal?.aborted || error?.name === 'AbortError') {
+        throw Object.assign(new Error('Download cancelado pelo usuário. O arquivo parcial foi preservado para retomada.'), { status: 409, code: 'DOWNLOAD_CANCELLED' });
+      }
+      throw error;
+    }
     options.onProgress?.({ downloadedBytes: offset + receivedBytes, receivedBytes, expectedBytes: expectedSize || null });
     const stat = await fs.stat(partial);
     if (expectedSize && stat.size !== expectedSize) {
@@ -223,7 +237,8 @@ export async function downloadFile(url, destination, expectedSize, options = {})
 
 export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch } = {}) {
     const modelsDir = path.resolve(modelsRoot);
-    const download = async ({ modelId, revision = 'main', variant = 'default', onProgress = () => {} }) => {
+    const download = async ({ modelId, revision = 'main', variant = 'default', onProgress = () => {}, signal }) => {
+    if (signal?.aborted) throw Object.assign(new Error('Download cancelado pelo usuário. Os arquivos parciais foram preservados.'), { status: 409, code: 'DOWNLOAD_CANCELLED' });
     if (!SAFE_ID.test(String(modelId || ''))) throw Object.assign(new Error('ID de modelo inválido.'), { status: 400 });
     const source = SOURCES[modelId];
     if (!source) throw Object.assign(new Error('Este modelo ainda não possui um repositório oficial único validado para download automático. Use os links oficiais ou importe os pesos manualmente.'), { status: 409 });
@@ -283,6 +298,7 @@ export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch
     let completedBytes = 0;
     onProgress({ phase: 'downloading', completedFiles, totalFiles: files.length, completedBytes, totalBytes, currentFile: null, percent: 0 });
     for (const file of files) {
+      if (signal?.aborted) throw Object.assign(new Error('Download cancelado pelo usuário. Os arquivos parciais foram preservados.'), { status: 409, code: 'DOWNLOAD_CANCELLED' });
       const relativePath = file.destinationPrefix ? file.destinationPrefix + '/' + file.path : file.path;
       const destination = path.resolve(modelDir, ...relativePath.split('/'));
       if (!destination.startsWith(modelDir + path.sep)) throw new Error('Caminho de arquivo fora do diretório do modelo.');
@@ -299,7 +315,7 @@ export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch
       } catch {}
       if (sha256 === undefined) {
         size = await downloadFile(url, destination, file.size || undefined, {
-          expectedSha256: file.lfsSha256, revision: fileRevision, fetchImpl,
+          expectedSha256: file.lfsSha256, revision: fileRevision, fetchImpl, signal,
           onProgress: transfer => onProgress({
             phase: 'downloading', completedFiles, totalFiles: files.length,
             completedBytes: completedBytes + transfer.downloadedBytes, totalBytes,
