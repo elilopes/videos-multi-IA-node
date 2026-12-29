@@ -25,6 +25,7 @@
     "test:workflow": "node --test server/workflow-engine.test.mjs server/native-workflow-service.test.mjs server/native-node-library.test.mjs server/native-workflow-storage.test.mjs server/python-runtime-manager.test.mjs server/python-worker-client.test.mjs server/local-video-runtime.test.mjs server/native-llm-runtime.test.mjs server/transformers-runtime.test.mjs server/multimodal-runtime.test.mjs src/lib/agent-function-calling.test.mjs server/edit-director.test.mjs server/video-orchestrator.test.mjs server/video-job-store.test.mjs server/native-llm-agent-tools.test.mjs server/agent-provider-adapters.test.mjs server/native-llm-agent-tools.test.mjs server/agent-execution-service.test.mjs server/agent-tool-catalog.test.mjs",
     "test:real-inference": "node scripts/test-real-diffusers-inference.mjs",
     "test:real-multimodal": "node scripts/test-real-gguf-multimodal.mjs",
+    "test:real-transformers": "node scripts/test-real-transformers-inference.mjs",
     "test:real-embeddings": "node scripts/test-real-embeddings.mjs",
     "test:agent-function-calling": "node --test src/lib/agent-function-calling.test.mjs server/agent-provider-adapters.test.mjs server/native-llm-agent-tools.test.mjs server/agent-execution-service.test.mjs server/agent-tool-catalog.test.mjs server/agent-profile-store.test.mjs server/agent-reconciliation.test.mjs"
   },
