@@ -10,7 +10,7 @@ test('skips capture when a completed job is not linked to a scene',async()=>{
  assert.deepEqual(await service.capture({job:{projectId:'project_a',id:'job_a'}}),{status:'skipped',reason:'scene-not-linked'});
 });
 test('skips capture when scene or result video is unavailable',async()=>{
- const service=createLastFrameCaptureService({objectStorage:{},projectData:{snapshot:()=>({collections:{scenes:[{id:'scene_a'}]})}}});
+ const service=createLastFrameCaptureService({objectStorage:{},projectData:{snapshot:()=>({collections:{scenes:[{id:'scene_a'}]}})}});
  assert.deepEqual(await service.capture({job:{projectId:'project_a',sceneId:'scene_a',id:'job_a'}}),{status:'skipped',reason:'video-result-unavailable'});
 });
 test('rejects non-HTTPS remote video URLs instead of fetching local or insecure endpoints',async()=>{
