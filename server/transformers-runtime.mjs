@@ -267,17 +267,62 @@ export function createTransformersRuntime({ pythonRuntimeManager, resourceManage
     if (!item) throw Object.assign(new Error('Modelo Transformers não registrado.'), { status: 404 });
     return item;
   }
+  function reconcileFromResult(id, task, device, result) {
+    if (!resourceManager || !result?.memory) return;
+    const rss = Number.isSafeInteger(Number(result.memory.processRssBytes)) ? Number(result.memory.processRssBytes) : null;
+    const devs = Array.isArray(result.memory.acceleratorDevices) ? result.memory.acceleratorDevices : [];
+    const targetDev = String(result.device || device || 'cpu').toLowerCase();
+    const matched = devs.find(d => (targetDev.startsWith('cuda') && (d.backend === 'cuda' || d.backend === 'rocm')) || (targetDev.startsWith('mps') && d.backend === 'mps') || (targetDev.startsWith('xpu') && d.backend === 'xpu'));
+    const allocatedBytes = matched && Number.isSafeInteger(Number(matched.allocatedBytes)) ? Number(matched.allocatedBytes) : null;
+    const reservedBytes = matched && Number.isSafeInteger(Number(matched.reservedBytes)) ? Number(matched.reservedBytes) : null;
+    const source = allocatedBytes !== null || reservedBytes !== null
+      ? `torch-${matched.backend}-process`
+      : rss !== null ? 'psutil-rss-process' : 'unavailable';
+    resourceManager.reconcile('transformers:' + id + ':' + task, {
+      allocatedBytes,
+      reservedBytes,
+      processRssBytes: rss,
+      device: targetDev,
+      source,
+    });
+  }
+  async function removeModel({ id } = {}) {
+    const key = idOf(id);
+    if ([...loadedKeys].some(entry => entry.startsWith(key + ':'))) {
+      throw Object.assign(new Error('Descarregue o modelo Transformers antes de removê-lo.'), { status: 409, code: 'MODEL_IN_USE' });
+    }
+    const data = await readRegistry();
+    const index = data.models.findIndex(item => item.id === key);
+    if (index < 0) throw Object.assign(new Error('Modelo Transformers não registrado.'), { status: 404 });
+    const [removed] = data.models.splice(index, 1);
+    let deletedFiles = false;
+    if (removed?.modelPath) {
+      const target = path.resolve(removed.modelPath);
+      if (target !== root && target.startsWith(root + path.sep)) {
+        await fs.rm(target, { recursive: true, force: true });
+        deletedFiles = true;
+      }
+    }
+    await writeRegistry(data);
+    return { removed: true, id: key, deletedFiles };
+  }
   async function generate({ id, prompt, maxTokens = 512, temperature = 0.7, device = 'auto', dtype = 'auto' }) {
     const item = await ensureLoaded(id, 'text-generation', device, dtype);
-    return invoke('generate', { modelPath: item.modelPath, prompt, maxTokens, temperature, device, dtype }, { timeout: 600000 });
+    const result = await invoke('generate', { modelPath: item.modelPath, prompt, maxTokens, temperature, device, dtype }, { timeout: 600000 });
+    reconcileFromResult(idOf(id), 'text-generation', device, result);
+    return result;
   }
   async function embeddings({ id, input, device = 'auto', dtype = 'auto' }) {
     const item = await ensureLoaded(id, 'embeddings', device, dtype);
-    return invoke('embeddings', { modelPath: item.modelPath, input, device, dtype }, { timeout: 600000 });
+    const result = await invoke('embeddings', { modelPath: item.modelPath, input, device, dtype }, { timeout: 600000 });
+    reconcileFromResult(idOf(id), 'embeddings', device, result);
+    return result;
   }
   async function vision({ id, imageBase64, prompt, maxTokens = 256, device = 'auto', dtype = 'auto' }) {
     const item = await ensureLoaded(id, 'vision', device, dtype);
-    return invoke('vision', { modelPath: item.modelPath, imageBase64, prompt, maxTokens, device, dtype }, { timeout: 600000 });
+    const result = await invoke('vision', { modelPath: item.modelPath, imageBase64, prompt, maxTokens, device, dtype }, { timeout: 600000 });
+    reconcileFromResult(idOf(id), 'vision', device, result);
+    return result;
   }
   async function status() {
     const models = await listModels();
@@ -290,5 +335,5 @@ export function createTransformersRuntime({ pythonRuntimeManager, resourceManage
       return { engine: 'Hugging Face Transformers', profileId: PROFILE_ID, ready: false, provisioned: true, error: error.message, models };
     }
   }
-  return { listModels, registerLocal, downloadModel, validateModel, load, unload, generate, embeddings, vision, status };
+  return { listModels, registerLocal, downloadModel, validateModel, load, unload, removeModel, generate, embeddings, vision, status };
 }

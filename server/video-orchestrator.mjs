@@ -138,9 +138,14 @@ export function createVideoOrchestrator({statePath,jobStore,submitVideo,runLocal
   const recover=async()=>{
     try{
       const data=jobStore?await jobStore.read('orchestrator'):JSON.parse(await fs.readFile(statePath,'utf8'));
-      jobs=Array.isArray(data.jobs)?data.jobs.filter(j=>j&&validId(j.id)):[];
-      budgets=data.budgets&&typeof data.budgets==='object'?data.budgets:{};
-      idempotency=data.idempotency&&typeof data.idempotency==='object'?data.idempotency:{};
+      if(data!==null&&data!==undefined){
+        if(typeof data!=='object'||Array.isArray(data))throw new Error('Invalid orchestrator store format.');
+        jobs=Array.isArray(data.jobs)?data.jobs.filter(j=>j&&validId(j.id)):[];
+        budgets=data.budgets&&typeof data.budgets==='object'?data.budgets:{};
+        idempotency=data.idempotency&&typeof data.idempotency==='object'?data.idempotency:{};
+      }else{
+        jobs=[];budgets={};idempotency={};
+      }
       queue=[];
       for(const job of jobs){
         if(job.status==='queued'&&job.payload&&validId(job.projectId)){

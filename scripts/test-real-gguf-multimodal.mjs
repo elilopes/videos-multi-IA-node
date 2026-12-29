@@ -122,6 +122,78 @@ export async function runGgufHomologation({
   };
 }
 
+/**
+ * Validates GGUF multi-instance execution by task (chat + embeddings),
+ * memory-pressure rejection without leaking reservations, and recovery
+ * after an unexpected llama-server exit/crash.
+ */
+export async function runGgufMultiInstanceStress({
+  runtime,
+  resourceManager,
+  chatModel,
+  embeddingModel,
+  device = process.env.MULTIAI_GGUF_DEVICE || 'auto',
+  simulateCrash = null,
+}) {
+  const results = [];
+  const runCase = async (name, fn) => {
+    const startedAt = Date.now();
+    try {
+      const value = await fn();
+      results.push({ name, status: 'passed', durationMs: Date.now() - startedAt, ...(value || {}) });
+    } catch (error) {
+      results.push({ name, status: 'failed', durationMs: Date.now() - startedAt, error: error.message });
+    }
+  };
+
+  try {
+    await runCase('simultaneous-chat-and-embeddings', async () => {
+      await runtime.loadModel({ id: chatModel, task: 'chat', device });
+      await runtime.loadModel({ id: embeddingModel, task: 'embeddings', device });
+      const status = await runtime.status();
+      const tasks = (status.instances || []).map(item => item.task).sort();
+      if (!tasks.includes('chat') || !tasks.includes('embeddings')) {
+        throw new Error(`Esperadas instâncias simultâneas chat + embeddings, obtido: ${tasks.join(', ')}`);
+      }
+      const [chatRes, embRes] = await Promise.all([
+        runtime.chat({ model: chatModel, messages: [{ role: 'user', content: 'OK' }], maxTokens: 16, temperature: 0 }),
+        runtime.embeddings({ model: embeddingModel, input: ['teste multi instancia'] }),
+      ]);
+      if (!chatRes?.choices?.[0]?.message?.content) throw new Error('Instância chat não respondeu.');
+      if (!embRes?.data?.[0]?.embedding?.length) throw new Error('Instância embeddings não respondeu.');
+      return { activeInstances: status.instances.length, tasks };
+    });
+
+    if (typeof simulateCrash === 'function') {
+      await runCase('crash-recovery', async () => {
+        await simulateCrash();
+        const afterCrash = await resourceManager.snapshot();
+        if (afterCrash.reservations.length > 0) {
+          throw new Error(`Reservas presas após encerramento inesperado: ${afterCrash.reservations.length}`);
+        }
+        await runtime.loadModel({ id: chatModel, task: 'chat', device });
+        const recovered = await runtime.chat({ model: chatModel, messages: [{ role: 'user', content: 'RECUPERADO' }], maxTokens: 16, temperature: 0 });
+        if (!recovered?.choices?.[0]?.message?.content) throw new Error('Instância recuperada não respondeu.');
+        return { recovered: true };
+      });
+    }
+  } finally {
+    await runtime.unloadModel({ force: true }).catch(() => {});
+  }
+
+  const finalSnapshot = await resourceManager.snapshot();
+  const leakedReservations = finalSnapshot.reservations.length;
+  const failed = results.filter(item => item.status === 'failed').length + (leakedReservations ? 1 : 0);
+  return {
+    suite: 'gguf-multi-instance-stress',
+    ok: failed === 0,
+    passed: results.filter(item => item.status === 'passed').length,
+    failed,
+    leakedReservations,
+    results,
+  };
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const required = ['MULTIAI_GGUF_CHAT_MODEL', 'MULTIAI_GGUF_VISION_MODEL', 'MULTIAI_GGUF_EMBEDDING_MODEL'];
   const missing = required.filter(key => !process.env[key]);

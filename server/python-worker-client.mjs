@@ -3,11 +3,24 @@ import { createInterface } from 'node:readline';
 
 const workers = new Map();
 
+function terminateChild(child, graceMs = 3000) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  try { child.kill('SIGTERM'); } catch {}
+  const forceTimer = setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) {
+      try { child.kill('SIGKILL'); } catch {}
+    }
+  }, graceMs);
+  forceTimer.unref?.();
+  child.once('exit', () => clearTimeout(forceTimer));
+}
+
 function createWorker(key, executable, workerPath, env) {
   const child = spawn(executable, [workerPath], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } });
   const lines = createInterface({ input: child.stdout });
   const pending = [];
   let stderr = '';
+  let closed = false;
   child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-8000); });
   lines.on('line', line => {
     const current = pending.shift();
@@ -18,12 +31,15 @@ function createWorker(key, executable, workerPath, env) {
       const result = JSON.parse(line);
       if (!result.ok) current.reject(Object.assign(new Error(result.error || 'Falha no worker Diffusers.'), { status: 422, details: result }));
       else current.resolve(result.data);
-    } catch (error) {
+    } catch {
       current.reject(Object.assign(new Error('Resposta inválida do worker Diffusers: ' + line.slice(0, 1000)), { status: 502 }));
     }
   });
   const failAll = error => {
-    workers.delete(key);
+    if (closed) return;
+    closed = true;
+    lines.close();
+    if (workers.get(key)?.child === child) workers.delete(key);
     while (pending.length) {
       const item = pending.shift();
       clearTimeout(item.timer);
@@ -32,47 +48,78 @@ function createWorker(key, executable, workerPath, env) {
     }
   };
   child.on('error', error => failAll(error));
-  child.on('close', code => failAll(Object.assign(new Error('Worker Diffusers encerrou (' + code + '): ' + stderr.slice(-2000)), { status: 503 })));
-  return { child, pending, request(payload, timeout, signal) {
-    return new Promise((resolve, reject) => {
-      const item = { resolve, reject, signal, timer: null, abort: null };
-      item.abort = () => {
-        const index = pending.indexOf(item);
-        if (index >= 0) pending.splice(index, 1);
-        clearTimeout(item.timer);
-        reject(Object.assign(new Error('Execução Diffusers cancelada.'), { status: 499, code: 'WORKFLOW_CANCELLED' }));
-        child.kill('SIGTERM');
-      };
-      if (signal?.aborted) return item.abort();
-      signal?.addEventListener('abort', item.abort, { once: true });
-      item.timer = setTimeout(() => {
-        const index = pending.indexOf(item);
-        if (index >= 0) pending.splice(index, 1);
-        signal?.removeEventListener('abort', item.abort);
-        reject(Object.assign(new Error('Tempo limite do worker Diffusers.'), { status: 504 }));
-        child.kill('SIGTERM');
-      }, timeout);
-      pending.push(item);
-      child.stdin.write(JSON.stringify(payload) + '\n', error => {
-        if (!error) return;
-        const index = pending.indexOf(item);
-        if (index >= 0) pending.splice(index, 1);
-        clearTimeout(item.timer);
-        signal?.removeEventListener('abort', item.abort);
-        reject(error);
+  child.on('close', (code, signal) => failAll(Object.assign(new Error('Worker Diffusers encerrou (' + (code ?? signal) + '): ' + stderr.slice(-2000)), { status: 503, code: 'WORKER_EXITED', exitCode: code, signal })));
+  return {
+    key,
+    pid: child.pid || null,
+    child,
+    pending,
+    startedAt: new Date().toISOString(),
+    request(payload, timeout, signal) {
+      return new Promise((resolve, reject) => {
+        if (closed || child.exitCode !== null || child.signalCode !== null) {
+          return reject(Object.assign(new Error('Worker Diffusers já foi encerrado.'), { status: 503, code: 'WORKER_EXITED' }));
+        }
+        const item = { resolve, reject, signal, timer: null, abort: null };
+        item.abort = () => {
+          const index = pending.indexOf(item);
+          if (index >= 0) pending.splice(index, 1);
+          clearTimeout(item.timer);
+          reject(Object.assign(new Error('Execução Diffusers cancelada.'), { status: 499, code: 'WORKFLOW_CANCELLED' }));
+          terminateChild(child);
+        };
+        if (signal?.aborted) return item.abort();
+        signal?.addEventListener('abort', item.abort, { once: true });
+        item.timer = setTimeout(() => {
+          const index = pending.indexOf(item);
+          if (index >= 0) pending.splice(index, 1);
+          signal?.removeEventListener('abort', item.abort);
+          reject(Object.assign(new Error('Tempo limite do worker Diffusers.'), { status: 504, code: 'WORKER_TIMEOUT' }));
+          terminateChild(child);
+        }, timeout);
+        pending.push(item);
+        try {
+          child.stdin.write(JSON.stringify(payload) + '\n', error => {
+            if (!error) return;
+            const index = pending.indexOf(item);
+            if (index >= 0) pending.splice(index, 1);
+            clearTimeout(item.timer);
+            signal?.removeEventListener('abort', item.abort);
+            reject(error);
+          });
+        } catch (error) {
+          const index = pending.indexOf(item);
+          if (index >= 0) pending.splice(index, 1);
+          clearTimeout(item.timer);
+          signal?.removeEventListener('abort', item.abort);
+          reject(error);
+        }
       });
-    });
-  }, close() { child.kill('SIGTERM'); } };
+    },
+    close() {
+      terminateChild(child);
+    }
+  };
 }
 
 export function invokePersistentPythonWorker({ executable, workerPath, env = {}, payload, timeout = 3600000, signal }) {
   const key = [executable, workerPath].join('::');
   let worker = workers.get(key);
-  if (!worker || worker.child.exitCode !== null) {
+  if (!worker || worker.child.exitCode !== null || worker.child.signalCode !== null) {
     worker = createWorker(key, executable, workerPath, env);
     workers.set(key, worker);
   }
   return worker.request(payload, timeout, signal);
+}
+
+export function getActivePythonWorkers() {
+  return [...workers.values()].map(worker => ({
+    key: worker.key,
+    pid: worker.pid,
+    pendingRequests: worker.pending.length,
+    startedAt: worker.startedAt,
+    alive: worker.child.exitCode === null && worker.child.signalCode === null,
+  }));
 }
 
 export function closePersistentPythonWorkers() {

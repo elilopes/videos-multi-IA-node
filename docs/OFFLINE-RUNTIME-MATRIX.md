@@ -55,3 +55,17 @@ O inicializador Windows usa PowerShell e WinGet para preparar Node.js LTS, Pytho
 6. O teste real valida o arquivo produzido com ffprobe; CI não baixa checkpoints nem simula uma inferência GPU real.
 
 A compatibilidade final depende de driver, CUDA, VRAM, versão de PyTorch, licença/acesso do repositório e variante dos pesos. O runtime nativo GGUF é independente dos runtimes de geração de vídeo; pesos de LLM não são convertidos em geradores de vídeo. A lista de modelos disponíveis no catálogo não implica que todos tenham execução nativa independente.
+
+## Estado real de homologação e política de integridade
+
+- **Fonte autoritativa de compatibilidade**: `server/hardware-compatibility-matrix.mjs` (exposta em `GET /api/local-ai/compatibility`) consolida tarefas, variantes, dispositivos, dtypes, quantizações, modos de offload, componentes auxiliares e requisitos de plataforma/Python/CUDA.
+- **Política FP8 em Diffusers**: FP8 permanece **desabilitado** no runtime Diffusers e não é mais declarado como suportado no inventário unificado. O cast FP8 interno do CLI oficial `LTX-2.5` (`--quantization fp8-cast`) é exclusivo daquele pipeline nativo.
+- **Integridade (`declared` vs `verified`)**: a simples presença de manifesto (`multiai-model.json`) ou hash registrado classifica o item como `declared`. O estado `verified` só é atribuído após verificação real de tamanho e SHA-256 em disco (`GET /api/local-ai/inventory?verify=1` ou `POST /api/local/models/:id/verify`).
+- **Ciclo de vida de modelos e LoRAs**: além de download/retomada e pin de revisão, estão disponíveis remoção com quarentena/restauração (`DELETE /api/local/models/:id`, `POST /api/local/models/:id/restore`), limpeza de arquivos `.partial` (`POST /api/local/models/:id/cleanup-partials`), remoção de LoRAs (`DELETE /api/local-ai/loras`), remoção de modelos GGUF (`DELETE /api/local-ai/gguf/:id`) e Transformers (`DELETE /api/local-ai/transformers/:id`).
+- **Telemetria de memória**: `server/memory-telemetry.mjs` mede RSS físico de processos em Linux (`/proc`), macOS/POSIX (`ps`) e Windows (`WorkingSet64`), além de RAM do host e VRAM via `nvidia-smi` quando disponível. `resourceManager.snapshot()` separa claramente `reserved` (estimado), `measured` (medido) e `reconciliation` (desvio entre estimado e medido).
+- **Runners de homologação**:
+  - `npm run test:real-video` (`scripts/test-real-video-models.mjs`): percorre as famílias Wan, LTX, HunyuanVideo, CogVideoX, SkyReels, Mochi, SVD, MiniMax-H3, Pyramid-Flow, Open-Sora e OnlyFlow, marcando `skipped` (nunca `passed` falso) quando GPU, checkpoint, SO ou componente auxiliar não estiver disponível.
+  - `npm run test:real-multimodal` (`scripts/test-real-gguf-multimodal.mjs`): inclui `runGgufMultiInstanceStress` para instâncias simultâneas por tarefa e recuperação após falha inesperada do `llama-server`.
+  - `npm run test:integrated-production` (`scripts/test-integrated-production.mjs`): executa o fluxo integrado de 7 etapas (inventário/compatibilidade, SHA-256, reserva, geração, validação `ffprobe`, registro e teardown sem vazamentos/órfãos).
+- **Limitação do ambiente de CI/container**: testes determinísticos e verificações de contrato passam sem GPU; a comprovação de inferência real em CUDA (Linux/Windows), Apple MPS (macOS) e multi-GPU exige runners self-hosted com checkpoints locais instalados.
+

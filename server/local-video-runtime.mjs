@@ -223,14 +223,32 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
   const checkpointVariantModels=['skyv1','skyv2','skyv3','wan21-14b','wan22-14b','ltx23','minimax-h3','pyramid','opensora'];
   if(checkpointVariantModels.includes(modelId)&&input.modelVariant&&input.modelVariant!=='default'&&check.weights?.variant!==input.modelVariant)throw Object.assign(new Error('A variante de pesos instalada ('+(check.weights?.variant||'default')+') não corresponde à tarefa selecionada ('+input.modelVariant+'). Baixe e valide novamente a variante correta.'),{status:409});
   const adapter=path.join(ROOT,'server','local-pipelines',modelId,'pipeline.py');
-  const payloadFile=path.join(DATA,'outputs','native-input-'+Date.now()+'.json');
   const outputDir=path.join(DATA,'outputs');await fs.mkdir(outputDir,{recursive:true});
-  const output=path.join(outputDir,(input.validationTest?'validation-':'')+modelId+'-'+Date.now()+'.mp4');
+  const runStamp=Date.now();
+  const payloadFile=path.join(outputDir,'native-input-'+modelId+'-'+runStamp+'.json');
+  const output=path.join(outputDir,(input.validationTest?'validation-':'')+modelId+'-'+runStamp+'.mp4');
+  const reservationId='native-video:'+modelId+':'+runStamp;
+  const knownWeightBytes=Number(check.weights?.checksumResults?.reduce((sum,item)=>sum+Number(item.sizeBytes||0),0)||0);
+  if(resourceManager){
+   await resourceManager.reserve({
+    id:reservationId,
+    runtime:'native-video',
+    modelId,
+    device:registry[modelId]?.nativeRequiresCuda?'gpu':'cpu',
+    estimatedBytes:knownWeightBytes>0?knownWeightBytes:null,
+    estimationStatus:knownWeightBytes>0?'file-size':'unavailable',
+    metadata:{variant:input.modelVariant||'default',mode:input.sourceImage?'image-to-video':'text-to-video'}
+   });
+  }
   await fs.writeFile(payloadFile,JSON.stringify({...input,modelPath:await modelPath(modelId),sourceCodePath:path.join(DATA,'sources',modelId),outputPath:output}),{mode:0o600});
-  try{await pythonRuntimeManager.runProfile('native-'+modelId,[path.join(ROOT,'server','local_runtime_worker.py'),'native','--adapter',adapter,'--payload-file',payloadFile],{legacyPythonPath:legacyPythonPath(modelId),timeout:0});}
-  finally{await fs.unlink(payloadFile).catch(()=>{});}
+  try{
+   await pythonRuntimeManager.runProfile('native-'+modelId,[path.join(ROOT,'server','local_runtime_worker.py'),'native','--adapter',adapter,'--payload-file',payloadFile],{legacyPythonPath:legacyPythonPath(modelId),timeout:input.timeoutMs||0,signal:input.signal});
+  }finally{
+   await fs.unlink(payloadFile).catch(()=>{});
+   resourceManager?.release(reservationId);
+  }
   await fs.access(output);
-  return publishGenerated({id:'local-'+Date.now(),status:'succeeded',resultUrl:'/api/local/videos/'+path.basename(output),resultStorageUri:output,providerId:'local',model:modelId},input,output);
+  return publishGenerated({id:'local-'+runStamp,status:'succeeded',resultUrl:'/api/local/videos/'+path.basename(output),resultStorageUri:output,providerId:'local',model:modelId},input,output);
  };
  const testGeneration=async({modelId,runtime,sourceImage,sourceVideo,sourceAudio,referenceImages,modelVariant})=>{
   if(!SAFE_ID.test(String(modelId||''))||!registry[modelId])throw Object.assign(new Error('Modelo offline desconhecido.'),{status:400});
@@ -259,7 +277,8 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
   let outputPath=generated.resultStorageUri;
   let resultUrl=generated.resultUrl;
   
-  const {stdout}=await runPython([path.join(ROOT,'server','local_runtime_worker.py'),'verify-video','--video',outputPath],{timeout:0});
+  if(!pythonRuntimeManager)throw Object.assign(new Error('O gerenciador unificado de runtimes Python é obrigatório para verificar o vídeo gerado.'),{status:503,code:'PYTHON_RUNTIME_MANAGER_REQUIRED'});
+  const {stdout}=await pythonRuntimeManager.runProfile('native-'+modelId,[path.join(ROOT,'server','local_runtime_worker.py'),'verify-video','--video',outputPath],{legacyPythonPath:legacyPythonPath(modelId),timeout:60000});
   const verification=JSON.parse(stdout);const {path:verifiedPath,...verificationSummary}=verification;
   const report={status:'passed',modelId,runtime,generatedAt:new Date().toISOString(),installationCheck:(await validate({modelId,runtime})).installationCheck,verification:verificationSummary,resultUrl};
   const reportDir=path.join(DATA,'outputs','validation-reports');await fs.mkdir(reportDir,{recursive:true});
@@ -314,6 +333,18 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
   await writeLoraManifest(dir,modelId,manifest);
   return {modelId,name:filename,sizeBytes:bytes.length,sha256:digest,integrity:'verified'};
  };
+ const deleteLora=async({modelId,filename})=>{
+  const id=String(modelId||'');const name=String(filename||'');
+  if(!SAFE_ID.test(id)||!registry[id]?.runtime.includes('diffusers'))throw Object.assign(new Error('Modelo Diffusers inválido.'),{status:400});
+  if(!/^[-A-Za-z0-9_.]+\.(safetensors|bin)$/i.test(name)||name.startsWith('.')||name.includes('..'))throw Object.assign(new Error('Nome de LoRA inválido.'),{status:400});
+  const dir=path.join(await modelPath(id),'loras');
+  const target=path.resolve(dir,name);
+  if(!target.startsWith(path.resolve(dir)+path.sep))throw Object.assign(new Error('Caminho de LoRA inválido.'),{status:400});
+  try{await fs.unlink(target);}catch(error){if(error.code!=='ENOENT')throw error;throw Object.assign(new Error('LoRA não encontrada.'),{status:404});}
+  const manifest=await readLoraManifest(dir);
+  if(manifest.files&&name in manifest.files){delete manifest.files[name];await writeLoraManifest(dir,id,manifest);}
+  return {modelId:id,name,removed:true};
+ };
 
  const diffusersConfigPath=()=>path.join(DATA,'diffusers-project-configs');
  const validProjectId=value=>/^[a-zA-Z0-9_-]{1,128}$/.test(String(value||''));
@@ -353,6 +384,7 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
   if(url.pathname==='/api/local-ai/diffusers/config'&&req.method==='PUT'){try{return io.send(res,200,{result:await saveDiffusersConfig(await io.readJson(req,32768))});}catch(e){return io.send(res,e.status||500,{error:e.message||'Falha ao salvar configuração Diffusers.'});}}
   if(url.pathname==='/api/local-ai/loras'&&req.method==='GET'){try{return io.send(res,200,await listLoras(url.searchParams.get('modelId')));}catch(e){return io.send(res,e.status||500,{error:e.message||'Falha ao listar LoRAs.'});}}
   if(url.pathname==='/api/local-ai/loras'&&req.method==='POST'){try{return io.send(res,201,{result:await saveLora(await io.readJson(req,180*1024*1024))});}catch(e){return io.send(res,e.status||500,{error:e.message||'Falha ao salvar LoRA.'});}}
+  if(url.pathname==='/api/local-ai/loras'&&req.method==='DELETE'){try{return io.send(res,200,{result:await deleteLora({modelId:url.searchParams.get('modelId'),filename:url.searchParams.get('filename')})});}catch(e){return io.send(res,e.status||500,{error:e.message||'Falha ao remover LoRA.'});}}
   if(url.pathname==='/api/local-ai/status'&&req.method==='GET'){await ensureDirs();const runtimeState=pythonRuntimeManager?await pythonRuntimeManager.detect():null;const runtimes=[{runtime:'diffusers',installed:Boolean(runtimeState?.selected?.available),ready:Boolean(runtimeState?.compatible),...(runtimeState||{}),reason:runtimeState?.compatible?'Ambiente central validado.':'Ambiente central indisponível ou incompatível.'}];const nativeProfiles=pythonRuntimeManager?await pythonRuntimeManager.listProfiles():[];const nativeModels=await Promise.all(Object.keys(registry).filter(id=>registry[id].native).map(async modelId=>({modelId,...await inspect('native',modelId,pythonRuntimeManager)})));const resources=resourceManager?await resourceManager.snapshot():null;return io.send(res,200,{runtimes,nativeProfiles,nativeModels,models:registry,resourceManager:resources});}
   if(url.pathname==='/api/local-ai/install'&&req.method==='POST'){const input=await io.readJson(req,4096);try{return io.send(res,200,{result:await install(input.runtime,input.modelId)});}catch(e){return io.send(res,e.status||500,{error:e.message||'Instalação falhou.'});}}
   if(url.pathname==='/api/local-ai/test-generation'&&req.method==='POST'){const input=await io.readJson(req,36*1024*1024);try{return io.send(res,200,{result:await testGeneration(input)});}catch(e){return io.send(res,e.status||500,{error:e.message||'Geração real de validação falhou.'});}}
@@ -361,5 +393,5 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
   if(url.pathname==='/api/local-ai/models'&&req.method==='GET'){const results=await Promise.all(Object.keys(registry).map(async id=>({id,...await verifyWeights(id)})));return io.send(res,200,{models:results,modelsRoot:MODELS});}
   return false;
  };
- return {handle,install,validate,generate,inspect,pinModel,readDiffusersConfig,saveDiffusersConfig,diffusersDiagnostics};
+ return {handle,install,validate,generate,testGeneration,inspect,pinModel,deleteLora,readDiffusersConfig,saveDiffusersConfig,diffusersDiagnostics};
 }

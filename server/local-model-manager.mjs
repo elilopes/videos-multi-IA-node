@@ -308,5 +308,114 @@ export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch
     }
     return models.sort((a,b)=>a.name.localeCompare(b.name));
   };
-  return { download, list, downloadFile };
+  const trashDir = () => path.join(modelsDir, '.trash');
+  const resolveModelDir = modelId => {
+    const id = String(modelId || '').trim();
+    if (!SAFE_ID.test(id)) throw Object.assign(new Error('ID de modelo inválido.'), { status: 400 });
+    const dir = path.resolve(modelsDir, id);
+    if (!dir.startsWith(modelsDir + path.sep)) throw Object.assign(new Error('Caminho de modelo inválido.'), { status: 400 });
+    return { id, dir };
+  };
+  const verify = async ({ modelId }) => {
+    const { id, dir } = resolveModelDir(modelId);
+    let manifest;
+    try { manifest = JSON.parse(await fs.readFile(path.join(dir, 'multiai-model.json'), 'utf8')); }
+    catch { return { modelId: id, valid: false, integrity: 'untracked', reason: 'Manifesto multiai-model.json ausente ou ilegível.', filesChecked: 0, errors: [], partialFiles: [] }; }
+    const partialFiles = [];
+    const walkPartials = async (base, depth = 0) => {
+      if (depth > 8) return;
+      let entries = [];
+      try { entries = await fs.readdir(base, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries) {
+        const full = path.join(base, entry.name);
+        if (entry.isDirectory()) await walkPartials(full, depth + 1);
+        else if (entry.isFile() && (entry.name.endsWith('.partial') || entry.name.endsWith('.partial.meta.json'))) {
+          partialFiles.push(path.relative(dir, full).split(path.sep).join('/'));
+        }
+      }
+    };
+    await walkPartials(dir);
+    const records = Array.isArray(manifest.files) ? manifest.files : [];
+    const errors = [];
+    let allHashed = records.length > 0;
+    for (const record of records) {
+      const target = path.resolve(dir, ...String(record.path || '').split('/'));
+      if (!target.startsWith(dir + path.sep)) {
+        errors.push({ path: record.path, reason: 'unsafe-path' });
+        continue;
+      }
+      try {
+        const stat = await fs.lstat(target);
+        if (!stat.isFile() || stat.isSymbolicLink()) {
+          errors.push({ path: record.path, reason: 'not-regular-file' });
+          continue;
+        }
+        if (record.size && stat.size !== Number(record.size)) {
+          errors.push({ path: record.path, reason: 'size-mismatch', expectedSize: Number(record.size), actualSize: stat.size });
+          continue;
+        }
+        const expected = record.sourceSha256 || record.sha256 || null;
+        if (!expected) { allHashed = false; continue; }
+        const actual = await hashFile(target);
+        if (actual !== String(expected).toLowerCase()) {
+          errors.push({ path: record.path, reason: 'sha256-mismatch', expectedSha256: expected, actualSha256: actual });
+        }
+      } catch {
+        errors.push({ path: record.path, reason: 'missing' });
+      }
+    }
+    const integrity = partialFiles.length > 0
+      ? 'incomplete'
+      : errors.length > 0
+        ? (errors.some(e => e.reason === 'sha256-mismatch' || e.reason === 'size-mismatch') ? 'tampered' : 'incomplete')
+        : allHashed ? 'verified' : 'declared';
+    return { modelId: id, revision: manifest.revision || null, valid: integrity === 'verified', integrity, filesChecked: records.length, errors, partialFiles };
+  };
+  const cleanupPartials = async ({ modelId }) => {
+    const { id, dir } = resolveModelDir(modelId);
+    const removed = [];
+    const walk = async (base, depth = 0) => {
+      if (depth > 8) return;
+      let entries = [];
+      try { entries = await fs.readdir(base, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries) {
+        const full = path.join(base, entry.name);
+        if (entry.isDirectory()) await walk(full, depth + 1);
+        else if (entry.isFile() && (entry.name.endsWith('.partial') || entry.name.endsWith('.partial.meta.json'))) {
+          await fs.unlink(full).catch(() => {});
+          removed.push(path.relative(dir, full).split(path.sep).join('/'));
+        }
+      }
+    };
+    await walk(dir);
+    return { modelId: id, removedCount: removed.length, removed };
+  };
+  const remove = async ({ modelId, permanent = false } = {}) => {
+    const { id, dir } = resolveModelDir(modelId);
+    try { await fs.access(dir); } catch { throw Object.assign(new Error('Modelo não encontrado localmente: ' + id), { status: 404 }); }
+    if (permanent) {
+      await fs.rm(dir, { recursive: true, force: true });
+      return { modelId: id, removed: true, permanent: true, restorable: false };
+    }
+    await fs.mkdir(trashDir(), { recursive: true, mode: 0o700 });
+    const backupName = `${id}.${Date.now()}`;
+    const backupPath = path.join(trashDir(), backupName);
+    await fs.rename(dir, backupPath);
+    return { modelId: id, removed: true, permanent: false, restorable: true, backupId: backupName };
+  };
+  const restore = async ({ modelId, backupId } = {}) => {
+    const { id, dir } = resolveModelDir(modelId);
+    try { await fs.access(dir); throw Object.assign(new Error('Já existe uma instalação ativa para ' + id + '. Remova-a antes de restaurar.'), { status: 409 }); }
+    catch (error) { if (error.status === 409) throw error; }
+    let entries = [];
+    try { entries = await fs.readdir(trashDir()); } catch { throw Object.assign(new Error('Nenhum backup disponível para restauração.'), { status: 404 }); }
+    const candidates = entries.filter(name => name.startsWith(id + '.')).sort().reverse();
+    const chosen = backupId ? candidates.find(name => name === backupId) : candidates[0];
+    if (!chosen) throw Object.assign(new Error('Backup não encontrado para o modelo: ' + id), { status: 404 });
+    const source = path.resolve(trashDir(), chosen);
+    if (!source.startsWith(trashDir() + path.sep)) throw Object.assign(new Error('Identificador de backup inválido.'), { status: 400 });
+    await fs.rename(source, dir);
+    return { modelId: id, restored: true, backupId: chosen };
+  };
+  return { download, list, downloadFile, verify, cleanupPartials, remove, restore };
 }

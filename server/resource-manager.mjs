@@ -96,6 +96,47 @@ export function createResourceManager({
     return { allocatedBytes: allocatedTotal, deviceReservedBytes: reservedTotal, processRssBytes: rssTotal, byDevice };
   }
 
+  function reconciliationSummary() {
+    let estimatedTotal = 0;
+    let measuredCount = 0;
+    let estimatedOnlyCount = 0;
+    const entries = [];
+    for (const item of reservations.values()) {
+      const hasEst = typeof item.estimatedBytes === 'number';
+      if (hasEst) estimatedTotal += item.estimatedBytes;
+      const measuredPrimary = typeof item.allocatedBytes === 'number'
+        ? item.allocatedBytes
+        : typeof item.deviceReservedBytes === 'number'
+          ? item.deviceReservedBytes
+          : typeof item.processRssBytes === 'number'
+            ? item.processRssBytes
+            : null;
+      if (item.measured && measuredPrimary !== null) measuredCount++;
+      else estimatedOnlyCount++;
+      entries.push({
+        id: item.id,
+        runtime: item.runtime,
+        modelId: item.modelId,
+        device: item.device,
+        estimatedBytes: hasEst ? item.estimatedBytes : null,
+        estimationStatus: item.estimationStatus,
+        measuredBytes: measuredPrimary,
+        allocatedBytes: item.allocatedBytes,
+        deviceReservedBytes: item.deviceReservedBytes,
+        processRssBytes: item.processRssBytes,
+        measurementSource: item.measurementSource,
+        driftBytes: hasEst && measuredPrimary !== null ? measuredPrimary - item.estimatedBytes : null,
+        measured: item.measured,
+      });
+    }
+    return {
+      estimatedTotalBytes: estimatedTotal,
+      measuredCount,
+      estimatedOnlyCount,
+      entries,
+    };
+  }
+
   async function snapshot() {
     const hardware = await telemetry().catch(error => ({ telemetryError: String(error.message || error) }));
     const unestimatedIds = [];
@@ -112,6 +153,7 @@ export function createResourceManager({
         unestimatedIds
       },
       measured: measuredSummary(),
+      reconciliation: reconciliationSummary(),
       reservations: [...reservations.values()].map(item => ({ ...item })),
       hardware,
       observedAt: now()

@@ -133,3 +133,137 @@ test('windows policy enforces Windows 11/10 support, 8/8.1 experimental opt-in, 
   assert.equal(winX86.localAllowed, false);
 });
 
+test('video models homologation honestly skips unavailable CUDA/checkpoints and passes validated tasks with zero leaks', async () => {
+  const { runVideoModelsHomologation } = await import('../scripts/test-real-video-models.mjs');
+  const rm = createResourceManager({ budgets: { ramBytes: 10000, vramBytes: 10000, mpsBytes: 0 } });
+  const report = await runVideoModelsHomologation({
+    modelIds: ['wan21', 'cog5', 'svd'],
+    hostCapabilities: { platform: 'linux', cudaAvailable: false, mpsAvailable: false, pythonVersion: '3.11.2' },
+    resourceManager: rm,
+    validateModel: async ({ modelId }) => ({ ready: modelId === 'cog5', notes: 'checkpoint ausente' }),
+    runGeneration: async ({ modelId, task }) => {
+      await rm.reserve({ id: `${modelId}:${task}`, runtime: 'diffusers', modelId, device: 'cpu', estimatedBytes: 1000 });
+      rm.release(`${modelId}:${task}`);
+      return { outputPath: `/tmp/${modelId}-${task}.mp4` };
+    },
+    verifyVideo: async () => ({ valid: true, durationSeconds: 1 }),
+  });
+  assert.equal(report.ok, true);
+  assert.equal(report.leakedReservations, 0);
+  // wan21 skipped (requires CUDA), svd skipped (not ready), cog5 T2V passed, cog5 I2V skipped (no image)
+  assert.equal(report.passed, 1);
+  assert.equal(report.skipped, 3);
+  assert.equal(report.failed, 0);
+});
+
+test('GGUF multi-instance stress validates simultaneous tasks and crash recovery without leaks', async () => {
+  const { runGgufMultiInstanceStress } = await import('../scripts/test-real-gguf-multimodal.mjs');
+  const rm = createResourceManager({ budgets: { ramBytes: 10000, vramBytes: 10000, mpsBytes: 0 } });
+  const active = new Map();
+  const fakeRuntime = {
+    async loadModel({ id, task }) {
+      const key = `${id}:${task}`;
+      active.set(key, { id, task });
+      await rm.reserve({ id: `llama.cpp:${key}`, runtime: 'llama.cpp', modelId: id, device: 'cpu', estimatedBytes: 2000 });
+    },
+    async status() {
+      return { instances: [...active.values()] };
+    },
+    async chat() { return { choices: [{ message: { content: 'OK' } }] }; },
+    async embeddings() { return { data: [{ embedding: [0.1, 0.2] }] }; },
+    async unloadModel() {
+      for (const key of active.keys()) rm.release(`llama.cpp:${key}`);
+      active.clear();
+    },
+  };
+  const report = await runGgufMultiInstanceStress({
+    runtime: fakeRuntime,
+    resourceManager: rm,
+    chatModel: 'chat-a',
+    embeddingModel: 'embed-a',
+    simulateCrash: async () => {
+      for (const key of active.keys()) rm.release(`llama.cpp:${key}`);
+      active.clear();
+    },
+  });
+  assert.equal(report.ok, true);
+  assert.equal(report.passed, 2);
+  assert.equal(report.leakedReservations, 0);
+});
+
+test('integrated production flow executes all 7 stages and verifies zero leaks', async () => {
+  const { runIntegratedProductionFlow } = await import('../scripts/test-integrated-production.mjs');
+  const rm = createResourceManager();
+  const report = await runIntegratedProductionFlow({
+    modelId: 'cog5',
+    runtime: 'diffusers',
+    resourceManager: rm,
+    getInventory: async () => ({
+      items: [{ id: 'cog5', runtime: 'diffusers', installState: 'installed', integrity: 'declared', compatibility: { hostCompatible: true, tasks: ['text-to-video'] } }],
+    }),
+    verifyChecksums: async () => ({ valid: true, integrity: 'verified', filesChecked: 2 }),
+    generateVideo: async () => ({ outputPath: '/tmp/out.mp4' }),
+    validateMediaFile: async () => ({ valid: true, durationSeconds: 2, video: { codec_name: 'h264' } }),
+    registerResult: async () => ({ id: 'asset-1' }),
+    unloadRuntime: async () => {},
+  });
+  assert.equal(report.ok, true);
+  assert.equal(report.passedStages, 7);
+  assert.equal(report.leakedReservations, 0);
+});
+
+test('localModelManager verify, cleanupPartials, remove and restore lifecycle + telemetry helper', async () => {
+  const { mkdtemp, mkdir, writeFile, rm: rmDir } = await import('node:fs/promises');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { createHash } = await import('node:crypto');
+  const { createLocalModelManager } = await import('./local-model-manager.mjs');
+  const { readProcessRss, collectHostMemoryTelemetry } = await import('./memory-telemetry.mjs');
+
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'multiai-lifecycle-'));
+  try {
+    const modelDir = path.join(dir, 'cog5');
+    await mkdir(modelDir, { recursive: true });
+    const content = Buffer.from('weights-ok');
+    const digest = createHash('sha256').update(content).digest('hex');
+    await writeFile(path.join(modelDir, 'model.safetensors'), content);
+    await writeFile(path.join(modelDir, 'model.safetensors.partial'), Buffer.from('part'));
+    await writeFile(path.join(modelDir, 'multiai-model.json'), JSON.stringify({
+      schemaVersion: 1,
+      revision: 'a'.repeat(40),
+      files: [{ path: 'model.safetensors', size: content.length, sha256: digest }],
+    }));
+
+    const manager = createLocalModelManager({ modelsRoot: dir });
+    const incomplete = await manager.verify({ modelId: 'cog5' });
+    assert.equal(incomplete.integrity, 'incomplete');
+    assert.equal(incomplete.partialFiles.length, 1);
+
+    const cleaned = await manager.cleanupPartials({ modelId: 'cog5' });
+    assert.equal(cleaned.removedCount, 1);
+
+    const verified = await manager.verify({ modelId: 'cog5' });
+    assert.equal(verified.valid, true);
+    assert.equal(verified.integrity, 'verified');
+
+    const removed = await manager.remove({ modelId: 'cog5' });
+    assert.equal(removed.removed, true);
+    assert.equal(removed.restorable, true);
+
+    const restored = await manager.restore({ modelId: 'cog5', backupId: removed.backupId });
+    assert.equal(restored.restored, true);
+
+    const rss = await readProcessRss(process.pid);
+    if (process.platform === 'linux') {
+      assert.ok(rss.bytes > 0);
+      assert.equal(rss.source, 'proc-vmrss');
+    }
+    const host = await collectHostMemoryTelemetry();
+    assert.equal(host.ram.measured, true);
+    assert.ok(host.ram.totalBytes > 0);
+  } finally {
+    await rmDir(dir, { recursive: true, force: true });
+  }
+});
+
+

@@ -43,3 +43,28 @@ test('unified video job store imports both legacy stores on first boot', async (
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('fresh empty persistent video job store recovers cleanly in video-jobs and video-orchestrator', async () => {
+  const { createVideoJobService } = await import('./video-jobs.mjs');
+  const { createVideoOrchestrator } = await import('./video-orchestrator.mjs');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'multiai-video-empty-'));
+  const filePath = path.join(root, 'jobs.json');
+  try {
+    const store = createPersistentVideoJobStore({ filePath });
+    const jobService = createVideoJobService({ jobStore: store, callProvider: async () => ({ ok: true, body: {} }), pollIntervalMs: 60000 });
+    const orchestrator = createVideoOrchestrator({ jobStore: store, submitVideo: async () => ({}), getVideoJobs: () => jobService.list(), isConfigured: () => false });
+    await jobService.recover();
+    await orchestrator.recover();
+    assert.deepEqual(jobService.list(), []);
+    assert.deepEqual(orchestrator.list(), []);
+    await store.flush();
+    const persisted = JSON.parse(await readFile(filePath, 'utf8'));
+    assert.deepEqual(persisted.providers.jobs, []);
+    assert.deepEqual(persisted.orchestrator.jobs, []);
+    jobService.stop?.();
+    orchestrator.stop?.();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+

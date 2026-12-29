@@ -1,6 +1,13 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import {
+  DIFFUSERS_SUPPORTED_QUANTIZATIONS,
+  DIFFUSERS_DISABLED_QUANTIZATIONS,
+  getModelCompatibility,
+  evaluateHostCompatibility,
+  buildCompatibilityReport,
+} from './hardware-compatibility-matrix.mjs';
 
 const WEIGHT_EXTENSIONS = new Set(['.safetensors', '.bin', '.pt', '.pth', '.ckpt', '.gguf']);
 const LORA_MANIFEST_NAME = 'multiai-loras.json';
@@ -61,8 +68,32 @@ function summarizeIntegrity(files) {
   if (!files.length) return 'missing';
   if (files.some(item => item.integrity === 'tampered')) return 'tampered';
   if (files.some(item => item.integrity === 'incomplete')) return 'incomplete';
+  if (files.some(item => item.integrity === 'missing')) return 'missing';
   if (files.every(item => item.integrity === 'verified')) return 'verified';
+  if (files.some(item => item.integrity === 'declared')) return 'declared';
   return 'untracked';
+}
+
+async function verifyExpectedFile(filePath, expectedSha256, expectedSize = null) {
+  try {
+    const stat = await fs.lstat(filePath);
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      return { ok: false, reason: 'not-regular-file', sizeBytes: null, actualSha256: null };
+    }
+    if (expectedSize !== null && expectedSize !== undefined && Number(expectedSize) > 0 && stat.size !== Number(expectedSize)) {
+      return { ok: false, reason: 'size-mismatch', sizeBytes: stat.size, expectedSize: Number(expectedSize), actualSha256: null };
+    }
+    if (expectedSha256) {
+      const actualSha256 = await sha256File(filePath);
+      if (actualSha256 !== String(expectedSha256).toLowerCase()) {
+        return { ok: false, reason: 'sha256-mismatch', sizeBytes: stat.size, expectedSha256: String(expectedSha256).toLowerCase(), actualSha256 };
+      }
+      return { ok: true, sizeBytes: stat.size, actualSha256 };
+    }
+    return { ok: true, sizeBytes: stat.size, actualSha256: null };
+  } catch {
+    return { ok: false, reason: 'missing', sizeBytes: null, actualSha256: null };
+  }
 }
 
 export function createModelInventoryService({
@@ -75,7 +106,7 @@ export function createModelInventoryService({
 } = {}) {
   const resolvedModelsRoot = modelsRoot ? path.resolve(modelsRoot) : null;
 
-  async function collectDiffusersModelsAndLoras({ verifyChecksums = false } = {}) {
+  async function collectDiffusersAndVideoModelsAndLoras({ verifyChecksums = false } = {}) {
     const entries = [];
     const errors = [];
     const listed = [];
@@ -88,7 +119,6 @@ export function createModelInventoryService({
       }
     }
 
-    const seenIds = new Set();
     let pythonRuntimeState = null;
     if (pythonRuntimeManager?.detect) {
       try {
@@ -98,28 +128,44 @@ export function createModelInventoryService({
       }
     }
 
+    const cudaAvailable = Boolean(pythonRuntimeState?.selected?.cuda?.available);
+    const mpsAvailable = Boolean(pythonRuntimeState?.selected?.mps?.available);
+    const bitsandbytesAvailable = Boolean(pythonRuntimeState?.selected?.modules?.bitsandbytes);
+    const pythonVersion = pythonRuntimeState?.selected?.python || null;
+
     const diffusersDeps = [
-      { name: 'python', required: true, available: Boolean(pythonRuntimeState?.selected?.executable), version: pythonRuntimeState?.selected?.python || null },
+      { name: 'python', required: true, available: Boolean(pythonRuntimeState?.selected?.executable), version: pythonVersion },
       { name: 'torch', required: true, available: Boolean(pythonRuntimeState?.selected?.modules?.torch), version: pythonRuntimeState?.selected?.torch || null },
       { name: 'diffusers', required: true, available: Boolean(pythonRuntimeState?.selected?.modules?.diffusers), version: pythonRuntimeState?.selected?.diffusers || null },
+      { name: 'bitsandbytes', required: false, available: bitsandbytesAvailable, version: pythonRuntimeState?.selected?.versions?.bitsandbytes || null },
     ];
-    const accelerator = pythonRuntimeState?.selected?.cuda?.available
-      ? 'cuda'
-      : pythonRuntimeState?.selected?.mps?.available
-        ? 'mps'
-        : 'cpu';
+    const accelerator = cudaAvailable ? 'cuda' : mpsAvailable ? 'mps' : 'cpu';
 
     for (const model of listed) {
-      seenIds.add(model.id);
       const modelDir = resolvedModelsRoot ? path.join(resolvedModelsRoot, model.id) : null;
       const manifest = modelDir ? await readJsonSafe(path.join(modelDir, MODEL_MANIFEST_NAME)) : null;
       const dirFiles = modelDir ? await walkDir(modelDir) : [];
-      const partialFiles = dirFiles.filter(file => file.endsWith('.partial'));
+      const partialFiles = dirFiles.filter(file => file.endsWith('.partial') || file.endsWith('.partial.meta.json'));
       const weightFiles = dirFiles.filter(file => WEIGHT_EXTENSIONS.has(path.extname(file).toLowerCase()));
       const hasConfig = dirFiles.some(file => ['model_index.json', 'config.json', 'modular_model_index.json'].includes(path.basename(file)));
 
-      let integrity = manifest?.schemaVersion === 1 ? 'verified' : 'untracked';
-      let checksumErrors = [];
+      const spec = getModelCompatibility(model.id);
+      const isNativeOnly = Boolean(spec?.native && !spec?.runtime?.includes('diffusers'));
+      const modelRuntime = isNativeOnly ? 'native' : 'diffusers';
+      const hostCompat = spec
+        ? evaluateHostCompatibility({
+            modelId: model.id,
+            cudaAvailable,
+            mpsAvailable,
+            bitsandbytesAvailable,
+            pythonVersion,
+          })
+        : null;
+
+      // Never claim "verified" merely because a manifest exists on disk without hashing files.
+      let integrity = 'untracked';
+      let checksumChecked = false;
+      const checksumErrors = [];
       let installState = 'installed';
 
       if (partialFiles.length > 0) {
@@ -128,40 +174,53 @@ export function createModelInventoryService({
       } else if (modelDir && weightFiles.length === 0) {
         integrity = 'missing';
         installState = 'missing';
-      } else if (verifyChecksums && manifest?.files?.length && modelDir) {
-        for (const record of manifest.files) {
-          const target = path.resolve(modelDir, ...String(record.path || '').split('/'));
-          if (!target.startsWith(modelDir + path.sep)) continue;
-          try {
-            const stat = await fs.stat(target);
-            if (record.size && stat.size !== Number(record.size)) {
-              checksumErrors.push({ path: record.path, reason: 'size-mismatch', expectedSize: Number(record.size), actualSize: stat.size });
+      } else if (manifest?.schemaVersion === 1 && Array.isArray(manifest?.files) && manifest.files.length > 0) {
+        if (verifyChecksums && modelDir) {
+          checksumChecked = true;
+          let allHashed = true;
+          for (const record of manifest.files) {
+            const target = path.resolve(modelDir, ...String(record.path || '').split('/'));
+            if (!target.startsWith(modelDir + path.sep)) {
+              checksumErrors.push({ path: record.path, reason: 'unsafe-path' });
               continue;
             }
             const expected = record.sourceSha256 || record.sha256 || null;
-            if (expected) {
-              const actual = await sha256File(target);
-              if (actual !== String(expected).toLowerCase()) {
-                checksumErrors.push({ path: record.path, reason: 'sha256-mismatch', expectedSha256: expected, actualSha256: actual });
-              }
+            if (!expected) allHashed = false;
+            const check = await verifyExpectedFile(target, expected, record.size ?? null);
+            if (!check.ok) {
+              checksumErrors.push({
+                path: record.path,
+                reason: check.reason,
+                expectedSize: check.expectedSize ?? null,
+                actualSize: check.sizeBytes ?? null,
+                expectedSha256: check.expectedSha256 ?? null,
+                actualSha256: check.actualSha256 ?? null,
+              });
             }
-          } catch {
-            checksumErrors.push({ path: record.path, reason: 'missing' });
           }
-        }
-        if (checksumErrors.length > 0) {
-          integrity = checksumErrors.some(item => item.reason === 'sha256-mismatch' || item.reason === 'size-mismatch')
-            ? 'tampered'
-            : 'incomplete';
-          installState = integrity === 'tampered' ? 'error' : 'incomplete';
+          if (checksumErrors.length > 0) {
+            integrity = checksumErrors.some(item => item.reason === 'sha256-mismatch' || item.reason === 'size-mismatch')
+              ? 'tampered'
+              : 'incomplete';
+            installState = integrity === 'tampered' ? 'error' : 'incomplete';
+          } else {
+            integrity = allHashed ? 'verified' : 'declared';
+          }
+        } else {
+          integrity = 'declared';
         }
       }
+
+      const supportedQuantizations = spec
+        ? spec.quantizations.filter(q => !(modelRuntime === 'diffusers' && q === 'fp8'))
+        : [...DIFFUSERS_SUPPORTED_QUANTIZATIONS];
 
       entries.push({
         id: model.id,
         name: model.name || model.id,
         kind: 'model',
-        runtime: 'diffusers',
+        runtime: modelRuntime,
+        family: spec?.family || null,
         version: manifest?.modelVersion || model.name || null,
         revision: manifest?.revision || model.revision || null,
         repository: manifest?.repository || model.repository || null,
@@ -171,15 +230,27 @@ export function createModelInventoryService({
         fileCount: Number(manifest?.files?.length || model.files || dirFiles.length || 0),
         partialFileCount: partialFiles.length,
         hasConfig,
-        dependencies: diffusersDeps,
+        dependencies: isNativeOnly
+          ? [{ name: 'python-profile', required: true, available: false, version: spec?.minPython || null, note: 'Consulte /api/local-ai/status para inspecionar o perfil nativo.' }]
+          : diffusersDeps,
         integrity,
+        checksumChecked,
         checksumErrors,
         compatibility: {
-          tasks: ['video-generation'],
-          devices: accelerator === 'cpu' ? ['cpu'] : [accelerator, 'cpu'],
-          dtypes: ['float16', 'bfloat16', 'float32'],
-          quantizations: ['none', 'int8', 'int4', 'fp8'],
-          offloadModes: ['none', 'model', 'sequential'],
+          tasks: spec?.tasks || ['video-generation'],
+          variants: spec?.variants || ['default'],
+          devices: spec?.devices || (accelerator === 'cpu' ? ['cpu'] : [accelerator, 'cpu']),
+          dtypes: spec?.dtypes || ['float16', 'bfloat16', 'float32'],
+          quantizations: supportedQuantizations,
+          disabledQuantizations: modelRuntime === 'diffusers' ? DIFFUSERS_DISABLED_QUANTIZATIONS : [],
+          offloadModes: spec?.offloadModes || ['none', 'model', 'sequential'],
+          requiresCuda: Boolean(spec?.requiresCuda),
+          linuxOnly: Boolean(spec?.linuxOnly),
+          auxComponents: spec?.auxComponents || [],
+          homologationStatus: spec?.homologationStatus || 'unverified',
+          hostCompatible: hostCompat ? hostCompat.compatible : null,
+          issues: hostCompat?.issues || [],
+          warnings: hostCompat?.warnings || [],
         },
         installState,
         loaded: false,
@@ -201,20 +272,28 @@ export function createModelInventoryService({
         for (const name of loraNames) {
           const filePath = path.join(loraDir, name);
           const meta = manifestFiles[name] || null;
-          const expectedSha256 = meta?.expectedSha256 || meta?.sha256 || null;
+          const expectedSha256 = meta?.expectedSha256 || meta?.sourceSha256 || meta?.sha256 || null;
           let sizeBytes = null;
           let actualSha256 = null;
           let loraIntegrity = 'untracked';
           let loraInstallState = 'installed';
+          let loraChecked = false;
           try {
-            const stat = await fs.stat(filePath);
-            sizeBytes = stat.size;
-            if (verifyChecksums && expectedSha256) {
-              actualSha256 = await sha256File(filePath);
-              loraIntegrity = actualSha256 === String(expectedSha256).toLowerCase() ? 'verified' : 'tampered';
-              if (loraIntegrity === 'tampered') loraInstallState = 'error';
-            } else if (expectedSha256) {
-              loraIntegrity = 'verified';
+            const stat = await fs.lstat(filePath);
+            if (!stat.isFile() || stat.isSymbolicLink()) {
+              loraIntegrity = 'tampered';
+              loraInstallState = 'error';
+            } else {
+              sizeBytes = stat.size;
+              if (verifyChecksums && expectedSha256) {
+                loraChecked = true;
+                actualSha256 = await sha256File(filePath);
+                loraIntegrity = actualSha256 === String(expectedSha256).toLowerCase() ? 'verified' : 'tampered';
+                if (loraIntegrity === 'tampered') loraInstallState = 'error';
+              } else if (expectedSha256) {
+                // Hash exists in manifest, but file bytes were not verified in this scan.
+                loraIntegrity = 'declared';
+              }
             }
           } catch {
             loraIntegrity = 'missing';
@@ -225,7 +304,7 @@ export function createModelInventoryService({
             name,
             parentModelId: model.id,
             kind: 'lora',
-            runtime: 'diffusers',
+            runtime: modelRuntime,
             version: meta?.version || null,
             revision: meta?.revision || null,
             repository: meta?.repository || null,
@@ -235,10 +314,12 @@ export function createModelInventoryService({
             actualSha256,
             dependencies: diffusersDeps,
             integrity: loraIntegrity,
+            checksumChecked: loraChecked,
             compatibility: {
               tasks: ['lora-adapter'],
               parentModelId: model.id,
               devices: accelerator === 'cpu' ? ['cpu'] : [accelerator, 'cpu'],
+              supportedByModel: Boolean(spec?.lora),
             },
             installState: loraInstallState,
             loaded: false,
@@ -247,10 +328,10 @@ export function createModelInventoryService({
       }
     }
 
-    return { entries, errors };
+    return { entries, errors, pythonRuntimeState };
   }
 
-  async function collectGgufModels() {
+  async function collectGgufModels({ verifyChecksums = false } = {}) {
     const entries = [];
     const errors = [];
     if (!nativeLlmRuntime?.listModels) return { entries, errors };
@@ -264,14 +345,14 @@ export function createModelInventoryService({
       {
         name: 'llama-server',
         required: true,
-        available: Boolean(runtimeStatus?.available || runtimeStatus?.llamaServerAvailable || runtimeStatus?.binaryPath),
+        available: Boolean(runtimeStatus?.executableAvailable || runtimeStatus?.available || runtimeStatus?.llamaServerAvailable || runtimeStatus?.binaryPath),
         version: runtimeStatus?.version || null,
       },
     ];
     try {
       const models = await nativeLlmRuntime.listModels();
       for (const model of Array.isArray(models) ? models : []) {
-        const hasProjector = Boolean(model.mmprojPath || model.projectorPath || model.hasProjector || model.visionCapable);
+        const hasProjector = Boolean(model.projectorInstalled || model.mmprojPath || model.projectorPath || model.hasProjector || model.visionCapable);
         const modelDeps = [
           ...deps,
           ...(hasProjector || model.task === 'vision'
@@ -279,26 +360,50 @@ export function createModelInventoryService({
             : []),
         ];
         const expectedSha256 = model.expectedSha256 || model.sha256 || null;
+        const modelFilePath = model.path || model.filePath || (runtimeStatus?.modelsRoot && model.file ? path.join(runtimeStatus.modelsRoot, model.file) : null);
+        let integrity = expectedSha256 ? 'declared' : 'untracked';
+        let checksumChecked = false;
+        const checksumErrors = [];
+        let installState = model.missing || model.installed === false ? 'missing' : 'installed';
+
+        if (installState === 'missing') {
+          integrity = 'missing';
+        } else if (verifyChecksums && expectedSha256 && modelFilePath) {
+          checksumChecked = true;
+          const check = await verifyExpectedFile(modelFilePath, expectedSha256, model.sizeBytes ?? null);
+          if (!check.ok) {
+            checksumErrors.push({ path: model.file || modelFilePath, reason: check.reason, expectedSha256, actualSha256: check.actualSha256 });
+            integrity = check.reason === 'missing' ? 'missing' : 'tampered';
+            installState = integrity === 'missing' ? 'missing' : 'error';
+          } else {
+            integrity = 'verified';
+          }
+        }
+
         entries.push({
           id: model.id,
           name: model.name || model.id,
           kind: 'model',
           runtime: 'gguf',
           version: model.modelVersion || model.version || null,
-          revision: null,
+          revision: model.revision ?? null,
           repository: model.repository || null,
-          location: model.path || model.filePath || model.id,
-          sizeBytes: Number(model.sizeBytes || 0) || null,
+          location: modelFilePath || model.id,
+          sizeBytes: Number(model.actualSizeBytes || model.sizeBytes || 0) || null,
           expectedSha256,
           dependencies: modelDeps,
-          integrity: expectedSha256 ? 'verified' : 'untracked',
+          integrity,
+          checksumChecked,
+          checksumErrors,
           compatibility: {
             tasks: hasProjector ? ['chat', 'vision', 'embeddings'] : ['chat', 'embeddings'],
             quantizations: model.quantization ? [model.quantization] : [],
             devices: ['cpu', 'cuda', 'mps'],
+            multiInstanceSupported: true,
           },
-          installState: model.missing ? 'missing' : 'installed',
+          installState,
           loaded: Boolean(model.loaded),
+          loadedTasks: Array.isArray(model.loadedTask) ? model.loadedTask : [],
         });
       }
     } catch (error) {
@@ -307,7 +412,7 @@ export function createModelInventoryService({
     return { entries, errors };
   }
 
-  async function collectTransformersModels() {
+  async function collectTransformersModels({ verifyChecksums = false } = {}) {
     const entries = [];
     const errors = [];
     if (!transformersRuntime?.listModels) return { entries, errors };
@@ -325,7 +430,38 @@ export function createModelInventoryService({
       const models = await transformersRuntime.listModels();
       for (const model of Array.isArray(models) ? models : []) {
         const installed = model.installed !== false;
-        const integrity = model.integrity || (model.sha256 || model.revision ? 'verified' : (installed ? 'untracked' : 'missing'));
+        const hasDeclaredHash = Boolean(model.sha256 || (Array.isArray(model.weightFiles) && model.weightFiles.some(f => f.sha256)));
+        let integrity = !installed ? 'missing' : (hasDeclaredHash ? 'declared' : 'untracked');
+        let checksumChecked = false;
+        const checksumErrors = [];
+        let installState = installed ? 'installed' : 'missing';
+
+        if (installed && verifyChecksums && Array.isArray(model.weightFiles) && model.weightFiles.length && model.modelPath) {
+          checksumChecked = true;
+          for (const file of model.weightFiles) {
+            const target = path.resolve(model.modelPath, ...String(file.path || '').split('/'));
+            if (!target.startsWith(path.resolve(model.modelPath) + path.sep)) {
+              checksumErrors.push({ path: file.path, reason: 'unsafe-path' });
+              continue;
+            }
+            const check = await verifyExpectedFile(target, file.sha256 || null, file.sizeBytes ?? null);
+            if (!check.ok) {
+              checksumErrors.push({ path: file.path, reason: check.reason, expectedSha256: file.sha256 || null, actualSha256: check.actualSha256 });
+            }
+          }
+          if (checksumErrors.length > 0) {
+            integrity = checksumErrors.some(item => item.reason === 'sha256-mismatch' || item.reason === 'size-mismatch') ? 'tampered' : 'incomplete';
+            installState = integrity === 'tampered' ? 'error' : 'incomplete';
+          } else {
+            integrity = hasDeclaredHash ? 'verified' : 'untracked';
+          }
+        } else if (installed && model.integrity && model.integrity !== 'verified') {
+          integrity = model.integrity;
+        }
+
+        const cudaOk = Boolean(runtimeStatus?.cudaAvailable);
+        const mpsOk = Boolean(runtimeStatus?.mpsAvailable);
+        const devices = cudaOk ? ['cuda', 'cpu'] : mpsOk ? ['mps', 'cpu'] : ['cpu'];
         entries.push({
           id: model.id,
           name: model.name || model.id,
@@ -333,19 +469,21 @@ export function createModelInventoryService({
           runtime: 'transformers',
           version: model.version || model.modelType || null,
           revision: model.revision || null,
-          repository: model.repo || model.repository || null,
-          location: model.localPath || model.path || model.id,
+          repository: model.repo || model.repoId || model.repository || null,
+          location: model.localPath || model.modelPath || model.path || model.id,
           sizeBytes: Number(model.sizeBytes || 0) || null,
           expectedSha256: model.sha256 || null,
           dependencies: deps,
           integrity,
+          checksumChecked,
+          checksumErrors,
           compatibility: {
             tasks: Array.isArray(model.tasks) && model.tasks.length ? model.tasks : [model.modelType || 'text-generation'],
             dtypes: ['float32', 'float16', 'bfloat16'],
-            quantizations: ['none', 'int8', 'int4'],
-            devices: runtimeStatus?.cudaAvailable ? ['cuda', 'cpu'] : runtimeStatus?.mpsAvailable ? ['mps', 'cpu'] : ['cpu'],
+            quantizations: cudaOk ? ['none', 'int8', 'int4'] : ['none'],
+            devices,
           },
-          installState: installed ? 'installed' : 'missing',
+          installState,
           loaded: Boolean(model.loaded),
         });
       }
@@ -357,18 +495,18 @@ export function createModelInventoryService({
 
   async function build({ verifyChecksums = false } = {}) {
     const [diffusers, gguf, transformers, resources] = await Promise.all([
-      collectDiffusersModelsAndLoras({ verifyChecksums }),
-      collectGgufModels(),
-      collectTransformersModels(),
+      collectDiffusersAndVideoModelsAndLoras({ verifyChecksums }),
+      collectGgufModels({ verifyChecksums }),
+      collectTransformersModels({ verifyChecksums }),
       resourceManager?.snapshot ? resourceManager.snapshot().catch(() => null) : Promise.resolve(null),
     ]);
 
     const items = [...diffusers.entries, ...gguf.entries, ...transformers.entries];
     const errors = [...diffusers.errors, ...gguf.errors, ...transformers.errors];
 
-    const byRuntime = { diffusers: 0, gguf: 0, transformers: 0 };
+    const byRuntime = { diffusers: 0, native: 0, gguf: 0, transformers: 0 };
     const byKind = { model: 0, lora: 0 };
-    const byIntegrity = { verified: 0, tampered: 0, untracked: 0, incomplete: 0, missing: 0 };
+    const byIntegrity = { verified: 0, declared: 0, tampered: 0, untracked: 0, incomplete: 0, missing: 0 };
     const byInstallState = { installed: 0, incomplete: 0, missing: 0, error: 0 };
 
     for (const item of items) {
@@ -381,6 +519,10 @@ export function createModelInventoryService({
     return {
       generatedAt: new Date().toISOString(),
       checksumsVerified: Boolean(verifyChecksums),
+      quantizationPolicy: {
+        diffusersSupported: DIFFUSERS_SUPPORTED_QUANTIZATIONS,
+        diffusersDisabled: DIFFUSERS_DISABLED_QUANTIZATIONS,
+      },
       summary: {
         totalItems: items.length,
         loadedItems: items.filter(item => item.loaded).length,
@@ -391,6 +533,7 @@ export function createModelInventoryService({
         byInstallState,
       },
       items,
+      compatibilityMatrix: buildCompatibilityReport({ pythonState: diffusers.pythonRuntimeState }),
       errors,
       resources,
     };

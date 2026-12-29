@@ -91,8 +91,13 @@ export function createVideoJobService({ jobsPath, jobStore, callProvider, pollIn
   const recover = async () => {
     try {
       const stored = jobStore ? await jobStore.read('providers') : JSON.parse(await fs.readFile(jobsPath, 'utf8'));
-      jobs = Array.isArray(stored.jobs) ? stored.jobs.filter(j => j && validId(j.id)) : [];
-      jobs = jobs.map(j => ({ ...j, status: terminal.has(j.status) ? j.status : (j.status === 'submitting' ? 'submission_unknown' : j.status), recoveredAt: now() }));
+      if (stored !== null && stored !== undefined) {
+        if (typeof stored !== 'object' || Array.isArray(stored)) throw new Error('Invalid jobs store format.');
+        jobs = Array.isArray(stored.jobs) ? stored.jobs.filter(j => j && validId(j.id)) : [];
+        jobs = jobs.map(j => ({ ...j, status: terminal.has(j.status) ? j.status : (j.status === 'submitting' ? 'submission_unknown' : j.status), recoveredAt: now() }));
+      } else {
+        jobs = [];
+      }
       await persist();
     } catch (error) { if (error.code !== 'ENOENT') throw new Error('Arquivo de jobs ilegível; não foi sobrescrito.'); }
     timer = setInterval(() => { void pollAll(); }, pollIntervalMs);

@@ -328,7 +328,7 @@ def run(payload):
         with torch.inference_mode():
             output = item["model"].generate(**encoded, max_new_tokens=max(1, min(4096, int(p.get("maxTokens", 512)))), do_sample=float(p.get("temperature", 0.7)) > 0, temperature=max(0.01, float(p.get("temperature", 0.7))) if float(p.get("temperature", 0.7)) > 0 else 1.0)
         text = item["tokenizer"].decode(output[0][encoded["input_ids"].shape[1]:], skip_special_tokens=True)
-        return {"text": text, "modelPath": p["modelPath"], "task": "text-generation"}
+        return {"text": text, "modelPath": p["modelPath"], "task": "text-generation", "device": str(device), "memory": hardware_snapshot(torch)}
     if op == "embeddings":
         import torch
         key = model_key(p["modelPath"], "embeddings")
@@ -339,7 +339,7 @@ def run(payload):
         if not texts or len(texts) > 128: raise ValueError("Informe entre 1 e 128 textos para embeddings.")
         if item.get("sentenceTransformer"):
             vectors = item["model"].encode(texts, batch_size=16, convert_to_numpy=True, normalize_embeddings=True).tolist()
-            return {"data": vectors, "dimensions": len(vectors[0])}
+            return {"data": vectors, "dimensions": len(vectors[0]), "device": str(item["model"].device), "memory": hardware_snapshot(torch)}
         vectors = []
         for start in range(0, len(texts), 16):
             encoded = item["tokenizer"](texts[start:start+16], padding=True, truncation=True, max_length=8192, return_tensors="pt")
@@ -350,7 +350,7 @@ def run(payload):
             pooled = (hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1)
             pooled = torch.nn.functional.normalize(pooled, p=2, dim=1)
             vectors.extend(pooled.float().cpu().tolist())
-        return {"data": vectors, "dimensions": len(vectors[0])}
+        return {"data": vectors, "dimensions": len(vectors[0]), "device": str(device), "memory": hardware_snapshot(torch)}
     if op == "vision":
         import torch
         from PIL import Image
@@ -366,7 +366,7 @@ def run(payload):
         device = item["model"].get_input_embeddings().weight.device
         inputs = {k: v.to(device) if hasattr(v, "to") else v for k, v in inputs.items()}
         with torch.inference_mode(): output = item["model"].generate(**inputs, max_new_tokens=max(1, min(1024, int(p.get("maxTokens", 256)))))
-        return {"text": item["processor"].batch_decode(output, skip_special_tokens=True)[0], "task": "vision"}
+        return {"text": item["processor"].batch_decode(output, skip_special_tokens=True)[0], "task": "vision", "device": str(device), "memory": hardware_snapshot(torch)}
     raise ValueError("Operação Transformers desconhecida: " + str(op))
 
 for line in sys.stdin:
