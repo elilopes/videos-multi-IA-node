@@ -24,6 +24,8 @@ def unload(key=None):
             removed.append(item)
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
+    if hasattr(torch, "xpu") and torch.xpu.is_available():
+        torch.xpu.empty_cache()
     return {"unloaded": len(removed), "resident": len(CACHE)}
 
 def load_model(payload):
@@ -42,7 +44,11 @@ def load_model(payload):
     dtype_name = payload.get("dtype", "auto")
     dtype = torch.float16 if dtype_name == "float16" else torch.bfloat16 if dtype_name == "bfloat16" else torch.float32
     kwargs = {"local_files_only": True, "trust_remote_code": False, "low_cpu_mem_usage": True}
-    if device in ("auto", "cuda"):
+    if device in ("auto", "cuda", "xpu"):
+        if device == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("CUDA foi solicitado, mas não está disponível neste runtime.")
+        if device == "xpu" and not (hasattr(torch, "xpu") and torch.xpu.is_available()):
+            raise RuntimeError("Intel XPU foi solicitado, mas não está disponível neste runtime.")
         kwargs["device_map"] = "auto"
     if dtype_name != "auto":
         kwargs["torch_dtype"] = dtype
@@ -51,7 +57,8 @@ def load_model(payload):
         model = AutoModelForCausalLM.from_pretrained(model_path, **kwargs)
     elif task == "embeddings" and sentence_transformer:
         from sentence_transformers import SentenceTransformer
-        model = SentenceTransformer(model_path, device=None if device == "auto" else ("cuda" if device == "cuda" else device), trust_remote_code=False)
+        sentence_device = None if device == "auto" else ("cuda" if device == "cuda" else ("xpu" if device == "xpu" else device))
+        model = SentenceTransformer(model_path, device=sentence_device, trust_remote_code=False)
         CACHE[key] = {"model": model, "tokenizer": None, "task": task, "sentenceTransformer": True, "lastUsed": __import__("time").time()}
         return {"loaded": True, "alreadyLoaded": False, "modelPath": model_path, "task": task, "device": str(model.device), "sentenceTransformer": True, "resident": len(CACHE)}
     elif task == "embeddings":
@@ -65,12 +72,12 @@ def load_model(payload):
         except (ImportError, ValueError):
             from transformers import AutoModelForVision2Seq
             model = AutoModelForVision2Seq.from_pretrained(model_path, **kwargs)
-        if device in ("cpu", "mps"): model.to(device)
+        if device in ("cpu", "mps", "xpu"): model.to(device)
         CACHE[key] = {"model": model, "tokenizer": tokenizer, "processor": processor, "task": task, "lastUsed": __import__("time").time()}
         return {"loaded": True, "alreadyLoaded": False, "modelPath": model_path, "task": task, "device": str(model.device), "resident": len(CACHE)}
     else:
         raise ValueError("Tarefa Transformers não suportada: " + str(task))
-    if device in ("cpu", "mps"): model.to(device)
+    if device in ("cpu", "mps", "xpu"): model.to(device)
     CACHE[key] = {"model": model, "tokenizer": tokenizer, "task": task, "lastUsed": __import__("time").time()}
     return {"loaded": True, "alreadyLoaded": False, "modelPath": model_path, "task": task, "device": str(model.device), "resident": len(CACHE)}
 
@@ -92,7 +99,11 @@ def hardware_snapshot(torch):
             except Exception:
                 pass
     devices = []
-    if torch.cuda.is_available():
+    cuda_available = bool(torch.cuda.is_available())
+    cuda_version = getattr(torch.version, "cuda", None)
+    hip_version = getattr(torch.version, "hip", None)
+    if cuda_available:
+        backend = "rocm" if hip_version else "cuda"
         for index in range(torch.cuda.device_count()):
             props = torch.cuda.get_device_properties(index)
             try:
@@ -102,21 +113,54 @@ def hardware_snapshot(torch):
             devices.append({
                 "index": index,
                 "name": torch.cuda.get_device_name(index),
+                "backend": backend,
+                "vendor": "AMD" if hip_version else "NVIDIA",
                 "totalBytes": int(total_bytes or props.total_memory),
                 "freeBytes": int(free_bytes) if free_bytes is not None else None,
                 "allocatedBytes": int(torch.cuda.memory_allocated(index)),
                 "reservedBytes": int(torch.cuda.memory_reserved(index)),
-                "capability": list(torch.cuda.get_device_capability(index))
+                "capability": list(torch.cuda.get_device_capability(index)) if not hip_version else None
             })
+    xpu_available = bool(hasattr(torch, "xpu") and torch.xpu.is_available())
+    if xpu_available:
+        for index in range(torch.xpu.device_count()):
+            props = torch.xpu.get_device_properties(index)
+            devices.append({
+                "index": index,
+                "name": torch.xpu.get_device_name(index),
+                "backend": "xpu",
+                "vendor": "Intel",
+                "totalBytes": int(getattr(props, "total_memory", 0) or 0) or None,
+                "freeBytes": None,
+                "allocatedBytes": int(torch.xpu.memory_allocated(index)),
+                "reservedBytes": int(torch.xpu.memory_reserved(index)),
+                "capability": None
+            })
+    mps_available = bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available())
+    if mps_available:
+        devices.append({"index": 0, "name": "Apple Metal Performance Shaders", "backend": "mps", "vendor": "Apple", "totalBytes": None, "freeBytes": None, "allocatedBytes": None, "reservedBytes": None, "capability": None})
+    directml_available = False
+    try:
+        import torch_directml
+        directml_available = torch_directml.device_count() > 0
+        for index in range(torch_directml.device_count()):
+            devices.append({"index": index, "name": str(torch_directml.device(index)), "backend": "directml", "vendor": "DirectML-compatible", "totalBytes": None, "freeBytes": None, "allocatedBytes": None, "reservedBytes": None, "capability": None})
+    except Exception:
+        pass
     return {
         "platform": platform.platform(),
         "architecture": platform.machine(),
         "cpuCount": os.cpu_count(),
         "ram": memory,
-        "cudaAvailable": bool(torch.cuda.is_available()),
-        "cudaVersion": torch.version.cuda,
-        "cudaDevices": devices,
-        "mpsAvailable": bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available())
+        "cudaAvailable": cuda_available and not bool(hip_version),
+        "cudaVersion": cuda_version,
+        "rocmAvailable": bool(hip_version and cuda_available),
+        "rocmVersion": hip_version,
+        "xpuAvailable": xpu_available,
+        "directmlAvailable": directml_available,
+        "acceleratorDevices": devices,
+        "cudaDevices": [item for item in devices if item["backend"] in ("cuda", "rocm")],
+        "mpsAvailable": mps_available
     }
 
 
