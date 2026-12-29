@@ -287,7 +287,7 @@ export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch
       const destination = path.resolve(modelDir, ...relativePath.split('/'));
       if (!destination.startsWith(modelDir + path.sep)) throw new Error('Caminho de arquivo fora do diretório do modelo.');
       const fileRepository = file.repository || repository;
-      onProgress({ phase: 'downloading', completedFiles, totalFiles: files.length, completedBytes, totalBytes, currentFile: relativePath, percent: totalBytes ? Math.floor(completedBytes / totalBytes * 100) : 0 });
+      onProgress({ phase: 'downloading', completedFiles, totalFiles: files.length, completedBytes, totalBytes, currentFile: relativePath, percent: totalBytes ? Math.round(completedBytes / totalBytes * 100) : 0 });
       const fileRevision = file.sourceRevision || resolvedRevision;
       const url = 'https://huggingface.co/' + fileRepository + '/resolve/' + fileRevision + '/' + file.path.split('/').map(encodeURIComponent).join('/') + '?download=true';
       let size;
@@ -305,7 +305,7 @@ export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch
             completedBytes: completedBytes + transfer.downloadedBytes, totalBytes,
             currentFile: relativePath, currentFileBytes: transfer.downloadedBytes,
             currentFileTotalBytes: transfer.expectedBytes || file.size || 0,
-            percent: totalBytes ? Math.min(99, Math.floor((completedBytes + transfer.downloadedBytes) / totalBytes * 100)) : 0
+            percent: totalBytes ? Math.min(99, Math.round((completedBytes + transfer.downloadedBytes) / totalBytes * 100)) : 0
           })
         });
         sha256 = await hashFile(destination);
@@ -314,7 +314,7 @@ export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch
       manifest.totalBytes += size;
       completedFiles += 1;
       completedBytes += size;
-      onProgress({ phase: 'downloading', completedFiles, totalFiles: files.length, completedBytes, totalBytes, currentFile: relativePath, percent: totalBytes ? Math.min(99, Math.floor(completedBytes / totalBytes * 100)) : Math.floor(completedFiles / files.length * 99) });
+      onProgress({ phase: 'downloading', completedFiles, totalFiles: files.length, completedBytes, totalBytes, currentFile: relativePath, percent: totalBytes ? Math.min(99, Math.round(completedBytes / totalBytes * 100)) : Math.round(completedFiles / files.length * 99) });
       manifest.files.push({ path: relativePath, size, sha256, sourceSha256: file.lfsSha256, ...(fileRepository !== repository ? { repository: fileRepository, revision: fileRevision } : {}) });
     }
     const manifestPath = path.join(modelDir, 'multiai-model.json');
