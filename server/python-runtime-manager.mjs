@@ -249,7 +249,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
   if(provisionPromise)return waitForProvision(provisionPromise,options.signal);
   provisionPromise=(async()=>{
    const current=await detect({refresh:true});
-   if(current.compatible&&(process.env.MULTIAI_PYTHON_PREFERENCE!=='isolated'||current.selected?.managedEnvironment)){report('python-reuse','Reutilizando ambiente Python compatível',{python:current.selected?.executable});return {...current,provisioning:current.selected?.managedEnvironment?'reused-isolated':'reused-existing'};}
+   if(current.compatible&&(process.env.MULTIAI_PYTHON_PREFERENCE!=='isolated'||current.selected?.managedEnvironment)){report('python-reuse','Reutilizando ambiente Python compatível',{python:current.selected?.executable});report('python-validate','Ambiente existente já passou pelo diagnóstico de compatibilidade');report('python-ready','Runtime compartilhado pronto para uso',{python:current.selected?.executable,torch:current.selected?.torchVersion,diffusers:current.selected?.modules?.diffusers});return {...current,provisioning:current.selected?.managedEnvironment?'reused-isolated':'reused-existing'};}
    if(['android','ios'].includes(process.platform)||process.arch==='ia32'||process.arch==='arm')
     throw Object.assign(new Error('Provisionamento Diffusers indisponível nesta arquitetura/plataforma. Use um backend local compatível ou provedores online.'),{status:501,code:'DIFFUSERS_PLATFORM_UNSUPPORTED',details:current});
    if(process.env.MULTIAI_AUTO_PROVISION_PYTHON==='false')
@@ -286,6 +286,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
    cached=null;
    const installed=await detect({refresh:true});
    if(!installed.compatible)throw Object.assign(new Error('O ambiente isolado foi criado, mas a validação final de PyTorch/Diffusers falhou.'),{status:503,code:'DIFFUSERS_PROVISIONING_VALIDATION_FAILED',details:installed});
+   report('python-ready','PyTorch e Diffusers instalados e validados',{python:installed.selected?.executable,torch:installed.selected?.torchVersion,diffusers:installed.selected?.modules?.diffusers});
    return {...installed,provisioning:'installed-isolated'};
   })().finally(()=>{provisionPromise=null;});
   return waitForProvision(provisionPromise,options.signal);
