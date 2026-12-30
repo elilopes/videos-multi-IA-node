@@ -62,7 +62,7 @@ export default function VideoMaskTrackingReviewPanel({project,clips=[],assets=[]
    const frames=(data.sequence?.frames||[]).map((frame:any)=>({...frame,approved:true}));
    if(!frames.length)throw new Error('O SAM 2 não retornou máscaras para revisão.');
    const sequenceId=String(data.sequence?.maskSequenceId||requestedSequenceId);
-   const sequence:MaskSequence={id:sequenceId,kind:'pixel-mask',maskSequenceId:sequenceId,sourceAssetId:selectedAsset.id,sourceVideoId:selectedClip?.videoId,extractFps,startAt:selectedClip?.startOffset||0,duration:selectedClip?.duration||0,x:0,y:0,width:100,height:100,strength:100,maskFrames:frames,reviewStatus:'pending'};
+   const sequence:VisualEditItem={id:sequenceId,kind:'pixel-mask',maskSequenceId:sequenceId,sourceAssetId:selectedAsset.id,sourceVideoId:selectedClip?.videoId,extractFps,startAt:selectedClip?.startOffset||0,duration:selectedClip?.duration||0,x:0,y:0,width:100,height:100,strength:100,maskFrames:frames,reviewStatus:'pending'};
    await onAddVisualEdit?.(sequence);
    setActiveReviewId(sequenceId);setSeedPoints([]);
    onNotice?.('Segmentação concluída. Revise e aprove as máscaras antes de iniciar a reconstrução do fundo.');
