@@ -347,8 +347,7 @@ async function googleAccessToken(account) {
   const expiresIn = Number(data.expires_in || 3600);
   googleTokenCache.set(cacheKey, { token: data.access_token, expiresAt: Date.now() + Math.max(0, expiresIn - 60) * 1000 });
   return data.access_token;
-}
-function endpointPath(value) {
+}function endpointPath(value) {
   if (typeof value !== 'string' || value.length > 2048 || !value.startsWith('/') || value.startsWith('//') ||
       value.includes('\\\\') || value.includes('#') || value.includes('://') ||
       value.split('?')[0].split('/').some(p => p === '.' || p === '..')) {
@@ -697,8 +696,7 @@ const projectData = await createProjectDataService({
       let removedFromDisabled = 0;
       const deletedByCollection = new Map();
       for (const change of Array.isArray(changes) ? changes : []) {
-        if (change?.deleted && typeof change.collection === 'string' && typeof change.id === 'string') {
-          const list = deletedByCollection.get(change.collection) || [];
+        if (change?.deleted && typeof change.collection === 'string' && typeof change.id === 'string') {          const list = deletedByCollection.get(change.collection) || [];
           list.push(change.id);
           deletedByCollection.set(change.collection, list);
         }
@@ -829,7 +827,8 @@ const runNativeDiffusersVideo=async input=>{
   const fps=Math.max(1,Math.min(60,Number(input.fps)||24));const duration=Math.max(1,Math.min(10,Number(input.durationSeconds)||5));
   const continuityRequested=input.useLastFrame===true||/\b(continue|continuação|continuar|último frame|ultimo frame|último quadro|ultimo quadro|quadro anterior|cena anterior|sequência|sequencia|de onde parou)\b/i.test(prompt);
   const imageToVideo=modelId==='svd'||String(input.modelVariant||'').toLowerCase().includes('i2v')||input.mode==='image-to-video';
-  const sceneFrame=continuityRequested?narrativeContext.referenceImages?.sceneContinuity?.[0]?.dataUrl:'';
+  // An explicitly persisted A→B scene link is sufficient to enable the stored first-frame reference.
+  const sceneFrame=narrativeContext.referenceImages?.sceneContinuity?.[0]?.dataUrl||'';
   const characterFrame=imageToVideo?narrativeContext.referenceImages?.characters?.[0]?.dataUrl:'';
   const environmentFrame=imageToVideo?narrativeContext.referenceImages?.environment?.[0]?.dataUrl:'';
   const sourceImage=String(input.sourceImage||sceneFrame||characterFrame||environmentFrame||'');
@@ -1047,8 +1046,7 @@ const { createConsistencyChecker } = await import('./consistency-checker.mjs');
 const consistencyChecker = createConsistencyChecker({ objectStorage, projectData, vectorIndex });
 const { createReferenceImageAnalyzer } = await import('./reference-image-analysis.mjs');
 const analyzeReferenceImage = createReferenceImageAnalyzer({
-  callProvider: providerCall,
-  callLocalGgufVision: input => multimodalRuntime.vision(input),
+  callProvider: providerCall,  callLocalGgufVision: input => multimodalRuntime.vision(input),
   callLocalTransformersVision: input => transformersRuntime.vision(input),
 });
 const agentCatalog = createAgentToolCatalog({ projectData, vectorIndex, videoOrchestrator, nativeWorkflowService, runScriptStudio, videoPostProduction, consistencyChecker });
@@ -1397,8 +1395,7 @@ server.headersTimeout = 60 * 1000;
       const input = await bodyJson(req, 16384);
       if (!await verifyLoginPassword(input.password || '')) { attempt.count++; attempts.set(ip, attempt); return send(res, 401, { error: 'Senha de acesso inválida.' }); }
       attempts.delete(ip);
-      const expiry = Math.floor(Date.now() / 1000) + TTL;
-      return send(res, 200, { authenticated: true, expires_at: expiry }, { 'set-cookie': cookie(sessionToken(expiry), TTL) });
+      const expiry = Math.floor(Date.now() / 1000) + TTL;      return send(res, 200, { authenticated: true, expires_at: expiry }, { 'set-cookie': cookie(sessionToken(expiry), TTL) });
     }
     if (url.pathname === '/api/session' && req.method === 'GET') return send(res, authenticated(req) ? 200 : 401, { authenticated: authenticated(req) });
     if (url.pathname === '/api/session/password' && req.method === 'PUT') {
@@ -1747,8 +1744,7 @@ server.headersTimeout = 60 * 1000;
     }
     if(url.pathname==='/api/project-data/context/build'&&req.method==='POST'){
       try{const input=await bodyJson(req,64*1024),projectId=String(input.projectId||'');if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('projectId inválido.'),{status:400});return send(res,200,{context:await buildContextWithSemantic({projectId,sceneId:String(input.sceneId||''),characterIds:Array.isArray(input.characterIds)?input.characterIds.slice(0,20):[],environmentId:String(input.environmentId||''),query:String(input.query||''),maxContextTokens:input.maxContextTokens})});}
-      catch(error){return send(res,error.status||500,{error:error.message||'Falha ao montar contexto narrativo.'});}
-    }
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha ao montar contexto narrativo.'});}    }
     if(url.pathname==='/api/project-data/environments'&&req.method==='GET'){
       const projectId=String(url.searchParams.get('projectId')||'');if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))return send(res,400,{error:'projectId inválido.'});const snapshot=projectData.snapshot(projectId);return send(res,200,{environments:snapshot.collections.environments||[]});
     }
@@ -2097,8 +2093,7 @@ server.headersTimeout = 60 * 1000;
     if(validFaceFusionJobId&&req.method==='GET'){try{return send(res,200,{job:faceFusionRuntime.get(faceFusionJobId)});}catch(error){return send(res,error.status||404,{error:error.message||'Job FaceFusion não encontrado.'});}}
     if(validFaceFusionJobId&&req.method==='DELETE'){try{return send(res,200,{job:await faceFusionRuntime.cancel(faceFusionJobId)});}catch(error){return send(res,error.status||404,{error:error.message||'Falha ao cancelar job FaceFusion.'});}}
     if(url.pathname==='/api/avatar-lipsync/catalog'&&req.method==='GET')return send(res,200,{engines:avatarLipSync.catalog()});
-    if(url.pathname==='/api/avatar-lipsync/hardware'&&req.method==='GET')return send(res,200,await avatarLipSync.hardware());
-    if(url.pathname==='/api/avatar-lipsync/faces'&&req.method==='POST'){try{const input=await bodyJson(req,16384);const runtime=await avatarLipSync.inspect(String(input.engine||''));if(!runtime.installed||!runtime.faceDetectorInstalled)throw Object.assign(new Error('Instale primeiro o runtime, o OpenCV e o detector YuNet.'),{status:409});return send(res,200,{analysis:await avatarLipSync.scanFaces({projectId:String(input.projectId||''),videoId:String(input.videoId||''),engine:String(input.engine||'')})});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao analisar rostos.'});}}
+    if(url.pathname==='/api/avatar-lipsync/hardware'&&req.method==='GET')return send(res,200,await avatarLipSync.hardware());    if(url.pathname==='/api/avatar-lipsync/faces'&&req.method==='POST'){try{const input=await bodyJson(req,16384);const runtime=await avatarLipSync.inspect(String(input.engine||''));if(!runtime.installed||!runtime.faceDetectorInstalled)throw Object.assign(new Error('Instale primeiro o runtime, o OpenCV e o detector YuNet.'),{status:409});return send(res,200,{analysis:await avatarLipSync.scanFaces({projectId:String(input.projectId||''),videoId:String(input.videoId||''),engine:String(input.engine||'')})});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao analisar rostos.'});}}
     if(url.pathname==='/api/avatar-lipsync/status'&&req.method==='GET'){try{return send(res,200,await avatarLipSync.inspect(String(url.searchParams.get('engine')||'')));}catch(error){return send(res,error.status||500,{error:error.message});}}
     if(url.pathname==='/api/avatar-lipsync/install'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,202,{job:avatarLipSync.installJob({engine:String(input.engine||'')})});}catch(error){return send(res,error.status||500,{error:error.message});}}
     if(url.pathname==='/api/avatar-lipsync/jobs'&&req.method==='POST'){
