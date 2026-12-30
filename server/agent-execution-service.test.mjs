@@ -118,3 +118,34 @@ test('mutating tool failures remain uncertain and retain a stable idempotency ke
   await assert.rejects(service.resume(result.id,'admin'),/uncertain operations/i);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+
+test('uses a tool-level authoritative inspector during recovery without requiring a global inspector',async()=>{
+ const mutatingTool={...tools[0],mutating:true,operationClass:'mutating',idempotencySupport:'native',execute:async()=>{throw new Error('connection lost after dispatch');},inspectCall:async({call,idempotencyKey})=>({status:'completed',result:{operationId:idempotencyKey,confirmed:true},authoritative:true})};
+ const adapter={request:async({messages})=>messages.some(item=>item.role==='tool')?finalResponse('recovered'):toolResponse('inspect-call','mutate')};
+ const {dir,service}=await fixture(adapter,[mutatingTool]);
+ try{
+  await service.recover();
+  const result=await service.start(input);
+  assert.equal(result.calls[0].status,'uncertain');
+  const saved=JSON.parse(await readFile(path.join(dir,'executions.json'),'utf8'));
+  saved.executions[result.id].status='interrupted';
+  await writeFile(path.join(dir,'executions.json'),JSON.stringify(saved));
+  const recovered=await service.recover();
+  assert.equal(recovered.autoReconciled,1);
+  assert.equal(service.get(result.id).calls[0].status,'completed');
+  assert.equal(service.get(result.id).calls[0].reconciliation.inspectionSource,'tool-inspector');
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('exposes a read-only inspection endpoint for uncertain operations',async()=>{
+ const mutatingTool={...tools[0],mutating:true,operationClass:'mutating',execute:async()=>{throw new Error('remote outcome unknown');},inspectCall:async({idempotencyKey})=>({status:'accepted',result:{idempotencyKey}})};
+ const adapter={request:async()=>toolResponse('inspect-api-call','mutate')};
+ const {dir,service}=await fixture(adapter,[mutatingTool]);
+ try{
+  await service.recover();const result=await service.start(input);
+  const inspected=await service.inspectUncertain({executionId:result.id,callId:'inspect-api-call',actorId:'admin'});
+  assert.equal(inspected.status,'accepted');
+  assert.equal(inspected.result.idempotencyKey,result.id+':inspect-api-call');
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
