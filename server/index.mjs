@@ -555,6 +555,7 @@ const resourceManager = createResourceManager({
   budgets: { ramBytes: Number(process.env.MULTIAI_LOCAL_RAM_BUDGET_BYTES || 0), vramBytes: Number(process.env.MULTIAI_LOCAL_VRAM_BUDGET_BYTES || 0), mpsBytes: Number(process.env.MULTIAI_LOCAL_MPS_BUDGET_BYTES || 0) },
   telemetry: () => collectHostMemoryTelemetry()
 });
+resourceManager.startMonitoring({ intervalMs: Number(process.env.MULTIAI_MEMORY_MONITOR_INTERVAL_MS || 10000) });
 const localModelManager = createLocalModelManager();
 const localModelDownloadJobs = new Map();
 const localModelDownloadControllers = new Map();
