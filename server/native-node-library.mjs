@@ -1,9 +1,14 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { createNativeOperatorExtensions } from './native-operator-extensions.mjs';
-import { assertInpaintingApproval } from './video-restoration-approval.mjs';
 
 const fail=(message,code='NATIVE_NODE_ERROR',status=400)=>Object.assign(new Error(message),{code,status});
+const assertInpaintingApproval=({node,context={}})=>{
+ const approval=(context.restorationApprovals||[]).find(item=>item?.nodeId===node.id&&item?.nodeType===node.type&&item?.workflowId===context.workflowId&&item?.approved===true);
+ const approvedAt=Date.parse(approval?.approvedAt||'');
+ if(!approval||!Number.isFinite(approvedAt)||Date.now()-approvedAt<0||Date.now()-approvedAt>15*60*1000)throw fail('Inpainting bloqueado: revise o vídeo e a máscara e confirme a aprovação explícita antes de executar.','RESTORATION_APPROVAL_REQUIRED',409);
+};
+
 const safeModelPath=(root,value)=>{
  const raw=String(value||'').trim();if(!raw||raw.length>1024)throw fail('Informe o caminho ou identificador do modelo.');
  const resolved=path.resolve(root,raw);const relative=path.relative(path.resolve(root),resolved);
