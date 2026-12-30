@@ -441,7 +441,15 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
   const missingImports=spec.imports.filter(name=>!diagnostics.imports?.[name]);
   const missingVersions=spec.requiredDistributions.filter(name=>!diagnostics.versions?.[name]);
   const ok=pipCheck.ok&&missingImports.length===0&&missingVersions.length===0&&diagnostics.torchSmoke===true;
-  return {modelId:spec.modelId,family:spec.family,profileId,ok,pipCheckOk:pipCheck.ok,pipCheckError:pipCheck.error,missingImports,missingVersions,diagnostics,validatedAt:new Date().toISOString()};
+  const validation={modelId:spec.modelId,family:spec.family,profileId,ok,pipCheckOk:pipCheck.ok,pipCheckError:pipCheck.error,missingImports,missingVersions,diagnostics,validatedAt:new Date().toISOString()};
+  const updated={...record,validation};
+  const manifestPath=path.join(profilesRoot,profileId,'profile.json');
+  await fs.mkdir(path.dirname(manifestPath),{recursive:true,mode:0o700});
+  const temporary=manifestPath+'.'+process.pid+'.validation.tmp';
+  await fs.writeFile(temporary,JSON.stringify(updated,null,2),{mode:0o600});
+  await fs.rename(temporary,manifestPath);
+  profileRecords.set(profileId,updated);
+  return validation;
  }
  async function provisionModelProfile(modelId,options={}){
   const spec=resolvePythonModelProfile(modelId);
