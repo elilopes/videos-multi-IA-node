@@ -40,17 +40,32 @@ type Props = {
 };
 
 const collectionLabels: Record<string, string> = {
+  projects: 'Projeto',
   scenes: 'Cena',
+  storyboards: 'Storyboard',
   characters: 'Personagem',
+  characterVersions: 'Versão de personagem',
+  environments: 'Ambiente',
   messages: 'Mensagem',
   conversations: 'Conversa',
   memories: 'Memória',
   videos: 'Vídeo',
+  jobs: 'Job de vídeo',
   scripts: 'Roteiro',
-  assets: 'Ativo',
-  events: 'Evento',
-  agentRuns: 'Execução de agente',
+  assets: 'Ativo de mídia',
+  projectAssets: 'Ativo do projeto',
+  files: 'Arquivo',
   documents: 'Documento',
+  personas: 'Persona',
+  crews: 'Equipe de agentes',
+  comparisons: 'Comparação',
+  agentRuns: 'Execução de agente',
+  productionSequences: 'Sequência de timeline',
+  timelineVersions: 'Versão de timeline',
+  generationHistory: 'Histórico de geração',
+  editHistory: 'Histórico de edição',
+  events: 'Evento',
+  projectEvents: 'Evento do projeto',
 };
 
 function hitTitle(hit: SearchHit): string {
@@ -124,7 +139,7 @@ export default function ProjectSemanticSearchPanel({ projectId, onNotice }: Prop
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ projectId }),
+        body: JSON.stringify({ projectId, mode: 'rebuild' }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -137,11 +152,12 @@ export default function ProjectSemanticSearchPanel({ projectId, onNotice }: Prop
       if (data.stats) setStats(data.stats as VectorIndexStats);
       else await loadStats();
       const msg =
-        'Reindexação concluída: ' +
+        (data.rebuilt ? 'Reconstrução concluída: ' : 'Reindexação concluída: ') +
         Number(data.indexedRecords ?? data.indexed ?? 0) +
         ' registros indexados, ' +
         Number(data.chunks ?? 0) +
         ' trechos' +
+        (Number(data.clearedChunks ?? 0) > 0 ? ', ' + Number(data.clearedChunks) + ' trechos antigos limpos' : '') +
         (Number(data.unchanged ?? 0) > 0 ? ', ' + Number(data.unchanged) + ' inalterados' : '') +
         (Number(data.failed ?? 0) > 0 ? ', ' + Number(data.failed) + ' falhas' : '') +
         '.';

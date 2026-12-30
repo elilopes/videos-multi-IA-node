@@ -37,14 +37,27 @@ const scalarText = value => {
   return '';
 };
 const CONTENT_FIELDS = [
-  'title','name','content','text','description','visualIdentity','synopsis','summary','promptText',
-  'filename','personality','appearance','wardrobe','evolution','continuityNotes','behavior',
-  'bodyDescription','sourceText','contextSummary','request','videoPrompt','objective','task',
-  'genre','category','role','capabilities','sceneNames','productionNotes','dialogue','events',
-  'structuredPrompt','cameraPrompt','locationDescription','wardrobeNotes','lightingNotes','shotType','cameraAngle',
-  'cameraMovement','environment','worldDescription','tags','keywords','language','speaker','transcript','transcription',
-  'notes','contentSummary','keyPoints','lastFrameNotes','fileText','documentText','documentContent','extractedText','extractedContent','plainText','textContent','markdown','ocrText','storyboardText','storyboard','scenes','shots','shotList','frames','segments','sceneDescription','generationPrompt','generationMetadata','editSummary','changeSummary','editOperations','operations','changes','transcriptText','changeType','version','narrativeEvents','temporaryVisualChanges','permanentIdentityChanges','proposedIdentity','evidence','evidenceMessageIds','after','result','outputs','metadata'
+  'title','name','content','text','description','visualIdentity','referenceImageAnalysis','referenceImagePrompt','logline','theme','style','aspectRatio','targetDuration','synopsis','summary','promptText',
+  'prompt','negativePrompt','filename','mimeType','personality','appearance','wardrobe','evolution','continuityNotes','behavior',
+  'bodyDescription','sourceText','contextSummary','request','videoPrompt','objective','task','status','error','providerError',
+  'genre','category','role','capabilities','sceneNames','productionNotes','dialogue','events','type','entityType','entityId',
+  'structuredPrompt','cameraPrompt','cameraPreset','cameraStyle','lightingStyle','locationDescription','wardrobeNotes','lightingNotes','shotType','cameraAngle',
+  'cameraMovement','environment','worldDescription','architecturalDescription','geographicDescription','lighting','weather','currentState','visualStyle','permanentObjects','approvedStateUpdates','atmosphere','timeOfDay','era',
+  'tags','keywords','language','speaker','transcript','transcription',
+  'notes','contentSummary','keyPoints','lastFrameNotes','fileText','documentText','documentContent','extractedText','extractedContent','plainText','textContent','markdown','ocrText','storyboardText','storyboard','scenes','shots','shotList','frames','segments','sceneDescription','generationPrompt','generationMetadata','editSummary','changeSummary','editOperations','operations','changes','transcriptText',
+  'reason','source','sceneId','sequenceId','clips','videoTracks','audioTracks','visualEdits','subtitles','tracks',
+  'provider','providerId','model','resolution','quality','localRuntime','strategy','durationSeconds',
+  'systemPrompt','instructions','tone','backstory','members','agents','goal','workflow','agentId','finalAnswer','calls','steps','rounds',
+  'models','winner','winnerModel','criteria','scores','memoryType','scope','priority','importance','characterId','facts','details',
+  'changeType','version','narrativeEvents','temporaryVisualChanges','permanentIdentityChanges','proposedIdentity','evidence','evidenceMessageIds','revertsVersionId','revertedBy','sourceSuggestionId','after','result','outputs','metadata'
 ];
+function shouldIndexRecord(collection, record) {
+  if (!record || typeof record.id !== 'string' || !record.id) return false;
+  if (collection === 'narrativeSuggestions') return false;
+  if (record.deleted === true || record.archived === true) return false;
+  if (collection === 'characterVersions' && (Boolean(record.revertedBy) || record.changeType === 'revert')) return false;
+  return true;
+}
 function contentOf(record) {
   const parts = [];
   for (const field of CONTENT_FIELDS) {
@@ -191,14 +204,42 @@ export async function createVectorIndexService({
     finally { if (queryInFlight.get(key) === pending) queryInFlight.delete(key); }
   };
 
-  const indexProject = async (projectId, snapshot) => withProjectLock(projectId, async () => {
+  const embedPending = async pending => {
+    let indexed = 0, failed = 0, dimension = null;
+    for (const document of Object.values(state.documents)) {
+      if (document.model === modelKey && Array.isArray(document.vector)) { dimension = document.vector.length; break; }
+    }
+    for (let offset = 0; offset < pending.length; offset += batchLimit) {
+      const batch = pending.slice(offset, offset + batchLimit);
+      try {
+        const vectors = await embed(batch.map(item => item.content));
+        if (!Array.isArray(vectors) || vectors.length !== batch.length) throw new Error('Lote de embeddings incompleto.');
+        const expected = dimension || vectors[0]?.length || null;
+        if (vectors.some(vector => !validateVector(vector, expected))) throw new Error('Dimensões ou valores de embeddings inválidos.');
+        batch.forEach((item, index) => {
+          state.documents[item.id] = {
+            projectId: item.projectId, collection: item.collection, recordId: item.recordId, recordKey: item.recordKey,
+            chunkIndex: item.chunkIndex, chunkCount: item.chunkCount, content: item.content,
+            hash: item.hash, vector: vectors[index], model: modelKey, indexedAt: new Date().toISOString()
+          };
+          indexed++;
+        });
+        dimension = expected;
+      } catch {
+        failed += batch.length;
+      }
+    }
+    return { indexed, failed };
+  };
+
+  const indexProjectUnlocked = async (projectId, snapshot) => {
     const entries = [];
     const activeRecords = new Set();
     let recordMetadataChanged = false;
     for (const [collection, records] of Object.entries(snapshot?.collections || {})) {
       if (collection === 'narrativeSuggestions') continue;
       for (const record of records || []) {
-        if (!record || typeof record.id !== 'string' || !record.id) continue;
+        if (!shouldIndexRecord(collection, record)) continue;
         const content = contentOf(record);
         if (!content.trim()) continue;
         const recordKey = recordKeyFor(projectId, collection, record.id);
@@ -240,39 +281,93 @@ export async function createVectorIndexService({
         pending.push(item);
       }
     }
-    let indexed = 0, failed = 0, dimension = null;
-    for (const document of Object.values(state.documents)) {
-      if (document.model === modelKey && Array.isArray(document.vector)) { dimension = document.vector.length; break; }
-    }
-    for (let offset = 0; offset < pending.length; offset += batchLimit) {
-      const batch = pending.slice(offset, offset + batchLimit);
-      try {
-        const vectors = await embed(batch.map(item => item.content));
-        if (!Array.isArray(vectors) || vectors.length !== batch.length) throw new Error('Lote de embeddings incompleto.');
-        const expected = dimension || vectors[0]?.length || null;
-        if (vectors.some(vector => !validateVector(vector, expected))) throw new Error('Dimensões ou valores de embeddings inválidos.');
-        batch.forEach((item, index) => {
-          state.documents[item.id] = {
-            projectId, collection: item.collection, recordId: item.recordId, recordKey: item.recordKey,
-            chunkIndex: item.chunkIndex, chunkCount: item.chunkCount, content: item.content,
-            hash: item.hash, vector: vectors[index], model: modelKey, indexedAt: new Date().toISOString()
-          };
-          indexed++;
-        });
-        dimension = expected;
-        dirty = true;
-      } catch {
-        failed += batch.length;
-      }
-    }
+    const { indexed, failed } = await embedPending(pending);
     if (dirty || indexed) markDirty();
     if (mutationVersion > persistedVersion) await persist();
     recovery = { ...recovery, corrupt: false, reason: recovery.migrated ? recovery.reason : null };
     const indexedRecords = new Set(pending.filter(item => state.documents[item.id]?.model === modelKey).map(item => item.recordKey)).size;
-    return { indexed, indexedRecords, unchanged, failed, pending: failed, removed, recovered: recovery.recovered, chunks: entries.length };
+    return { mode: 'full', indexed, indexedRecords, unchanged, failed, pending: failed, removed, recovered: recovery.recovered, chunks: entries.length };
+  };
+
+  const indexProject = async (projectId, snapshot) => withProjectLock(projectId, () => indexProjectUnlocked(projectId, snapshot));
+
+  const applyChanges = async (projectId, snapshot, changes = []) => withProjectLock(projectId, async () => {
+    const modelMismatch = Object.values(state.documents).some(doc => doc.projectId === projectId && doc.model !== modelKey);
+    if (!Array.isArray(changes) || !changes.length || modelMismatch) {
+      return indexProjectUnlocked(projectId, snapshot);
+    }
+    const touched = new Map();
+    for (const change of changes) {
+      if (!change || typeof change.collection !== 'string' || typeof change.id !== 'string' || !change.id) continue;
+      touched.set(recordKeyFor(projectId, change.collection, change.id), {
+        collection: change.collection,
+        id: change.id,
+        deleted: Boolean(change.deleted),
+      });
+    }
+    if (!touched.size) {
+      return { mode: 'incremental', indexed: 0, indexedRecords: 0, unchanged: 0, failed: 0, pending: 0, removed: 0, recovered: recovery.recovered, chunks: 0 };
+    }
+
+    const pending = [];
+    let removed = 0, unchanged = 0, dirty = false, touchedChunks = 0;
+    for (const [recordKey, item] of touched) {
+      const records = Array.isArray(snapshot?.collections?.[item.collection]) ? snapshot.collections[item.collection] : [];
+      const record = item.deleted ? null : records.find(entry => entry && entry.id === item.id);
+      const content = !item.deleted && shouldIndexRecord(item.collection, record) ? contentOf(record) : '';
+      if (item.deleted || !record || !content.trim()) {
+        for (const [docId, doc] of Object.entries(state.documents)) {
+          if (doc.projectId === projectId && doc.recordKey === recordKey) {
+            delete state.documents[docId];
+            removed++;
+            dirty = true;
+          }
+        }
+        if (Object.prototype.hasOwnProperty.call(state.records, recordKey)) {
+          delete state.records[recordKey];
+          dirty = true;
+        }
+        continue;
+      }
+
+      if (JSON.stringify(state.records[recordKey]) !== JSON.stringify(record)) dirty = true;
+      state.records[recordKey] = record;
+      const chunks = chunkContent(content, chunkSize, overlap);
+      touchedChunks += chunks.length;
+      const nextChunkIds = new Set();
+      chunks.forEach((chunk, chunkIndex) => {
+        const id = recordKey + '#chunk:' + chunkIndex;
+        nextChunkIds.add(id);
+        const chunkHash = hash(chunk);
+        const old = state.documents[id];
+        if (old?.hash === chunkHash && old.projectId === projectId && old.model === modelKey && Array.isArray(old.vector)) {
+          unchanged++;
+        } else {
+          if (old) { delete state.documents[id]; removed++; dirty = true; }
+          pending.push({
+            id, recordKey, projectId, collection: item.collection, recordId: record.id,
+            chunkIndex, chunkCount: chunks.length, content: chunk, hash: chunkHash, record
+          });
+        }
+      });
+      for (const [docId, doc] of Object.entries(state.documents)) {
+        if (doc.projectId === projectId && doc.recordKey === recordKey && !nextChunkIds.has(docId)) {
+          delete state.documents[docId];
+          removed++;
+          dirty = true;
+        }
+      }
+    }
+
+    const { indexed, failed } = await embedPending(pending);
+    if (dirty || indexed) markDirty();
+    if (mutationVersion > persistedVersion) await persist();
+    recovery = { ...recovery, corrupt: false, reason: recovery.migrated ? recovery.reason : null };
+    const indexedRecords = new Set(pending.filter(item => state.documents[item.id]?.model === modelKey).map(item => item.recordKey)).size;
+    return { mode: 'incremental', indexed, indexedRecords, unchanged, failed, pending: failed, removed, recovered: recovery.recovered, chunks: touchedChunks };
   });
 
-  const removeRecords = async (projectId, collection, ids) => {
+  const removeRecordsUnlocked = (projectId, collection, ids) => {
     let removed = 0, recordsRemoved = 0;
     for (const recordId of ids || []) {
       const recordKey = recordKeyFor(projectId, collection, recordId);
@@ -281,12 +376,17 @@ export async function createVectorIndexService({
       }
       if (Object.prototype.hasOwnProperty.call(state.records, recordKey)) { delete state.records[recordKey]; recordsRemoved++; }
     }
-    if (removed || recordsRemoved) markDirty();
-    if (mutationVersion > persistedVersion) await persist();
     return { removed, recordsRemoved };
   };
 
-  const removeProject = async projectId => {
+  const removeRecords = async (projectId, collection, ids) => withProjectLock(projectId, async () => {
+    const result = removeRecordsUnlocked(projectId, collection, ids);
+    if (result.removed || result.recordsRemoved) markDirty();
+    if (mutationVersion > persistedVersion) await persist();
+    return result;
+  });
+
+  const removeProjectUnlocked = projectId => {
     let removed = 0, recordsRemoved = 0;
     for (const [key, document] of Object.entries(state.documents)) {
       if (document.projectId === projectId) { delete state.documents[key]; removed++; }
@@ -294,9 +394,61 @@ export async function createVectorIndexService({
     for (const key of Object.keys(state.records)) {
       if (key.startsWith(JSON.stringify([projectId]).slice(0, -1) + ',')) { delete state.records[key]; recordsRemoved++; }
     }
-    if (removed || recordsRemoved) { markDirty(); await persist(); }
     return { removed, recordsRemoved };
   };
+
+  const removeProject = async projectId => withProjectLock(projectId, async () => {
+    const result = removeProjectUnlocked(projectId);
+    if (result.removed || result.recordsRemoved) { markDirty(); await persist(); }
+    return result;
+  });
+
+  const cleanupProject = async (projectId, snapshot) => withProjectLock(projectId, async () => {
+    const validRecordKeys = new Set();
+    for (const [collection, records] of Object.entries(snapshot?.collections || {})) {
+      for (const record of records || []) {
+        if (!shouldIndexRecord(collection, record)) continue;
+        if (!contentOf(record).trim()) continue;
+        validRecordKeys.add(recordKeyFor(projectId, collection, record.id));
+      }
+    }
+    let removed = 0, recordsRemoved = 0;
+    for (const [docId, doc] of Object.entries(state.documents)) {
+      if (doc.projectId === projectId && (!validRecordKeys.has(doc.recordKey) || doc.model !== modelKey)) {
+        delete state.documents[docId];
+        removed++;
+      }
+    }
+    const projectRecordPrefix = JSON.stringify([projectId]).slice(0, -1) + ',';
+    for (const recordKey of Object.keys(state.records)) {
+      if (recordKey.startsWith(projectRecordPrefix) && !validRecordKeys.has(recordKey)) {
+        delete state.records[recordKey];
+        recordsRemoved++;
+      }
+    }
+    if (removed || recordsRemoved) { markDirty(); await persist(); }
+    return { removed, recordsRemoved };
+  });
+
+  const rebuildProject = async (projectId, snapshot, { clearQueryCache = false } = {}) => withProjectLock(projectId, async () => {
+    const cleared = removeProjectUnlocked(projectId);
+    let clearedQueryCache = 0;
+    if (clearQueryCache) {
+      clearedQueryCache = Object.keys(state.queryCache).length;
+      state.queryCache = {};
+    }
+    if (cleared.removed || cleared.recordsRemoved || clearedQueryCache) markDirty();
+    const result = await indexProjectUnlocked(projectId, snapshot);
+    if (mutationVersion > persistedVersion) await persist();
+    return {
+      ...result,
+      mode: 'rebuild',
+      rebuilt: true,
+      clearedChunks: cleared.removed,
+      clearedRecords: cleared.recordsRemoved,
+      clearedQueryCache,
+    };
+  });
 
   const search = async (projectId, query, lexical = [], limit = 14) => {
     let queryVector = null, cacheHit = false, dimensionMismatch = false;
@@ -375,12 +527,18 @@ export async function createVectorIndexService({
   };
 
   return {
-    indexProject, removeRecords, removeProject, search,
+    indexProject, applyChanges, cleanupProject, rebuildProject, removeRecords, removeProject, search,
     stats: projectId => {
       const documents = Object.values(state.documents).filter(document => !projectId || document.projectId === projectId);
       const records = new Set(documents.map(document => document.recordKey));
+      const collections = {};
+      for (const doc of documents) {
+        collections[doc.collection] ||= new Set();
+        collections[doc.collection].add(doc.recordId);
+      }
       return {
         documents: records.size, chunks: documents.length,
+        collections: Object.fromEntries(Object.entries(collections).map(([name, ids]) => [name, ids.size])),
         models: [...new Set(documents.map(document => document.model))],
         dimensions: [...new Set(documents.map(document => document.vector?.length).filter(Boolean))],
         queryCacheEntries: Object.keys(state.queryCache).length, recovery

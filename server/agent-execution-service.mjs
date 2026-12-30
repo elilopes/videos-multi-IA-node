@@ -8,7 +8,21 @@ const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 const clone=value=>JSON.parse(JSON.stringify(value));
 const safeError=error=>String(error?.message||error||'Unknown error').slice(0,2000);
 
-export function createAgentExecutionService({filePath,adapter,tools,authorize,now=()=>new Date().toISOString(),maxRounds=12,maxCalls=40,maxParallel=4,maxRuntimeMs=10*60*1000}={}){
+function hasToolResultInMessages(messages,callId){
+ for(const message of messages||[]){
+  if(!message||typeof message!=='object')continue;
+  if(message.role==='tool'&&message.tool_call_id===callId)return true;
+  if(Array.isArray(message.content)){
+   if(message.content.some(block=>block&&block.type==='tool_result'&&block.tool_use_id===callId))return true;
+  }
+  if(Array.isArray(message.parts)){
+   if(message.parts.some(part=>part?.functionResponse?.id===callId))return true;
+  }
+ }
+ return false;
+}
+
+export function createAgentExecutionService({filePath,adapter,tools,authorize,inspectCall=null,now=()=>new Date().toISOString(),maxRounds=12,maxCalls=40,maxParallel=4,maxRuntimeMs=10*60*1000}={}){
  if(!filePath||!adapter?.request||!Array.isArray(tools)||typeof authorize!=='function')throw new TypeError('Agent execution service requires persistence, adapter, tools and authorization.');
  const registry=new Map(tools.map(tool=>[tool.id,tool]));
  const protocol=providerId=>providerId==='local'?'openai-compatible':providerId;
@@ -32,15 +46,56 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,no
   writeChain=writeChain.then(async()=>{await mkdir(path.dirname(filePath),{recursive:true});const temp=filePath+'.'+process.pid+'.tmp';await writeFile(temp,snapshot,{mode:0o600});await rename(temp,filePath);});
   return writeChain;
  }
- async function recover(){
-  try{const saved=JSON.parse(await readFile(filePath,'utf8'));if(saved?.version===1&&record(saved.executions)&&record(saved.approvals))state=saved;}
-  catch(error){if(error.code!=='ENOENT')throw new Error('Agent execution recovery failed: '+safeError(error));}
-  for(const execution of Object.values(state.executions)){
-   if(execution.status==='running'){execution.status='interrupted';execution.updatedAt=now();execution.error='Process restarted; resume requires an explicit recovery decision.';}
-   for(const call of execution.calls||[])if(call.status==='executing'){call.status='uncertain';call.error='Process restarted while tool outcome was unknown.';call.updatedAt=now();}
+ function ensureToolResultsInMessages(execution){
+  if(!Array.isArray(execution.messages))execution.messages=[];
+  for(const call of execution.calls||[]){
+   if(!['completed','failed','not_executed'].includes(call.status))continue;
+   if(hasToolResultInMessages(execution.messages,call.callId))continue;
+   const tool=registry.get(call.toolId);
+   const toolName=call.name||tool?.name||call.toolId||'tool';
+   const isError=call.status!=='completed';
+   const payload=isError
+    ?JSON.stringify({error:call.error||'Tool execution did not complete.',...(call.reconciliation?{reconciliationNote:call.reconciliation.note}:{})})
+    :JSON.stringify(call.result||{});
+   execution.messages.push(createProviderToolResult(protocol(execution.providerId),{id:call.callId,name:toolName},payload,{isError}));
   }
-  await persist();
-  return {recovered:Object.keys(state.executions).length};
+ }
+ async function tryAutoReconcileExecution(execution){
+  if(execution.status!=='interrupted')return 0;
+  let count=0;
+  for(const call of execution.calls||[]){
+   if(call.status!=='uncertain')continue;
+   if(typeof inspectCall!=='function')continue;
+   let inspection=null;
+   try{inspection=await Promise.resolve(inspectCall({execution:publicExecution(execution),call:clone(call)}));}catch{inspection=null;}
+   if(!inspection)continue;
+   const tool=registry.get(call.toolId);
+   if(['completed','accepted'].includes(inspection.status)&&record(inspection.result)&&JSON.stringify(inspection.result).length<=256*1024){
+    const note='Reconciliado automaticamente com estado autoritativo ('+inspection.status+').';
+    call.reconciliation={decision:'confirm_completed',note,decidedBy:'system-auto-recovery',decidedAt:now()};
+    call.status='completed';
+    call.result=clone(inspection.result);
+    call.error=null;
+    call.updatedAt=now();
+    count++;
+   }else if(['failed','cancelled'].includes(inspection.status)&&(inspection.job||inspection.authoritative===true)){
+    const note='Estado autoritativo observado no orquestrador: '+inspection.status+'.';
+    call.reconciliation={decision:'confirm_failed',note,decidedBy:'system-auto-recovery',decidedAt:now()};
+    call.status='failed';
+    call.error=safeError(inspection.message||'Execução autoritativa terminou sem sucesso.');
+    call.updatedAt=now();
+    count++;
+   }else if(inspection.status==='safe_retry'&&inspection.retryable===true&&(!tool||!tool.approvalRequired)){
+    const note='Operação somente leitura interrompida antes de concluir; liberada para repetição segura.';
+    call.reconciliation={decision:'confirm_not_executed',note,decidedBy:'system-auto-recovery',decidedAt:now()};
+    call.status='not_executed';
+    call.error='Execução interrompida durante consulta somente leitura; pode ser repetida com segurança.';
+    call.updatedAt=now();
+    count++;
+   }
+  }
+  ensureToolResultsInMessages(execution);
+  return count;
  }
  function publicExecution(execution){
   const copy=clone(execution);
@@ -48,7 +103,7 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,no
   return copy;
  }
  function get(id){const item=state.executions[id];return item?publicExecution(item):null;}
- function list({projectId}={}){return Object.values(state.executions).filter(item=>!projectId||item.projectId===projectId).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).map(publicExecution);}
+ function list({projectId}={}){return Object.values(state.executions).filter(item=>!projectId||item.projectId===projectId).sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||''))).map(publicExecution);}
  async function save(event){
   await persist();
   emit(event||{type:'execution.updated',at:now()});
@@ -81,21 +136,21 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,no
  async function runLoop(execution,signal){
   const started=Date.now();
   for(let round=execution.rounds;round<maxRounds;round++){
-   if(signal.aborted){execution.status='cancelled';execution.updatedAt=now();await save();return get(execution.id);}
+   if(signal.aborted){execution.status='cancelled';execution.resumable=false;execution.updatedAt=now();await save();return get(execution.id);}
    if(Date.now()-started>maxRuntimeMs){execution.status='failed';execution.error='Agent execution time limit exceeded.';execution.updatedAt=now();await save();return get(execution.id);}
    if(JSON.stringify(execution.messages).length>1024*1024){execution.status='failed';execution.error='Agent conversation context exceeded 1 MiB.';execution.updatedAt=now();await save();return get(execution.id);}
-   execution.rounds=round+1;await save();
-   if(signal.aborted){execution.status='cancelled';execution.updatedAt=now();await save();return get(execution.id);}
+   execution.rounds=round+1;execution.resumable=false;await save();
+   if(signal.aborted){execution.status='cancelled';execution.resumable=false;execution.updatedAt=now();await save();return get(execution.id);}
    const definitions=definitionsFor(execution);
    let parsed;
    try {
     const response=await adapter.request({providerId:execution.providerId,model:execution.model,messages:execution.messages,tools:buildProviderToolDefinitions(protocol(execution.providerId),definitions),signal,maxTokens:execution.maxTokens,temperature:execution.temperature});
     parsed=parseProviderToolResponse(protocol(execution.providerId),response,definitions);
    } catch(error) {
-    execution.status=signal.aborted?'cancelled':'failed';execution.error=safeError(error);execution.updatedAt=now();await save();return get(execution.id);
+    execution.status=signal.aborted?'cancelled':'failed';execution.resumable=false;execution.error=safeError(error);execution.updatedAt=now();await save();return get(execution.id);
    }
    execution.messages.push(parsed.assistantMessage);
-   if(!parsed.calls.length){execution.status='completed';execution.finalAnswer=parsed.content;execution.updatedAt=now();await save();return get(execution.id);}
+   if(!parsed.calls.length){execution.status='completed';execution.resumable=false;execution.error=null;execution.finalAnswer=parsed.content;execution.updatedAt=now();await save();return get(execution.id);}
    const calls=validateProviderToolCalls(parsed.calls,definitions,{maxCalls:Math.min(8,maxCalls-execution.totalCalls)}).map((call,index)=>({...call,id:execution.providerId==='gemini'?call.id+'-'+execution.rounds+'-'+index:call.id,toolId:definitions.find(item=>item.name===call.name).id}));
    execution.totalCalls+=calls.length;
    const pending=[];
@@ -109,7 +164,7 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,no
     }else pending.push(item);
    }
    if(pending.some(item=>item.approvalId)){
-    execution.pendingCalls=pending;execution.status='pending_approval';execution.updatedAt=now();await save();return get(execution.id);
+    execution.pendingCalls=pending;execution.status='pending_approval';execution.resumable=false;execution.updatedAt=now();await save();return get(execution.id);
    }
    for(let i=0;i<pending.length;i+=maxParallel){
     const batch=pending.slice(i,i+maxParallel);
@@ -117,11 +172,59 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,no
       try{return {call,result:await executeCall(execution,call,signal)};}
       catch(error){return {call,error};}
     }));
-    for(const item of results)execution.messages.push(createProviderToolResult(protocol(execution.providerId),{id:item.call.callId,name:item.call.name},JSON.stringify(item.error?{error:safeError(item.error)}:item.result),{isError:Boolean(item.error)}));
+    for(const item of results){
+     if(!hasToolResultInMessages(execution.messages,item.call.callId)){
+      execution.messages.push(createProviderToolResult(protocol(execution.providerId),{id:item.call.callId,name:item.call.name},JSON.stringify(item.error?{error:safeError(item.error)}:item.result),{isError:Boolean(item.error)}));
+     }
+    }
    }
    await save();
   }
-  execution.status='failed';execution.error='Agent round limit exceeded.';execution.updatedAt=now();await save();return get(execution.id);
+  execution.status='failed';execution.resumable=false;execution.error='Agent round limit exceeded.';execution.updatedAt=now();await save();return get(execution.id);
+ }
+ async function resume(id,actorId){
+  const execution=state.executions[id];
+  if(!execution)throw fail('Execution not found.',404);
+  if(String(actorId)!==execution.actorId)throw fail('Execution actor mismatch.',403);
+  if(execution.status==='cancelled')throw fail('Cancelled executions cannot be resumed.',409);
+  if(execution.status==='completed')throw fail('Execution is already completed.',409);
+  if(['running','pending_approval'].includes(execution.status))throw fail('Execution cannot be resumed in status '+execution.status+'.',409);
+  if((execution.calls||[]).some(item=>item.status==='uncertain'))throw fail('Uncertain operations must be reconciled before resuming.',409);
+  if((execution.pendingCalls||[]).some(item=>item.approvalId))throw fail('Pending approvals must be decided before resuming.',409);
+  ensureToolResultsInMessages(execution);
+  execution.status='running';execution.resumable=false;execution.error=null;execution.updatedAt=now();
+  const controller=new AbortController();controllers.set(execution.id,controller);
+  await save();
+  try{return await runLoop(execution,controller.signal);}finally{controllers.delete(execution.id);}
+ }
+ async function recover({autoReconcile=true,autoResume=false}={}){
+  try{const saved=JSON.parse(await readFile(filePath,'utf8'));if(saved?.version===1&&record(saved.executions)&&record(saved.approvals))state=saved;}
+  catch(error){if(error.code!=='ENOENT')throw new Error('Agent execution recovery failed: '+safeError(error));}
+  let autoReconciled=0;
+  const resumableIds=[];
+  for(const execution of Object.values(state.executions)){
+   if(execution.status==='running'){execution.status='interrupted';execution.updatedAt=now();execution.error='Process restarted; resume requires an explicit recovery decision.';}
+   for(const call of execution.calls||[])if(call.status==='executing'){call.status='uncertain';call.error='Process restarted while tool outcome was unknown.';call.updatedAt=now();}
+   if(execution.status==='interrupted'){
+    if(autoReconcile)autoReconciled+=await tryAutoReconcileExecution(execution);
+    const hasUncertain=(execution.calls||[]).some(item=>item.status==='uncertain');
+    const hasPendingApproval=(execution.pendingCalls||[]).some(item=>item.approvalId);
+    execution.resumable=!hasUncertain&&!hasPendingApproval;
+    if(execution.resumable){
+     resumableIds.push(execution.id);
+     if(autoReconciled>0)execution.error='Operações incertas reconciliadas automaticamente; execução pronta para retomada segura.';
+    }
+   }else{
+    execution.resumable=false;
+   }
+  }
+  await persist();
+  if(autoResume==='await'){
+   for(const id of resumableIds){await resume(id,state.executions[id].actorId).catch(()=>{});}
+  }else if(autoResume===true){
+   for(const id of resumableIds){void resume(id,state.executions[id].actorId).catch(()=>{});}
+  }
+  return {recovered:Object.keys(state.executions).length,autoReconciled,resumableIds};
  }
  async function start(input){
   if(!record(input)||!['openai','openai-compatible','gemini','claude','local'].includes(input.providerId)||typeof input.model!=='string'||!input.model||!Array.isArray(input.messages)||!input.messages.length)throw fail('Invalid agent execution request.');
@@ -129,7 +232,7 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,no
   const allowedToolIds=[...new Set(Array.isArray(input.allowedToolIds)?input.allowedToolIds:[])];
   if(!allowedToolIds.length||allowedToolIds.length>64||allowedToolIds.some(id=>!registry.has(id)))throw fail('Agent tool allowlist is invalid.',403);
   for(const toolId of allowedToolIds){const tool=registry.get(toolId);await authorize({actorId:input.actorId,agentId:input.agentId,projectId,toolId,permission:tool.permission,operation:tool.operation||toolId,approvalGranted:false,phase:'preflight'});}
-  const id=randomUUID(),execution={id,actorId:String(input.actorId),agentId:String(input.agentId||'default'),projectId,providerId:input.providerId,model:input.model,allowedToolIds,messages:clone(input.messages),systemPrompt:String(input.systemPrompt||''),status:'running',calls:[],pendingCalls:[],rounds:0,totalCalls:0,maxTokens:Math.max(256,Math.min(8192,Number(input.maxTokens)||4096)),temperature:Math.max(0,Math.min(2,Number(input.temperature)||0.2)),createdAt:now(),updatedAt:now()};
+  const id=randomUUID(),execution={id,actorId:String(input.actorId),agentId:String(input.agentId||'default'),projectId,providerId:input.providerId,model:input.model,allowedToolIds,messages:clone(input.messages),systemPrompt:String(input.systemPrompt||''),status:'running',resumable:false,calls:[],pendingCalls:[],rounds:0,totalCalls:0,maxTokens:Math.max(256,Math.min(8192,Number(input.maxTokens)||4096)),temperature:Math.max(0,Math.min(2,Number(input.temperature)||0.2)),createdAt:now(),updatedAt:now()};
   if(execution.systemPrompt)execution.messages.unshift({role:'system',content:execution.systemPrompt});
   if(JSON.stringify(execution.messages).length>512*1024)throw fail('Agent context exceeds 512 KiB.',413);
   state.executions[id]=execution;const controller=new AbortController();controllers.set(id,controller);await save();
@@ -150,10 +253,10 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,no
     await authorize({actorId:execution.actorId,agentId:execution.agentId,projectId:execution.projectId,toolId:call.toolId,permission:registry.get(call.toolId).permission,operation:registry.get(call.toolId).operation||call.toolId,approvalGranted:true,phase:'execute'});
     call.approvalGranted=true;
     const result=await executeCall(execution,call,controller.signal);
-    execution.messages.push(createProviderToolResult(protocol(execution.providerId),{id:call.callId,name:call.name},JSON.stringify(result)));
+    if(!hasToolResultInMessages(execution.messages,call.callId))execution.messages.push(createProviderToolResult(protocol(execution.providerId),{id:call.callId,name:call.name},JSON.stringify(result)));
    }else{
     const entry={callId:call.callId,toolId:call.toolId,status:'rejected',error:'Human approval rejected.',updatedAt:now()};execution.calls.push(entry);
-    execution.messages.push(createProviderToolResult(protocol(execution.providerId),{id:call.callId,name:call.name},'Human approval rejected.',{isError:true}));
+    if(!hasToolResultInMessages(execution.messages,call.callId))execution.messages.push(createProviderToolResult(protocol(execution.providerId),{id:call.callId,name:call.name},'Human approval rejected.',{isError:true}));
    }
    execution.pendingCalls=execution.pendingCalls.filter(item=>item.approvalId!==approvalId);
    if(execution.pendingCalls.some(item=>item.approvalId)){execution.status='pending_approval';await save();return get(execution.id);}
@@ -161,7 +264,11 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,no
    for(let i=0;i<ready.length;i+=maxParallel){
     const batch=ready.slice(i,i+maxParallel);
     const results=await Promise.all(batch.map(async item=>{try{return {item,result:await executeCall(execution,item,controller.signal)};}catch(error){return {item,error};}}));
-    for(const item of results)execution.messages.push(createProviderToolResult(protocol(execution.providerId),{id:item.item.callId,name:item.item.name},JSON.stringify(item.error?{error:safeError(item.error)}:item.result),{isError:Boolean(item.error)}));
+    for(const item of results){
+     if(!hasToolResultInMessages(execution.messages,item.item.callId)){
+      execution.messages.push(createProviderToolResult(protocol(execution.providerId),{id:item.item.callId,name:item.item.name},JSON.stringify(item.error?{error:safeError(item.error)}:item.result),{isError:Boolean(item.error)}));
+     }
+    }
    }
    execution.status='running';await save();return await runLoop(execution,controller.signal);
   }catch(error){execution.status='failed';execution.error=safeError(error);execution.updatedAt=now();await save();throw error;}
@@ -190,10 +297,16 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,no
   else call.error=decision==='confirm_not_executed'?'Administrator confirmed that the operation was not executed.':'Administrator confirmed that the operation failed.';
   call.updatedAt=now();
   const payload=decision==='confirm_completed'?result:{error:call.error,reconciliationNote:explanation};
-  execution.messages.push(createProviderToolResult(protocol(execution.providerId),{id:call.callId,name:call.name||tool.name},JSON.stringify(payload),{isError:decision!=='confirm_completed'}));
+  if(!hasToolResultInMessages(execution.messages,call.callId)){
+   execution.messages.push(createProviderToolResult(protocol(execution.providerId),{id:call.callId,name:call.name||tool.name},JSON.stringify(payload),{isError:decision!=='confirm_completed'}));
+  }
+  ensureToolResultsInMessages(execution);
+  const stillUncertain=(execution.calls||[]).some(item=>item.status==='uncertain');
+  const stillPendingApproval=Boolean(execution.pendingCalls?.some(item=>item.approvalId));
+  execution.resumable=execution.status==='interrupted'&&!stillUncertain&&!stillPendingApproval;
   await save();
-  if(!(execution.calls||[]).some(item=>item.status==='uncertain')&&execution.status==='interrupted'&&!execution.pendingCalls?.some(item=>item.approvalId)){
-   execution.status='running';execution.error=null;execution.updatedAt=now();
+  if(execution.resumable){
+   execution.status='running';execution.resumable=false;execution.error=null;execution.updatedAt=now();
    const controller=new AbortController();controllers.set(execution.id,controller);
    try{return await runLoop(execution,controller.signal);}finally{controllers.delete(execution.id);}
   }
@@ -204,9 +317,9 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,no
   if(String(actorId)!==execution.actorId)throw fail('Execution actor mismatch.',403);
   if(['completed','failed','cancelled'].includes(execution.status))return get(id);
   controllers.get(id)?.abort();
-  execution.status='cancelled';execution.updatedAt=now();execution.pendingCalls=[];
+  execution.status='cancelled';execution.resumable=false;execution.updatedAt=now();execution.pendingCalls=[];
   for(const approval of Object.values(state.approvals))if(approval.executionId===id&&approval.status==='pending'){approval.status='cancelled';approval.updatedAt=now();}
   await save();return get(id);
  }
- return {recover,start,get,list,listUncertain,reconcile,cancel,decideApproval,subscribe,close:()=>Promise.allSettled([...controllers.keys()].map(id=>cancel(id,state.executions[id].actorId)))};
+ return {recover,start,resume,get,list,listUncertain,reconcile,cancel,decideApproval,subscribe,close:()=>Promise.allSettled([...controllers.keys()].map(id=>cancel(id,state.executions[id].actorId)))};
 }

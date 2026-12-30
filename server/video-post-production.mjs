@@ -210,12 +210,14 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
   const timelineEnd=timelineDuration;
   for(let i=0;i<audioData.length;i++){
    const {track,media,inputIndex}=audioData[i],start=number(track.startAt,0,0,timelineEnd);
+   const trimStart=number(track.trimStart,0,0,Math.max(0,media.duration-.05));
+   const maxTrackDuration=Math.max(.05,media.duration-trimStart);
    const rawTrackDuration=Number(track.duration);
-   const requestedDuration=(!Number.isFinite(rawTrackDuration)||rawTrackDuration<=0)?media.duration:rawTrackDuration;
-   const duration=number(requestedDuration,media.duration,.05,media.duration);
+   const requestedDuration=(!Number.isFinite(rawTrackDuration)||rawTrackDuration<=0)?maxTrackDuration:rawTrackDuration;
+   const duration=number(requestedDuration,maxTrackDuration,.05,maxTrackDuration);
    const actual=Math.min(duration,timelineEnd-start);if(actual<=0)continue;
    const gain=number(track.gain,100,0,200)/100,fadeIn=number(track.fadeIn,0,0,actual/2),fadeOut=number(track.fadeOut,0,0,actual/2),label='atrack'+i;
-   let chain='['+inputIndex+':a:0]atrim=duration='+actual.toFixed(3)+',asetpts=PTS-STARTPTS,aformat=sample_rates=48000:channel_layouts=stereo,volume='+gain.toFixed(3);
+   let chain='['+inputIndex+':a:0]atrim=start='+trimStart.toFixed(3)+':duration='+actual.toFixed(3)+',asetpts=PTS-STARTPTS,aformat=sample_rates=48000:channel_layouts=stereo,volume='+gain.toFixed(3);
    if(fadeIn>0)chain+=',afade=t=in:st=0:d='+fadeIn.toFixed(3);
    if(fadeOut>0)chain+=',afade=t=out:st='+Math.max(0,actual-fadeOut).toFixed(3)+':d='+fadeOut.toFixed(3);
    chain+=',adelay='+Math.round(start*1000)+'|'+Math.round(start*1000)+'['+label+']';filters.push(chain);audioLabels.push(label);

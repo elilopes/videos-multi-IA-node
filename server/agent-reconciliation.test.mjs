@@ -30,3 +30,75 @@ test('does not accept unverified completion results or unauthorized actors',asyn
   await assert.rejects(service.reconcile({executionId:'e',callId:'c',actorId:'admin',decision:'confirm_completed',result:null,note:'No authoritative result'}),/verified JSON result/i);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('recover safely auto-reconciles authoritative and read-only calls, resumes interrupted runs, and blocks ambiguous or cancelled runs',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-auto-recover-')),file=path.join(dir,'executions.json');
+ const videoTool={id:'video.submit',name:'video_submit',permission:'video:write',approvalRequired:true,parameters:{type:'object',properties:{prompt:{type:'string'}},required:['prompt']},execute:async()=>({videoId:'v1'})};
+ const inspectCall=({execution,call})=>{
+  if(execution.id==='exec-safe'&&call.callId==='call-video')return {status:'completed',result:{videoId:'v1',status:'succeeded'}};
+  if(execution.id==='exec-safe'&&call.callId==='call-search')return {status:'safe_retry',retryable:true};
+  if(execution.id==='exec-ambiguous'&&call.callId==='call-unknown')return {status:'not_found',message:'No authoritative record.'};
+  return {status:'manual_review_required'};
+ };
+ const adapter={request:async({messages})=>messages.some(item=>item.role==='tool')?finalResponse('resumed cleanly'):finalResponse('no tool seen')};
+ const service=createAgentExecutionService({filePath:file,adapter,tools:[tool,videoTool],inspectCall,authorize:async()=>true});
+ try{
+  await writeFile(file,JSON.stringify({version:1,executions:{
+   'exec-safe':{
+    id:'exec-safe',actorId:'admin',agentId:'default',projectId:'p1',providerId:'openai',model:'m',
+    allowedToolIds:['project.search','video.submit'],
+    messages:[
+     {role:'user',content:'generate'},
+     {role:'assistant',content:null,tool_calls:[
+      {id:'call-done-before-crash',type:'function',function:{name:'project_search',arguments:'{"query":"x"}'}},
+      {id:'call-search',type:'function',function:{name:'project_search',arguments:'{"query":"y"}'}},
+      {id:'call-video',type:'function',function:{name:'video_submit',arguments:'{"prompt":"test"}'}}
+     ]}
+    ],
+    systemPrompt:'',status:'running',
+    calls:[
+     {callId:'call-done-before-crash',toolId:'project.search',name:'project_search',args:{query:'x'},status:'completed',result:{found:true}},
+     {callId:'call-search',toolId:'project.search',name:'project_search',args:{query:'y'},status:'executing'},
+     {callId:'call-video',toolId:'video.submit',name:'video_submit',args:{prompt:'test'},status:'executing'}
+    ],
+    pendingCalls:[],rounds:1,totalCalls:3,createdAt:'2026-01-01T00:00:00.000Z',updatedAt:'2026-01-01T00:00:00.000Z'
+   },
+   'exec-ambiguous':{
+    id:'exec-ambiguous',actorId:'admin',agentId:'default',projectId:'p1',providerId:'openai',model:'m',
+    allowedToolIds:['video.submit'],
+    messages:[{role:'user',content:'submit'},{role:'assistant',content:null,tool_calls:[{id:'call-unknown',type:'function',function:{name:'video_submit',arguments:'{"prompt":"z"}'}}]}],
+    systemPrompt:'',status:'running',
+    calls:[{callId:'call-unknown',toolId:'video.submit',name:'video_submit',args:{prompt:'z'},status:'executing'}],
+    pendingCalls:[],rounds:1,totalCalls:1,createdAt:'2026-01-01T00:00:00.000Z',updatedAt:'2026-01-01T00:00:00.000Z'
+   },
+   'exec-cancelled':{
+    id:'exec-cancelled',actorId:'admin',agentId:'default',projectId:'p1',providerId:'openai',model:'m',
+    allowedToolIds:['project.search'],messages:[{role:'user',content:'stop'}],
+    systemPrompt:'',status:'cancelled',calls:[],pendingCalls:[],rounds:1,totalCalls:0,createdAt:'2026-01-01T00:00:00.000Z',updatedAt:'2026-01-01T00:00:00.000Z'
+   }
+  },approvals:{}}));
+
+  const recovery=await service.recover({autoReconcile:true,autoResume:'await'});
+  assert.equal(recovery.autoReconciled,2);
+
+  // Safe execution auto-reconciled, backfilled sibling tool message, and resumed to completion
+  const safeExec=service.get('exec-safe');
+  assert.equal(safeExec.status,'completed');
+  assert.equal(safeExec.finalAnswer,'resumed cleanly');
+  assert.equal(safeExec.calls.find(c=>c.callId==='call-video').reconciliation.decidedBy,'system-auto-recovery');
+  const persisted=JSON.parse(await readFile(file,'utf8'));
+  const toolIdsInMsgs=persisted.executions['exec-safe'].messages.filter(m=>m.role==='tool').map(m=>m.tool_call_id);
+  assert.deepEqual(new Set(toolIdsInMsgs),new Set(['call-done-before-crash','call-search','call-video']));
+
+  // Ambiguous execution MUST remain interrupted with uncertain call
+  const ambiguousExec=service.get('exec-ambiguous');
+  assert.equal(ambiguousExec.status,'interrupted');
+  assert.equal(ambiguousExec.resumable,false);
+  assert.equal(ambiguousExec.calls[0].status,'uncertain');
+  await assert.rejects(service.resume('exec-ambiguous','admin'),/must be reconciled/i);
+
+  // Cancelled execution NEVER auto-resumes or manually resumes
+  assert.equal(service.get('exec-cancelled').status,'cancelled');
+  await assert.rejects(service.resume('exec-cancelled','admin'),/Cancelled executions cannot be resumed/i);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});

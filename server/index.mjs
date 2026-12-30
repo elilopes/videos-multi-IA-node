@@ -673,8 +673,8 @@ const projectData = await createProjectDataService({
   onChange: async ({ projectId, snapshot, changes, deleted }) => {
     if (!vectorIndex) return { skipped: true, reason: 'Vector index is initializing.' };
     if (deleted) return vectorIndex.removeProject(projectId);
-    let removedFromDisabled = 0;
     if (!vectorEmbeddingsEnabled) {
+      let removedFromDisabled = 0;
       const deletedByCollection = new Map();
       for (const change of Array.isArray(changes) ? changes : []) {
         if (change?.deleted && typeof change.collection === 'string' && typeof change.id === 'string') {
@@ -687,9 +687,11 @@ const projectData = await createProjectDataService({
         const outcome = await vectorIndex.removeRecords(projectId, collection, ids);
         removedFromDisabled += Number(outcome?.removed || 0);
       }
+      const cleaned = await vectorIndex.cleanupProject(projectId, snapshot).catch(() => ({ removed: 0 }));
+      removedFromDisabled += Number(cleaned?.removed || 0);
       return { skipped: true, removed: removedFromDisabled, reason: 'Configure um modelo local Transformers/GGUF de embeddings.' };
     }
-    return vectorIndex.indexProject(projectId, snapshot);
+    return vectorIndex.applyChanges(projectId, snapshot, changes);
   }
 });
 const buildContext = ({projectId,sceneId,characterIds,environmentId,includeContinuity=true,includeReferenceImages=true}) => buildNarrativeContext(projectData.snapshot(projectId),{sceneId,characterIds,environmentId,includeContinuity,includeReferenceImages});
@@ -1036,6 +1038,7 @@ const agentAdapter = createAgentProviderAdapter({ providerCall, nativeLlmRuntime
 const agentExecutionService = createAgentExecutionService({
   filePath: path.resolve(process.env.MULTIAI_AGENT_EXECUTIONS_PATH || path.join(ROOT, 'data', 'agent-executions.json')),
   adapter: agentAdapter,tools: agentCatalog.tools,
+  inspectCall: ({ execution, call }) => agentCatalog.inspectUncertain({ execution, call }),
   authorize: async ({ actorId, agentId, projectId, toolId, permission, approvalGranted, phase }) => {
     if (actorId !== 'admin-session') throw Object.assign(new Error('Agent actor is not authorized.'), { status: 403 });
     if (!projectData.projectIds().includes(projectId)) throw Object.assign(new Error('Project not found or not accessible.'), { status: 404 });
@@ -1046,7 +1049,7 @@ const agentExecutionService = createAgentExecutionService({
     return true;
   },
 });
-await agentExecutionService.recover().catch(error => process.stderr.write('Agent execution recovery failed: ' + error.message + '\n'));
+await agentExecutionService.recover({ autoReconcile: true, autoResume: true }).catch(error => process.stderr.write('Agent execution recovery failed: ' + error.message + '\n'));
 const attempts = new Map();
 const server = http.createServer(async (req, res) => {
 server.requestTimeout = 30 * 60 * 1000;
@@ -1156,7 +1159,7 @@ server.headersTimeout = 60 * 1000;
         return send(res,200,{execution,inspection});
       }catch(error){return send(res,error.status||400,{error:error.message});}
     }
-    const agentExecutionMatch = url.pathname.match(/^\/api\/agents\/executions\/([a-f0-9-]{36})(?:\/(cancel))?$/);
+    const agentExecutionMatch = url.pathname.match(/^\/api\/agents\/executions\/([a-f0-9-]{36})(?:\/(cancel|resume))?$/);
     if (agentExecutionMatch && req.method === 'GET' && !agentExecutionMatch[2]) {
       if (!authenticated(req)) return send(res, 401, { error: 'Sessão administrativa necessária.' });
       const execution = agentExecutionService.get(agentExecutionMatch[1]);
@@ -1167,6 +1170,13 @@ server.headersTimeout = 60 * 1000;
       if (!authenticated(req)) return send(res, 401, { error: 'Sessão administrativa necessária.' });
       try { return send(res, 200, { execution: await agentExecutionService.cancel(agentExecutionMatch[1], 'admin-session') }); }
       catch (error) { return send(res, error.status || 500, { error: error.message || 'Could not cancel agent execution.' }); }
+    }
+    if (agentExecutionMatch && agentExecutionMatch[2] === 'resume' && req.method === 'POST') {
+      if (!authenticated(req)) return send(res, 401, { error: 'Sessão administrativa necessária.' });
+      const current = agentExecutionService.get(agentExecutionMatch[1]);
+      if (!current || (current.projectId && !projectData.projectIds().includes(current.projectId))) return send(res, 404, { error: 'Execução não encontrada.' });
+      try { return send(res, 200, { execution: await agentExecutionService.resume(agentExecutionMatch[1], 'admin-session') }); }
+      catch (error) { return send(res, error.status || 409, { error: error.message || 'Não foi possível retomar a execução.' }); }
     }
     const agentApprovalMatch = url.pathname.match(/^\/api\/agents\/approvals\/([a-f0-9-]{36})\/decision$/);
     if (agentApprovalMatch && req.method === 'POST') {
@@ -1757,7 +1767,10 @@ server.headersTimeout = 60 * 1000;
       if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))return send(res,400,{error:'projectId inválido.'});
       const vaultState=await readVault();
       if(!process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL&&!process.env.MULTIAI_GGUF_EMBEDDING_MODEL&&!(process.env.MULTIAI_ALLOW_REMOTE_EMBEDDINGS==='true'&&vaultState.openai))return send(res,409,{error:'Configure MULTIAI_TRANSFORMERS_EMBEDDING_MODEL ou MULTIAI_GGUF_EMBEDDING_MODEL para gerar embeddings localmente. A API OpenAI só será usada quando explicitamente habilitada.'});
-      const result=await vectorIndex.indexProject(projectId,projectData.snapshot(projectId));
+      const snapshot=projectData.snapshot(projectId);
+      const result=input.mode==='incremental'
+        ? await vectorIndex.indexProject(projectId,snapshot)
+        : await vectorIndex.rebuildProject(projectId,snapshot,{clearQueryCache:input.clearQueryCache===true});
       return send(res,200,{...result,stats:vectorIndex.stats(projectId)});
     }
     if (url.pathname === '/api/project-data/vector-index' && req.method === 'GET') return send(res,200,vectorIndex.stats(url.searchParams.get('projectId')||''));
@@ -1830,6 +1843,18 @@ server.headersTimeout = 60 * 1000;
     if(narrativeRevert&&req.method==='POST'){
       try{const input=await bodyJson(req,16384);return send(res,200,await characterMemoryLifecycle.revert({projectId:String(input.projectId||''),versionId:narrativeRevert[1],reviewerId:String(input.reviewerId||'user')}));}
       catch(error){return send(res,error.status||500,{error:error.message||'Falha ao reverter memória.'});}
+    }
+    if(url.pathname==='/api/project-data/memories/cleanup'&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,65536);
+        const result=await characterMemoryLifecycle.cleanup({
+          projectId:String(input.projectId||''),
+          purgeRejectedSuggestions:input.purgeRejectedSuggestions!==false,
+          purgeRevertedVersions:input.purgeRevertedVersions===true,
+          deleteMemoryIds:Array.isArray(input.deleteMemoryIds)?input.deleteMemoryIds:[]
+        });
+        return send(res,200,result);
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao limpar registros e embeddings de memória.'});}
     }
     const memoryMatch=url.pathname.match(/^\/api\/project-data\/characters\/([a-zA-Z0-9_-]{1,128})\/memory-suggestions$/);
     if(memoryMatch&&req.method==='POST'){const input=await bodyJson(req,256*1024);return send(res,200,{suggestion:await suggestCharacterMemory({projectId:String(input.projectId||''),characterId:memoryMatch[1],providerId:input.providerId,model:input.model})});}

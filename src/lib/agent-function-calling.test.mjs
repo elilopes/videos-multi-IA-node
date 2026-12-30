@@ -44,3 +44,30 @@ test('provider adapters reject malformed arguments, oversized payloads, and unkn
  assert.throws(()=>buildProviderToolDefinitions('other',definitions),/Unsupported/);
  assert.throws(()=>createProviderToolResult('other',{id:'1',name:'tool'},'ok'),/Unsupported/);
 });
+test('getAgentToolSchemas and frontend agent-tools match all server agent-policy tools and accept audio trimStart/masks',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const {listAgentTools}=await import('../../server/agent-policy.mjs');
+ const {getAgentToolSchemas}=await import('./agent-function-calling.mjs');
+ const schemas=getAgentToolSchemas();
+ const allPermissions=['project:read','script:analyze','project:write','storyboard:write','library:write','video:generate','workflow:execute','timeline:write','timeline:restore'];
+ const policyTools=listAgentTools({permissions:allPermissions});
+ assert.equal(policyTools.length,23);
+ for(const policy of policyTools){
+  assert.ok(schemas[policy.id],`Missing schema in getAgentToolSchemas() for ${policy.id}`);
+ }
+ const frontendSource=await readFile(new URL('./agent-tools.ts',import.meta.url),'utf8');
+ for(const policy of policyTools){
+  const pattern=new RegExp(`id:\\s*'${policy.id.replace('.','\\.')}'[^\\n]*?approval:\\s*(true|false)`);
+  const match=frontendSource.match(pattern);
+  assert.ok(match,`Missing tool ${policy.id} in src/lib/agent-tools.ts`);
+  assert.equal(match[1]==='true',policy.approval,`Approval mismatch for ${policy.id}`);
+ }
+ const timelineDef=[{id:'timeline.edit',name:'timeline_edit',description:'Edit timeline',parameters:schemas['timeline.edit']}];
+ const validated=validateProviderToolCalls([{id:'tl-1',name:'timeline_edit',args:{
+  sequenceId:'seq-1',
+  clips:[{sceneId:'sc-1',duration:4}],
+  audioTracks:[{id:'tr-1',assetId:'a1',name:'Narração',kind:'narration',startAt:1.5,trimStart:0.8,duration:4,gain:110,fadeIn:0.1,fadeOut:0.2}],
+  visualEdits:[{id:'m1',kind:'mask',clipId:'c1',videoId:'v1',startAt:0.5,duration:2,x:10,y:15,width:25,height:25,strength:30}]
+ }}],timelineDef);
+ assert.equal(validated.length,1);
+});

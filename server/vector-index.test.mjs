@@ -291,3 +291,127 @@ test('embedding query cache is isolated by model identity', async () => {
     assert.deepEqual(next.stats('project-1').models, ['local-embed-v2']);
   } finally { await f.close(); }
 });
+
+test('incremental updates and deletions cover all 25 collections plus projectEvents via projectData', async () => {
+  const { createProjectDataService } = await import('./project-data.mjs');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'multiai-vector-all-'));
+  let embedInputs = [];
+  let indexRef = null;
+  const embed = async inputs => {
+    embedInputs.push(...inputs);
+    return deterministicEmbed(inputs);
+  };
+  try {
+    indexRef = await createVectorIndexService({
+      indexPath: path.join(root, 'vectors.json'),
+      embeddingModel: 'local-embed-v1',
+      embed,
+      chunkChars: 600,
+      overlapChars: 60,
+    });
+    const projectData = await createProjectDataService({
+      dataPath: path.join(root, 'projects.json'),
+      onChange: async ({ projectId, snapshot, changes, deleted }) =>
+        deleted ? indexRef.removeProject(projectId) : indexRef.applyChanges(projectId, snapshot, changes),
+    });
+
+    const allCollections = {
+      projects: [{ id: 'proj-1', name: 'Orbital Atlas', description: 'Space station film', referenceImageAnalysis: 'Orbital neon suit.' }],
+      conversations: [{ id: 'conv-1', title: 'Orbital brainstrom', summary: 'Discussing astronaut scene.' }],
+      messages: [{ id: 'msg-1', content: 'Astronaut walks across the orbital bay.' }],
+      scenes: [{ id: 'scene-1', title: 'Docking Bay', synopsis: 'Orbital shuttle arrival.' }],
+      storyboards: [{ id: 'sb-1', title: 'Docking Board', storyboardText: 'Astronaut silhouette in orbit.' }],
+      characters: [{ id: 'char-1', name: 'Commander Lia', appearance: 'White orbital suit.' }],
+      videos: [{ id: 'vid-1', prompt: 'Orbital sunrise over planet', status: 'succeeded', providerId: 'kling' }],
+      assets: [{ id: 'asset-1', filename: 'orbit-clip.mp4', mimeType: 'video/mp4', description: 'Space clip.' }],
+      files: [{ id: 'file-1', filename: 'notes.txt', plainText: 'Planet orbital telemetry notes.' }],
+      documents: [{ id: 'doc-1', title: 'Bible', extractedText: 'Orbital station architecture.' }],
+      jobs: [{ id: 'job-1', prompt: 'Astronaut helmet close-up', status: 'queued', providerId: 'veo' }],
+      memories: [{ id: 'mem-1', title: 'Rule 1', content: 'Never remove orbital helmet outside airlock.' }],
+      scripts: [{ id: 'scr-1', title: 'Act 1', sourceText: 'FADE IN: ORBITAL STATION.' }],
+      projectAssets: [{ id: 'pa-1', name: 'Rover', category: 'vehicle', description: 'Space rover.' }],
+      personas: [{ id: 'per-1', name: 'Director', role: 'Cinematography', systemPrompt: 'Keep orbital lighting realistic.' }],
+      crews: [{ id: 'crew-1', name: 'VFX Crew', goal: 'Render space debris cleanly.' }],
+      comparisons: [{ id: 'cmp-1', prompt: 'Space duel', winnerModel: 'veo-3.1', notes: 'Best orbital bloom.' }],
+      agentRuns: [{ id: 'run-1', agentId: 'default', finalAnswer: 'Created orbital storyboard scenes.' }],
+      productionSequences: [{ id: 'seq-1', title: 'Main Cut', clips: [{ sceneId: 'scene-1', notes: 'Orbital opener' }] }],
+      generationHistory: [{ id: 'gen-1', generationPrompt: 'Astronaut floats past planet.' }],
+      editHistory: [{ id: 'edit-1', editSummary: 'Trimmed orbital docking clip.' }],
+      timelineVersions: [{ id: 'tv-1', reason: 'Checkpoint before orbital audio mix', clips: [{ sceneId: 'scene-1' }] }],
+      environments: [{ id: 'env-1', name: 'Hangar 7', architecturalDescription: 'Pressurized orbital dome', lighting: 'Cold cyan LEDs' }],
+      narrativeSuggestions: [{ id: 'ns-1', status: 'pending', summary: 'Excluded unapproved rumor about Mars.' }],
+      characterVersions: [{ id: 'cv-1', characterId: 'char-1', version: 1, changeType: 'narrative', title: 'Lia orbital promotion', after: { evolution: 'Promoted to orbital captain.' } }],
+    };
+
+    await projectData.sync({ projectId: 'p-all', collections: allCollections });
+    await projectData.appendEvent({
+      projectId: 'p-all',
+      event: { id: 'ev-1', type: 'scene.created', title: 'Orbital event', description: 'Docking bay logged.', entityId: 'scene-1', entityType: 'scenes' },
+    });
+
+    const initialStats = indexRef.stats('p-all');
+    assert.equal(initialStats.documents, 25); // 24 active collections + projectEvents; narrativeSuggestions excluded
+    assert.equal(initialStats.collections.narrativeSuggestions, undefined);
+    assert.equal(initialStats.collections.environments, 1);
+    assert.equal(initialStats.collections.projectEvents, 1);
+
+    const envSearch = await indexRef.search('p-all', 'Pressurized orbital dome cyan', [], 10);
+    assert.ok(envSearch.results.some(item => item.collection === 'environments' && item.record.id === 'env-1'));
+
+    // Updating 1 record should embed ONLY that 1 record (not all 25)
+    embedInputs = [];
+    const multiChunkUpdate = {
+      id: 'scr-1',
+      title: 'Act 1 Kitchen',
+      sourceText: 'A chef prepares pasta in a warm kitchen. '.repeat(35),
+    };
+    await projectData.sync({ projectId: 'p-all', collections: { scripts: [multiChunkUpdate] } });
+    assert.ok(embedInputs.length >= 2);
+    assert.ok(embedInputs.every(text => /kitchen/i.test(text)));
+
+    // Shrinking that record removes obsolete excess chunks
+    const beforeShrinkChunks = indexRef.stats('p-all').chunks;
+    await projectData.sync({ projectId: 'p-all', collections: { scripts: [{ id: 'scr-1', title: 'Act 1 Short', sourceText: 'Short kitchen note.' }] } });
+    const afterShrinkChunks = indexRef.stats('p-all').chunks;
+    assert.ok(afterShrinkChunks < beforeShrinkChunks);
+
+    // Deleting EVERY record from all collections + projectEvents purges every vector cleanly
+    const deletions = [
+      ...Object.entries(allCollections).map(([collection, items]) => ({ collection, id: items[0].id })),
+      { collection: 'projectEvents', id: 'ev-1' },
+    ];
+    await projectData.sync({ projectId: 'p-all', deletions });
+    assert.equal(indexRef.stats('p-all').documents, 0);
+    assert.equal(indexRef.stats('p-all').chunks, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('rebuildProject clears orphaned or reverted vectors and reconstructs a clean project index', async () => {
+  const f = await fixture(deterministicEmbed);
+  try {
+    await f.service.indexProject('project-1', {
+      collections: {
+        memories: [{ id: 'm1', title: 'Keep', content: 'Astronaut orbital memory.' }],
+        characterVersions: [
+          { id: 'v1', characterId: 'c1', version: 1, changeType: 'narrative', title: 'Active memory', after: { evolution: 'Astronaut stays in orbit.' } },
+          { id: 'v2', characterId: 'c1', version: 2, changeType: 'narrative', title: 'Reverted memory', revertedBy: 'v3', after: { evolution: 'Chef works in kitchen.' } },
+        ],
+      },
+    });
+    // v2 should already be skipped, and rebuild guarantees stale/orphan chunks are wiped before re-index
+    const rebuilt = await f.service.rebuildProject('project-1', {
+      collections: {
+        memories: [{ id: 'm1', title: 'Keep', content: 'Astronaut orbital memory.' }],
+      },
+    });
+    assert.equal(rebuilt.rebuilt, true);
+    assert.equal(rebuilt.clearedRecords, 2);
+    assert.equal(f.service.stats('project-1').documents, 1);
+    const searchKitchen = await f.service.search('project-1', 'kitchen', [], 10);
+    assert.equal(searchKitchen.results.length, 0);
+  } finally {
+    await f.close();
+  }
+});

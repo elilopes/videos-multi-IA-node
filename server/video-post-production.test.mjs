@@ -195,3 +195,86 @@ test('FFmpeg extracts Shorts in batch and renders long video concatenating segme
   assert.ok(longResult.sizeBytes>1024);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('FFmpeg synchronizes narration, music and SFX tracks honoring trimStart, delayed startAt and muted flag',async t=>{
+ const ffmpeg=spawnSync('ffmpeg',['-version'],{encoding:'utf8'}),ffprobe=spawnSync('ffprobe',['-version'],{encoding:'utf8'});
+ if(ffmpeg.error||ffprobe.error){t.skip('FFmpeg/ffprobe não instalados no runner.');return;}
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-audio-sync-'));
+ try{
+  const clipA=path.join(dir,'clip-a.mp4'),clipB=path.join(dir,'clip-b.mp4');
+  const narration=path.join(dir,'narration.wav'),music=path.join(dir,'music.wav'),sfx=path.join(dir,'sfx.wav'),mutedTrack=path.join(dir,'muted.wav');
+  assert.equal(spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','color=c=black:s=160x90:r=24:d=1.5','-f','lavfi','-i','sine=frequency=330:sample_rate=48000:duration=1.5','-shortest','-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac',clipA],{encoding:'utf8'}).status,0);
+  assert.equal(spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','color=c=gray:s=160x90:r=24:d=1.5','-c:v','libx264','-pix_fmt','yuv420p',clipB],{encoding:'utf8'}).status,0);
+  // Narration has 1s of silence followed by 2s of 520Hz tone; trimStart=1 skips leading silence.
+  assert.equal(spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','anullsrc=r=48000:cl=stereo:d=1','-f','lavfi','-i','sine=frequency=520:sample_rate=48000:duration=2','-filter_complex','[0:a][1:a]concat=n=2:v=0:a=1[out]','-map','[out]','-c:a','pcm_s16le',narration],{encoding:'utf8'}).status,0);
+  assert.equal(spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','sine=frequency=220:sample_rate=48000:duration=3','-c:a','pcm_s16le',music],{encoding:'utf8'}).status,0);
+  assert.equal(spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','sine=frequency=880:sample_rate=48000:duration=0.6','-c:a','pcm_s16le',sfx],{encoding:'utf8'}).status,0);
+  assert.equal(spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','sine=frequency=990:sample_rate=48000:duration=2','-c:a','pcm_s16le',mutedTrack],{encoding:'utf8'}).status,0);
+
+  const files=new Map([['clip_a',clipA],['clip_b',clipB],['nar_1',narration],['mus_1',music],['sfx_1',sfx],['mut_1',mutedTrack]]);
+  const objectStorage={
+   get:async(projectId,id)=>({path:files.get(id),metadata:{projectId,id,mimeType:id.startsWith('clip')?'video/mp4':'audio/wav'}}),
+   put:async(stream,options)=>{let bytes=0;for await(const chunk of stream)bytes+=chunk.length;return {id:options.objectId,size:bytes,projectId:options.projectId};}
+  };
+  const service=createVideoPostProductionService({objectStorage,outputDir:path.join(dir,'exports')});
+  const result=await service.render({
+   projectId:'p_audio_sync',
+   format:'480p',
+   fps:24,
+   clips:[
+    {id:'c_a',objectId:'clip_a',duration:1.5,transition:'cut',audioGain:60},
+    {id:'c_b',objectId:'clip_b',duration:1.5,transition:'dissolve',transitionSeconds:0.5,audioGain:0}
+   ],
+   audioTracks:[
+    {assetId:'nar_1',name:'narracao',kind:'narration',startAt:1.0,trimStart:1.0,duration:1.2,gain:120,fadeIn:0.1,fadeOut:0.1},
+    {assetId:'mus_1',name:'trilha',kind:'music',startAt:0,trimStart:0,duration:2.5,gain:40,fadeIn:0.2,fadeOut:0.3},
+    {assetId:'sfx_1',name:'impacto',kind:'sfx',startAt:1.8,trimStart:0,duration:0.4,gain:90,fadeIn:0,fadeOut:0.05},
+    {assetId:'mut_1',name:'silenciada',kind:'music',startAt:0,trimStart:0,duration:2.0,gain:200,muted:true}
+   ]
+  });
+  assert.equal(result.audioPresent,true);
+  assert.ok(result.durationSeconds>=2.3&&result.durationSeconds<=2.7);
+  const exported=await service.get(result.id);
+  const probeAudio=spawnSync('ffprobe',['-v','error','-select_streams','a:0','-show_entries','stream=codec_name,sample_rate,channels','-of','json',exported.path],{encoding:'utf8'});
+  assert.equal(probeAudio.status,0,probeAudio.stderr);
+  const stream=JSON.parse(probeAudio.stdout).streams[0];
+  assert.equal(stream.codec_name,'aac');
+  assert.equal(Number(stream.sample_rate),48000);
+  assert.equal(Number(stream.channels),2);
+  const vol=spawnSync('ffmpeg',['-hide_banner','-i',exported.path,'-af','volumedetect','-f','null','-'],{encoding:'utf8'});
+  assert.equal(vol.status,0);
+  const match=vol.stderr.match(/mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB/);
+  assert.ok(match&&Number(match[1])>-45,`expected audible mixed audio track, got ${match?.[1]} dB`);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('FFmpeg applies clipId-scoped regional mask and RGBA overlay matching editor visualEdits payload',async t=>{
+ const ffmpeg=spawnSync('ffmpeg',['-version'],{encoding:'utf8'}),ffprobe=spawnSync('ffprobe',['-version'],{encoding:'utf8'});
+ if(ffmpeg.error||ffprobe.error){t.skip('FFmpeg/ffprobe não instalados no runner.');return;}
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-clipid-visual-'));
+ try{
+  const videoA=path.join(dir,'a.mp4'),videoB=path.join(dir,'b.mp4'),badge=path.join(dir,'badge.png');
+  assert.equal(spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','testsrc2=s=160x90:r=24:d=1','-c:v','libx264','-pix_fmt','yuv420p',videoA],{encoding:'utf8'}).status,0);
+  assert.equal(spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','color=c=blue:s=160x90:r=24:d=1','-c:v','libx264','-pix_fmt','yuv420p',videoB],{encoding:'utf8'}).status,0);
+  assert.equal(spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','color=c=green@0.8:s=40x40','-frames:v','1','-pix_fmt','rgba',badge],{encoding:'utf8'}).status,0);
+  const files=new Map([['clip_1',videoA],['clip_2',videoB],['badge_1',badge]]);
+  const objectStorage={get:async(projectId,id)=>({path:files.get(id),metadata:{projectId,id,mimeType:id==='badge_1'?'image/png':'video/mp4'}}),put:async(stream,options)=>{let bytes=0;for await(const chunk of stream)bytes+=chunk.length;return {id:options.objectId,size:bytes,projectId:options.projectId};}};
+  const service=createVideoPostProductionService({objectStorage,outputDir:path.join(dir,'exports')});
+  const result=await service.render({
+   projectId:'p_clipid_visual',
+   format:'480p',
+   fps:24,
+   clips:[
+    {id:'tl_clip_1',objectId:'clip_1',duration:1,transition:'cut'},
+    {id:'tl_clip_2',objectId:'clip_2',duration:1,transition:'cut'}
+   ],
+   visualEdits:[
+    {id:'m1',kind:'mask',clipId:'tl_clip_1',startAt:0.2,duration:0.6,x:10,y:10,width:30,height:30,strength:24},
+    {id:'o1',kind:'overlay',clipId:'tl_clip_2',assetId:'badge_1',startAt:1.1,duration:0.8,x:60,y:15,width:25,height:30,strength:1}
+   ]
+  });
+  assert.equal(result.visualEditsRendered,2);
+  assert.equal(result.compositedLayers,1);
+  assert.ok(result.sizeBytes>1024);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});

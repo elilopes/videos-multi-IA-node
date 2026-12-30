@@ -5,3 +5,4 @@ export function buildProviderToolDefinitions(providerId:ProviderToolProtocol,def
 export function validateProviderToolCalls(calls:ParsedProviderToolCall[],definitions:ProviderToolDefinition[],options?:{maxCalls?:number;maxArgumentBytes?:number}):ParsedProviderToolCall[];
 export function parseProviderToolResponse(providerId:ProviderToolProtocol,raw:unknown,definitions?:ProviderToolDefinition[]):{content:string;calls:ParsedProviderToolCall[];assistantMessage:any};
 export function createProviderToolResult(providerId:ProviderToolProtocol,call:{id:string;name:string},content:string,options?:{isError?:boolean}):any;
+export function getAgentToolSchemas():Record<string,{type:string;properties?:Record<string,any>;required?:string[];additionalProperties?:boolean;[key:string]:unknown}>;

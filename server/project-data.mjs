@@ -13,9 +13,9 @@ function tokens(value) {
 }
 const searchableState=value=>{if(!value||typeof value!=='object'||Array.isArray(value))return '';const {referenceImage,referenceImages,lastFrameImage,...fields}=value;return JSON.stringify(fields);};
 function searchable(record) {
-  return [record.title,record.name,record.content,record.text,record.description,record.visualIdentity,record.fileText,record.documentText,record.extractedText,record.ocrText,record.storyboardText,record.sceneDescription,record.generationPrompt,record.editSummary,record.changeSummary,record.transcriptText,
-    record.synopsis,record.summary,record.promptText,record.filename,record.category,record.status,
-    record.personality,record.appearance,record.wardrobe,record.evolution,record.sourceText,record.category,record.sceneNames,record.description,record.role,record.systemPrompt,record.capabilities,record.request,record.videoPrompt,record.objective,record.toolId,record.toolPermissions,record.changeType,record.version,record.narrativeEvents,record.temporaryVisualChanges,record.permanentIdentityChanges,JSON.stringify(record.proposedIdentity||{}),JSON.stringify(record.evidence||[]),record.evidenceMessageIds,searchableState(record.after),record.result?.script,record.result?.content,record.result?.text,record.result?.summary,record.result?.output,(record.outputs||[]).map(output=>output?.content||'').join(' '),record.metadata].filter(Boolean).join(' ').slice(0,50000);
+  return [record.title,record.name,record.content,record.text,record.description,record.visualIdentity,record.referenceImageAnalysis,record.logline,record.theme,record.style,record.fileText,record.documentText,record.extractedText,record.ocrText,record.storyboardText,record.sceneDescription,record.generationPrompt,record.prompt,record.negativePrompt,record.editSummary,record.changeSummary,record.reason,record.transcriptText,
+    record.synopsis,record.summary,record.promptText,record.filename,record.category,record.status,record.type,record.entityType,
+    record.personality,record.appearance,record.bodyDescription,record.wardrobe,record.evolution,record.continuityNotes,record.sourceText,record.sceneNames,record.role,record.systemPrompt,record.instructions,record.capabilities,record.request,record.videoPrompt,record.objective,record.toolId,record.toolPermissions,record.changeType,record.version,record.narrativeEvents,record.temporaryVisualChanges,record.permanentIdentityChanges,record.architecturalDescription,record.geographicDescription,record.lighting,record.weather,record.currentState,record.visualStyle,record.permanentObjects,record.approvedStateUpdates,record.providerId,record.model,record.resolution,record.finalAnswer,JSON.stringify(record.proposedIdentity||{}),JSON.stringify(record.evidence||[]),record.evidenceMessageIds,searchableState(record.after),record.result?.script,record.result?.content,record.result?.text,record.result?.summary,record.result?.output,(record.outputs||[]).map(output=>output?.content||'').join(' '),record.metadata].filter(Boolean).join(' ').slice(0,50000);
 }
 function score(query, record) {
   const terms = [...new Set(tokens(query))];
@@ -70,9 +70,16 @@ export async function createProjectDataService({ dataPath, encryptData, decryptD
     const changes = [];
     for (const deletion of Array.isArray(input.deletions)?input.deletions:[]) {
       const name=deletion?.collection,id=deletion?.id;
-      if(!COLLECTIONS.has(name)||typeof id!=='string'||id.length>128)continue;
+      if(typeof id!=='string'||!id||id.length>128)continue;
+      if(name==='projectEvents'){
+        p.events=p.events.filter(event=>event?.id!==id);
+        changes.push({collection:'projectEvents',id,deleted:true});
+        continue;
+      }
+      if(!COLLECTIONS.has(name))continue;
       const target=p.collections?.[name];
-      if(target&&Object.prototype.hasOwnProperty.call(target,id)){delete target[id];changes.push({collection:name,id,deleted:true});}
+      if(target&&Object.prototype.hasOwnProperty.call(target,id))delete target[id];
+      changes.push({collection:name,id,deleted:true});
     }
     for (const [name,records] of Object.entries(input.collections || {})) {
       if (!COLLECTIONS.has(name) || !Array.isArray(records)) continue;
@@ -179,6 +186,8 @@ export async function createProjectDataService({ dataPath, encryptData, decryptD
     for (const [name,records] of Object.entries(searchableCollections)) {
       if (name === 'narrativeSuggestions') continue;
       for (const record of Object.values(records)) {
+        if (!record || record.deleted === true || record.archived === true) continue;
+        if (name === 'characterVersions' && (record.revertedBy || record.changeType === 'revert')) continue;
         const relevance = score(query,record);
         if (relevance > 0) results.push({ collection:name,record,relevance });
       }

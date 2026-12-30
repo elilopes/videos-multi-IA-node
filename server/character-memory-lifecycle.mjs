@@ -103,7 +103,7 @@ export function createCharacterMemoryLifecycleService({ projectData, now = () =>
       const state = load(projectId), suggestion = findSuggestion(state, suggestionId), timestamp = now();
       const narrativeStatus = suggestion.narrativeStatus === 'pending' || (!suggestion.narrativeStatus && (suggestion.narrativeEvents?.length || suggestion.temporaryVisualChanges?.length)) ? 'rejected' : suggestion.narrativeStatus || 'not-applicable';
       const visualStatus = suggestion.visualStatus === 'pending' || (!suggestion.visualStatus && suggestion.permanentIdentityChanges?.length) ? 'rejected' : suggestion.visualStatus || 'not-applicable';
-      const overallStatus = narrativeStatus === 'pending' || visualStatus === 'pending' ? 'pending' : (narrativeStatus === 'rejected' && visualStatus === 'rejected' ? 'rejected' : 'approved');
+      const overallStatus = narrativeStatus === 'pending' || visualStatus === 'pending' ? 'pending' : (narrativeStatus === 'approved' || visualStatus === 'approved' ? 'approved' : 'rejected');
       const updated = { ...suggestion, status: overallStatus, narrativeStatus, visualStatus, rejectionReason: text(reason).slice(0, 1000), reviewedBy: text(reviewerId).slice(0, 128), reviewedAt: timestamp, updatedAt: timestamp };
       await projectData.sync({ projectId, collections: { narrativeSuggestions: [updated] } });
       return { suggestion: updated };
@@ -134,5 +134,54 @@ export function createCharacterMemoryLifecycleService({ projectData, now = () =>
     });
   }
 
-  return { approve, reject, revert };
+  async function cleanup({ projectId, purgeRejectedSuggestions = true, purgeRevertedVersions = false, deleteMemoryIds = [] } = {}) {
+    return serialize(projectId, async () => {
+      if (!idPattern.test(String(projectId || ''))) throw fail('projectId inválido.');
+      const snapshot = projectData.snapshot(projectId);
+      const suggestions = snapshot.collections.narrativeSuggestions || [];
+      const versions = snapshot.collections.characterVersions || [];
+      const memories = snapshot.collections.memories || [];
+      const deletions = [];
+
+      if (purgeRejectedSuggestions) {
+        for (const item of suggestions) {
+          if (item?.id && item.status === 'rejected') {
+            deletions.push({ collection: 'narrativeSuggestions', id: item.id });
+          }
+        }
+      }
+      if (purgeRevertedVersions) {
+        for (const version of versions) {
+          if (version?.id && (version.revertedBy || version.changeType === 'revert')) {
+            deletions.push({ collection: 'characterVersions', id: version.id });
+          }
+        }
+      }
+      const requestedMemories = new Set(
+        (Array.isArray(deleteMemoryIds) ? deleteMemoryIds : [])
+          .filter(id => typeof id === 'string' && idPattern.test(id))
+          .slice(0, 500)
+      );
+      if (requestedMemories.size) {
+        for (const memory of memories) {
+          if (memory?.id && requestedMemories.has(memory.id)) {
+            deletions.push({ collection: 'memories', id: memory.id });
+          }
+        }
+      }
+
+      if (!deletions.length) {
+        return { projectId, removed: 0, deletions: [], indexing: null };
+      }
+      const synced = await projectData.sync({ projectId, deletions });
+      return {
+        projectId,
+        removed: deletions.length,
+        deletions,
+        indexing: synced.indexing || null,
+      };
+    });
+  }
+
+  return { approve, reject, revert, cleanup };
 }

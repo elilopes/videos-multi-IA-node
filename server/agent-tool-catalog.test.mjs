@@ -132,4 +132,10 @@ test('new agent tools update characters/scenes, inspect/reindex vectors, extract
 
  const checkRes=await byId('consistency.check').execute({projectId:'p1',input:{}});
  assert.equal(checkRes.ok,true);assert.equal(checkRes.issueCount,0);
+
+ const readInspection=catalog.inspectUncertain({execution:{id:'ex-1',projectId:'p1'},call:{callId:'c-read',toolId:'project.search'}});
+ assert.equal(readInspection.status,'safe_retry');
+ assert.equal(readInspection.retryable,true);
+ const mutatingInspection=catalog.inspectUncertain({execution:{id:'ex-1',projectId:'p1'},call:{callId:'c-mut',toolId:'timeline.edit'}});
+ assert.equal(mutatingInspection.status,'manual_review_required');
 });

@@ -179,7 +179,7 @@ export function createAgentToolCatalog({projectData,videoOrchestrator,nativeWork
   }
   if(definition.id==='vector_index.reindex'){
    if(!vectorIndex)throw fail('Vector index is not configured.',409);
-   const result=await vectorIndex.indexProject(projectId,snapshot);
+   const result=vectorIndex.rebuildProject?await vectorIndex.rebuildProject(projectId,snapshot):await vectorIndex.indexProject(projectId,snapshot);
    return {...result,stats:vectorIndex.stats(projectId)};
   }
   if(definition.id==='video.extract_short'){
@@ -193,7 +193,9 @@ export function createAgentToolCatalog({projectData,videoOrchestrator,nativeWork
   }
   throw fail('Tool implementation unavailable.',501);
  }}));
+ const READ_ONLY_TOOLS=new Set(['project.inspect','project.search','timeline.inspect','character.list','media.list','video.job_status','workflow.list','vector_index.stats','consistency.check']);
  const inspectUncertain=({execution,call})=>{
+  if(READ_ONLY_TOOLS.has(call.toolId))return {status:'safe_retry',retryable:true,message:'Ferramenta somente leitura sem efeitos colaterais; pode ser reconciliada e repetida com segurança.'};
   if(!['video.submit','workflow.submit'].includes(call.toolId))return {status:'manual_review_required',message:'Esta operação não possui identificador externo reconciliável automaticamente.'};
   const videoId=stableVideoId(execution.id+':'+call.callId);
   const job=videoOrchestrator.list().find(item=>item.videoId===videoId&&item.projectId===execution.projectId);
