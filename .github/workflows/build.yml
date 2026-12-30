@@ -59,6 +59,9 @@ jobs:
           node --check server/agent-tool-catalog.mjs
           node --check server/native-llm-agent-tools.mjs
           node --check src/lib/agent-function-calling.mjs
+          node --check server/agent-profile-store.mjs
+          node --check server/agent-live-events.test.mjs
+          node --check server/index.mjs
           node --check scripts/check-windows-runtime.mjs
       - name: Audit npm dependency tree (diagnostic)
         continue-on-error: true
@@ -139,6 +142,8 @@ jobs:
             'server/video-orchestrator.mjs',
             'server/agent-execution-service.mjs',
             'server/agent-execution-service.test.mjs',
+            'server/agent-live-events.test.mjs',
+            'server/agent-profile-store.mjs',
             'server/agent-reconciliation.test.mjs',
             'server/concurrency-recovery.test.mjs',
             'server/agent-provider-adapters.mjs',
@@ -214,6 +219,8 @@ jobs:
             server/video-orchestrator.mjs \
             server/agent-execution-service.mjs \
             server/agent-execution-service.test.mjs \
+            server/agent-live-events.test.mjs \
+            server/agent-profile-store.mjs \
             server/agent-reconciliation.test.mjs \
             server/concurrency-recovery.test.mjs \
             server/agent-provider-adapters.mjs \
