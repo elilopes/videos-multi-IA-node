@@ -2239,7 +2239,7 @@ server.headersTimeout = 60 * 1000;
           const target=path.join(maskDirectory,'mask-'+String(Number(mask.frameIndex)).padStart(6,'0')+'.png');
           await fs.copyFile(storedMask.path,target);
         }
-        const result=await videoRestorationRuntime.invoke('propainter',{videoPath:source.path,maskPath:maskDirectory,extractFps:Math.max(0.2,Math.min(60,Number(input.extractFps)||4)),device:String(input.device||'auto'),fp16:String(input.device||'auto')==='cuda'});
+        const result=await videoRestorationRuntime.invoke('propainter',{videoPath:source.path,maskPath:maskDirectory,extractFps:Math.max(0.2,Math.min(60,Number(input.extractFps)||4)),device:String(input.device||'auto'),fp16:String(input.device||'auto')==='cuda',subvideoLength:Math.max(10,Math.min(100,Math.floor(Number(input.subvideoLength)||20)))});
         resultOutputDirectory=String(result.outputDirectory||'');
         const resultFile=String(result.path||'');
         if(!resultFile||!resultFile.startsWith(videoRestorationRuntime.root))throw Object.assign(new Error('O runtime retornou um caminho de resultado inválido.'),{status:500});
