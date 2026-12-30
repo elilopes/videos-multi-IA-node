@@ -8,7 +8,7 @@ type VisualEditItem = {
  perspective?:{tlx:number;tly:number;trx:number;try:number;brx:number;bry:number;blx:number;bly:number};
  lighting?:{brightness:number;contrast:number;saturation:number;temperature:number};
  shadow?:{enabled:boolean;opacity:number;blur:number;offsetX:number;offsetY:number};
- cameraTrack?:Array<{time:number;corners:number[][];confidence:number}>; cameraTrackApproved?:boolean;
+ cameraTrack?:Array<{time:number;corners:number[][];confidence:number;homography:number[]}>; cameraTrackApproved?:boolean;
 };
 const field:React.CSSProperties={display:'grid',gap:4,fontSize:12};
 const inputStyle:React.CSSProperties={width:'100%',padding:7,borderRadius:8,border:'1px solid var(--border,#444)',background:'var(--panel,#171717)',color:'inherit'};
