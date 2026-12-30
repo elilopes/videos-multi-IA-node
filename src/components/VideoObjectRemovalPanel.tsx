@@ -1,165 +1,75 @@
-import { useState } from 'react';
-import { makeId } from '../lib/db';
+import { useMemo, useState } from 'react';
 
-type ClipOption = { id: string; label: string; videoId?: string; startOffset: number; duration: number };
-type VisualEditItem = {
- id: string;
- kind: 'overlay' | 'mask' | 'pixel-mask';
- clipId?: string;
- videoId?: string;
- assetId?: string;
- maskAssetId?: string;
- startAt: number;
- duration: number;
- x: number;
- y: number;
- width: number;
- height: number;
- strength: number;
-};
+type MaskFrame={frameIndex:number;assetId:string;sourceUrl:string;approved:boolean};
+type VisualEditItem={id:string;kind:'overlay'|'mask'|'pixel-mask';maskSequenceId?:string;sourceAssetId?:string;sourceVideoId?:string;extractFps?:number;maskFrames?:MaskFrame[];reviewStatus?:'pending'|'approved';startAt:number;duration:number;x:number;y:number;width:number;height:number;strength:number};
+type ClipOption={id:string;label:string;videoId?:string;assetId?:string;startOffset:number;duration:number};
+type TimelineAsset={id:string;projectId:string;runId:string;sourceUrl:string;filename:string;mimeType:string;videoId?:string;sceneId?:string;assetKind?:'video'|'video-continuation'|'video-extension'|'audio'|'image';durationSeconds?:number;providerId?:string;status?:string};
 
-const field: React.CSSProperties = { display: 'grid', gap: 4, fontSize: 12 };
-const inputStyle: React.CSSProperties = {
- width: '100%',
- padding: 7,
- borderRadius: 8,
- border: '1px solid var(--border,#444)',
- background: 'var(--panel,#171717)',
- color: 'inherit',
-};
+const field:React.CSSProperties={display:'grid',gap:4,fontSize:12};
+const input:React.CSSProperties={width:'100%',padding:8,borderRadius:8,border:'1px solid var(--border,#444)',background:'var(--panel,#171717)',color:'inherit'};
 
-export default function VideoObjectRemovalPanel({
- clips = [],
- visualEdits = [],
- onAddVisualEdit,
- onRemoveVisualEdit,
- onNotice,
-}: {
- clips?: ClipOption[];
- visualEdits?: VisualEditItem[];
- onAddVisualEdit?: (edit: VisualEditItem) => Promise<void> | void;
- onRemoveVisualEdit?: (id: string) => void;
- onNotice?: (s: string) => void;
- [key: string]: any;
+export default function VideoObjectRemovalPanel({project,clips=[],visualEdits=[],onNotice,onAddToTimeline}:{
+ project:{id:string};clips?:ClipOption[];assets?:unknown[];visualEdits?:VisualEditItem[];
+ onNotice?:(message:string)=>void;onAddToTimeline?:(asset:TimelineAsset)=>Promise<void>|void;
 }) {
- const [clipId, setClipId] = useState('');
- const [localStart, setLocalStart] = useState(0);
- const [duration, setDuration] = useState(2);
- const [x, setX] = useState(10);
- const [y, setY] = useState(10);
- const [width, setWidth] = useState(25);
- const [height, setHeight] = useState(25);
- const [strength, setStrength] = useState(18);
- const [busy, setBusy] = useState(false);
+ const [sequenceId,setSequenceId]=useState('');
+ const [model,setModel]=useState<'propainter'|'e2fgvi'>('propainter');
+ const [device,setDevice]=useState('auto');
+ const [busy,setBusy]=useState(false);
+ const [result,setResult]=useState<TimelineAsset|null>(null);
+ const sequences=useMemo(()=>visualEdits.filter(item=>item.kind==='pixel-mask'&&item.maskSequenceId&&Array.isArray(item.maskFrames)),[visualEdits]);
+ const selected=sequences.find(item=>item.maskSequenceId===sequenceId)||sequences[0];
+ const approved=(selected?.maskFrames||[]).filter(frame=>frame.approved);
+ const sourceClip=clips.find(clip=>clip.videoId&&clip.videoId===selected?.sourceVideoId)||clips.find(clip=>clip.assetId===selected?.sourceAssetId);
+ const canRun=Boolean(selected?.reviewStatus==='approved'&&approved.length>=2&&selected.sourceAssetId&&!busy);
 
- const selectedClip = clips.find(c => c.id === clipId) || clips[0];
- const regionMasks = visualEdits.filter(e => e.kind === 'mask');
-
- const applyRegionMask = async () => {
-  if (!selectedClip || !onAddVisualEdit) {
-   onNotice?.('Crie uma sequência com ao menos um clipe para aplicar máscara regional FFmpeg.');
-   return;
-  }
-  const safeX = Math.max(0, Math.min(98, Number(x) || 0));
-  const safeY = Math.max(0, Math.min(98, Number(y) || 0));
-  const safeW = Math.max(2, Math.min(100 - safeX, Number(width) || 10));
-  const safeH = Math.max(2, Math.min(100 - safeY, Number(height) || 10));
-  const safeStart = Math.max(0, Math.min(selectedClip.duration - 0.1, Number(localStart) || 0));
-  const safeDuration = Math.max(0.1, Math.min(selectedClip.duration - safeStart, Number(duration) || selectedClip.duration));
-  setBusy(true);
-  try {
-   await onAddVisualEdit({
-    id: makeId(),
-    kind: 'mask',
-    clipId: selectedClip.id,
-    videoId: selectedClip.videoId,
-    startAt: selectedClip.startOffset + safeStart,
-    duration: safeDuration,
-    x: safeX,
-    y: safeY,
-    width: safeW,
-    height: safeH,
-    strength: Math.max(1, Math.min(100, Number(strength) || 18)),
-   });
-   onNotice?.('Máscara regional FFmpeg adicionada à timeline. Ela ocultará/desfocará a região durante a exportação MP4.');
-  } finally {
-   setBusy(false);
-  }
+ const runInpainting=async()=>{
+  if(!selected||!canRun){onNotice?.('Aprove as máscaras da sequência selecionada e confirme pelo menos dois quadros antes de reconstruir o fundo.');return;}
+  setBusy(true);setResult(null);
+  try{
+   const response=await fetch('/api/video-object-removal/inpaint',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId:project.id,sourceAssetId:selected.sourceAssetId,sourceVideoId:selected.sourceVideoId,maskSequenceId:selected.maskSequenceId,extractFps:selected.extractFps||4,model,device,maskFrames:approved.map(frame=>({frameIndex:frame.frameIndex,assetId:frame.assetId}))})});
+   const data=await response.json().catch(()=>({}));
+   if(!response.ok)throw new Error(data.error||'Falha na reconstrução temporal do fundo.');
+   if(!data.asset?.id||!data.asset?.sourceUrl)throw new Error('A inferência terminou sem sincronizar o vídeo reconstruído à biblioteca.');
+   setResult(data.asset);await onAddToTimeline?.(data.asset);
+   onNotice?.('Objeto removido e fundo reconstruído. O vídeo resultante foi salvo na biblioteca e adicionado à timeline; o original foi preservado.');
+  }catch(error){onNotice?.(error instanceof Error?error.message:String(error));}
+  finally{setBusy(false);}
  };
 
- return (
-  <section className="panel native-capability-notice" style={{ display: 'grid', gap: 10 }}>
-   <h3>Remoção / ocultação de objetos em vídeo</h3>
-   <p>
-    A remoção generativa por inpainting temporal neural ainda não possui checkpoint nativo validado. Para ocultação
-    determinística imediata (logs, placas, marcas ou objetos estáticos), utilize a máscara regional FFmpeg abaixo:
-   </p>
-   {clips.length > 0 && onAddVisualEdit ? (
-    <div style={{ display: 'grid', gap: 8, padding: 10, border: '1px solid var(--border,#444)', borderRadius: 8 }}>
-     <label style={field}>
-      Clipe alvo
-      <select style={inputStyle} value={selectedClip?.id || ''} onChange={e => setClipId(e.target.value)}>
-       {clips.map(c => (
-        <option key={c.id} value={c.id}>
-         {c.label} ({c.duration.toFixed(1)} s)
-        </option>
-       ))}
-      </select>
-     </label>
-     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(120px,1fr))', gap: 8 }}>
-      <label style={field}>
-       Início no clipe (s)
-       <input style={inputStyle} type="number" min="0" step="0.1" value={localStart} onChange={e => setLocalStart(Number(e.target.value))} />
-      </label>
-      <label style={field}>
-       Duração (s)
-       <input style={inputStyle} type="number" min="0.1" step="0.1" value={duration} onChange={e => setDuration(Number(e.target.value))} />
-      </label>
-      <label style={field}>
-       X (%)
-       <input style={inputStyle} type="number" min="0" max="98" value={x} onChange={e => setX(Number(e.target.value))} />
-      </label>
-      <label style={field}>
-       Y (%)
-       <input style={inputStyle} type="number" min="0" max="98" value={y} onChange={e => setY(Number(e.target.value))} />
-      </label>
-      <label style={field}>
-       Largura (%)
-       <input style={inputStyle} type="number" min="2" max={100 - x} value={width} onChange={e => setWidth(Number(e.target.value))} />
-      </label>
-      <label style={field}>
-       Altura (%)
-       <input style={inputStyle} type="number" min="2" max={100 - y} value={height} onChange={e => setHeight(Number(e.target.value))} />
-      </label>
-      <label style={field}>
-       Desfoque ({strength})
-       <input type="range" min="1" max="100" value={strength} onChange={e => setStrength(Number(e.target.value))} />
-      </label>
-     </div>
-     <button type="button" className="secondary-button" disabled={busy} onClick={() => void applyRegionMask()}>
-      {busy ? 'Adicionando máscara…' : 'Aplicar máscara regional FFmpeg na timeline'}
-     </button>
-    </div>
-   ) : (
-    <small>Adicione clipes à timeline para habilitar a máscara regional FFmpeg.</small>
-   )}
-   {regionMasks.length > 0 && (
-    <div style={{ display: 'grid', gap: 6 }}>
-     <strong style={{ fontSize: 12 }}>Máscaras regionais ativas ({regionMasks.length})</strong>
-     {regionMasks.map(edit => (
-      <div key={edit.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-       <small>
-        Região {edit.x}%×{edit.y}% ({edit.width}%×{edit.height}%) · {edit.startAt.toFixed(1)}s → {(edit.startAt + edit.duration).toFixed(1)}s · força {edit.strength}
-       </small>
-       {onRemoveVisualEdit && (
-        <button type="button" className="text-button" onClick={() => onRemoveVisualEdit(edit.id)}>
-         Remover
-        </button>
-       )}
-      </div>
-     ))}
-    </div>
-   )}
-  </section>
- );
+ return <section className="panel" style={{display:'grid',gap:10}}>
+  <h3>Remoção generativa de objetos e reconstrução do fundo</h3>
+  <p style={{margin:0,fontSize:12}}>Use uma sequência de máscaras revisada e aprovada. As máscaras rastreadas são convertidas para a cadência original do vídeo e entregues diretamente ao modelo de inpainting temporal. O arquivo original não é sobrescrito.</p>
+  {sequences.length>0?<div style={{display:'grid',gap:8,padding:10,border:'1px solid var(--border,#444)',borderRadius:8}}>
+   <label style={field}>Sequência de máscaras aprovada
+    <select style={input} value={selected?.maskSequenceId||''} onChange={event=>{setSequenceId(event.target.value);setResult(null);}}>
+     {sequences.map(item=><option key={item.id} value={item.maskSequenceId}>{item.maskSequenceId} · {(item.maskFrames||[]).filter(frame=>frame.approved).length}/{item.maskFrames?.length||0} máscaras aprovadas</option>)}
+    </select>
+   </label>
+   {selected&&<div style={{fontSize:12,display:'grid',gap:3}}>
+    <span>Vídeo de origem: {sourceClip?.label||selected.sourceAssetId}</span>
+    <span>Quadros aprovados: {approved.length} de {selected.maskFrames?.length||0}</span>
+    <span>Estado da revisão: {selected.reviewStatus==='approved'?'Aprovada':'Pendente — volte à revisão de máscaras'}</span>
+   </div>}
+   <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))',gap:8}}>
+    <label style={field}>Modelo temporal
+     <select style={input} value={model} onChange={event=>setModel(event.target.value as 'propainter'|'e2fgvi')}><option value="propainter">ProPainter · recomendado</option><option value="e2fgvi">E2FGVI-HQ</option></select>
+    </label>
+    <label style={field}>Acelerador
+     <select style={input} value={device} onChange={event=>setDevice(event.target.value)}><option value="auto">Automático</option><option value="cuda">NVIDIA CUDA</option><option value="cpu">CPU</option></select>
+    </label>
+   </div>
+   <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+    <button type="button" className="primary-button" disabled={!canRun} onClick={()=>void runInpainting()}>{busy?'Reconstruindo o fundo…':'Remover objeto e reconstruir fundo'}</button>
+   </div>
+   {selected?.reviewStatus!=='approved'&&<small>O inpainting fica bloqueado até que todas as máscaras necessárias sejam revisadas e aprovadas.</small>}
+   {approved.length<2&&<small>São necessárias pelo menos duas máscaras aprovadas para reconstrução temporal.</small>}
+  </div>:<small>Primeiro segmente um objeto e gere uma sequência de máscaras no painel de rastreamento. Depois revise e aprove as máscaras.</small>}
+  {result&&<div style={{display:'grid',gap:6}}>
+   <strong>Vídeo reconstruído</strong>
+   <video src={result.sourceUrl} controls playsInline style={{width:'100%',maxHeight:320,background:'#000',borderRadius:8}}/>
+   <small>{result.filename} · resultado salvo como novo asset.</small>
+  </div>}
+  <p style={{margin:0,fontSize:11,opacity:.75}}>ProPainter reconstrói regiões removidas usando informação temporal e espacial dos quadros vizinhos. A qualidade depende da extensão da oclusão, movimento da câmera, duração e disponibilidade dos pesos oficiais.</p>
+ </section>;
 }
