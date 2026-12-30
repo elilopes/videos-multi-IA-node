@@ -5,21 +5,32 @@ import { createInterface } from 'node:readline';
 const workers = new Map();
 
 function terminateChild(child, graceMs = 3000) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
-  try { child.kill('SIGTERM'); } catch {}
-  const forceTimer = setTimeout(() => {
-    if (child.exitCode === null && child.signalCode === null) {
-      if (process.platform === 'win32' && child.pid) {
-        try {
-          const killer = spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' });
-          killer.unref?.();
-        } catch {}
+  if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(forceTimer);
+      resolve();
+    };
+    child.once('close', finish);
+    child.once('error', finish);
+    try { child.stdin.end(); } catch {}
+    const forceTimer = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) {
+        if (process.platform === 'win32' && child.pid) {
+          try {
+            const killer = spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' });
+            killer.unref?.();
+          } catch {}
+        }
+        try { child.kill('SIGKILL'); } catch {}
       }
-      try { child.kill('SIGKILL'); } catch {}
-    }
-  }, graceMs);
-  forceTimer.unref?.();
-  child.once('exit', () => clearTimeout(forceTimer));
+    }, graceMs);
+    forceTimer.unref?.();
+    if (child.exitCode !== null || child.signalCode !== null) finish();
+  });
 }
 
 function createWorker(key, executable, workerPath, env) {
@@ -104,8 +115,9 @@ function createWorker(key, executable, workerPath, env) {
         }
       });
     },
-    close() {
-      terminateChild(child);
+    async close() {
+      failAll(Object.assign(new Error('Worker Diffusers encerrado pelo runtime.'), { status: 503, code: 'WORKER_CLOSED' }));
+      await terminateChild(child);
     }
   };
 }
@@ -130,7 +142,8 @@ export function getActivePythonWorkers() {
   }));
 }
 
-export function closePersistentPythonWorkers() {
-  for (const worker of workers.values()) worker.close();
+export async function closePersistentPythonWorkers() {
+  const active = [...workers.values()];
   workers.clear();
+  await Promise.allSettled(active.map(worker => worker.close()));
 }
