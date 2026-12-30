@@ -206,13 +206,20 @@ test('SAM2 operator forwards video prompts to the real restoration runtime', asy
  } finally { await rm(dir,{recursive:true,force:true}); }
 });
 
-test('ProPainter and E2FGVI operators validate their media inputs before inference', async () => {
+test('ProPainter and E2FGVI require explicit approval before validating or invoking inpainting', async () => {
  const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-restoration-inputs-'));
  try {
   await writeFile(path.join(dir,'source.mp4'),'video');
   await writeFile(path.join(dir,'mask.png'),'mask');
-  const library=createNativeNodeLibrary({modelsRoot:dir,restorationRuntime:{invoke:async()=>({path:'/tmp/out.mp4'})}});
-  await assert.rejects(()=>library.nodeTypes['video.restoration.propainter.inpaint'].execute({node:{inputs:{videoPath:'source.mp4',maskPath:'missing.png'}}}),error=>error.code==='MODEL_NOT_FOUND');
-  await assert.rejects(()=>library.nodeTypes['video.restoration.e2fgvi.inpaint'].execute({node:{inputs:{videoPath:'source.mp4',maskPath:'mask.png'}}}),error=>error.code==='MASK_SEQUENCE_INVALID');
+  const calls=[];
+  const library=createNativeNodeLibrary({modelsRoot:dir,restorationRuntime:{invoke:async(component,payload)=>{calls.push(component);return {path:'/tmp/out.mp4'};}}});
+  const approval=(nodeId,nodeType)=>({workflowId:'workflow-1',restorationApprovals:[{nodeId,nodeType,workflowId:'workflow-1',approved:true,approvedAt:new Date().toISOString()}]});
+  const propainter=library.nodeTypes['video.restoration.propainter.inpaint'];
+  const e2fgvi=library.nodeTypes['video.restoration.e2fgvi.inpaint'];
+  await assert.rejects(()=>propainter.execute({node:{id:'pp',type:'video.restoration.propainter.inpaint',inputs:{videoPath:'source.mp4',maskPath:'missing.png'}}}),error=>error.code==='RESTORATION_APPROVAL_REQUIRED');
+  await assert.rejects(()=>e2fgvi.execute({node:{id:'e2',type:'video.restoration.e2fgvi.inpaint',inputs:{videoPath:'source.mp4',maskPath:'mask.png'}}}),error=>error.code==='RESTORATION_APPROVAL_REQUIRED');
+  await assert.rejects(()=>propainter.execute({node:{id:'pp',type:'video.restoration.propainter.inpaint',inputs:{videoPath:'source.mp4',maskPath:'missing.png'}},context:approval('pp','video.restoration.propainter.inpaint')}),error=>error.code==='MODEL_NOT_FOUND');
+  await assert.rejects(()=>e2fgvi.execute({node:{id:'e2',type:'video.restoration.e2fgvi.inpaint',inputs:{videoPath:'source.mp4',maskPath:'mask.png'}},context:approval('e2','video.restoration.e2fgvi.inpaint')}),error=>error.code==='MASK_SEQUENCE_INVALID');
+  assert.deepEqual(calls,[]);
  } finally { await rm(dir,{recursive:true,force:true}); }
 });
