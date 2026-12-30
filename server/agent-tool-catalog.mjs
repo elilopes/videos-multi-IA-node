@@ -27,7 +27,7 @@ const definitions=[
 ['vector_index.reindex','vector_index_reindex','Rebuild semantic embeddings index for the project.'],
 ['video.extract_short','video_extract_short','Extract a vertical 9:16 Short via FFmpeg from a stored project video.'],
 ['consistency.check','consistency_check','Verify consistency across stored files, metadata, cross-references and vector index.']
-].map(([id,name,description])=>{const policy=policyFor(id);return {id,name,description,permission:policy.permission,approvalRequired:policy.approval,parameters:schema[id]};});
+].map(([id,name,description])=>{const policy=policyFor(id);return {id,name,description,permission:policy.permission,approvalRequired:policy.approval,mutating:policy.approval===true,operationClass:policy.approval===true?'mutating':'read-only',parameters:schema[id]};});
 const clean=value=>typeof value==='string'?value.trim():value==null?'':String(value).trim();
 const timestamp=()=>new Date().toISOString(),id=()=>randomUUID(),stableVideoId=key=>'agent-'+createHash('sha256').update(String(key)).digest('hex').slice(0,40);
 const collection=(snapshot,name)=>Array.isArray(snapshot.collections?.[name])?snapshot.collections[name]:[];
