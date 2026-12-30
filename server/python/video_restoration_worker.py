@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import uuid
+os.environ.setdefault('MPLBACKEND', 'Agg')
 from pathlib import Path
 
 def fail(message):
@@ -103,6 +104,15 @@ def run_propainter(p, source, weights, output):
         fail("Pesos ProPainter ausentes (downloads automáticos bloqueados): " + ", ".join(missing))
     out = output / ("propainter-" + uuid.uuid4().hex)
     out.mkdir(parents=True, exist_ok=False)
+    source_weights = source / "weights"
+    source_weights.mkdir(parents=True, exist_ok=True)
+    for name in required:
+        link = source_weights / name
+        if not link.exists():
+            try:
+                os.link(weights / name, link)
+            except OSError:
+                shutil.copy2(weights / name, link)
     args = [sys.executable, str(source / "inference_propainter.py"), "--video", str(video), "--mask", str(mask), "--output", str(out), "--save_fps", str(int(p.get("fps", 24)))]
     if p.get("width") and p.get("height"):
         args += ["--width", str(int(p["width"])), "--height", str(int(p["height"]))]
