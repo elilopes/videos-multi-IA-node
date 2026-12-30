@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {spawnSync} from 'node:child_process';
-import {invokePersistentPythonWorker,closePersistentPythonWorkers} from './python-worker-client.mjs';
+import {invokePersistentPythonWorker,closePersistentPythonWorkers,getActivePythonWorkers} from './python-worker-client.mjs';
 
 test('persistent Python worker serves multiple requests through the same process',async t=>{
  const executable=process.env.MULTIAI_TEST_PYTHON||(process.platform==='win32'?'python':'python3');
@@ -29,7 +29,8 @@ for line in sys.stdin:
   assert.equal(first.pid,second.pid);
   assert.equal(second.pid,third.pid);
  }finally{
-  closePersistentPythonWorkers();
+  await closePersistentPythonWorkers();
+  assert.deepEqual(getActivePythonWorkers(),[],'persistent Python workers must be fully reaped before test teardown');
   await rm(root,{recursive:true,force:true});
  }
 });
