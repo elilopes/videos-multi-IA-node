@@ -60,6 +60,7 @@ jobs:
           node --check src/lib/agent-function-calling.mjs
           node --check server/agent-profile-store.mjs
           node --check server/agent-live-events.test.mjs
+          node --check server/ui-action-integration.test.mjs
           node --check server/index.mjs
           node --check scripts/check-windows-runtime.mjs
       - name: Audit npm dependency tree (diagnostic)
