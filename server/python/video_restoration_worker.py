@@ -18,6 +18,21 @@ def run_checked(args, cwd, timeout=None):
         fail((result.stderr or result.stdout or "Falha no comando oficial do modelo")[-5000:])
     return result
 
+def is_relative_to(path, parent):
+    try:
+        path.relative_to(parent)
+        return True
+    except ValueError:
+        return False
+
+def require_weight(path, default_path, weights, label):
+    item = Path(path or default_path).expanduser().resolve()
+    if not is_relative_to(item, weights.resolve()):
+        fail(label + " precisa estar dentro do diretório de pesos autorizado.")
+    if not item.is_file():
+        fail(label + " não encontrado: " + str(item))
+    return item
+
 def require_file(path, label):
     item = Path(path).expanduser().resolve()
     if not item.is_file():
@@ -46,7 +61,7 @@ def sam2_track(p, source, weights, output):
     from sam2.build_sam import build_sam2_video_predictor
 
     video = require_file(p.get("videoPath"), "Vídeo")
-    checkpoint = require_file(p.get("checkpointPath") or (weights / "sam2.1_hiera_large.pt"), "Checkpoint SAM2")
+    checkpoint = require_weight(p.get("checkpointPath"), weights / "sam2.1_hiera_large.pt", weights, "Checkpoint SAM2")
     config_value = str(p.get("config") or "").strip()
     if not config_value or Path(config_value).is_absolute() or ".." in Path(config_value).parts:
         fail("Informe um caminho de configuração SAM2 relativo ao repositório oficial.")
@@ -133,27 +148,21 @@ def run_e2fgvi(p, source, weights, output):
     model = str(p.get("model") or "e2fgvi_hq")
     if model not in ("e2fgvi", "e2fgvi_hq"):
         fail("Modelo E2FGVI inválido.")
-    ckpt = require_file(p.get("checkpointPath") or (weights / ("E2FGVI-HQ.pth" if model == "e2fgvi_hq" else "E2FGVI.pth")), "Checkpoint E2FGVI")
+    ckpt = require_weight(p.get("checkpointPath"), weights / ("E2FGVI-HQ.pth" if model == "e2fgvi_hq" else "E2FGVI.pth"), weights, "Checkpoint E2FGVI")
     out = output / ("e2fgvi-" + uuid.uuid4().hex)
     out.mkdir(parents=True, exist_ok=False)
     # Official test.py writes its result under results/<video-stem>.
     args = [sys.executable, str(source / "test.py"), "--video", str(video), "--ckpt", str(ckpt), "--mask", str(mask), "--model", model, "--savefps", str(int(p.get("fps", 24)))]
     if model == "e2fgvi_hq" and p.get("width") and p.get("height"):
         args += ["--set_size", "--width", str(int(p["width"])), "--height", str(int(p["height"]))]
-    run_checked(args, source, timeout=24 * 3600)
     result_file = source / "results" / (video.name.replace(".mp4", "_results.mp4") if video.suffix.lower() == ".mp4" else video.name + "_results.mp4")
+    result_file.unlink(missing_ok=True)
+    run_checked(args, source, timeout=24 * 3600)
     if not result_file.is_file():
         fail("E2FGVI terminou sem produzir o arquivo esperado " + str(result_file) + ".")
     target = out / "inpaint_out.mp4"
     shutil.move(str(result_file), target)
     return {"component": "e2fgvi", "operation": "video-inpainting", "path": str(target), "outputDirectory": str(out), "sizeBytes": target.stat().st_size}
-
-def is_relative_to(path, parent):
-    try:
-        path.relative_to(parent)
-        return True
-    except ValueError:
-        return False
 
 def main():
     request = json.loads(sys.stdin.readline())
