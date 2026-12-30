@@ -347,8 +347,7 @@ async function googleAccessToken(account) {
   const expiresIn = Number(data.expires_in || 3600);
   googleTokenCache.set(cacheKey, { token: data.access_token, expiresAt: Date.now() + Math.max(0, expiresIn - 60) * 1000 });
   return data.access_token;
-}function endpointPath(value) {  if (typeof value !== 'string' || value.length > 2048 || !value.startsWith('/') || value.startsWith('//') ||
-      value.includes('\\\\') || value.includes('#') || value.includes('://') ||
+}function endpointPath(value) {  if (typeof value !== 'string' || value.length > 2048 || !value.startsWith('/') || value.startsWith('//') ||      value.includes('\\\\') || value.includes('#') || value.includes('://') ||
       value.split('?')[0].split('/').some(p => p === '.' || p === '..')) {
     throw Object.assign(new Error('Endpoint inválido; use somente um caminho iniciado por /. '), { status: 400 });
   }
@@ -697,8 +696,7 @@ const projectData = await createProjectDataService({
       for (const change of Array.isArray(changes) ? changes : []) {
         if (change?.deleted && typeof change.collection === 'string' && typeof change.id === 'string') {          const list = deletedByCollection.get(change.collection) || [];
           list.push(change.id);          deletedByCollection.set(change.collection, list);
-        }
-      }
+        }      }
       for (const [collection, ids] of deletedByCollection) {
         const outcome = await vectorIndex.removeRecords(projectId, collection, ids);
         removedFromDisabled += Number(outcome?.removed || 0);
@@ -806,7 +804,9 @@ const submitWithContinuity=async input=>{
   const context=await buildContextWithSemantic({projectId:input.projectId,sceneId:input.sceneId,characterIds:input.characterIds||[],environmentId:input.environmentId||'',query:prompt,maxContextTokens:500});
   const continuityRequested=input.useLastFrame===true||(input.useLastFrame!==false&&Boolean(linkedScene?.continuitySourceSceneId))||/\b(continue|continuação|continuar|último frame|ultimo frame|último quadro|ultimo quadro|quadro anterior|cena anterior|sequência|sequencia|de onde parou)\b/i.test(prompt);
   if(!continuityRequested)context.referenceImages.sceneContinuity=[];
-  return videoJobs.submit(prepareProviderContinuity(input,context));
+  const linkedFrameAvailable=Boolean(linkedScene?.continuitySourceSceneId&&context.referenceImages.sceneContinuity?.length);
+  const providerInput=linkedFrameAvailable&&!input.sourceImage&&input.mode!=='video-to-video'?{...input,mode:'image-to-video',useLastFrame:true}:input;
+  return videoJobs.submit(prepareProviderContinuity(providerInput,context));
 };
 const runNativeDiffusersVideo=async input=>{
   const projectId=String(input.projectId||'');const modelId=String(input.modelId||input.offlineModelId||'');let prompt=String(input.prompt||input.promptText||'').trim();
@@ -1047,8 +1047,7 @@ try{librasAnimationManifest=validateLibrasAnimationManifest(JSON.parse(await fs.
 const librasRuntime = createLibrasRuntime({corpusPath:path.resolve(process.env.MULTIAI_LIBRAS_CORPUS_PATH||path.join(ROOT,'data','libras','pt-br2libras-gloss.csv'))});
 await librasRuntime.initialize().catch(error=>process.stderr.write('LIBRAS corpus initialization failed: '+error.message+'\n'));
 const librasNeuralRuntime=createLibrasNeuralRuntime({root:path.resolve(process.env.MULTIAI_LIBRAS_NEURAL_PATH||path.join(ROOT,'models','libras-neural'))});
-const librasBlenderRuntime=createLibrasBlenderRuntime({workRoot:path.resolve(process.env.MULTIAI_LIBRAS_BLENDER_PATH||path.join(ROOT,'data','libras','blender'))});
-const vectorVaultState=await readVault().catch(()=>({}));
+const librasBlenderRuntime=createLibrasBlenderRuntime({workRoot:path.resolve(process.env.MULTIAI_LIBRAS_BLENDER_PATH||path.join(ROOT,'data','libras','blender'))});const vectorVaultState=await readVault().catch(()=>({}));
 if(process.env.MULTIAI_TRANSFORMERS_EMBEDDING_MODEL||process.env.MULTIAI_GGUF_EMBEDDING_MODEL||(process.env.MULTIAI_ALLOW_REMOTE_EMBEDDINGS==='true'&&vectorVaultState.openai)){
   for(const projectId of projectData.projectIds()){
     const result=await vectorIndex.indexProject(projectId,projectData.snapshot(projectId)).catch(error=>({failed:1,error:error.message}));
@@ -1397,8 +1396,7 @@ server.headersTimeout = 60 * 1000;
       await writeLoginPassword(password);
       await fs.unlink(LOGIN_RESET_PATH).catch(() => {});
       const expiry = Math.floor(Date.now() / 1000) + TTL;
-      return send(res, 200, { configured: true, authenticated: true }, { 'set-cookie': cookie(sessionToken(expiry), TTL) });
-    }
+      return send(res, 200, { configured: true, authenticated: true }, { 'set-cookie': cookie(sessionToken(expiry), TTL) });    }
     if (url.pathname === '/api/session/status' && req.method === 'GET') {
       const configured = await loginPasswordConfigured();
       return send(res, 200, { configured, authenticated: configured && authenticated(req), setupRequired: !configured });
@@ -1747,8 +1745,7 @@ server.headersTimeout = 60 * 1000;
       try { const input = await bodyJson(req, 12 * 1024 * 1024); return send(res, 201, await nativeWorkflowStorage.save(input.workflow)); }
       catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao salvar workflow na pasta.' }); }
     }
-    const nativeWorkflowStorageMatch = url.pathname.match(/^\/api\/workflows\/native\/storage\/workflows\/([a-zA-Z0-9_-]{1,128})$/);
-    if (nativeWorkflowStorageMatch && req.method === 'DELETE') {
+    const nativeWorkflowStorageMatch = url.pathname.match(/^\/api\/workflows\/native\/storage\/workflows\/([a-zA-Z0-9_-]{1,128})$/);    if (nativeWorkflowStorageMatch && req.method === 'DELETE') {
       try { return send(res, 200, await nativeWorkflowStorage.remove(String(url.searchParams.get('projectId') || ''), nativeWorkflowStorageMatch[1])); }
       catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao remover workflow da pasta.' }); }
     }
@@ -2097,8 +2094,7 @@ server.headersTimeout = 60 * 1000;
     if(url.pathname==='/api/subtitles/jobs'&&req.method==='POST'){
       try{
         const input=await bodyJson(req,32768),projectId=String(input.projectId||''),mediaId=String(input.mediaId||'');
-        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(mediaId))throw Object.assign(new Error('Projeto ou arquivo de mídia inválido.'),{status:400});
-        const media=await objectStorage.get(projectId,mediaId),mime=String(media.metadata?.mimeType||'').toLowerCase();
+        if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)||!/^[a-zA-Z0-9_-]{1,128}$/.test(mediaId))throw Object.assign(new Error('Projeto ou arquivo de mídia inválido.'),{status:400});        const media=await objectStorage.get(projectId,mediaId),mime=String(media.metadata?.mimeType||'').toLowerCase();
         if(!mime.startsWith('audio/')&&!mime.startsWith('video/'))throw Object.assign(new Error('Selecione um arquivo de áudio ou vídeo.'),{status:415});
         const runtime=await subtitleRuntime.inspect();if(!runtime.installed)throw Object.assign(new Error('Instale o runtime de legendas antes de iniciar a transcrição.'),{status:409});
         return send(res,202,{job:subtitleRuntime.submit({projectId,mediaId,model:String(input.model||'small'),language:String(input.language||'auto'),formats:Array.isArray(input.formats)?input.formats:['srt','vtt'],wordTimestamps:input.wordTimestamps!==false,device:String(input.device||'auto'),computeType:String(input.computeType||'auto')})});
