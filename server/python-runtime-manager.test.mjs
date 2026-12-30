@@ -51,7 +51,7 @@ test('Python bootstrap plan uses uv directly and has an explicit npx fallback',(
 test('Python runtime manager exposes one profile registry and profile execution API for native adapters',async()=>{
  const {createPythonRuntimeManager}=await import('./python-runtime-manager.mjs');
  const manager=createPythonRuntimeManager({projectRoot:process.cwd()});
- for(const method of ['provisionProfile','repairProfile','getProfile','runProfile','refreshProfile','listProfiles','syncUvProfile'])assert.equal(typeof manager[method],'function');
+ for(const method of ['provisionProfile','repairProfile','getProfile','runProfile','refreshProfile','listProfiles','syncUvProfile','provisionModelProfile','validateModelProfile','listPythonModelProfiles'])assert.equal(typeof manager[method],'function');
  assert.ok(manager.profilesRoot.includes('python-runtime'));
 });
 
