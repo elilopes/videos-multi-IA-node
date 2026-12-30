@@ -189,14 +189,14 @@ export function convertWorkflowForImport(input, { name = 'Imported workflow', no
     const sourceItem = normalized.find(item => item.id === idBySource.get(edge.fromSource));
     const targetItem = normalized.find(item => item.id === idBySource.get(edge.toSource));
     if (!sourceNode || !targetNode || !fromPort || !toPort || sourceItem?.executable === false || targetItem?.executable === false) {
-      const reason = !fromPort ? 'porta de saída não compatível' : !toPort ? 'porta de entrada não compatível' : 'nó conectado não executável';
+      const reason = !sourceNode || !targetNode ? 'nó de origem/destino inexistente' : !fromPort ? 'porta de saída não compatível' : !toPort ? 'porta de entrada não compatível' : 'nó conectado não executável';
       warnings.push('Conexão ' + edge.id + ' não foi importada: ' + reason + '.');
-      if (sourceItem && sourceItem.status !== 'unsupported') {
-        sourceItem.status = 'unsupported'; sourceItem.executable = false; sourceItem.reason = 'Conexão de origem não compatível.';
+      if (sourceItem && (!fromPort || sourceItem.executable === false) && sourceItem.status !== 'unsupported') {
+        sourceItem.status = 'unsupported'; sourceItem.executable = false; sourceItem.reason = 'Conexão de saída sem adaptador nativo compatível.';
         unsupportedNodes.push({ id: sourceItem.id, sourceType, targetType: sourceAdapter?.type || null, reason: sourceItem.reason });
       }
-      if (targetItem && targetItem.status !== 'unsupported') {
-        targetItem.status = 'unsupported'; targetItem.executable = false; targetItem.reason = 'Conexão de destino não compatível.';
+      if (targetItem && (!toPort || sourceItem?.executable === false) && targetItem.status !== 'unsupported') {
+        targetItem.status = 'unsupported'; targetItem.executable = false; targetItem.reason = 'Entrada conectada sem adaptador nativo compatível.';
         unsupportedNodes.push({ id: targetItem.id, sourceType: targetType, targetType: targetAdapter?.type || null, reason: targetItem.reason });
       }
       continue;
