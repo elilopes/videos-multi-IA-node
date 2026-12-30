@@ -67,7 +67,7 @@ export default function VideoMaskTrackingReviewPanel({
  }, [loadStatus]);
 
  const selectedClip=clips.find(item=>item.id===selectedClipId)||clips[0];
- const selectedAsset=assets.find(item=>item.id===(selectedClip?.assetId||''))||assets.find(item=>item.videoId&&item.videoId===selectedClip?.videoId)||assets.find(item=>String(item.mimeType||'').startsWith('video/'));
+ const selectedAsset=assets.find(item=>item.id===(selectedClip?.assetId||''))||(selectedClip?.videoId?assets.find(item=>item.videoId===selectedClip.videoId):undefined)||(!selectedClip?assets.find(item=>String(item.mimeType||'').startsWith('video/')):undefined);
  const sam2=deps.find(item=>item.id==='sam2');
  const addSeedPoint=(event:React.MouseEvent<HTMLVideoElement>)=>{
   const video=trackingVideoRef.current;if(!video||!video.videoWidth||!video.videoHeight)return;
