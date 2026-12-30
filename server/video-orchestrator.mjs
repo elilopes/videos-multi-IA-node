@@ -45,6 +45,7 @@ export function createVideoOrchestrator({
   getVideoJobs = () => [],
   isConfigured = () => false,
   onVideoCompleted = async () => ({ status: 'skipped', reason: 'capture-not-configured' }),
+  canStart = () => true,
   pricing = pricingFromEnv(),
   maxConcurrent = Number(process.env.MULTIAI_VIDEO_MAX_CONCURRENT || 3),
   maxProjectConcurrent = Number(process.env.MULTIAI_VIDEO_MAX_PROJECT_CONCURRENT || 2),
@@ -374,7 +375,7 @@ export function createVideoOrchestrator({
 
   const pump = () => {
     while (active < globalLimit) {
-      const index = queue.findIndex(item => (activeByProject.get(item.projectId) || 0) < getProjectLimit(item.projectId) && (item.payload?.providerId !== 'local' || localActive < localLimit));
+      const index = queue.findIndex(item => (activeByProject.get(item.projectId) || 0) < getProjectLimit(item.projectId) && (item.payload?.providerId !== 'local' || localActive < localLimit) && canStart({ payload: item.payload, job: jobs.find(job => job.id === item.id) }) !== false);
       if (index < 0) return;
       const item = queue.splice(index, 1)[0];
       const isLocal = item.payload?.providerId === 'local';
