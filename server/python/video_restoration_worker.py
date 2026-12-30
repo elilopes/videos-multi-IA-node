@@ -219,6 +219,10 @@ def run_propainter(p, source, weights, output):
     args = [sys.executable, str(source / "inference_propainter.py"), "--video", str(video), "--mask", str(dense_masks), "--output", str(out)]
     if p.get("width") and p.get("height"):
         args += ["--width", str(int(p["width"])), "--height", str(int(p["height"]))]
+    subvideo_length = int(p.get("subvideoLength") or 20)
+    if subvideo_length < 10 or subvideo_length > 100:
+        fail("Tamanho de subvídeo inválido; use um valor entre 10 e 100 quadros.")
+    args += ["--subvideo_length", str(subvideo_length)]
     device = str(p.get("device") or "auto").lower()
     if device not in ("auto", "cuda", "cpu"):
         fail("Dispositivo ProPainter inválido; use auto, cuda ou cpu.")
