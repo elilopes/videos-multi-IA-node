@@ -315,3 +315,41 @@ test('FFmpeg renders keyframed moving mask tracking intervals and ducks music du
   assert.ok(result.sizeBytes>1024);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+
+test('FFmpeg renders 240p low-resolution timeline exports at 426x240',async t=>{
+ const ffmpeg=spawnSync('ffmpeg',['-version'],{encoding:'utf8'}),ffprobe=spawnSync('ffprobe',['-version'],{encoding:'utf8'});
+ if(ffmpeg.error||ffprobe.error){t.skip('FFmpeg/ffprobe não instalados no runner.');return;}
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-240p-export-'));
+ try{
+  const video=path.join(dir,'source.mp4');
+  const created=spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','testsrc2=s=160x90:r=24:d=1','-c:v','libx264','-pix_fmt','yuv420p',video],{encoding:'utf8'});
+  assert.equal(created.status,0,created.stderr);
+  const objectStorage={get:async(projectId,id)=>({path:video,metadata:{projectId,id,mimeType:'video/mp4'}}),put:async(stream,options)=>{let bytes=0;for await(const chunk of stream)bytes+=chunk.length;return {id:options.objectId,size:bytes,projectId:options.projectId};}};
+  const service=createVideoPostProductionService({objectStorage,outputDir:path.join(dir,'exports')});
+  const result=await service.render({projectId:'project_240p',format:'240p',fps:24,clips:[{id:'clip_240',objectId:'clip_240',duration:1,transition:'cut',audioGain:0}]});
+  assert.equal(result.width,426);assert.equal(result.height,240);assert.ok(result.sizeBytes>1024);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('FFmpeg applies approved per-frame camera homography to an inserted object',async t=>{
+ const ffmpeg=spawnSync('ffmpeg',['-version'],{encoding:'utf8'}),ffprobe=spawnSync('ffprobe',['-version'],{encoding:'utf8'});
+ if(ffmpeg.error||ffprobe.error){t.skip('FFmpeg/ffprobe não instalados no runner.');return;}
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-camera-track-'));
+ try{
+  const video=path.join(dir,'source.mp4'),overlay=path.join(dir,'object.png');
+  const a=spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','testsrc2=s=160x90:r=24:d=1','-c:v','libx264','-pix_fmt','yuv420p',video],{encoding:'utf8'});
+  const b=spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','color=c=yellow:s=48x48','-frames:v','1',overlay],{encoding:'utf8'});
+  assert.equal(a.status,0,a.stderr);assert.equal(b.status,0,b.stderr);
+  const files=new Map([['clip_camera',video],['object_camera',overlay]]);
+  const objectStorage={get:async(projectId,id)=>({path:files.get(id),metadata:{projectId,id,mimeType:id==='object_camera'?'image/png':'video/mp4'}}),put:async(stream,options)=>{let bytes=0;for await(const chunk of stream)bytes+=chunk.length;return {id:options.objectId,size:bytes,projectId:options.projectId};}};
+  const service=createVideoPostProductionService({objectStorage,outputDir:path.join(dir,'exports')});
+  const identity=[1,0,0,0,1,0,0,0,1],translated=[1,0,8,0,1,0,0,0,1];
+  const result=await service.render({projectId:'project_camera',format:'480p',fps:24,clips:[{id:'clip_camera_timeline',objectId:'clip_camera',videoId:'video_camera',duration:1,transition:'cut',audioGain:0}],visualEdits:[{
+   id:'tracked_object',kind:'overlay',clipId:'clip_camera_timeline',assetId:'object_camera',startAt:0,duration:.9,x:20,y:20,width:25,height:30,strength:1,
+   cameraTrackApproved:true,cameraTrackSourceSize:{width:160,height:90},
+   cameraTrack:[{time:0,confidence:1,corners:[[0,0],[1,0],[1,1],[0,1]],homography:identity},{time:.8,confidence:.9,corners:[[.05,0],[1.05,0],[1.05,1],[.05,1]],homography:translated}]
+  }]});
+  assert.equal(result.visualEditsRendered,1);assert.ok(result.sizeBytes>1024);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
