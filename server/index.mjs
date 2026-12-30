@@ -2196,7 +2196,7 @@ server.headersTimeout = 60 * 1000;
         if(!box&&!points?.length)throw Object.assign(new Error('Marque pelo menos um ponto positivo no objeto ou informe uma caixa delimitadora.'),{status:422});
         if(box&&(!box.every(Number.isFinite)||box[0]<0||box[1]<0||box[2]<=box[0]||box[3]<=box[1]))throw Object.assign(new Error('Caixa delimitadora inválida.'),{status:422});
         const sequence=await videoRestorationRuntime.invoke('sam2',{videoPath:stored.path,config:'sam2.1/sam2.1_hiera_l.yaml',frameIndex,objectId,points,labels,box,extractFps,device:String(input.device||'auto')});
-        const frames=[];
+        const frames=[],maskAssets=[];
         for(const frame of sequence.frames||[]){
           if(!frame?.maskPath)continue;
           const filename='sam2-'+videoAssetId+'-frame-'+String(frame.frameIndex).padStart(6,'0')+'.png';
@@ -2204,8 +2204,9 @@ server.headersTimeout = 60 * 1000;
           await fs.unlink(frame.maskPath).catch(()=>{});
           const asset={id:object.id,projectId,runId:'sam2-segmentation',filename:object.filename,mimeType:'image/png',size:object.size,providerId:'local',model:'sam2.1',sourceUrl:'/api/storage/objects/'+object.id+'?projectId='+encodeURIComponent(projectId),status:'available',createdAt:object.createdAt,updatedAt:object.createdAt,frameIndex:frame.frameIndex,artifactType:'segmentation-mask',sourceVideoAssetId:videoAssetId};
           frames.push({frameIndex:frame.frameIndex,assetId:object.id,sourceUrl:asset.sourceUrl});
-          await projectData.sync({projectId,collections:{assets:[asset]}});
+          maskAssets.push(asset);
         }
+        if(maskAssets.length)await projectData.sync({projectId,collections:{assets:maskAssets}});
         await fs.rm(sequence.outputDirectory,{recursive:true,force:true}).catch(()=>{});\n        return send(res,200,{sequence:{component:'sam2',operation:'video-object-segmentation-and-tracking',sourceVideoAssetId:videoAssetId,extractFps,device:sequence.device,frameCount:frames.length,frames}});
       }catch(error){return send(res,error.status||500,{error:error.message||'Falha na segmentação e rastreamento SAM 2.'});}
     }
