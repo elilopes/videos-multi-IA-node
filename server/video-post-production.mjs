@@ -192,7 +192,7 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
    clipLabels[i]=finalLabel;
    if(media.audioPresent&&number(clip.audioGain,100,0,200)>0){
     const a='aclip'+i;audioLabels.push(a);
-    filters.push('['+i+':a:0]atrim=start='+number(clip.trimStart,0,0,Math.max(0,media.duration-duration)).toFixed(3)+':duration='+duration.toFixed(3)+',asetpts=PTS-STARTPTS,volume='+(number(clip.audioGain,100,0,200)/100).toFixed(3)+',adelay='+Math.round(clipTimelineStarts[i]*1000)+'|'+Math.round(clipTimelineStarts[i]*1000)+'['+a+']');
+    filters.push('['+i+':a:0]atrim=start='+number(clip.trimStart,0,0,Math.max(0,media.duration-duration)).toFixed(3)+':duration='+duration.toFixed(3)+',asetpts=PTS-STARTPTS,aformat=sample_rates=48000:channel_layouts=stereo,volume='+(number(clip.audioGain,100,0,200)/100).toFixed(3)+',adelay='+Math.round(clipTimelineStarts[i]*1000)+'|'+Math.round(clipTimelineStarts[i]*1000)+'['+a+']');
    }
   }
   let current=clipLabels[0];
@@ -209,10 +209,13 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
   filters.push('['+current+']null[vout]');
   const timelineEnd=timelineDuration;
   for(let i=0;i<audioData.length;i++){
-   const {track,media,inputIndex}=audioData[i],start=number(track.startAt,0,0,timelineEnd),duration=number(track.duration,media.duration,.05,media.duration);
+   const {track,media,inputIndex}=audioData[i],start=number(track.startAt,0,0,timelineEnd);
+   const rawTrackDuration=Number(track.duration);
+   const requestedDuration=(!Number.isFinite(rawTrackDuration)||rawTrackDuration<=0)?media.duration:rawTrackDuration;
+   const duration=number(requestedDuration,media.duration,.05,media.duration);
    const actual=Math.min(duration,timelineEnd-start);if(actual<=0)continue;
    const gain=number(track.gain,100,0,200)/100,fadeIn=number(track.fadeIn,0,0,actual/2),fadeOut=number(track.fadeOut,0,0,actual/2),label='atrack'+i;
-   let chain='['+inputIndex+':a:0]atrim=duration='+actual.toFixed(3)+',asetpts=PTS-STARTPTS,volume='+gain.toFixed(3);
+   let chain='['+inputIndex+':a:0]atrim=duration='+actual.toFixed(3)+',asetpts=PTS-STARTPTS,aformat=sample_rates=48000:channel_layouts=stereo,volume='+gain.toFixed(3);
    if(fadeIn>0)chain+=',afade=t=in:st=0:d='+fadeIn.toFixed(3);
    if(fadeOut>0)chain+=',afade=t=out:st='+Math.max(0,actual-fadeOut).toFixed(3)+':d='+fadeOut.toFixed(3);
    chain+=',adelay='+Math.round(start*1000)+'|'+Math.round(start*1000)+'['+label+']';filters.push(chain);audioLabels.push(label);
@@ -224,7 +227,7 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
   args.push('-filter_complex',filters.join(';'),'-map','[vout]');if(audioLabels.length)args.push('-map','[aout]');
   const preset=['ultrafast','veryfast','faster','fast','medium','slow','slower','veryslow'].includes(input.preset)?input.preset:'medium';
   args.push('-t',timelineEnd.toFixed(3),'-r',String(fps),'-c:v','libx264','-preset',preset,'-crf',String(number(input.crf,18,14,28)),'-pix_fmt','yuv420p');
-  if(audioLabels.length)args.push('-c:a','aac','-b:a','192k');
+  if(audioLabels.length)args.push('-c:a','aac','-ar','48000','-b:a','192k');
   args.push('-movflags','+faststart',output);
   await run(process.env.FFMPEG_PATH||'ffmpeg',args);
   const stat=await fs.stat(output);if(stat.size<1024)throw bad('FFmpeg produziu um arquivo vazio ou inválido.',422);

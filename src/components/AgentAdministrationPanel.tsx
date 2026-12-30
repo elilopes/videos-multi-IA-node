@@ -40,6 +40,7 @@ export default function AgentAdministrationPanel({projects,onNotice}:{projects:P
  const [testError,setTestError]=useState('');
  const [busyApprovalId,setBusyApprovalId]=useState('');
  const [liveUpdates,setLiveUpdates]=useState(true);
+ const [liveMode,setLiveMode]=useState<'off'|'sse'|'polling'>('polling');
  const [consistencyReport,setConsistencyReport]=useState<ConsistencyReport|null>(null);
  const [checkingConsistency,setCheckingConsistency]=useState(false);
  const projectOptions=useMemo(()=>projects.map(project=>({id:project.id,title:project.title})),[projects]);
@@ -61,9 +62,32 @@ export default function AgentAdministrationPanel({projects,onNotice}:{projects:P
  },[onNotice]);
  useEffect(()=>{void refresh();},[refresh]);
  useEffect(()=>{
-  if(!liveUpdates)return;
-  const interval=window.setInterval(()=>{void refresh(true);},hasActiveExecution?2500:8000);
-  return()=>window.clearInterval(interval);
+  if(!liveUpdates){setLiveMode('off');return;}
+  let disposed=false;
+  let source:EventSource|null=null;
+  let fallbackTimer:number|undefined;
+  const startFallback=()=>{
+   if(disposed||fallbackTimer!==undefined)return;
+   setLiveMode('polling');
+   fallbackTimer=window.setInterval(()=>{void refresh(true);},hasActiveExecution?2500:8000);
+  };
+  if(typeof EventSource!=='undefined'){
+   try{
+    source=new EventSource('/api/agents/events');
+    source.onopen=()=>{
+     if(disposed)return;
+     setLiveMode('sse');
+     if(fallbackTimer!==undefined){window.clearInterval(fallbackTimer);fallbackTimer=undefined;}
+    };
+    source.onmessage=()=>{if(!disposed)void refresh(true);};
+    source.onerror=()=>{source?.close();source=null;startFallback();};
+   }catch{startFallback();}
+  }else startFallback();
+  return()=>{
+   disposed=true;
+   source?.close();
+   if(fallbackTimer!==undefined)window.clearInterval(fallbackTimer);
+  };
  },[liveUpdates,hasActiveExecution,refresh]);
  const decideApproval=async(approvalId:string,decision:'approve'|'reject')=>{
   setBusyApprovalId(approvalId);
@@ -157,7 +181,7 @@ export default function AgentAdministrationPanel({projects,onNotice}:{projects:P
  };
  const projectLabel=(id:string)=>projectOptions.find(project=>project.id===id)?.title||id;
  return <div className="section-block">
-  <div className="section-heading"><div><h2>Administração de agentes</h2><p>Perfis, permissões, aprovações humanas, reconciliação e teste real de Function Calling.</p></div><div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}><label style={{display:'flex',alignItems:'center',gap:6,fontSize:12}}><input type="checkbox" checked={liveUpdates} onChange={e=>setLiveUpdates(e.target.checked)}/> Atualização ao vivo{hasActiveExecution?' (2,5s)':''}</label><button type="button" style={buttonStyle} onClick={()=>void refresh()} disabled={loading}><RefreshCw size={15}/> Atualizar</button></div></div>
+  <div className="section-heading"><div><h2>Administração de agentes</h2><p>Perfis, permissões, aprovações humanas, reconciliação e teste real de Function Calling.</p></div><div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}><label style={{display:'flex',alignItems:'center',gap:6,fontSize:12}}><input type="checkbox" checked={liveUpdates} onChange={e=>setLiveUpdates(e.target.checked)}/> Atualização ao vivo{liveUpdates?(liveMode==='sse'?' (SSE)':hasActiveExecution?' (2,5s)':' (8s)'):''}</label><button type="button" style={buttonStyle} onClick={()=>void refresh()} disabled={loading}><RefreshCw size={15}/> Atualizar</button></div></div>
   <section style={panelStyle}>
    <div className="section-heading"><div><h3>Fila de aprovações pendentes</h3><p>Operações que alteram dados ou enviam jobs aguardam sua aprovação explícita antes da execução.</p></div><span style={{fontSize:12,opacity:.75}}>{pendingApprovals.length} pendente(s)</span></div>
    {pendingApprovals.length===0?<p style={{fontSize:13,opacity:.7}}>Nenhuma operação aguardando aprovação humana.</p>:pendingApprovals.map(({execution:exec,call,approvalId})=><article key={approvalId} style={{border:'1px solid var(--border, #303541)',borderRadius:10,padding:13,marginTop:10}}>
@@ -214,7 +238,7 @@ export default function AgentAdministrationPanel({projects,onNotice}:{projects:P
    </div>
    <button type="button" style={{...buttonStyle,marginTop:12}} disabled={testing||!testProject||!model.trim()} onClick={()=>void runProviderTest()}><Play size={15}/>{testing?'Executando chamada real…':'Executar teste real'}</button>
    {testError&&<p role="alert" style={{color:'#e58d80',fontSize:13}}>{testError}</p>}
-   {execution&&<div style={{marginTop:14,padding:12,borderRadius:9,border:'1px solid var(--border, #303541)'}}><div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}><strong>Resultado: {execution.status}</strong><span style={{fontSize:12,opacity:.7}}>{execution.providerId} · {execution.model}</span></div>{execution.error&&<p style={{color:'#e58d80'}}>{execution.error}</p>}<p style={{fontSize:12}}>Chamadas de ferramenta: {execution.totalCalls} · Rodadas: {execution.rounds}</p>{execution.calls?.map(call=><p key={call.callId} style={{fontSize:12,margin:4}}>{call.toolId}: {call.status}</p>)}{execution.finalAnswer&&<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',fontSize:12}}>{execution.finalAnswer}</pre>}{execution.status==='pending_approval'&&<p style={{fontSize:12,color:'#e4a45c'}}>O provedor solicitou aprovação. Verifique a fila de aprovações antes de prosseguir.</p>}</div>}
+   {execution&&<div style={{marginTop:14,padding:12,borderRadius:9,border:'1px solid var(--border, #303541)'}}><div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}><strong>Resultado: {execution.status}</strong><span style={{fontSize:12,opacity:.7}}>{execution.providerId} · {execution.model}</span></div>{execution.error&&<p style={{color:'#e58d80'}}>{execution.error}</p>}<p style={{fontSize:12}}>Chamadas de ferramenta: {execution.totalCalls} · Rodadas: {execution.rounds}</p>{execution.calls?.map(call=><details key={call.callId} open style={{fontSize:12,margin:'6px 0'}}><summary style={{cursor:'pointer'}}><strong>{call.toolId}</strong>: {call.status}{call.approvalGranted?' · aprovado':''}{call.error?' · '+call.error:''}</summary>{call.args&&<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',fontSize:11,opacity:.8,margin:'4px 0'}}>Argumentos: {JSON.stringify(call.args,null,2).slice(0,800)}</pre>}{call.result&&<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',fontSize:11,opacity:.9,margin:'4px 0'}}>Resultado: {JSON.stringify(call.result,null,2).slice(0,1200)}</pre>}</details>)}{execution.finalAnswer&&<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',fontSize:12}}>{execution.finalAnswer}</pre>}{execution.status==='pending_approval'&&<p style={{fontSize:12,color:'#e4a45c'}}>O provedor solicitou aprovação. Verifique a fila de aprovações antes de prosseguir.</p>}</div>}
   </section>
   <section style={panelStyle}>
    <div className="section-heading"><div><h3>Histórico de execuções no servidor</h3><p>Registro persistente das execuções de agentes, chamadas de ferramentas, aprovações e erros retornados por <code>/api/agents/executions</code>.</p></div><span style={{fontSize:12,opacity:.75}}>{executions.length} execução(ões)</span></div>

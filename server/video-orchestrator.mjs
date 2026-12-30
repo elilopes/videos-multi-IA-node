@@ -1,4 +1,5 @@
 import { estimateVideoGeneration, pickModelsForProvider, validateVideoGenerationRequest } from './video-capabilities.mjs';
+import { supportsReferenceVideo, validateReferenceVideoUrl } from './reference-validation.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
@@ -199,7 +200,14 @@ export function createVideoOrchestrator({
       if (providerId === 'kling' && !['kling-4.0', 'kling-4.5-preview', 'kling-o1'].includes(model)) return false;
       if (providerId === 'minimax' && model === 'MiniMax-Hailuo-2.3-Fast') return false;
     }
+    if (input.referenceVideoUrl) {
+      const videoRefCheck = validateReferenceVideoUrl(input.referenceVideoUrl, { providerId, model });
+      if (!videoRefCheck.valid || !videoRefCheck.supported) return false;
+    }
     if (mode === 'video-to-video' && !input.referenceVideoUrl && !(['replicate', 'fal'].includes(providerId) && input.modelInput && Object.keys(input.modelInput).some(k => /video/i.test(k)))) {
+      return false;
+    }
+    if (mode === 'video-to-video' && input.referenceVideoUrl && !supportsReferenceVideo(providerId, model)) {
       return false;
     }
     if (providerId === 'veo' && (![4, 6, 8].includes(duration) || (!transition && images > 3) || !String(input.outputGcsUri || '').startsWith('gs://'))) return false;

@@ -293,10 +293,13 @@ test('narrative continuity injects scene last frame and video media ingest store
     });
     const ctx = buildNarrativeContext(projectData.snapshot('proj_media'), { sceneId: 'sc_2', characterIds: ['c1'], includeContinuity: true, includeReferenceImages: true });
     assert.equal(ctx.referenceImages.sceneContinuity.length, 1);
-    const prepared = prepareProviderContinuity({ providerId: 'kling', model: 'kling-4.0', mode: 'image-to-video', prompt: 'Continue walking', referenceVideoUrl: 'https://cdn.example/ref.mp4' }, ctx);
-    assert.equal(prepared.continuityReport.applied, true);
-    assert.equal(prepared.continuityReport.referenceVideoApplied, true);
-    assert.ok(prepared.referenceImages.some(img => img.role === 'first_frame'));
+    const preparedKling4 = prepareProviderContinuity({ providerId: 'kling', model: 'kling-4.0', mode: 'image-to-video', prompt: 'Continue walking', referenceVideoUrl: 'https://cdn.example/ref.mp4' }, ctx);
+    assert.equal(preparedKling4.continuityReport.applied, true);
+    assert.equal(preparedKling4.continuityReport.referenceVideoApplied, false);
+    assert.ok(preparedKling4.continuityReport.warnings.some(w => /referenceVideoUrl/i.test(w)));
+    assert.ok(preparedKling4.referenceImages.some(img => img.role === 'first_frame'));
+    const preparedKlingO1 = prepareProviderContinuity({ providerId: 'kling', model: 'kling-o1', mode: 'image-to-video', prompt: 'Continue walking', referenceVideoUrl: 'https://cdn.example/ref.mp4' }, ctx);
+    assert.equal(preparedKlingO1.continuityReport.referenceVideoApplied, true);
 
     // Media ingest: test file:// video + /v1/videos/{id}/content OpenAI download + idempotency
     const sampleMp4 = path.join(dir, 'sample.mp4');

@@ -57,3 +57,23 @@ test('includes approved temporary visual changes without rewriting permanent ide
  assert.equal(result.characters[0].appearance,'Cabelo curto');
  assert.equal(result.characters[0].wardrobe,'Casaco azul');
 });
+
+test('includes confirmed project reference analysis and rejects invalid reference images with diagnostics',()=>{
+ const projectImg='data:image/png;base64,AAAA';
+ const result=buildNarrativeContext({
+  projectId:'p',
+  collections:{
+   projects:[{id:'p',title:'Noite',referenceImage:projectImg,referenceImageAnalysis:'Luz fria neon com neblina leve.'}],
+   characters:[{id:'c',name:'Lia',appearance:'Olhos verdes',referenceImage:'bad-image-url'}],
+  },
+ },{characterIds:['c']});
+ assert.equal(result.referenceImages.project.length,1);
+ assert.equal(result.referenceImages.project[0].dataUrl,projectImg);
+ assert.match(result.promptAppendix,/ESTILO VISUAL DO PROJETO \(REFERÊNCIA CONFIRMADA\)/);
+ assert.match(result.promptAppendix,/Luz fria neon/);
+ assert.equal(result.referenceValidation.rejectedCount,1);
+ assert.equal(result.characters[0].referenceImage,null);
+ assert.equal(result.identityReadiness[0].status,'incomplete');
+ assert.ok(result.identityReadiness[0].missingFields.includes('referenceImage'));
+});
+

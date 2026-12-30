@@ -3,6 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { submitAggregatorJob, pollAggregatorJob, cancelAggregatorJob } from './aggregator-adapters.mjs';
 import { validateVideoGenerationRequest } from './video-capabilities.mjs';
+import { validateReferenceVideoUrl, validateTransitionFrames } from './reference-validation.mjs';
 
 const SUPPORTED_PROVIDERS = ['kling', 'veo', 'runway', 'openai', 'byteplus', 'minimax', 'replicate', 'fal'];
 const REMOTE_CANCEL_PROVIDERS = ['veo', 'runway', 'openai', 'byteplus', 'replicate', 'fal'];
@@ -227,9 +228,12 @@ export function createVideoJobService({ jobsPath, jobStore, callProvider, pollIn
         id: item.id || 'image_' + (i + 1)
       }))
     ];
+    const requestedModel = String(input.model || defaultModelForProvider(providerId));
     const referenceVideoUrl = typeof input.referenceVideoUrl === 'string' ? input.referenceVideoUrl.trim() : '';
-    if (referenceVideoUrl && !/^https:\/\//i.test(referenceVideoUrl) && !(providerId === 'veo' && /^gs:\/\//i.test(referenceVideoUrl))) {
-      throw fail('Referência de vídeo exige URL HTTPS válida (ou gs:// no Veo).');
+    if (referenceVideoUrl) {
+      const videoRefCheck = validateReferenceVideoUrl(referenceVideoUrl, { providerId, model: requestedModel });
+      if (!videoRefCheck.valid) throw fail(videoRefCheck.error);
+      if (!videoRefCheck.supported) throw fail(videoRefCheck.warning || 'Este provedor/modelo não aceita vídeo de referência.');
     }
     if (mode === 'image-to-video' && !images.length && !(['replicate', 'fal'].includes(providerId) && input.modelInput && typeof input.modelInput === 'object' && !Array.isArray(input.modelInput) && Object.keys(input.modelInput).some(key => /image|frame|video/i.test(key)))) {
       throw fail('Imagem-para-vídeo exige ao menos uma imagem de referência ou um campo de imagem em modelInput.');
@@ -241,7 +245,6 @@ export function createVideoJobService({ jobsPath, jobStore, callProvider, pollIn
     if ((providerId === 'runway' || providerId === 'openai') && images.length > 1) throw fail((providerId === 'runway' ? 'Runway' : 'OpenAI Sora') + ' aceita somente uma imagem inicial neste adaptador.');
     if (images.reduce((n, x) => n + Buffer.byteLength(x.base64, 'base64'), 0) > 8 * 1024 * 1024) throw fail('O conjunto de imagens excede 8 MiB; reduza o tamanho ou a quantidade.');
     const transitionMode = input.transitionMode === true;
-    const requestedModel = String(input.model || defaultModelForProvider(providerId));
     const requestedDuration = Number(input.durationSeconds || (providerId === 'veo' ? 8 : providerId === 'minimax' ? 6 : providerId === 'openai' ? 4 : 5));
     const requestedResolution = String(input.resolution || (requestedModel === 'kling-4.5-preview' ? '1080p' : '720p')).toLowerCase();
     const defaultAudioMode = requestedModel === 'kling-4.5-preview' || providerId === 'openai' ? 'with-audio' : 'no-audio';
@@ -262,6 +265,14 @@ export function createVideoJobService({ jobsPath, jobStore, callProvider, pollIn
         if (starts.length !== 1 || ends.length !== 1 || images.length !== 2) {
           throw fail('A transição exige exatamente um quadro inicial (first_frame) e um quadro final (last_frame).');
         }
+      }
+      const transitionCheck = validateTransitionFrames({
+        referenceImages: images.map(img => ({ role: img.role, dataUrl: 'data:' + img.mimeType + ';base64,' + img.base64 })),
+        providerId,
+        model: requestedModel,
+      });
+      if (!transitionCheck.valid && !['replicate', 'fal'].includes(providerId)) {
+        throw fail(transitionCheck.errors.join(' '));
       }
       if (providerId === 'kling' && !['kling-4.0', 'kling-4.5-preview', 'kling-o1'].includes(requestedModel)) {
         throw fail('A transição entre dois quadros exige Kling 4.0, Kling 4.5 Preview ou Kling O1.');

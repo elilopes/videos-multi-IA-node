@@ -16,6 +16,17 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,no
  if(registry.size!==tools.length||tools.some(tool=>!tool?.id||typeof tool.execute!=='function'))throw new TypeError('Agent tool registry contains invalid or duplicate entries.');
  let state={version:1,executions:{},approvals:{}},writeChain=Promise.resolve();
  const controllers=new Map();
+ const listeners=new Set();
+ function subscribe(listener){
+  if(typeof listener!=='function')return ()=>{};
+  listeners.add(listener);
+  return ()=>listeners.delete(listener);
+ }
+ function emit(event){
+  for(const listener of [...listeners]){
+   try{listener(event);}catch{/* subscriber errors must not break execution */}
+  }
+ }
  async function persist(){
   const snapshot=JSON.stringify(state);
   writeChain=writeChain.then(async()=>{await mkdir(path.dirname(filePath),{recursive:true});const temp=filePath+'.'+process.pid+'.tmp';await writeFile(temp,snapshot,{mode:0o600});await rename(temp,filePath);});
@@ -38,7 +49,10 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,no
  }
  function get(id){const item=state.executions[id];return item?publicExecution(item):null;}
  function list({projectId}={}){return Object.values(state.executions).filter(item=>!projectId||item.projectId===projectId).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).map(publicExecution);}
- async function save(){await persist();}
+ async function save(event){
+  await persist();
+  emit(event||{type:'execution.updated',at:now()});
+ }
  async function executeCall(execution,call,signal){
   const tool=registry.get(call.toolId);
   if(!tool)throw fail('Tool is not registered: '+call.toolId,404);
@@ -194,5 +208,5 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,no
   for(const approval of Object.values(state.approvals))if(approval.executionId===id&&approval.status==='pending'){approval.status='cancelled';approval.updatedAt=now();}
   await save();return get(id);
  }
- return {recover,start,get,list,listUncertain,reconcile,cancel,decideApproval,close:()=>Promise.allSettled([...controllers.keys()].map(id=>cancel(id,state.executions[id].actorId)))};
+ return {recover,start,get,list,listUncertain,reconcile,cancel,decideApproval,subscribe,close:()=>Promise.allSettled([...controllers.keys()].map(id=>cancel(id,state.executions[id].actorId)))};
 }

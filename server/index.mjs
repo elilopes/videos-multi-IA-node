@@ -1084,6 +1084,29 @@ server.headersTimeout = 60 * 1000;
       if(projectId){try{allowedToolIds=agentProfileStore.allowedToolIds({actorId:'admin-session',agentId,projectId});}catch(error){return send(res,error.status||403,{error:error.message});}}
       return send(res,200,{tools:agentCatalog.list().filter(tool=>!projectId||allowedToolIds.includes(tool.id)),profiles:agentProfileStore.list(),allowedToolIds,providers:['openai','openai-compatible','gemini','claude','local']});
     }
+    if (url.pathname === '/api/agents/events' && req.method === 'GET') {
+      if (!authenticated(req)) return send(res, 401, { error: 'Sessão administrativa necessária.' });
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        'connection': 'keep-alive',
+        'x-accel-buffering': 'no',
+      });
+      const push = payload => {
+        try { res.write(`data: ${JSON.stringify(payload)}\n\n`); } catch { /* client disconnected */ }
+      };
+      push({ type: 'connected', at: new Date().toISOString() });
+      const unsubscribe = agentExecutionService.subscribe(event => push(event));
+      const heartbeat = setInterval(() => {
+        try { res.write(': keepalive\n\n'); } catch { /* ignore */ }
+      }, 25000);
+      heartbeat.unref?.();
+      req.on('close', () => {
+        clearInterval(heartbeat);
+        unsubscribe();
+      });
+      return;
+    }
     if (url.pathname === '/api/agents/executions' && req.method === 'GET') {
       if (!authenticated(req)) return send(res, 401, { error: 'Sessão administrativa necessária.' });
       const projectId = url.searchParams.get('projectId') || '';

@@ -1,5 +1,12 @@
+import {
+  supportsStartEndFrames,
+  validateImageDataUrl,
+  validateReferenceVideoUrl,
+  validateTransitionFrames,
+} from './reference-validation.mjs';
+
 const text = value => typeof value === 'string' ? value.trim() : '';
-const validImage = value => typeof value === 'string' && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value) && value.length <= 11 * 1024 * 1024;
+const validImage = value => validateImageDataUrl(value).valid;
 const unique = items => {
   const seen = new Map();
   for (const x of items) {
@@ -25,23 +32,109 @@ const fitImages = (items, maxCount, budget = 8 * 1024 * 1024) => {
   }
   return selected;
 };
-const appendPrompt = (prompt, appendix, limit) => {
-  const base = text(prompt), extra = text(appendix);
-  if (!extra) return base;
-  const suffix = '\n\nCONTINUIDADE NARRATIVA APROVADA:\n' + extra;
-  if (base.length >= limit) return base.slice(0, limit);
-  return base + suffix.slice(0, Math.max(0, limit - base.length));
+
+const appendPromptWithIdentityPriority = (prompt, appendix, identityAppendix, limit) => {
+  const base = text(prompt);
+  const extra = text(appendix);
+  const identity = text(identityAppendix);
+  if (!extra && !identity) {
+    return { prompt: base.slice(0, limit), promptTruncated: base.length > limit, identityIncluded: false };
+  }
+  if (base.length >= limit) {
+    return { prompt: base.slice(0, limit), promptTruncated: true, identityIncluded: false };
+  }
+  const combinedExtra = identity && extra && !extra.includes(identity)
+    ? identity + '\n\n' + extra
+    : (extra || identity);
+  const header = '\n\nCONTINUIDADE NARRATIVA APROVADA:\n';
+  const remaining = limit - base.length - header.length;
+  if (remaining <= 0) {
+    return { prompt: base, promptTruncated: true, identityIncluded: false };
+  }
+  if (combinedExtra.length <= remaining) {
+    return {
+      prompt: base + header + combinedExtra,
+      promptTruncated: false,
+      identityIncluded: Boolean(identity || extra),
+    };
+  }
+  // When tight on provider prompt limit, prioritize compact character identity lock before cutting general context.
+  if (identity) {
+    if (identity.length >= remaining) {
+      return {
+        prompt: base + header + identity.slice(0, remaining),
+        promptTruncated: true,
+        identityIncluded: true,
+      };
+    }
+    const tailBudget = remaining - identity.length - 2;
+    const tail = tailBudget > 0 && extra ? '\n\n' + extra.slice(0, tailBudget) : '';
+    return {
+      prompt: base + header + identity + tail,
+      promptTruncated: true,
+      identityIncluded: true,
+    };
+  }
+  return {
+    prompt: base + header + combinedExtra.slice(0, remaining),
+    promptTruncated: true,
+    identityIncluded: false,
+  };
+};
+
+const hasAnyContextImages = context => {
+  const refs = context?.referenceImages;
+  if (!refs || typeof refs !== 'object') return false;
+  return ['sceneContinuity', 'characters', 'environment', 'project'].some(key => Array.isArray(refs[key]) && refs[key].length > 0);
 };
 
 export function prepareProviderContinuity(input, context) {
   const providerId = text(input?.providerId);
   const model = text(input?.model || input?.models?.[providerId]);
   const mode = ['image-to-video', 'video-to-video'].includes(input?.mode) ? input.mode : 'text-to-video';
-  if (!context || !text(context.promptAppendix)) {
+  const hasText = Boolean(context && (text(context.promptAppendix) || text(context.identityPromptAppendix)));
+  const hasImages = hasAnyContextImages(context);
+  if (!context || (!hasText && !hasImages)) {
     return { ...input, continuityReport: { applied: false, reason: 'no-context' } };
   }
+
   const limits = { runway: 1000, kling: 2500, veo: 2500, openai: 2500, byteplus: 2500, minimax: 2000, replicate: 2500, fal: 2500 };
-  const output = { ...input, prompt: appendPrompt(input.prompt, context.promptAppendix, limits[providerId] || 2500) };
+  const promptFit = appendPromptWithIdentityPriority(
+    input.prompt,
+    context.promptAppendix,
+    context.identityPromptAppendix,
+    limits[providerId] || 2500,
+  );
+  const output = { ...input, prompt: promptFit.prompt };
+
+  const warnings = [];
+  if (promptFit.promptTruncated) {
+    warnings.push(
+      promptFit.identityIncluded
+        ? 'O contexto excedeu o limite de caracteres do provedor; a identidade visual dos personagens foi priorizada e parte dos demais detalhes foi resumida.'
+        : 'O prompt excedeu o limite de caracteres do provedor; não foi possível anexar a continuidade textual.',
+    );
+  }
+  if (context.referenceValidation?.rejectedCount > 0) {
+    warnings.push(`${context.referenceValidation.rejectedCount} imagem(ns) de referência inválida(s) foi(ram) ignorada(s) na validação.`);
+  }
+  if (Array.isArray(context.identityReadiness)) {
+    const incomplete = context.identityReadiness.filter(item => item.status !== 'complete');
+    if (incomplete.length) {
+      warnings.push(
+        `Ficha visual incompleta para: ${incomplete.map(item => `${item.name} (${item.missingFields.join(', ')})`).join('; ')}.`,
+      );
+    }
+  }
+
+  const videoRefValidation = validateReferenceVideoUrl(input.referenceVideoUrl, { providerId, model });
+  if (videoRefValidation.provided && !videoRefValidation.valid) {
+    warnings.push(videoRefValidation.error);
+  } else if (videoRefValidation.warning) {
+    warnings.push(videoRefValidation.warning);
+  }
+  const referenceVideoApplied = Boolean(videoRefValidation.provided && videoRefValidation.valid && videoRefValidation.supported);
+
   const sceneContinuity = (mode === 'image-to-video' && validImage(input.sourceImage))
     ? []
     : (context.referenceImages?.sceneContinuity || []).map(x => ({ ...x, role: 'first_frame' }));
@@ -49,31 +142,68 @@ export function prepareProviderContinuity(input, context) {
     ...sceneContinuity,
     ...(context.referenceImages?.characters || []).map(x => ({ ...x, role: 'refer_image' })),
     ...(context.referenceImages?.environment || []).map(x => ({ ...x, role: 'refer_image' })),
+    ...(context.referenceImages?.project || []).map(x => ({ ...x, role: 'refer_image' })),
   ]);
-  const existing = Array.isArray(input.referenceImages) ? input.referenceImages : [];
+
+  const rawExisting = Array.isArray(input.referenceImages) ? input.referenceImages : [];
+  const existing = [];
+  for (const item of rawExisting) {
+    const dataUrl = typeof item === 'string' ? item : item?.dataUrl;
+    if (!validImage(dataUrl)) {
+      warnings.push('Uma imagem em referenceImages foi descartada por formato ou tamanho inválido.');
+      continue;
+    }
+    existing.push(typeof item === 'string' ? { role: 'refer_image', dataUrl } : item);
+  }
+
+  if (input.sourceImage && !validImage(input.sourceImage)) {
+    warnings.push('sourceImage foi descartada por formato ou tamanho inválido.');
+  }
+
   const sourceFrame = mode === 'image-to-video' && validImage(input.sourceImage) && !existing.some(x => x?.role === 'first_frame')
     ? [{ id: 'source_frame', role: 'first_frame', dataUrl: input.sourceImage }]
     : [];
-  const warnings = [];
+
+  const transitionRequested = input.transitionMode === true || existing.some(x => x?.role === 'last_frame');
+  if (transitionRequested) {
+    const transitionCheck = validateTransitionFrames({
+      referenceImages: [...sourceFrame, ...existing],
+      sourceImage: '',
+      providerId,
+      model,
+    });
+    for (const msg of [...transitionCheck.errors, ...transitionCheck.warnings]) {
+      warnings.push(msg);
+    }
+  }
+
+  const firstFramePool = [...sourceFrame, ...existing, ...candidates].filter(x => x?.role === 'first_frame');
+  const lastFramePool = [...existing, ...candidates].filter(x => x?.role === 'last_frame');
   let selected = [];
 
   if (providerId === 'kling') {
     const modern = ['kling-4.0', 'kling-4.0-flash', 'kling-o1'].includes(model);
     if (model === 'kling-4.5-preview') {
-      const first = fitImages([...sourceFrame, ...existing, ...candidates].filter(x => x.role === 'first_frame'), 1);
-      const last = fitImages([...existing, ...candidates].filter(x => x.role === 'last_frame'), 1);
+      const first = fitImages(firstFramePool, 1);
+      const last = fitImages(lastFramePool, 1);
       selected = [...first, ...last];
       output.referenceImages = selected;
       if (candidates.length > 0 && selected.length < Math.min(2, candidates.length)) {
         warnings.push('Kling 4.5 Preview aceita somente quadro inicial e, opcionalmente, quadro final; outras referências foram omitidas.');
       }
     } else if (modern) {
-      selected = fitImages([...sourceFrame, ...existing, ...candidates], 10);
+      if (transitionRequested && supportsStartEndFrames(providerId, model)) {
+        const first = fitImages(firstFramePool, 1);
+        const last = fitImages(lastFramePool, 1);
+        selected = [...first, ...last];
+      } else {
+        selected = fitImages([...sourceFrame, ...existing, ...candidates], 10);
+      }
       output.referenceImages = selected;
       if (candidates.length > selected.filter(x => candidates.includes(x)).length) {
-        warnings.push('Algumas referências foram omitidas pelo limite do modelo Kling.');
+        warnings.push('Algumas referências foram omitidas pelo limite ou modo do modelo Kling.');
       }
-    } else if (mode === 'image-to-video' && input.sourceImage) {
+    } else if (mode === 'image-to-video' && validImage(input.sourceImage)) {
       output.referenceImages = [];
       selected = [{ id: 'source_image', role: 'first_frame', dataUrl: input.sourceImage }];
       if (candidates.length) warnings.push('O primeiro frame informado foi priorizado; referências adicionais não são aceitas por esta versão Kling.');
@@ -86,9 +216,9 @@ export function prepareProviderContinuity(input, context) {
       if (candidates.length) warnings.push('Este modelo Kling recebe contexto textual, mas não referências adicionais de identidade/ambiente neste adaptador.');
     }
   } else if (providerId === 'veo') {
-    if (input.transitionMode === true || existing.some(x => x?.role === 'last_frame')) {
-      const first = fitImages([...sourceFrame, ...existing, ...candidates].filter(x => x.role === 'first_frame'), 1);
-      const last = fitImages([...existing, ...candidates].filter(x => x.role === 'last_frame'), 1);
+    if (transitionRequested) {
+      const first = fitImages(firstFramePool, 1);
+      const last = fitImages(lastFramePool, 1);
       selected = [...first, ...last];
       output.referenceImages = selected;
     } else {
@@ -99,9 +229,9 @@ export function prepareProviderContinuity(input, context) {
       }
     }
   } else if (providerId === 'byteplus') {
-    if (input.transitionMode === true || existing.some(x => x?.role === 'last_frame')) {
-      const first = fitImages([...sourceFrame, ...existing, ...candidates].filter(x => x.role === 'first_frame'), 1);
-      const last = fitImages([...existing, ...candidates].filter(x => x.role === 'last_frame'), 1);
+    if (transitionRequested) {
+      const first = fitImages(firstFramePool, 1);
+      const last = fitImages(lastFramePool, 1);
       selected = [...first, ...last];
       output.referenceImages = selected;
     } else {
@@ -109,17 +239,20 @@ export function prepareProviderContinuity(input, context) {
       output.referenceImages = selected;
     }
   } else if (providerId === 'minimax') {
-    const first = fitImages([...sourceFrame, ...existing, ...candidates].filter(x => x.role === 'first_frame' || mode === 'image-to-video'), 1);
-    const last = (input.transitionMode === true || existing.some(x => x?.role === 'last_frame'))
-      ? fitImages([...existing, ...candidates].filter(x => x.role === 'last_frame'), 1)
-      : [];
+    // Exclude last_frame from first_frame candidates so an end frame is never promoted to start frame.
+    const nonLastPool = [...sourceFrame, ...existing, ...candidates].filter(x => x?.role !== 'last_frame');
+    const first = fitImages(
+      firstFramePool.length ? firstFramePool : (mode === 'image-to-video' ? nonLastPool : []),
+      1,
+    );
+    const last = transitionRequested ? fitImages(lastFramePool, 1) : [];
     selected = [...first, ...last];
     output.referenceImages = selected;
     if (candidates.length > selected.length) {
       warnings.push('MiniMax Hailuo aceita apenas quadro inicial e opcionalmente quadro final neste adaptador.');
     }
   } else if (providerId === 'runway' || providerId === 'openai') {
-    if (mode === 'image-to-video' && input.sourceImage) {
+    if (mode === 'image-to-video' && validImage(input.sourceImage)) {
       output.referenceImages = [];
       selected = [{ id: 'source_image', role: 'first_frame', dataUrl: input.sourceImage }];
       if (candidates.length) warnings.push('A imagem inicial já informada foi priorizada; referências adicionais de personagem/ambiente não são aceitas neste endpoint.');
@@ -188,7 +321,11 @@ export function prepareProviderContinuity(input, context) {
     environmentId: context.environment?.id || null,
     referenceImagesApplied: selected.length,
     referenceImagesAvailable: candidates.length,
-    referenceVideoApplied: Boolean(input.referenceVideoUrl),
+    referenceVideoApplied,
+    promptTruncated: promptFit.promptTruncated,
+    identityIncluded: promptFit.identityIncluded,
+    characterIdentityReadiness: context.identityReadiness || [],
+    rejectedReferenceImages: context.referenceValidation?.rejectedCount || 0,
     warnings,
     referenceSupport,
     identityGuarantee: false,

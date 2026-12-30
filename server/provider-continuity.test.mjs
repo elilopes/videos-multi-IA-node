@@ -6,7 +6,7 @@ const context={promptAppendix:'Personagem: Lia; ambiente: estação',characters:
 test('adds approved narrative text and image refs to Kling 4',()=>{const out=prepareProviderContinuity({providerId:'kling',model:'kling-4.0',prompt:'Cena',mode:'image-to-video'},context);assert.match(out.prompt,/CONTINUIDADE NARRATIVA APROVADA/);assert.equal(out.referenceImages.length,1);assert.equal(out.continuityReport.referenceImagesApplied,1);});
 test('does not send unsupported reference images to Runway text-to-video',()=>{const out=prepareProviderContinuity({providerId:'runway',model:'Gen-4.5',prompt:'Cena',mode:'text-to-video'},context);assert.equal(out.sourceImage,undefined);assert.equal(out.continuityReport.referenceImagesApplied,0);assert.ok(out.continuityReport.warnings.length);});
 test('maps Replicate image refs only when model fields are explicitly configured',()=>{const input={providerId:'replicate',model:'owner/model',prompt:'Cena',mode:'image-to-video',modelInput:{prompt:'Cena'},continuityMapping:{promptField:'prompt',imageFields:['image']}};const out=prepareProviderContinuity(input,context);assert.equal(out.modelInput.image,image);assert.match(out.modelInput.prompt,/CONTINUIDADE/);});
-test('does not exceed provider prompt limit',()=>{const out=prepareProviderContinuity({providerId:'runway',prompt:'x'.repeat(990)}, {...context,promptAppendix:'y'.repeat(500)});assert.equal(out.prompt.length,1000);});
+test('does not exceed provider prompt limit',()=>{const out=prepareProviderContinuity({providerId:'runway',prompt:'x'.repeat(990)}, {...context,promptAppendix:'y'.repeat(500)});assert.equal(out.prompt.length<=1000,true);assert.equal(out.continuityReport.promptTruncated,true);assert.equal(out.prompt,'x'.repeat(990));});
 
 test('keeps an explicitly supplied first frame alongside Veo continuity references',()=>{const out=prepareProviderContinuity({providerId:'veo',model:'veo-3.1',prompt:'Cena',mode:'image-to-video',sourceImage:image},{...context,referenceImages:{characters:[{characterId:'c',dataUrl:'data:image/png;base64,BBBB'}],environment:[]}});assert.equal(out.referenceImages[0].role,'first_frame');assert.equal(out.referenceImages.length,2);});
 test('does not attach extra character images to legacy Kling or Runway text-to-video',()=>{const kling=prepareProviderContinuity({providerId:'kling',model:'kling-2.1',prompt:'Cena',mode:'text-to-video'},context);const runway=prepareProviderContinuity({providerId:'runway',model:'Gen-4.5',prompt:'Cena',mode:'text-to-video'},context);assert.equal(kling.referenceImages?.length||0,0);assert.equal(runway.referenceImages?.length||0,0);});
@@ -57,3 +57,47 @@ test('counts the explicit source image as visual conditioning for legacy Kling a
  assert.equal(runway.continuityReport.referenceImagesApplied,1);
  assert.equal(runway.continuityReport.referenceSupport.kind,'source-image');
 });
+
+test('never promotes last_frame to first_frame on MiniMax transitions',()=>{
+ const start='data:image/png;base64,AAAA';
+ const end='data:image/png;base64,BBBB';
+ const out=prepareProviderContinuity({
+  providerId:'minimax',
+  model:'MiniMax-Hailuo-2.3',
+  mode:'image-to-video',
+  transitionMode:true,
+  prompt:'Caminhada contínua',
+  referenceImages:[{role:'last_frame',dataUrl:end},{role:'first_frame',dataUrl:start}],
+ },context);
+ assert.equal(out.referenceImages[0].role,'first_frame');
+ assert.equal(out.referenceImages[0].dataUrl,start);
+ assert.equal(out.referenceImages[1].role,'last_frame');
+ assert.equal(out.referenceImages[1].dataUrl,end);
+});
+
+test('prioritizes compact character identity lock when prompt approaches provider limit',()=>{
+ const longContext={
+  ...context,
+  identityPromptAppendix:'PRESERVAR PERSONAGEM — Lia; rosto/aparência: cabelo preto curto; figurino: casaco vermelho',
+  promptAppendix:'AMBIENTE LONGO: '+'detalhe '.repeat(260),
+ };
+ const out=prepareProviderContinuity({providerId:'runway',model:'Gen-4.5',mode:'text-to-video',prompt:'Cena curta.'},longContext);
+ assert.equal(out.prompt.length<=1000,true);
+ assert.match(out.prompt,/PRESERVAR PERSONAGEM — Lia/);
+ assert.equal(out.continuityReport.promptTruncated,true);
+ assert.equal(out.continuityReport.identityIncluded,true);
+});
+
+test('applies image references even when textual appendix is empty and drops invalid references with warning',()=>{
+ const out=prepareProviderContinuity({
+  providerId:'kling',
+  model:'kling-4.0',
+  mode:'image-to-video',
+  prompt:'Cena sem texto de contexto',
+  referenceImages:[{role:'refer_image',dataUrl:'not-valid-base64'}],
+ },{promptAppendix:'',characters:[],referenceImages:{characters:[{characterId:'c1',dataUrl:image}],environment:[]}});
+ assert.equal(out.continuityReport.applied,true);
+ assert.equal(out.continuityReport.referenceImagesApplied,1);
+ assert.ok(out.continuityReport.warnings.some(w=>/inválido/i.test(w)));
+});
+
