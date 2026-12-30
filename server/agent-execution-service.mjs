@@ -67,13 +67,14 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
    if(call.status!=='uncertain')continue;
    const tool=registry.get(call.toolId);
    let inspection=null;
-   if(typeof inspectCall==='function'){
-    try{inspection=await Promise.resolve(inspectCall({execution:publicExecution(execution),call:clone(call)}));}catch{inspection=null;}
+   const inspector=typeof inspectCall==='function'?inspectCall:tool?.inspectCall;
+   if(typeof inspector==='function'){
+    try{inspection=await Promise.resolve(inspector({execution:publicExecution(execution),call:clone(call),idempotencyKey:call.idempotencyKey}));}catch(error){inspection={status:'inspection_error',message:safeError(error)};}
    }
    const crashedReadOnly=!inspection&&crashedWhileExecuting.has(execution.id+':'+call.callId)&&tool&&!tool.approvalRequired&&tool.mutating!==true&&tool.sideEffecting!==true&&tool.operationClass!=='mutating';
    if(inspection&&['completed','accepted'].includes(inspection.status)&&record(inspection.result)&&JSON.stringify(inspection.result).length<=256*1024){
     const note='Reconciliado automaticamente com estado autoritativo ('+inspection.status+').';
-    call.reconciliation={decision:'confirm_completed',note,decidedBy:'system-auto-recovery',decidedAt:now()};
+    call.reconciliation={decision:'confirm_completed',note,decidedBy:'system-auto-recovery',decidedAt:now(),inspectionSource:typeof inspectCall==='function'?'service-inspector':(tool?.inspectCall?'tool-inspector':'manual')};
     call.status='completed';
     call.result=clone(inspection.result);
     call.error=null;
@@ -125,8 +126,10 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
   const idempotencyKey=execution.id+':'+call.callId;
   const entry=existing||{callId:call.callId,toolId:call.toolId,name:tool.name,args:clone(call.args),fingerprint,operationClass:mutating?'mutating':'read-only',idempotencyKey,createdAt:now()};
   entry.operationClass=mutating?'mutating':'read-only';entry.idempotencyKey=idempotencyKey;
+  entry.idempotency={key:idempotencyKey,scope:'agent-execution-tool-call',guarantee:tool.idempotencySupport||'unverified',dispatchCount:Number(entry.dispatchCount||0)+1};
+  entry.dispatchCount=entry.idempotency.dispatchCount;
   if(!existing)execution.calls.push(entry);
-  entry.status='executing';entry.updatedAt=now();await save();
+  entry.status='executing';entry.dispatchStartedAt=now();entry.updatedAt=now();await save();
   try{
    const result=await tool.execute({input:call.args,projectId:execution.projectId,actorId:execution.actorId,agentId:execution.agentId,signal,providerId:execution.providerId,model:execution.model,idempotencyKey});
    if(signal.aborted)throw fail('Execution cancelled after tool returned; outcome requires reconciliation.',499);
@@ -311,6 +314,7 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
    execution.messages.push(createProviderToolResult(protocol(execution.providerId),{id:call.callId,name:call.name||tool.name},JSON.stringify(payload),{isError:decision!=='confirm_completed'}));
   }
   ensureToolResultsInMessages(execution);
+  call.reconciliation.inspectionSource=typeof inspectCall==='function'?'service-inspector':(tool.inspectCall?'tool-inspector':'manual');
   const stillUncertain=(execution.calls||[]).some(item=>item.status==='uncertain');
   const stillPendingApproval=Boolean(execution.pendingCalls?.some(item=>item.approvalId));
   execution.resumable=execution.status==='interrupted'&&!stillUncertain&&!stillPendingApproval;
@@ -332,5 +336,5 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
   for(const approval of Object.values(state.approvals))if(approval.executionId===id&&approval.status==='pending'){approval.status='cancelled';approval.updatedAt=now();}
   await save();return get(id);
  }
- return {recover,start,resume,get,list,listUncertain,reconcile,cancel,decideApproval,subscribe,close:()=>Promise.allSettled([...controllers.keys()].map(id=>cancel(id,state.executions[id].actorId)))};
+ return {recover,start,resume,get,list,listUncertain,reconcile,cancel,decideApproval,subscribe,inspectUncertain:async({executionId,callId,actorId}={})=>{const execution=state.executions[executionId];if(!execution)throw fail('Execution not found.',404);if(String(actorId)!==execution.actorId)throw fail('Execution actor mismatch.',403);const call=(execution.calls||[]).find(item=>item.callId===callId);if(!call||call.status!=='uncertain')throw fail('Uncertain operation not found.',404);const tool=registry.get(call.toolId),inspector=typeof inspectCall==='function'?inspectCall:tool?.inspectCall;if(typeof inspector!=='function')return {status:'manual_review_required',executionId,callId,toolId:call.toolId,idempotencyKey:call.idempotencyKey};return await inspector({execution:publicExecution(execution),call:clone(call),idempotencyKey:call.idempotencyKey});},close:()=>Promise.allSettled([...controllers.keys()].map(id=>cancel(id,state.executions[id].actorId)))};
 }
