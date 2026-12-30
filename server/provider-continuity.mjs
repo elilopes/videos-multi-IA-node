@@ -318,8 +318,13 @@ export function prepareProviderContinuity(input, context) {
       .filter(([, val]) => (typeof val === 'string' && val.startsWith('data:image/')) || (Array.isArray(val) && val.some(x => typeof x === 'string' && x.startsWith('data:image/'))))
       .map(([k]) => k)
     : [];
+  const locallyMapped = Boolean(promptFit.identityIncluded || selected.length > 0 || referenceVideoApplied);
   const referenceDeliveryVerification = {
-    verified: Boolean(promptFit.identityIncluded || selected.length > 0 || referenceVideoApplied),
+    // `verified` is retained for backwards compatibility and means local mapping only.
+    verified: locallyMapped,
+    locallyValidatedAndMapped: locallyMapped,
+    remoteAcknowledgement: 'not-available-from-adapter',
+    remoteAcceptanceVerified: false,
     deliveredTo: {
       prompt: Boolean(output.prompt),
       sourceImage: validImage(output.sourceImage),
@@ -330,7 +335,7 @@ export function prepareProviderContinuity(input, context) {
     droppedCount: Math.max(0, candidates.length - selected.length),
     guaranteesVisualIdentity: false,
     reason: selected.length > 0 || referenceVideoApplied
-      ? 'Referências validadas e encaminhadas nos campos aceitos pelo adaptador; a fidelidade quadro a quadro depende do provedor remoto.'
+      ? 'Referências validadas e mapeadas localmente. A aceitação remota não foi confirmada por este adaptador; a fidelidade quadro a quadro depende do provedor.'
       : 'Somente continuidade textual encaminhada (o provedor/modo selecionado não aceita imagens de referência adicionais).',
   };
 
@@ -355,4 +360,22 @@ export function prepareProviderContinuity(input, context) {
     scope: 'provider-adapter',
   };
   return output;
+}
+
+/** Capability contract for adapter-level reference mapping. This describes what the
+ * current adapter can submit; it is not a claim that a remote endpoint accepted it. */
+export function getProviderReferenceCapability(providerId, model, mode = 'text-to-video', transitionMode = false) {
+  const provider = text(providerId).toLowerCase();
+  const modelId = text(model).toLowerCase();
+  if (provider === 'kling') {
+    if (modelId.includes('4.5') && modelId.includes('preview')) return { kind: 'start-end-frames', maxImages: 2, remoteAcceptanceVerified: false };
+    if (['kling-4.0','kling-4.0-flash','kling-o1'].includes(modelId)) return { kind: 'multi-image', maxImages: 10, remoteAcceptanceVerified: false };
+    return mode === 'image-to-video' ? { kind: 'first-frame', maxImages: 1, remoteAcceptanceVerified: false } : { kind: 'text-only', maxImages: 0, remoteAcceptanceVerified: false };
+  }
+  if (provider === 'veo') return transitionMode ? { kind: 'start-end-frames', maxImages: 2, remoteAcceptanceVerified: false } : { kind: 'asset-reference-images', maxImages: 3, remoteAcceptanceVerified: false };
+  if (provider === 'byteplus') return { kind: 'multi-image', maxImages: 4, remoteAcceptanceVerified: false };
+  if (provider === 'minimax') return { kind: 'start-end-frames', maxImages: 2, remoteAcceptanceVerified: false };
+  if (provider === 'runway' || provider === 'openai') return mode === 'image-to-video' ? { kind: 'source-image', maxImages: 1, remoteAcceptanceVerified: false } : { kind: 'text-only', maxImages: 0, remoteAcceptanceVerified: false };
+  if (provider === 'replicate' || provider === 'fal') return { kind: 'model-schema-dependent', maxImages: null, remoteAcceptanceVerified: false };
+  return { kind: 'unknown', maxImages: 0, remoteAcceptanceVerified: false };
 }
