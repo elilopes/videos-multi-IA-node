@@ -66,6 +66,66 @@ def normalized_mp4(video, work_dir):
         fail("FFmpeg não conseguiu normalizar o vídeo para MP4.")
     return target
 
+def video_stream_info(video):
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        fail("FFprobe não encontrado no PATH; a reconstrução temporal exige FFprobe.")
+    result = run_checked([ffprobe, "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=width,height,avg_frame_rate,nb_read_frames,duration", "-of", "json", str(video)], video.parent, timeout=3600)
+    try:
+        stream = json.loads(result.stdout)["streams"][0]
+        numerator, denominator = stream["avg_frame_rate"].split("/")
+        fps = float(numerator) / max(1.0, float(denominator))
+        width, height = int(stream["width"]), int(stream["height"])
+        count = int(stream.get("nb_read_frames") or 0)
+        if count <= 0:
+            count = int(float(stream.get("duration") or 0) * fps + 0.5)
+    except Exception:
+        fail("Não foi possível ler resolução, duração e FPS do vídeo original.")
+    if fps <= 0 or width <= 0 or height <= 0 or count < 2 or count > 100000:
+        fail("Vídeo inválido ou excede o limite de 100.000 quadros para reconstrução.")
+    return {"fps": fps, "width": width, "height": height, "frameCount": count}
+
+
+def prepare_dense_mask_sequence(mask_dir, sample_fps, video_info, output_dir):
+    import numpy as np
+    from PIL import Image
+
+    if not mask_dir.is_dir():
+        fail("A sequência de máscaras aprovada não foi encontrada.")
+    indexed = {}
+    for file in mask_dir.iterdir():
+        if not file.is_file() or file.suffix.lower() not in (".png", ".jpg", ".jpeg"):
+            continue
+        match = re.search(r"(\\d+)", file.stem)
+        if match:
+            indexed[int(match.group(1))] = file
+    if len(indexed) < 2:
+        fail("São necessárias pelo menos duas máscaras aprovadas para reconstrução temporal.")
+    sample_fps = float(sample_fps or 4)
+    if sample_fps <= 0 or sample_fps > 60:
+        fail("FPS da sequência de máscaras inválido.")
+    sample_indices = sorted(indexed)
+    sample_arrays = {}
+    for index in sample_indices:
+        with Image.open(indexed[index]) as image:
+            sample_arrays[index] = np.asarray(image.convert("L").resize((video_info["width"], video_info["height"]), Image.NEAREST), dtype=np.uint8)
+    dense_dir = output_dir / "dense-masks"
+    dense_dir.mkdir(parents=True, exist_ok=False)
+    last_index = sample_indices[-1]
+    for frame_index in range(video_info["frameCount"]):
+        sample_position = frame_index * sample_fps / video_info["fps"]
+        lower = max((value for value in sample_indices if value <= sample_position), default=sample_indices[0])
+        upper = min((value for value in sample_indices if value >= sample_position), default=last_index)
+        if lower == upper:
+            mask = sample_arrays[lower]
+        else:
+            ratio = (sample_position - lower) / float(upper - lower)
+            blended = sample_arrays[lower].astype(np.float32) * (1.0 - ratio) + sample_arrays[upper].astype(np.float32) * ratio
+            mask = (blended >= 127.5).astype(np.uint8) * 255
+        Image.fromarray(mask, mode="L").save(dense_dir / ("mask-%06d.png" % frame_index))
+    return dense_dir
+
+
 def sam2_track(p, source, weights, output):
     import numpy as np
     from PIL import Image
@@ -136,8 +196,8 @@ def sam2_track(p, source, weights, output):
 def run_propainter(p, source, weights, output):
     video = require_file(p.get("videoPath"), "Vídeo")
     mask = Path(p.get("maskPath") or "").expanduser().resolve()
-    if not mask.exists():
-        fail("Máscara ou diretório de máscaras não encontrado.")
+    if not mask.is_dir():
+        fail("ProPainter exige a sequência de máscaras por quadro.")
     required = ["ProPainter.pth", "raft-things.pth", "recurrent_flow_completion.pth"]
     missing = [name for name in required if not (weights / name).is_file()]
     if missing:
@@ -154,17 +214,33 @@ def run_propainter(p, source, weights, output):
             except OSError:
                 shutil.copy2(weights / name, link)
     video = normalized_mp4(video, out)
-    args = [sys.executable, str(source / "inference_propainter.py"), "--video", str(video), "--mask", str(mask), "--output", str(out), "--save_fps", str(int(p.get("fps", 24)))]
+    info = video_stream_info(video)
+    dense_masks = prepare_dense_mask_sequence(mask, p.get("extractFps", 4), info, out)
+    args = [sys.executable, str(source / "inference_propainter.py"), "--video", str(video), "--mask", str(dense_masks), "--output", str(out)]
     if p.get("width") and p.get("height"):
         args += ["--width", str(int(p["width"])), "--height", str(int(p["height"]))]
-    if p.get("fp16") and p.get("device", "cuda") != "cpu":
+    device = str(p.get("device") or "auto").lower()
+    if device not in ("auto", "cuda", "cpu", "mps"):
+        fail("Dispositivo ProPainter inválido.")
+    if device == "cuda":
         args.append("--fp16")
     run_checked(args, source, timeout=24 * 3600)
-    candidates = list(out.rglob("inpaint_out.mp4"))
+    candidates = [item for item in out.rglob("inpaint_out.mp4") if item.is_file()]
     if not candidates:
         fail("ProPainter terminou sem produzir inpaint_out.mp4.")
     result_video = candidates[0]
-    return {"component": "propainter", "operation": "video-inpainting", "path": str(result_video), "outputDirectory": str(out), "sizeBytes": result_video.stat().st_size}
+    # Preserve the source audio; ProPainter emits the reconstructed video stream.
+    muxed = out / "inpaint_with_original_audio.mp4"
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        fail("FFmpeg é necessário para preservar o áudio original.")
+    run_checked([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(result_video), "-i", str(video), "-map", "0:v:0", "-map", "1:a?", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", str(muxed)], out, timeout=3600)
+    if not muxed.is_file() or muxed.stat().st_size < 1024:
+        fail("A reconstrução terminou, mas a preservação do áudio falhou.")
+    result_info = video_stream_info(muxed)
+    if result_info["frameCount"] < 2:
+        fail("O vídeo reconstruído não passou na verificação mínima de quadros.")
+    return {"component": "propainter", "operation": "video-inpainting", "path": str(muxed), "outputDirectory": str(out), "sizeBytes": muxed.stat().st_size, "frameCount": result_info["frameCount"], "fps": result_info["fps"], "width": result_info["width"], "height": result_info["height"]}
 
 def run_e2fgvi(p, source, weights, output):
     video = require_file(p.get("videoPath"), "Vídeo")
