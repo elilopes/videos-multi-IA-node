@@ -72,7 +72,8 @@ export default function VideoMaskTrackingReviewPanel({project,videos=[],clips=[]
   finally{setTrackingBusy(false);}
  };
 
- const updateFrames=(sequence:VisualEditItem,frames:MaskFrame[])=>onUpdateVisualEdit?.(sequence.id,{maskFrames:frames,reviewStatus:frames.length&&frames.every(frame=>frame.approved)?'approved':'pending'});
+ const updateFrames=(sequence:VisualEditItem,frames:MaskFrame[])=>onUpdateVisualEdit?.(sequence.id,{maskFrames:frames,reviewStatus:'pending'});
+ const confirmReview=(sequence:VisualEditItem)=>{const frames=sequence.maskFrames||[];if(frames.filter(frame=>frame.approved).length<2){onNotice?.('Aprove pelo menos duas máscaras para confirmar a revisão.');return;}onUpdateVisualEdit?.(sequence.id,{reviewStatus:'approved'});onNotice?.('Revisão confirmada. Somente as máscaras aprovadas serão enviadas ao inpainting.');};
  const toggleFrame=(sequence:VisualEditItem,frameIndex:number,approved:boolean)=>{
   const frames=(sequence.maskFrames||[]).map(frame=>frame.frameIndex===frameIndex?{...frame,approved}:frame);updateFrames(sequence,frames);
  };
@@ -113,6 +114,7 @@ export default function VideoMaskTrackingReviewPanel({project,videos=[],clips=[]
       <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
       <button type="button" className="secondary-button" onClick={()=>approveAll(sequence,true)}>Aprovar todos</button>
       <button type="button" className="secondary-button" onClick={()=>approveAll(sequence,false)}>Rejeitar todos</button>
+      <button type="button" className="primary-button" disabled={(sequence.maskFrames||[]).filter(frame=>frame.approved).length<2} onClick={()=>confirmReview(sequence)}>Confirmar revisão ({(sequence.maskFrames||[]).filter(frame=>frame.approved).length} aprovadas)</button>
       <button type="button" className="text-button" onClick={()=>onRemoveVisualEdit?.(sequence.id)}>Excluir sequência</button>
       </div>
      </div>
