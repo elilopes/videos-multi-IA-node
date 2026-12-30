@@ -209,12 +209,21 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
   if(execution.status==='completed')throw fail('Execution is already completed.',409);
   if(['running','pending_approval'].includes(execution.status))throw fail('Execution cannot be resumed in status '+execution.status+'.',409);
   if((execution.calls||[]).some(item=>item.status==='uncertain'))throw fail('Uncertain operations must be reconciled before resuming.',409);
-  if(hasPendingApprovals(execution))throw fail('Pending approvals must be decided before resuming.',409);
   if(execution.status==='cancelled'){
    execution.resumedFromCancelledAt=now();
+   execution.pendingCalls=clone(execution.cancelledPendingCalls||[]);
    execution.cancelledPendingCalls=[];
    execution.resumableAfterCancel=false;
+   for(const item of execution.pendingCalls){
+    if(!item.approvalId)continue;
+    const approval=state.approvals[item.approvalId];
+    if(approval?.status==='cancelled'){approval.status='pending';approval.updatedAt=now();approval.resumedAfterCancelAt=now();}
+   }
+   if(hasPendingApprovals(execution)){
+    execution.status='pending_approval';execution.resumable=false;execution.updatedAt=now();await save();return get(execution.id);
+   }
   }
+  if(hasPendingApprovals(execution))throw fail('Pending approvals must be decided before resuming.',409);
   ensureToolResultsInMessages(execution);
   const pending=[...(execution.pendingCalls||[])];
   execution.pendingCalls=[];
