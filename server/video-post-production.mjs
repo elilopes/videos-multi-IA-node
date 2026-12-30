@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 
 const SAFE_ID=/^[a-zA-Z0-9_-]{1,128}$/;
 const TRANSITIONS=new Set(['cut','fade','dissolve','wipe']);
-const FORMATS={ '480p':[854,480], '720p':[1280,720], '1080p':[1920,1080], '1440p':[2560,1440], '4k':[3840,2160] };
+const FORMATS={ '240p':[426,240], '480p':[854,480], '720p':[1280,720], '1080p':[1920,1080], '1440p':[2560,1440], '4k':[3840,2160] };
 const number=(value,fallback,min,max)=>Math.max(min,Math.min(max,Number.isFinite(Number(value))?Number(value):fallback));
 const even=value=>Math.max(2,Math.round(value/2)*2);
 const run=(command,args,timeout=30*60*1000)=>new Promise((resolve,reject)=>{
