@@ -50,7 +50,7 @@ def sam2_track(p, source, weights, output):
     if not config_value or Path(config_value).is_absolute() or ".." in Path(config_value).parts:
         fail("Informe um caminho de configuração SAM2 relativo ao repositório oficial.")
     config = (source / "sam2" / "configs" / config_value).resolve()
-    if not config.is_file() or not config.is_relative_to((source / "sam2" / "configs").resolve()):
+    if not config.is_file() or not is_relative_to(config, (source / "sam2" / "configs").resolve()):
         fail("Configuração SAM2 não encontrada dentro do repositório oficial.")
     out = output / ("sam2-" + uuid.uuid4().hex)
     frame_dir = out / "frames"
@@ -131,12 +131,19 @@ def run_e2fgvi(p, source, weights, output):
     if model == "e2fgvi_hq" and p.get("width") and p.get("height"):
         args += ["--set_size", "--width", str(int(p["width"])), "--height", str(int(p["height"]))]
     run_checked(args, source, timeout=24 * 3600)
-    candidates = sorted((source / "results").rglob("*.mp4"), key=lambda x: x.stat().st_mtime, reverse=True)
-    if not candidates:
-        fail("E2FGVI terminou sem produzir vídeo MP4; verifique o log oficial e os formatos de entrada.")
+    result_file = source / "results" / (video.name.replace(".mp4", "_results.mp4") if video.suffix.lower() == ".mp4" else video.name + "_results.mp4")
+    if not result_file.is_file():
+        fail("E2FGVI terminou sem produzir o arquivo esperado " + str(result_file) + ".")
     target = out / "inpaint_out.mp4"
-    shutil.copy2(candidates[0], target)
+    shutil.move(str(result_file), target)
     return {"component": "e2fgvi", "operation": "video-inpainting", "path": str(target), "outputDirectory": str(out), "sizeBytes": target.stat().st_size}
+
+def is_relative_to(path, parent):
+    try:
+        path.relative_to(parent)
+        return True
+    except ValueError:
+        return False
 
 def main():
     request = json.loads(sys.stdin.readline())
@@ -149,7 +156,7 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     if component not in ("sam2", "propainter", "e2fgvi"):
         fail("Componente de restauração desconhecido.")
-    if not source.is_relative_to((root / "sources").resolve()) or not weights.is_relative_to((root / "weights").resolve()):
+    if not is_relative_to(source, (root / "sources").resolve()) or not is_relative_to(weights, (root / "weights").resolve()):
         fail("Caminho do componente inválido.")
     if component == "sam2":
         result = sam2_track(p, source, weights, output)
