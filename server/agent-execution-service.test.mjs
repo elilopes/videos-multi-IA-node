@@ -104,3 +104,17 @@ test('local provider approval and rejection map tool results to openai-compatibl
   assert.equal(rejected.status,'completed');assert.equal(executions,1);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('mutating tool failures remain uncertain and retain a stable idempotency key',async()=>{
+ const mutatingTool={...tools[0],mutating:true,operationClass:'mutating',execute:async()=>{throw new Error('connection reset after remote request');}};
+ const adapter={request:async({messages})=>messages.some(item=>item.role==='tool')?finalResponse('reconciled later'):toolResponse('mutating-call',mutatingTool.name)};
+ const {dir,service}=await fixture(adapter,[mutatingTool]);
+ try{
+  await service.recover();
+  const result=await service.start(input);
+  assert.equal(result.calls[0].status,'uncertain');
+  assert.equal(result.calls[0].operationClass,'mutating');
+  assert.equal(result.calls[0].idempotencyKey,result.id+':mutating-call');
+  await assert.rejects(service.resume(result.id,'admin'),/uncertain operations/i);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
