@@ -404,7 +404,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
 
  async function validateModelProfile(modelId,options={}){
   const spec=resolvePythonModelProfile(modelId);
-  const record=await readProfile(spec.profileId);
+  const profileId=String(options.profileId||spec.profileId);\n  const record=await readProfile(profileId);
   if(!record)throw Object.assign(new Error('Perfil Python não provisionado para '+modelId+'.'),{status:503,code:'PYTHON_PROFILE_NOT_FOUND'});
   const pip=await run(record.pythonPath,['-m','pip','check'],60000,'',options.signal,runtimeEnv);
   const code=[
@@ -432,7 +432,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
   const missingImports=spec.imports.filter(name=>!diagnostics.imports?.[name]);
   const missingVersions=spec.requiredDistributions.filter(name=>!diagnostics.versions?.[name]);
   const ok=missingImports.length===0&&missingVersions.length===0&&diagnostics.torchSmoke===true;
-  return {modelId:spec.modelId,family:spec.family,profileId:spec.profileId,ok,pipCheckOk:true,missingImports,missingVersions,diagnostics,validatedAt:new Date().toISOString()};
+  return {modelId:spec.modelId,family:spec.family,profileId,ok,pipCheckOk:true,missingImports,missingVersions,diagnostics,validatedAt:new Date().toISOString()};
  }
  async function provisionModelProfile(modelId,options={}){
   const spec=resolvePythonModelProfile(modelId);
