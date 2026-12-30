@@ -55,6 +55,10 @@ jobs:
           node --check server/agent-execution-service.test.mjs
           node --check server/agent-reconciliation.test.mjs
           node --check server/concurrency-recovery.test.mjs
+          node --check server/agent-provider-adapters.mjs
+          node --check server/agent-tool-catalog.mjs
+          node --check server/native-llm-agent-tools.mjs
+          node --check src/lib/agent-function-calling.mjs
           node --check scripts/check-windows-runtime.mjs
       - name: Audit npm dependency tree (diagnostic)
         continue-on-error: true
@@ -137,6 +141,10 @@ jobs:
             'server/agent-execution-service.test.mjs',
             'server/agent-reconciliation.test.mjs',
             'server/concurrency-recovery.test.mjs',
+            'server/agent-provider-adapters.mjs',
+            'server/agent-tool-catalog.mjs',
+            'server/native-llm-agent-tools.mjs',
+            'src/lib/agent-function-calling.mjs',
             'server/hardware-compatibility-matrix.mjs',
             'server/certification-matrix.mjs',
             'server/memory-telemetry.mjs',
@@ -208,6 +216,10 @@ jobs:
             server/agent-execution-service.test.mjs \
             server/agent-reconciliation.test.mjs \
             server/concurrency-recovery.test.mjs \
+            server/agent-provider-adapters.mjs \
+            server/agent-tool-catalog.mjs \
+            server/native-llm-agent-tools.mjs \
+            src/lib/agent-function-calling.mjs \
             server/hardware-compatibility-matrix.mjs \
             server/certification-matrix.mjs \
             server/memory-telemetry.mjs \
