@@ -1021,7 +1021,15 @@ const { createAgentProviderAdapter } = await import('./agent-provider-adapters.m
 const { createAgentToolCatalog } = await import('./agent-tool-catalog.mjs');
 const { createAgentExecutionService } = await import('./agent-execution-service.mjs');
 const { createAgentProfileStore, restrictAgentToolAllowlist } = await import('./agent-profile-store.mjs');
-const agentCatalog = createAgentToolCatalog({ projectData, vectorIndex, videoOrchestrator, nativeWorkflowService, runScriptStudio });
+const { createConsistencyChecker } = await import('./consistency-checker.mjs');
+const consistencyChecker = createConsistencyChecker({ objectStorage, projectData, vectorIndex });
+const { createReferenceImageAnalyzer } = await import('./reference-image-analysis.mjs');
+const analyzeReferenceImage = createReferenceImageAnalyzer({
+  callProvider: providerCall,
+  callLocalGgufVision: input => multimodalRuntime.vision(input),
+  callLocalTransformersVision: input => transformersRuntime.vision(input),
+});
+const agentCatalog = createAgentToolCatalog({ projectData, vectorIndex, videoOrchestrator, nativeWorkflowService, runScriptStudio, videoPostProduction, consistencyChecker });
 const agentProfileStore = createAgentProfileStore({filePath:path.resolve(process.env.MULTIAI_AGENT_PROFILES_PATH||path.join(ROOT,'data','agent-profiles.json')),tools:agentCatalog.tools,projectIds:()=>projectData.projectIds()});
 await agentProfileStore.initialize();
 const agentAdapter = createAgentProviderAdapter({ providerCall, nativeLlmRuntime });
@@ -1736,6 +1744,21 @@ server.headersTimeout = 60 * 1000;
       const result=await vectorIndex.removeProject(projectId);
       return send(res,200,{...result,stats:vectorIndex.stats(projectId)});
     }
+    if (url.pathname === '/api/project-data/consistency' && req.method === 'GET') {
+      try {
+        return send(res, 200, await consistencyChecker.check(url.searchParams.get('projectId') || ''));
+      } catch (error) {
+        return send(res, error.status || 500, { error: error.message || 'Falha ao verificar consistência do projeto.' });
+      }
+    }
+    if (url.pathname === '/api/project-data/reference-image/analyze' && req.method === 'POST') {
+      try {
+        const input = await bodyJson(req, 16 * 1024 * 1024);
+        return send(res, 200, await analyzeReferenceImage(input));
+      } catch (error) {
+        return send(res, error.status || 500, { error: error.message || 'Falha ao analisar a imagem de referência do projeto.' });
+      }
+    }
     if(url.pathname==='/api/edit-director/plan'&&req.method==='POST'){
       const input=await bodyJson(req,512*1024);
       if(!/^[a-zA-Z0-9_-]{1,128}$/.test(String(input.projectId||'')))return send(res,400,{error:'projectId inválido.'});
@@ -2049,6 +2072,16 @@ server.headersTimeout = 60 * 1000;
       const input=await bodyJson(req,64*1024);
       try{return send(res,200,{result:await videoPostProduction.extractShort(input)});}
       catch(error){return send(res,error.status||500,{error:error.message||'Falha na extração do Short 9:16.'});}
+    }
+    if(url.pathname==='/api/video-post-production/extract-shorts-batch'&&req.method==='POST'){
+      const input=await bodyJson(req,128*1024);
+      try{return send(res,200,await videoPostProduction.extractShortsBatch(input));}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha na extração em lote de Shorts.'});}
+    }
+    if(url.pathname==='/api/video-post-production/render-long'&&req.method==='POST'){
+      const input=await bodyJson(req,256*1024);
+      try{return send(res,200,{result:await videoPostProduction.renderLongVideo(input)});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha na renderização de vídeo longo.'});}
     }
     const exportMatch=url.pathname.match(/^\/api\/video-post-production\/exports\/([a-f0-9-]{36})$/);
     if(exportMatch&&req.method==='GET'){

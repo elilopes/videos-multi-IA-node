@@ -281,6 +281,91 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
   const stored=await objectStorage.put(createReadStream(output),{projectId,objectId:id,filename,mimeType:'video/mp4'});
   return {id,filename,resultUrl:'/api/video-post-production/exports/'+id,storageObjectId:stored.id,storageUrl:'/api/storage/objects/'+stored.id+'?projectId='+encodeURIComponent(projectId),format:'mp4',aspectRatio:'9:16',framing,codec:'h264',audioPresent:metadata.audioPresent,width:metadata.video.width,height:metadata.video.height,startSeconds,durationSeconds:metadata.duration,sizeBytes:stat.size};
  };
+ const extractShortsBatch=async input=>{
+  const projectId=String(input?.projectId||'');
+  if(!SAFE_ID.test(projectId))throw bad('projectId inválido.');
+  const objectId=String(input?.objectId||'');
+  if(!SAFE_ID.test(objectId))throw bad('objectId de vídeo inválido.');
+  const segments=Array.isArray(input?.segments)?input.segments:[];
+  if(!segments.length||segments.length>20)throw bad('Informe entre 1 e 20 segmentos para extração em lote.');
+  const results=[],errors=[];
+  for(let i=0;i<segments.length;i++){
+   const seg=segments[i]||{};
+   try{
+    const extracted=await extractShort({
+     projectId,objectId,
+     startSeconds:seg.startSeconds,
+     endSeconds:seg.endSeconds,
+     framing:seg.framing||input.framing||'blur',
+     resolution:seg.resolution||input.resolution||'1080p',
+     fps:seg.fps||input.fps||30,
+     title:seg.title||''
+    });
+    results.push({index:i,...extracted});
+   }catch(error){
+    errors.push({index:i,title:String(seg.title||''),error:error?.message||'Falha ao extrair segmento.'});
+   }
+  }
+  return {projectId,total:segments.length,succeeded:results.length,failed:errors.length,results,errors};
+ };
+ const renderLongVideo=async input=>{
+  const projectId=String(input?.projectId||'');
+  if(!SAFE_ID.test(projectId))throw bad('projectId inválido.');
+  const segments=Array.isArray(input?.segments)?input.segments:[];
+  if(!segments.length||segments.length>50)throw bad('A montagem longa precisa conter de 1 a 50 segmentos.');
+  const format=FORMATS[String(input.format||'1080p').toLowerCase()]?String(input.format).toLowerCase():'1080p';
+  const [width,height]=FORMATS[format],fps=number(input.fps,30,24,60);
+  await fs.mkdir(root,{recursive:true,mode:0o700});
+  const inputs=[],filters=[],concatLabels=[];
+  let totalDuration=0;
+  let anyAudio=false;
+  for(let i=0;i<segments.length;i++){
+   const seg=segments[i]||{};
+   if(!SAFE_ID.test(String(seg.objectId||'')))throw bad('Segmento '+(i+1)+' possui objectId inválido.');
+   const item=await objectStorage.get(projectId,String(seg.objectId));
+   const media=await probe(item.path);
+   if(!media.video||media.duration<=0)throw bad('Segmento '+(i+1)+' não contém vídeo decodificável.',422);
+   if(media.audioPresent)anyAudio=true;
+   inputs.push({path:item.path,media,seg});
+  }
+  for(let i=0;i<inputs.length;i++){
+   const {media,seg}=inputs[i];
+   const start=number(seg.startSeconds,0,0,Math.max(0,media.duration-.25));
+   const maxDur=media.duration-start;
+   const requested=seg.endSeconds!==undefined?Number(seg.endSeconds)-start:maxDur;
+   const duration=number(requested,maxDur,.25,Math.max(.25,maxDur));
+   totalDuration+=duration;
+   filters.push(`[${i}:v:0]trim=start=${start.toFixed(3)}:duration=${duration.toFixed(3)},setpts=PTS-STARTPTS,scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,fps=${fps},setsar=1,format=yuv420p[lv${i}]`);
+   if(anyAudio){
+    if(media.audioPresent){
+     filters.push(`[${i}:a:0]atrim=start=${start.toFixed(3)}:duration=${duration.toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo[la${i}]`);
+    }else{
+     filters.push(`anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=${duration.toFixed(3)},asetpts=PTS-STARTPTS[la${i}]`);
+    }
+    concatLabels.push(`[lv${i}][la${i}]`);
+   }else{
+    concatLabels.push(`[lv${i}]`);
+   }
+  }
+  filters.push(`${concatLabels.join('')}concat=n=${inputs.length}:v=1:a=${anyAudio?1:0}[vout]${anyAudio?'[aout]':''}`);
+  const id=randomUUID(),output=path.join(root,'export-'+id+'.mp4');
+  const args=['-hide_banner','-y','-v','error'];
+  for(const item of inputs)args.push('-i',item.path);
+  args.push('-filter_complex',filters.join(';'),'-map','[vout]');
+  if(anyAudio)args.push('-map','[aout]');
+  args.push('-r',String(fps),'-c:v','libx264','-preset','veryfast','-crf',String(number(input.crf,20,16,28)),'-pix_fmt','yuv420p');
+  if(anyAudio)args.push('-c:a','aac','-b:a','192k');
+  args.push('-movflags','+faststart',output);
+  await run(process.env.FFMPEG_PATH||'ffmpeg',args);
+  const stat=await fs.stat(output);
+  if(stat.size<1024)throw bad('FFmpeg produziu um vídeo longo vazio ou inválido.',422);
+  const metadata=await probe(output);
+  if(!metadata.video||metadata.video.width!==width||metadata.video.height!==height||metadata.duration<=0)throw bad('A validação final do vídeo longo falhou.',422);
+  const safeTitle=String(input.title||'long-video').toLowerCase().replace(/[^a-z0-9]+/gi,'-').replace(/^-+|-+$/g,'').slice(0,48)||'long-video';
+  const filename=`${safeTitle}-${id.slice(0,8)}.mp4`;
+  const stored=await objectStorage.put(createReadStream(output),{projectId,objectId:id,filename,mimeType:'video/mp4'});
+  return {id,filename,resultUrl:'/api/video-post-production/exports/'+id,storageObjectId:stored.id,storageUrl:'/api/storage/objects/'+stored.id+'?projectId='+encodeURIComponent(projectId),format:'mp4',codec:'h264',audioPresent:metadata.audioPresent,width:metadata.video.width,height:metadata.video.height,segmentsCount:inputs.length,estimatedDurationSeconds:totalDuration,durationSeconds:metadata.duration,sizeBytes:stat.size};
+ };
  const get=async id=>{if(!/^[a-f0-9-]{36}$/.test(String(id)))throw bad('ID de exportação inválido.');const file=path.join(root,'export-'+id+'.mp4');try{const stat=await fs.stat(file);return {path:file,size:stat.size};}catch{throw bad('Exportação não encontrada.',404);}};
- return {render,extractShort,get};
+ return {render,extractShort,extractShortsBatch,renderLongVideo,get};
 }

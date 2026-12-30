@@ -20,13 +20,19 @@ const definitions=[
 ['media.list','media_list','List project media assets and generated videos.'],
 ['video.job_status','video_job_status','Inspect the status of video generation jobs in this project.'],
 ['video.cancel','video_cancel','Cancel a queued or running video job belonging to this project.'],
-['workflow.list','workflow_list','List saved native workflows in the project.']
+['workflow.list','workflow_list','List saved native workflows in the project.'],
+['character.update','character_update','Update a character visual identity, wardrobe or continuity notes.'],
+['scene.update','scene_update','Update a storyboard scene synopsis, camera preset, lighting or cast.'],
+['vector_index.stats','vector_index_stats','Inspect vector index coverage and embedding model status.'],
+['vector_index.reindex','vector_index_reindex','Rebuild semantic embeddings index for the project.'],
+['video.extract_short','video_extract_short','Extract a vertical 9:16 Short via FFmpeg from a stored project video.'],
+['consistency.check','consistency_check','Verify consistency across stored files, metadata, cross-references and vector index.']
 ].map(([id,name,description])=>{const policy=policyFor(id);return {id,name,description,permission:policy.permission,approvalRequired:policy.approval,parameters:schema[id]};});
 const clean=value=>typeof value==='string'?value.trim():value==null?'':String(value).trim();
 const timestamp=()=>new Date().toISOString(),id=()=>randomUUID(),stableVideoId=key=>'agent-'+createHash('sha256').update(String(key)).digest('hex').slice(0,40);
 const collection=(snapshot,name)=>Array.isArray(snapshot.collections?.[name])?snapshot.collections[name]:[];
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
-export function createAgentToolCatalog({projectData,videoOrchestrator,nativeWorkflowService,runScriptStudio,vectorIndex=null}={}){
+export function createAgentToolCatalog({projectData,videoOrchestrator,nativeWorkflowService,runScriptStudio,vectorIndex=null,videoPostProduction=null,consistencyChecker=null}={}){
  if(!projectData||!videoOrchestrator||!nativeWorkflowService||typeof runScriptStudio!=='function')throw new TypeError('Agent catalog requires project data, video orchestrator, native workflows and Script Studio.');
  const tools=definitions.map(definition=>({...definition,execute:async({input,projectId,idempotencyKey,actorId,signal,providerId,model})=>{
   if(!projectData.projectIds().includes(projectId))throw fail('Project not found or not accessible.',404);
@@ -131,6 +137,59 @@ export function createAgentToolCatalog({projectData,videoOrchestrator,nativeWork
   if(definition.id==='workflow.list'){
    const items=nativeWorkflowService.list({projectId}).map(item=>({id:item.id,name:item.name,format:item.format,revision:item.revision,updatedAt:item.updatedAt}));
    return {count:items.length,workflows:items};
+  }
+  if(definition.id==='character.update'){
+   const existing=collection(snapshot,'characters').find(c=>c.id===input.characterId);
+   if(!existing)throw fail('Character not found in this project.',404);
+   const updated={
+    ...existing,
+    ...(input.appearance!==undefined?{appearance:clean(input.appearance),visualIdentity:clean(input.appearance)}:{}),
+    ...(input.bodyDescription!==undefined?{bodyDescription:clean(input.bodyDescription)}:{}),
+    ...(input.wardrobe!==undefined?{wardrobe:clean(input.wardrobe)}:{}),
+    ...(input.personality!==undefined?{personality:clean(input.personality)}:{}),
+    ...(input.continuityNotes!==undefined?{continuityNotes:clean(input.continuityNotes)}:{}),
+    visualVersion:Number(existing.visualVersion||1)+1,
+    updatedAt:timestamp()
+   };
+   await projectData.sync({projectId,collections:{characters:[updated]}});
+   return {updated:true,character:{id:updated.id,name:updated.name,visualVersion:updated.visualVersion}};
+  }
+  if(definition.id==='scene.update'){
+   const existing=collection(snapshot,'scenes').find(s=>s.id===input.sceneId);
+   if(!existing)throw fail('Scene not found in this project.',404);
+   const knownChars=new Set(collection(snapshot,'characters').map(c=>c.id));
+   if(Array.isArray(input.characterIds)&&input.characterIds.some(cid=>!knownChars.has(cid)))throw fail('Scene references a character outside this project.');
+   const updated={
+    ...existing,
+    ...(input.title!==undefined?{title:clean(input.title)}:{}),
+    ...(input.synopsis!==undefined?{synopsis:clean(input.synopsis)}:{}),
+    ...(input.locationDescription!==undefined?{locationDescription:clean(input.locationDescription)}:{}),
+    ...(input.wardrobeNotes!==undefined?{wardrobeNotes:clean(input.wardrobeNotes)}:{}),
+    ...(input.lightingNotes!==undefined?{lightingNotes:clean(input.lightingNotes)}:{}),
+    ...(input.cameraPreset!==undefined?{cameraPreset:clean(input.cameraPreset)}:{}),
+    ...(Array.isArray(input.characterIds)?{characterIds:input.characterIds}:{}),
+    updatedAt:timestamp()
+   };
+   await projectData.sync({projectId,collections:{scenes:[updated]}});
+   return {updated:true,scene:{id:updated.id,title:updated.title}};
+  }
+  if(definition.id==='vector_index.stats'){
+   if(!vectorIndex)return {available:false,reason:'Vector index is not configured.'};
+   return {available:true,stats:vectorIndex.stats(projectId)};
+  }
+  if(definition.id==='vector_index.reindex'){
+   if(!vectorIndex)throw fail('Vector index is not configured.',409);
+   const result=await vectorIndex.indexProject(projectId,snapshot);
+   return {...result,stats:vectorIndex.stats(projectId)};
+  }
+  if(definition.id==='video.extract_short'){
+   if(!videoPostProduction?.extractShort)throw fail('FFmpeg Shorts extractor is unavailable.',501);
+   const result=await videoPostProduction.extractShort({projectId,...input});
+   return {short:result};
+  }
+  if(definition.id==='consistency.check'){
+   if(!consistencyChecker?.check)throw fail('Consistency checker is unavailable.',501);
+   return await consistencyChecker.check(projectId);
   }
   throw fail('Tool implementation unavailable.',501);
  }}));

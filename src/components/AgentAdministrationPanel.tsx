@@ -6,7 +6,8 @@ type AgentTool={id:string;name:string;description:string;permission:string;appro
 type AgentProfile={id:string;name:string;enabled:boolean;toolIds:string[];permissions:string[];actorIds:string[];projectAccess:Record<string,boolean>;createdAt:string;updatedAt:string};
 type UncertainOperation={executionId:string;actorId:string;agentId:string;projectId:string;executionStatus:string;callId:string;toolId:string;name:string;args:Record<string,unknown>;error?:string|null;inspection?:{status:string;result?:Record<string,unknown>;message?:string}};
 type PendingCall={callId:string;toolId:string;name?:string;args?:Record<string,unknown>;approvalId?:string|null;approvalGranted?:boolean};
-type Execution={id:string;agentId?:string;projectId?:string;status:string;providerId:string;model:string;finalAnswer?:string;error?:string;rounds:number;totalCalls:number;createdAt?:string;updatedAt?:string;pendingCalls?:PendingCall[];calls:Array<{callId:string;toolId:string;status:string;error?:string|null;approvalGranted?:boolean}>};
+type Execution={id:string;agentId?:string;projectId?:string;status:string;providerId:string;model:string;finalAnswer?:string;error?:string;rounds:number;totalCalls:number;createdAt?:string;updatedAt?:string;pendingCalls?:PendingCall[];calls:Array<{callId:string;toolId:string;status:string;args?:Record<string,unknown>;result?:Record<string,unknown>;error?:string|null;approvalGranted?:boolean}>};
+type ConsistencyReport={ok:boolean;projectId:string;checkedAt:string;storage:{totalObjects:number;totalBytes:number;missingBinaries:number;sizeMismatches:number;orphanedObjects:number};media:{totalRecords:number;referencedObjects:number;brokenStorageRefs:number};references:{characters:number;scenes:number;videos:number;danglingReferences:number};vectorIndex:{available:boolean;totalProjectRecords:number;indexedEntries:number;model:string|null};issueCount:number;errorCount:number;warningCount:number;issues:Array<{severity:'error'|'warning';category:string;code:string;message:string}>};
 const panelStyle:CSSProperties={background:'var(--panel, #171a22)',border:'1px solid var(--border, #303541)',borderRadius:12,padding:18,marginBottom:16};
 const fieldStyle:React.CSSProperties={width:'100%',padding:'9px 11px',borderRadius:8,border:'1px solid var(--border, #424856)',background:'var(--input, #10131a)',color:'inherit'};
 const buttonStyle:React.CSSProperties={display:'inline-flex',alignItems:'center',gap:7,padding:'9px 12px',borderRadius:8,border:'1px solid var(--border, #424856)',background:'var(--button, #252b36)',color:'inherit',cursor:'pointer'};
@@ -39,6 +40,8 @@ export default function AgentAdministrationPanel({projects,onNotice}:{projects:P
  const [testError,setTestError]=useState('');
  const [busyApprovalId,setBusyApprovalId]=useState('');
  const [liveUpdates,setLiveUpdates]=useState(true);
+ const [consistencyReport,setConsistencyReport]=useState<ConsistencyReport|null>(null);
+ const [checkingConsistency,setCheckingConsistency]=useState(false);
  const projectOptions=useMemo(()=>projects.map(project=>({id:project.id,title:project.title})),[projects]);
  const pendingApprovals=useMemo(()=>executions.flatMap(exec=>(exec.status==='pending_approval'?(exec.pendingCalls||[]):[]).filter(call=>Boolean(call.approvalId)).map(call=>({execution:exec,call,approvalId:String(call.approvalId)}))),[executions]);
  const hasActiveExecution=useMemo(()=>executions.some(item=>['running','pending_approval'].includes(item.status)),[executions]);
@@ -83,6 +86,16 @@ export default function AgentAdministrationPanel({projects,onNotice}:{projects:P
    await refresh(true);
   }catch(error){onNotice('Falha ao cancelar execução: '+errorText(error));}
   finally{setBusyApprovalId('');}
+ };
+ const runConsistencyCheck=async()=>{
+  if(!testProject){onNotice('Selecione um projeto para verificar consistência.');return;}
+  setCheckingConsistency(true);
+  try{
+   const report=await api<ConsistencyReport>('/api/project-data/consistency?projectId='+encodeURIComponent(testProject));
+   setConsistencyReport(report);
+   onNotice(report.ok?'Verificação concluída: nenhum erro estrutural encontrado.':`Verificação concluída: ${report.errorCount} erro(s) e ${report.warningCount} aviso(s).`);
+  }catch(error){onNotice('Falha na verificação de consistência: '+errorText(error));}
+  finally{setCheckingConsistency(false);}
  };
  useEffect(()=>{
   const selected=profiles.find(item=>item.id===selectedId);
@@ -209,9 +222,21 @@ export default function AgentAdministrationPanel({projects,onNotice}:{projects:P
     <div style={{display:'flex',justifyContent:'space-between',gap:10,flexWrap:'wrap',alignItems:'center'}}><strong>{item.status} · {item.providerId}/{item.model}</strong><small style={{opacity:.7}}>{item.createdAt?new Date(item.createdAt).toLocaleString('pt-BR'):item.id.slice(0,8)}</small></div>
     <p style={{fontSize:12,opacity:.78,margin:'6px 0'}}>Projeto: {item.projectId?projectLabel(item.projectId):'—'} · Agente: {item.agentId||'default'} · Rodadas: {item.rounds} · Chamadas: {item.totalCalls}</p>
     {item.error&&<p style={{fontSize:12,color:'#e58d80',margin:'4px 0'}}>{item.error}</p>}
-    {Boolean(item.calls?.length)&&<details><summary style={{cursor:'pointer',fontSize:12}}>Chamadas de ferramentas ({item.calls.length})</summary><ul style={{fontSize:12,margin:'6px 0',paddingLeft:18}}>{item.calls.map(call=><li key={call.callId}><strong>{call.toolId}</strong> · {call.status}{call.approvalGranted?' · aprovado':''}{call.error?' · '+call.error:''}</li>)}</ul></details>}
+    {Boolean(item.calls?.length)&&<details><summary style={{cursor:'pointer',fontSize:12}}>Chamadas de ferramentas ({item.calls.length})</summary><ul style={{fontSize:12,margin:'6px 0',paddingLeft:18}}>{item.calls.map(call=><li key={call.callId} style={{marginBottom:6}}><strong>{call.toolId}</strong> · {call.status}{call.approvalGranted?' · aprovado':''}{call.error?' · '+call.error:''}{call.result&&<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',fontSize:11,opacity:.82,margin:'4px 0'}}>{JSON.stringify(call.result,null,2).slice(0,1200)}</pre>}</li>)}</ul></details>}
     {item.finalAnswer&&<details><summary style={{cursor:'pointer',fontSize:12}}>Resposta final</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',fontSize:12}}>{item.finalAnswer}</pre></details>}
    </article>)}
+  </section>
+  <section style={panelStyle}>
+   <div className="section-heading"><div><h3>Consistência de arquivos, metadados e índices</h3><p>Cruza arquivos físicos no armazenamento central, registros de mídia, referências de cenas/timeline e cobertura do índice vetorial.</p></div><button type="button" style={buttonStyle} disabled={checkingConsistency||!testProject} onClick={()=>void runConsistencyCheck()}><CheckCircle2 size={15}/>{checkingConsistency?'Verificando…':'Verificar consistência'}</button></div>
+   {consistencyReport&&<div style={{display:'grid',gap:10,marginTop:8}}>
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(160px,1fr))',gap:8,fontSize:12}}>
+     <div style={{padding:10,border:'1px solid var(--border, #303541)',borderRadius:8}}><strong>Arquivos no disco</strong><br/>{consistencyReport.storage.totalObjects} · {consistencyReport.storage.orphanedObjects} órfão(s) · {consistencyReport.storage.missingBinaries} ausente(s)</div>
+     <div style={{padding:10,border:'1px solid var(--border, #303541)',borderRadius:8}}><strong>Mídia e referências</strong><br/>{consistencyReport.media.brokenStorageRefs} link(s) quebrado(s) · {consistencyReport.references.danglingReferences} ref. pendente(s)</div>
+     <div style={{padding:10,border:'1px solid var(--border, #303541)',borderRadius:8}}><strong>Índice vetorial</strong><br/>{consistencyReport.vectorIndex.available?`${consistencyReport.vectorIndex.indexedEntries} entrada(s) indexada(s)`:'Indisponível'}</div>
+     <div style={{padding:10,border:'1px solid var(--border, #303541)',borderRadius:8}}><strong>Resultado</strong><br/>{consistencyReport.ok?'Íntegro':'Com pendências'} · {consistencyReport.errorCount} erro(s) · {consistencyReport.warningCount} aviso(s)</div>
+    </div>
+    {consistencyReport.issues.length>0&&<details open><summary style={{cursor:'pointer',fontSize:12}}>Detalhes encontrados ({consistencyReport.issueCount})</summary><ul style={{fontSize:12,margin:'6px 0',paddingLeft:18}}>{consistencyReport.issues.map((issue,idx)=><li key={idx} style={{color:issue.severity==='error'?'#e58d80':'#e4a45c'}}><strong>[{issue.code}]</strong> {issue.message}</li>)}</ul></details>}
+   </div>}
   </section>
  </div>;
 }

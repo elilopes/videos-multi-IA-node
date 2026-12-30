@@ -8,7 +8,7 @@ test('catalog exposes only server-implemented tools with explicit permissions an
  const nativeWorkflowService={list:()=>[],get:()=>null};
  const catalog=createAgentToolCatalog({projectData,videoOrchestrator,nativeWorkflowService,runScriptStudio:async()=>({result:{}})});
  const items=catalog.list();
- assert.deepEqual(items.map(item=>item.id),['project.inspect','project.search','script.analyze','script.import_assets','storyboard.create_scenes','library.create_assets','video.submit','workflow.submit','timeline.inspect','timeline.edit','timeline.restore_version','character.list','character.create','media.list','video.job_status','video.cancel','workflow.list']);
+ assert.deepEqual(items.map(item=>item.id),['project.inspect','project.search','script.analyze','script.import_assets','storyboard.create_scenes','library.create_assets','video.submit','workflow.submit','timeline.inspect','timeline.edit','timeline.restore_version','character.list','character.create','media.list','video.job_status','video.cancel','workflow.list','character.update','scene.update','vector_index.stats','vector_index.reindex','video.extract_short','consistency.check']);
  assert.equal(items.find(item=>item.id==='project.inspect').approvalRequired,false);
  assert.equal(items.find(item=>item.id==='video.submit').approvalRequired,true);
  assert.equal(items.find(item=>item.id==='video.submit').permission,'video:generate');
@@ -94,4 +94,42 @@ test('expanded studio tools list/create characters, filter media, inspect/cancel
 
  const wfs=await byId('workflow.list').execute({projectId:'p1',input:{}});
  assert.equal(wfs.count,1);assert.equal(wfs.workflows[0].id,'wf1');
+});
+
+test('new agent tools update characters/scenes, inspect/reindex vectors, extract Shorts and run consistency checks',async()=>{
+ let synced=null;let shortInput=null;let reindexed=false;
+ const projectData={
+  projectIds:()=>['p1'],
+  snapshot:()=>({collections:{characters:[{id:'c1',name:'Ana',visualVersion:1}],scenes:[{id:'s1',title:'Cena 1',characterIds:['c1']}]},events:[]}),
+  sync:async payload=>{synced=payload;return {accepted:1};},
+  retrieve:()=>({results:[]})
+ };
+ const vectorIndex={
+  stats:()=>({records:2,model:'local-embed'}),
+  indexProject:async()=>{reindexed=true;return {indexed:2};}
+ };
+ const videoPostProduction={extractShort:async input=>{shortInput=input;return {id:'sh1',width:1080,height:1920};}};
+ const consistencyChecker={check:async projectId=>({ok:true,projectId,issueCount:0})};
+ const catalog=createAgentToolCatalog({projectData,vectorIndex,videoPostProduction,consistencyChecker,videoOrchestrator:{list:()=>[],enqueue:async()=>({})},nativeWorkflowService:{list:()=>[],get:()=>null},runScriptStudio:async()=>({result:{}})});
+ const byId=id=>catalog.tools.find(item=>item.id===id);
+
+ const updatedChar=await byId('character.update').execute({projectId:'p1',input:{characterId:'c1',wardrobe:'Casaco preto',continuityNotes:'Cicatriz no rosto'}});
+ assert.equal(updatedChar.updated,true);assert.equal(updatedChar.character.visualVersion,2);assert.equal(synced.collections.characters[0].wardrobe,'Casaco preto');
+
+ const updatedScene=await byId('scene.update').execute({projectId:'p1',input:{sceneId:'s1',cameraPreset:'orbit',lightingNotes:'Neon azul'}});
+ assert.equal(updatedScene.updated,true);assert.equal(synced.collections.scenes[0].cameraPreset,'orbit');
+
+ await assert.rejects(()=>byId('scene.update').execute({projectId:'p1',input:{sceneId:'s1',characterIds:['ghost']}}),/outside this project/);
+
+ const stats=await byId('vector_index.stats').execute({projectId:'p1',input:{}});
+ assert.equal(stats.available,true);assert.equal(stats.stats.records,2);
+
+ const reindexRes=await byId('vector_index.reindex').execute({projectId:'p1',input:{}});
+ assert.equal(reindexed,true);assert.equal(reindexRes.indexed,2);
+
+ const shortRes=await byId('video.extract_short').execute({projectId:'p1',input:{objectId:'obj1',startSeconds:1,endSeconds:5,framing:'crop'}});
+ assert.equal(shortInput.projectId,'p1');assert.equal(shortRes.short.width,1080);
+
+ const checkRes=await byId('consistency.check').execute({projectId:'p1',input:{}});
+ assert.equal(checkRes.ok,true);assert.equal(checkRes.issueCount,0);
 });

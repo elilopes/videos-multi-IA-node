@@ -165,3 +165,33 @@ test('FFmpeg extracts vertical 9:16 Shorts in blur and crop modes while preservi
   assert.ok(cropShort.durationSeconds>=1.0&&cropShort.durationSeconds<=1.4);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('FFmpeg extracts Shorts in batch and renders long video concatenating segments with mixed audio presence',async t=>{
+ const ffmpeg=spawnSync('ffmpeg',['-version'],{encoding:'utf8'}),ffprobe=spawnSync('ffprobe',['-version'],{encoding:'utf8'});
+ if(ffmpeg.error||ffprobe.error){t.skip('FFmpeg/ffprobe não instalados no runner.');return;}
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-long-batch-'));
+ try{
+  const withAudio=path.join(dir,'with-audio.mp4');
+  const silentOnly=path.join(dir,'silent.mp4');
+  assert.equal(spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','color=c=navy:s=320x180:r=24:d=2','-f','lavfi','-i','sine=frequency=440:sample_rate=48000:duration=2','-shortest','-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac',withAudio],{encoding:'utf8'}).status,0);
+  assert.equal(spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','color=c=darkgreen:s=160x120:r=30:d=1.5','-c:v','libx264','-pix_fmt','yuv420p',silentOnly],{encoding:'utf8'}).status,0);
+  const files=new Map([['seg_a',withAudio],['seg_b',silentOnly]]);
+  const objectStorage={get:async(projectId,id)=>({path:files.get(id),metadata:{projectId,id,mimeType:'video/mp4'}}),put:async(stream,options)=>{let bytes=0;for await(const chunk of stream)bytes+=chunk.length;return {id:options.objectId,size:bytes,projectId:options.projectId};}};
+  const service=createVideoPostProductionService({objectStorage,outputDir:path.join(dir,'exports')});
+
+  const batch=await service.extractShortsBatch({projectId:'p_long',objectId:'seg_a',resolution:'540p',fps:24,segments:[{startSeconds:0,endSeconds:0.9,title:'Parte 1'},{startSeconds:0.8,endSeconds:1.8,title:'Parte 2',framing:'crop'}]});
+  assert.equal(batch.total,2);
+  assert.equal(batch.succeeded,2);
+  assert.equal(batch.failed,0);
+  assert.equal(batch.results[0].width,540);
+  assert.equal(batch.results[1].framing,'crop');
+
+  const longResult=await service.renderLongVideo({projectId:'p_long',title:'Episodio Teste',format:'480p',fps:24,segments:[{objectId:'seg_a',startSeconds:0,endSeconds:1.5},{objectId:'seg_b',startSeconds:0,endSeconds:1.2}]});
+  assert.equal(longResult.segmentsCount,2);
+  assert.equal(longResult.width,854);
+  assert.equal(longResult.height,480);
+  assert.equal(longResult.audioPresent,true);
+  assert.ok(longResult.durationSeconds>=2.5&&longResult.durationSeconds<=2.9);
+  assert.ok(longResult.sizeBytes>1024);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});

@@ -4,7 +4,7 @@ import { listAgentTools, validateAgentToolCalls } from './agent-policy.mjs';
 
 test('agent catalog exposes only explicitly granted permissions', () => {
   const tools = listAgentTools({ permissions: ['project:read', 'video:generate'] });
-  assert.deepEqual(tools.map(item => item.id), ['project.inspect', 'project.search', 'timeline.inspect', 'character.list', 'media.list', 'video.job_status', 'workflow.list', 'video.submit', 'video.cancel']);
+  assert.deepEqual(tools.map(item => item.id), ['project.inspect', 'project.search', 'timeline.inspect', 'character.list', 'media.list', 'video.job_status', 'workflow.list', 'vector_index.stats', 'consistency.check', 'video.submit', 'video.cancel']);
 });
 
 test('read tools are ready while mutating tools require human approval', () => {

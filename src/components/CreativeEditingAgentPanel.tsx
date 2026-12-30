@@ -41,6 +41,27 @@ export default function CreativeEditingAgentPanel({project,onNotice}:{project:Pr
   }catch(error){onNotice(error instanceof Error?error.message:String(error));}
   finally{setExtractingIndex(null);}
  };
+ const extractAllShorts=async()=>{
+  const source=videoAssets.find(a=>a.id===shortSourceId);
+  if(!source||!shortsPlan.length){onNotice('Analise uma transcrição e selecione um vídeo salvo para extrair em lote.');return;}
+  const match=source.sourceUrl.match(/\/api\/storage\/objects\/([^?]+)/);
+  const objectId=match?decodeURIComponent(match[1]):source.id;
+  setExtractingIndex(-1);
+  try{
+   const response=await fetch('/api/video-post-production/extract-shorts-batch',{method:'POST',headers:{'content-type':'application/json'},credentials:'same-origin',body:JSON.stringify({projectId:project.id,objectId,framing:shortFraming,resolution:'1080p',segments:shortsPlan.map(h=>({startSeconds:Number(h.startSeconds)||0,endSeconds:Number(h.endSeconds)||undefined,title:String(h.title||'')}))})});
+   const data=await response.json().catch(()=>({}));
+   if(!response.ok)throw new Error(data.error||'Falha na extração em lote de Shorts.');
+   const nextMap={...extractedShorts};
+   for(const result of data.results||[]){
+    await db.generatedAssets.put({id:result.storageObjectId||result.id,projectId:project.id,runId:'short-extract-'+result.id,sourceUrl:result.storageUrl,filename:result.filename,mimeType:'video/mp4',size:result.sizeBytes,assetKind:'video' as const,durationSeconds:result.durationSeconds,providerId:'local' as const,model:'ffmpeg-shorts-9x16',status:'available' as const,createdAt:now(),updatedAt:now()});
+    nextMap[result.index]={filename:result.filename,storageUrl:result.storageUrl,durationSeconds:result.durationSeconds,width:result.width,height:result.height};
+   }
+   await syncProjectSnapshot(project.id).catch(()=>{});
+   setExtractedShorts(nextMap);
+   onNotice(`Lote concluído: ${data.succeeded}/${data.total} Shorts 9:16 salvos na biblioteca de mídia.`);
+  }catch(error){onNotice(error instanceof Error?error.message:String(error));}
+  finally{setExtractingIndex(null);}
+ };
  return <section className="section-block">
   <div className="section-heading"><div><h2>Agente de edição e ferramentas criativas</h2><p>O agente propõe alterações sobre a sequência existente. Nada é aplicado sem aprovação.</p></div></div>
   <div className="settings-card" style={{marginBottom:14}}>
@@ -60,7 +81,10 @@ export default function CreativeEditingAgentPanel({project,onNotice}:{project:Pr
     <label style={{display:'grid',gap:6}}>Vídeo de origem (armazenamento central)<select style={inputStyle} value={shortSourceId} onChange={e=>setShortSourceId(e.target.value)}><option value="">Selecione um vídeo salvo</option>{videoAssets.map(v=><option key={v.id} value={v.id}>{v.filename}{v.durationSeconds?` · ${v.durationSeconds.toFixed(1)}s`:''}</option>)}</select></label>
     <label style={{display:'grid',gap:6}}>Enquadramento vertical 9:16<select style={inputStyle} value={shortFraming} onChange={e=>setShortFraming(e.target.value as 'blur'|'crop')}><option value="blur">Fundo desfocado (preserva quadro inteiro)</option><option value="crop">Recorte central (tela cheia)</option></select></label>
    </div>
-   <button className="secondary-button" disabled={!transcript.trim()||busy} onClick={()=>void analyzeShorts()}>Analisar transcrição</button>
+   <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+    <button className="secondary-button" disabled={!transcript.trim()||busy} onClick={()=>void analyzeShorts()}>Analisar transcrição</button>
+    {shortsPlan.length>0&&<button type="button" className="primary-button" disabled={!shortSourceId||extractingIndex!==null} onClick={()=>void extractAllShorts()}>{extractingIndex===-1?'Extraindo lote…':`Extrair todos os ${shortsPlan.length} Shorts (Lote)`}</button>}
+   </div>
    {shortsPlan.length>0&&<ol style={{marginTop:12}}>{shortsPlan.map((h,i)=><li key={i} style={{marginBottom:12}}><strong>{h.title}</strong> · {h.startSeconds}s–{h.endSeconds}s · score {h.score}/100<p>{h.hook} — {h.reason}</p><div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}><button type="button" className="secondary-button" disabled={!shortSourceId||extractingIndex!==null} onClick={()=>void extractShort(h,i)}>{extractingIndex===i?'Extraindo 9:16…':'Extrair Short 9:16 (FFmpeg)'}</button>{extractedShorts[i]&&<a className="text-button" href={extractedShorts[i].storageUrl+(extractedShorts[i].storageUrl.includes('?')?'&':'?')+'download=1'} download={extractedShorts[i].filename}>Baixar {extractedShorts[i].filename} ({extractedShorts[i].width}×{extractedShorts[i].height} · {extractedShorts[i].durationSeconds.toFixed(1)}s)</a>}</div></li>)}</ol>}
   </div>
   <p className="chat-disclaimer">A extração de Shorts usa FFmpeg local e salva o MP4 9:16 na Biblioteca de mídia. O editor atual, a timeline, máscaras, tracking, renderização FFmpeg e histórico de versões continuam sendo reutilizados.</p>

@@ -162,11 +162,58 @@ export default function App() {
   const saveProjectReferenceImage=async(file:File)=>{
     if(!activeProject||!file.type.startsWith('image/')){setNotice('Selecione um arquivo de imagem válido.');return;}
     if(file.size>8*1024*1024){setNotice('A imagem deve ter no máximo 8 MB.');return;}
-    try{const referenceImage=await readImageFile(file);await db.projects.update(activeProject,{referenceImage,updatedAt:now()});await refresh();setNotice('Imagem de referência salva neste projeto.');}catch{setNotice('Não foi possível ler a imagem selecionada.');}
+    try{
+      const referenceImage=await readImageFile(file);
+      await db.projects.update(activeProject,{referenceImage,referenceImageAnalysis:undefined,referenceImageAnalysisUpdatedAt:undefined,referenceImageAnalysisProvider:undefined,referenceImageAnalysisModel:undefined,updatedAt:now()});
+      await db.contextMemories.delete('ref-analysis-'+activeProject).catch(()=>{});
+      void syncProjectSnapshot(activeProject).catch(()=>{});
+      await refresh();
+      setNotice('Imagem de referência salva neste projeto. Clique em "Analisar imagem com IA" para gerar uma descrição.');
+    }catch{setNotice('Não foi possível ler a imagem selecionada.');}
   };
   const removeProjectReferenceImage=async()=>{
     if(!activeProject)return;
-    await db.projects.update(activeProject,{referenceImage:undefined,updatedAt:now()});await refresh();setNotice('Imagem de referência removida deste projeto.');
+    await db.projects.update(activeProject,{referenceImage:undefined,referenceImageAnalysis:undefined,referenceImageAnalysisUpdatedAt:undefined,referenceImageAnalysisProvider:undefined,referenceImageAnalysisModel:undefined,updatedAt:now()});
+    await db.contextMemories.delete('ref-analysis-'+activeProject).catch(()=>{});
+    void syncProjectSnapshot(activeProject).catch(()=>{});
+    await refresh();
+    setNotice('Imagem de referência removida deste projeto.');
+  };
+  const confirmProjectReferenceAnalysis=async(analysis:string,providerId:string,model:string)=>{
+    if(!activeProject)return;
+    const cleaned=analysis.trim();
+    if(!cleaned){setNotice('A análise da imagem não pode estar vazia.');return;}
+    const timestamp=now();
+    await db.projects.update(activeProject,{
+      referenceImageAnalysis:cleaned,
+      referenceImageAnalysisUpdatedAt:timestamp,
+      referenceImageAnalysisProvider:providerId||undefined,
+      referenceImageAnalysisModel:model||undefined,
+      updatedAt:timestamp,
+    });
+    await db.contextMemories.put({
+      id:'ref-analysis-'+activeProject,
+      projectId:activeProject,
+      title:'Análise visual da imagem de referência do projeto',
+      content:cleaned,
+      category:'estilo',
+      priority:'high',
+      updatedAt:timestamp,
+    });
+    await recordProjectEvent({
+      id:makeId(),
+      projectId:activeProject,
+      type:'project.reference_analysis.confirmed',
+      title:'Análise da imagem de referência confirmada',
+      description:cleaned.slice(0,240),
+      entityId:activeProject,
+      entityType:'project',
+      createdAt:timestamp,
+      metadata:{providerId,model},
+    });
+    void syncProjectSnapshot(activeProject).catch(()=>{});
+    await refresh();
+    setNotice('Análise da imagem de referência confirmada e salva no projeto.');
   };
   const sendMessage=async()=>{
     if(!['local-gguf','local-transformers'].includes(chatProvider)&&!isProviderEnabled(chatProvider)){setNotice('O provedor selecionado para a conversa está desativado em Provedores de IA.');return;}
@@ -368,7 +415,7 @@ if(!answer.trim())throw new Error('O provedor concluiu a chamada, mas não retor
         </>}
         {page==='projects'&&!currentProject&&<><PageTitle title="Projetos de vídeo" subtitle="O projeto é a unidade central: chats, cenas, personagens e vídeos sempre pertencem a um projeto." action={<button className="primary-button" onClick={()=>setModal('project')}><Plus size={16}/> Novo projeto</button>}/>{filteredProjects.length?<div className="project-grid">{filteredProjects.map(p=><ProjectCard key={p.id} project={p} sceneCount={scenes.filter(s=>s.projectId===p.id).length} videoCount={videos.filter(v=>v.projectId===p.id).length} onClick={()=>openProject(p.id)}/>)}</div>:<Empty title="Nenhum projeto encontrado" description="Crie um projeto para começar a produção do seu vídeo ou filme." action="Criar projeto" onClick={()=>setModal('project')}/>}</>}
         {page==='projects'&&currentProject&&<><div className="project-heading"><button className="back-button" onClick={()=>{setActiveProject('');setActiveConversation('');}}><ArrowLeft size={15}/> Todos os projetos</button><div className="project-heading-row"><div><div className="eyebrow"><Film size={13}/> PROJETO DE VÍDEO · {currentProject.genre}</div><h1>{currentProject.title}</h1><p>Conversas, cenas, personagens e vídeos deste projeto.</p></div>{section!=='avatar-lipsync'&&section!=='character-replacement'&&<button className="primary-button" onClick={()=>{if(section==='videos'){document.getElementById('video-generation-panel')?.scrollIntoView({behavior:'smooth',block:'start'});return;}setModal(section==='storyboard'?'scene':section==='characters'?'character':'conversation');}}><Plus size={16}/>{section==='storyboard'?'Nova cena':section==='characters'?'Personagem':section==='videos'?'Novo vídeo':'Nova conversa'}</button>}</div><div className="project-tabs">{projectNav.map(n=><button key={n.id} className={section===n.id?'active':''} onClick={()=>{setSection(n.id);setActiveConversation('');}}><n.icon size={15}/>{n.label}</button>)}</div></div>
-          {section==='overview'&&<><ProjectReferencePanel project={currentProject} onUpload={saveProjectReferenceImage} onRemove={removeProjectReferenceImage}/><div className="stats-grid"><Stat label="Cenas" value={projectScenes.length}/><Stat label="Personagens" value={projectCharacters.length}/><Stat label="Conversas" value={projectConversations.length}/><Stat label="Vídeos" value={projectVideos.length}/></div><div className="project-summary-grid"><SummaryPanel title="Storyboard" detail={projectScenes.length+' cenas'} onClick={()=>setSection('storyboard')}/><SummaryPanel title="Conversas" detail={projectConversations.length+' conversas deste projeto'} onClick={()=>setSection('conversations')}/><SummaryPanel title="Personagens" detail={projectCharacters.length+' personagens reutilizáveis'} onClick={()=>setSection('characters')}/><SummaryPanel title="Editor / Animação de imagem / Vídeos gerados" detail={projectVideos.length+' arquivos de vídeo'} onClick={()=>setSection('videos')}/></div><ProjectSemanticSearchPanel projectId={activeProject} onNotice={setNotice}/></>}
+          {section==='overview'&&<><ProjectReferencePanel project={currentProject} onUpload={saveProjectReferenceImage} onRemove={removeProjectReferenceImage} onConfirmAnalysis={confirmProjectReferenceAnalysis} onNotice={setNotice} localGgufModels={localGgufModels} localTransformersModels={localTransformersModels}/><div className="stats-grid"><Stat label="Cenas" value={projectScenes.length}/><Stat label="Personagens" value={projectCharacters.length}/><Stat label="Conversas" value={projectConversations.length}/><Stat label="Vídeos" value={projectVideos.length}/></div><div className="project-summary-grid"><SummaryPanel title="Storyboard" detail={projectScenes.length+' cenas'} onClick={()=>setSection('storyboard')}/><SummaryPanel title="Conversas" detail={projectConversations.length+' conversas deste projeto'} onClick={()=>setSection('conversations')}/><SummaryPanel title="Personagens" detail={projectCharacters.length+' personagens reutilizáveis'} onClick={()=>setSection('characters')}/><SummaryPanel title="Editor / Animação de imagem / Vídeos gerados" detail={projectVideos.length+' arquivos de vídeo'} onClick={()=>setSection('videos')}/></div><ProjectSemanticSearchPanel projectId={activeProject} onNotice={setNotice}/></>}
           {section==='scripts'&&<><ScriptStudioPanel projectId={activeProject} projectTitle={currentProject.title} onNotice={setNotice}/><NativeWorkflowLaunchPanel projectId={activeProject} scenes={projectScenes} integrationSource="script" onNotice={setNotice} onRefresh={refresh} onOpenAuth={()=>{setPage('settings');setSettingsTab('security');}}/></>}
           {section==='production'&&<><ProductionPlanner project={currentProject} scenes={projectScenes} characters={projectCharacters} onRefresh={refresh} onNotice={setNotice}/><NativeWorkflowLaunchPanel projectId={activeProject} scenes={projectScenes} integrationSource="production" onNotice={setNotice} onRefresh={refresh} onOpenAuth={()=>{setPage('settings');setSettingsTab('security');}}/></>}
           {section==='ai-workbench'&&<><AIWorkbenchPanel project={currentProject} scenes={projectScenes} characters={projectCharacters} onRefresh={refresh} onNotice={setNotice}/><NativeWorkflowLaunchPanel projectId={activeProject} scenes={projectScenes} integrationSource="agent" onNotice={setNotice} onRefresh={refresh} onOpenAuth={()=>{setPage('settings');setSettingsTab('security');}}/></>}
@@ -543,7 +590,190 @@ function LocalModelManager({onNotice}:{onNotice:(message:string)=>void}){
 }
 
 function readImageFile(file:File):Promise<string>{return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>typeof reader.result==='string'?resolve(reader.result):reject(new Error('Formato de imagem inválido'));reader.onerror=()=>reject(reader.error);reader.readAsDataURL(file);});}
-function ProjectReferencePanel({project,onUpload,onRemove}:{project:Project;onUpload:(file:File)=>void;onRemove?:()=>void}){return <section className="project-reference-panel"><div className="project-reference-preview">{project.referenceImage?<img src={project.referenceImage} alt="Referência visual do projeto"/>:<Images size={27}/>}</div><div className="project-reference-copy"><strong>Imagem de referência do projeto</strong><p>É permitida apenas 1 imagem de referência por projeto (estilo, cenário ou identidade visual). Ao enviar outra imagem, a atual é substituída automaticamente.</p><div className="project-reference-actions"><label className="secondary-button upload-button">{project.referenceImage?'Substituir imagem':'Enviar imagem'}<input type="file" accept="image/*" onChange={e=>{const file=e.target.files?.[0];if(file)onUpload(file);e.currentTarget.value='';}}/></label>{project.referenceImage&&onRemove&&<button type="button" className="text-button" onClick={onRemove}>Remover imagem</button>}</div></div></section>;}
+type ReferenceAnalysisProvider='openai'|'gemini'|'claude'|'openai-compatible'|'local-gguf'|'local-transformers';
+function defaultReferenceAnalysisModel(providerId:ReferenceAnalysisProvider,ggufModels:Array<{id:string;loaded?:boolean}>,transformersModels:Array<{id:string;installed?:boolean}>){
+ if(providerId==='openai')return 'gpt-4o-mini';
+ if(providerId==='gemini')return 'gemini-3.5-flash-lite';
+ if(providerId==='claude')return 'claude-3-5-haiku-latest';
+ if(providerId==='openai-compatible'){try{return JSON.parse(localStorage.getItem('multiai-provider-openai-compatible')||'{}').model||'gpt-4o-mini';}catch{return 'gpt-4o-mini';}}
+ if(providerId==='local-gguf')return ggufModels.find(m=>m.loaded)?.id||ggufModels[0]?.id||'';
+ return transformersModels.find(m=>m.installed)?.id||'';
+}
+function ProjectReferencePanel({project,onUpload,onRemove,onConfirmAnalysis,onNotice,localGgufModels,localTransformersModels}:{
+ project:Project;
+ onUpload:(file:File)=>void;
+ onRemove?:()=>void;
+ onConfirmAnalysis:(analysis:string,providerId:string,model:string)=>Promise<void>;
+ onNotice:(message:string)=>void;
+ localGgufModels:Array<{id:string;name:string;quantization?:string|null;loaded?:boolean}>;
+ localTransformersModels:Array<{id:string;name:string;modelType?:string|null;installed?:boolean}>;
+}){
+ const availableProviders=useMemo<Array<{id:ReferenceAnalysisProvider;label:string}>>(()=>{
+  const list:Array<{id:ReferenceAnalysisProvider;label:string}>=[];
+  if(isProviderEnabled('openai'))list.push({id:'openai',label:'OpenAI'});
+  if(isProviderEnabled('gemini'))list.push({id:'gemini',label:'Gemini'});
+  if(isProviderEnabled('claude'))list.push({id:'claude',label:'Claude'});
+  if(isProviderEnabled('openai-compatible'))list.push({id:'openai-compatible',label:'OpenAI-compatible'});
+  if(!isDesktopNative()&&localGgufModels.length>0)list.push({id:'local-gguf',label:'Local · GGUF'});
+  if(!isDesktopNative()&&localTransformersModels.some(m=>m.installed))list.push({id:'local-transformers',label:'Local · Transformers'});
+  return list;
+ },[localGgufModels,localTransformersModels]);
+ const [providerId,setProviderId]=useState<ReferenceAnalysisProvider>(()=>(availableProviders[0]?.id||'gemini'));
+ const [model,setModel]=useState(()=>defaultReferenceAnalysisModel(availableProviders[0]?.id||'gemini',localGgufModels,localTransformersModels));
+ const [draftText,setDraftText]=useState(project.referenceImageAnalysis||'');
+ const [draftMeta,setDraftMeta]=useState<{providerId:string;model:string;source:'ai'|'saved'}>({
+  providerId:project.referenceImageAnalysisProvider||'',
+  model:project.referenceImageAnalysisModel||'',
+  source:'saved',
+ });
+ const [analyzing,setAnalyzing]=useState(false);
+ const [saving,setSaving]=useState(false);
+ const [error,setError]=useState('');
+ useEffect(()=>{
+  setDraftText(project.referenceImageAnalysis||'');
+  setDraftMeta({
+   providerId:project.referenceImageAnalysisProvider||'',
+   model:project.referenceImageAnalysisModel||'',
+   source:'saved',
+  });
+  setError('');
+ },[project.id,project.referenceImage,project.referenceImageAnalysis,project.referenceImageAnalysisProvider,project.referenceImageAnalysisModel]);
+ useEffect(()=>{
+  if(availableProviders.length&&!availableProviders.some(p=>p.id===providerId)){
+   const next=availableProviders[0].id;
+   setProviderId(next);
+   setModel(defaultReferenceAnalysisModel(next,localGgufModels,localTransformersModels));
+  }
+ },[availableProviders,providerId,localGgufModels,localTransformersModels]);
+ const savedText=project.referenceImageAnalysis||'';
+ const hasAnalysisArea=Boolean(project.referenceImage&&(draftText||savedText||analyzing||error));
+ const isDirty=draftText.trim()!==savedText.trim();
+ const isConfirmed=!isDirty&&Boolean(savedText.trim());
+ const analyze=async()=>{
+  if(!project.referenceImage||analyzing)return;
+  if(!availableProviders.some(p=>p.id===providerId)){
+   setError('Ative um provedor com suporte a visão em "Provedores de IA" para analisar a imagem.');
+   return;
+  }
+  const chosenModel=model.trim()||defaultReferenceAnalysisModel(providerId,localGgufModels,localTransformersModels);
+  if(!chosenModel){
+   setError('Informe ou selecione um modelo de visão válido.');
+   return;
+  }
+  setAnalyzing(true);
+  setError('');
+  try{
+   let text='';
+   if(isDesktopNative()){
+    if(providerId==='local-gguf'||providerId==='local-transformers'){
+     throw new Error('Modelos locais de visão estão disponíveis apenas no backend Node da versão Web.');
+    }
+    const match=project.referenceImage.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if(!match)throw new Error('Imagem de referência inválida para análise.');
+    const mimeType=match[1]==='image/jpg'?'image/jpeg':match[1];
+    const base64=match[2].replace(/\s+/g,'');
+    const system='Você é um diretor de fotografia e supervisor de continuidade audiovisual. Analise objetivamente a imagem de referência do projeto. Descreva somente o que está visível em português, organizado em tópicos curtos: Estilo visual, Cenário e ambiente, Iluminação e atmosfera, Paleta de cores, Composição e Elementos para continuidade.';
+    const userPrompt=`Projeto: ${project.title}\nAnalise esta imagem de referência do projeto para orientar estilo visual, cenários, iluminação e continuidade.`;
+    let baseUrl='',endpoint='',authMode='bearer',body:any;
+    if(providerId==='openai'||providerId==='openai-compatible'){
+     const compat=providerId==='openai-compatible'?JSON.parse(localStorage.getItem('multiai-provider-openai-compatible')||'{}'):{};
+     baseUrl=providerId==='openai'?'https://api.openai.com':String(compat.baseUrl||'');
+     endpoint='/v1/chat/completions';authMode='bearer';
+     body={model:chosenModel,temperature:0.2,max_tokens:1200,messages:[{role:'system',content:system},{role:'user',content:[{type:'text',text:userPrompt},{type:'image_url',image_url:{url:project.referenceImage,detail:'high'}}]}]};
+    }else if(providerId==='claude'){
+     baseUrl='https://api.anthropic.com';endpoint='/v1/messages';authMode='x-api-key';
+     body={model:chosenModel,max_tokens:1200,system,messages:[{role:'user',content:[{type:'text',text:userPrompt},{type:'image',source:{type:'base64',media_type:mimeType,data:base64}}]}]};
+    }else{
+     baseUrl='https://generativelanguage.googleapis.com';endpoint='/v1beta/models/'+encodeURIComponent(chosenModel)+':generateContent';authMode='x-goog-api-key';
+     body={systemInstruction:{parts:[{text:system}]},contents:[{role:'user',parts:[{text:userPrompt},{inlineData:{mimeType,data:base64}}]}],generationConfig:{temperature:0.2,maxOutputTokens:1200}};
+    }
+    const native=await invokeDesktop<{status:number;ok:boolean;body:string}>('secure_provider_request',{providerId,baseUrl,endpoint,method:'POST',authMode,body});
+    const parsed=JSON.parse(native.body||'{}');
+    if(!native.ok)throw new Error(parsed.error?.message||parsed.message||('O provedor retornou HTTP '+native.status+'.'));
+    if(providerId==='gemini')text=(parsed.candidates?.[0]?.content?.parts||[]).map((p:any)=>p?.text||'').join('\n').trim();
+    else if(providerId==='claude')text=(parsed.content||[]).map((p:any)=>p?.text||'').join('\n').trim();
+    else text=String(parsed.choices?.[0]?.message?.content||'').trim();
+   }else{
+    const response=await fetch('/api/project-data/reference-image/analyze',{
+     method:'POST',
+     credentials:'same-origin',
+     headers:{'content-type':'application/json'},
+     body:JSON.stringify({projectId:project.id,projectTitle:project.title,providerId,model:chosenModel,image:project.referenceImage}),
+    });
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(data.error||'Falha ao analisar a imagem de referência com a IA.');
+    text=String(data.analysis||'').trim();
+   }
+   if(!text)throw new Error('O modelo não retornou texto de análise para esta imagem.');
+   setDraftText(text);
+   setDraftMeta({providerId,model:chosenModel,source:'ai'});
+   onNotice('Análise gerada pela IA. Revise o texto, faça ajustes se necessário e clique em "Confirmar análise".');
+  }catch(e){
+   const message=e instanceof Error?e.message:'Não foi possível analisar a imagem de referência.';
+   setError(message);
+   onNotice(message);
+  }finally{
+   setAnalyzing(false);
+  }
+ };
+ const confirm=async()=>{
+  if(!draftText.trim()||saving)return;
+  setSaving(true);
+  setError('');
+  try{
+   await onConfirmAnalysis(draftText,draftMeta.providerId||providerId,draftMeta.model||model);
+  }finally{
+   setSaving(false);
+  }
+ };
+ const discard=()=>{
+  setDraftText(savedText);
+  setDraftMeta({providerId:project.referenceImageAnalysisProvider||'',model:project.referenceImageAnalysisModel||'',source:'saved'});
+  setError('');
+ };
+ return <section className="project-reference-panel">
+  <div className="project-reference-header">
+   <div className="project-reference-preview">{project.referenceImage?<img src={project.referenceImage} alt="Referência visual do projeto"/>:<Images size={27}/>}</div>
+   <div className="project-reference-copy">
+    <strong>Imagem de referência do projeto</strong>
+    <p>É permitida apenas 1 imagem de referência por projeto (estilo, cenário ou identidade visual). Ao enviar outra imagem, a atual é substituída automaticamente.</p>
+    <div className="project-reference-actions">
+     <label className="secondary-button upload-button">{project.referenceImage?'Substituir imagem':'Enviar imagem'}<input type="file" accept="image/*" onChange={e=>{const file=e.target.files?.[0];if(file)onUpload(file);e.currentTarget.value='';}}/></label>
+     {project.referenceImage&&<button type="button" className="primary-button" disabled={analyzing||availableProviders.length===0} onClick={()=>void analyze()}>{analyzing?<><LoaderCircle size={14} className="spin"/> Analisando imagem…</>:<><Sparkles size={14}/> {savedText||draftText?'Reanalisar com IA':'Analisar imagem com IA'}</>}</button>}
+     {project.referenceImage&&onRemove&&<button type="button" className="text-button" onClick={onRemove}>Remover imagem</button>}
+    </div>
+    {project.referenceImage&&<div className="project-reference-ai-controls">
+     <label>Provedor de visão
+      <select value={availableProviders.some(p=>p.id===providerId)?providerId:''} disabled={analyzing||availableProviders.length===0} onChange={e=>{const next=e.target.value as ReferenceAnalysisProvider;setProviderId(next);setModel(defaultReferenceAnalysisModel(next,localGgufModels,localTransformersModels));}}>
+       {availableProviders.length===0?<option value="">Nenhum provedor ativo</option>:availableProviders.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}
+      </select>
+     </label>
+     {providerId==='local-gguf'?<label>Modelo GGUF
+      <select value={model} disabled={analyzing} onChange={e=>setModel(e.target.value)}>{localGgufModels.map(m=><option key={m.id} value={m.id}>{m.name}{m.quantization?' · '+m.quantization:''}{m.loaded?' · carregado':''}</option>)}</select>
+     </label>:providerId==='local-transformers'?<label>Modelo Transformers
+      <select value={model} disabled={analyzing} onChange={e=>setModel(e.target.value)}>{localTransformersModels.filter(m=>m.installed).map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select>
+     </label>:<label>Modelo
+      <input value={model} disabled={analyzing} onChange={e=>setModel(e.target.value)} placeholder="ID do modelo com visão"/>
+     </label>}
+    </div>}
+   </div>
+  </div>
+  {hasAnalysisArea&&<div className="project-reference-analysis">
+   <div className="project-reference-analysis-head">
+    <strong>Análise da imagem de referência (editável)</strong>
+    <span className={isConfirmed?'project-reference-analysis-status confirmed':'project-reference-analysis-status'}>
+     {analyzing?'Aguardando análise da IA…':isConfirmed?`Confirmada${project.referenceImageAnalysisUpdatedAt?' em '+new Date(project.referenceImageAnalysisUpdatedAt).toLocaleString('pt-BR'):''}${project.referenceImageAnalysisModel?' · '+project.referenceImageAnalysisModel:''}`:draftMeta.source==='ai'&&draftText?`Rascunho gerado por ${draftMeta.providerId} (${draftMeta.model}) — revise e confirme`:isDirty?'Alterações não confirmadas':'Revise e confirme'}
+    </span>
+   </div>
+   {error&&<p className="project-reference-analysis-error" role="alert">{error}</p>}
+   <textarea aria-label="Texto da análise da imagem de referência do projeto" rows={8} value={draftText} disabled={analyzing||saving} onChange={e=>setDraftText(e.target.value)} placeholder="A análise gerada pela IA aparecerá aqui. Você pode editar livremente antes de confirmar."/>
+   <div className="project-reference-analysis-actions">
+    <button type="button" className="primary-button" disabled={analyzing||saving||!draftText.trim()||!isDirty} onClick={()=>void confirm()}>{saving?<><LoaderCircle size={14} className="spin"/> Salvando…</>:savedText?'Confirmar alterações':'Confirmar análise'}</button>
+    {(isDirty||(draftMeta.source==='ai'&&!savedText))&&<button type="button" className="secondary-button" disabled={analyzing||saving} onClick={discard}>{savedText?'Descartar alterações':'Limpar rascunho'}</button>}
+   </div>
+  </div>}
+ </section>;
+}
 function CharacterViewer({character,videos,scenes,onClose,onSave}:{character:Character;videos:GeneratedVideo[];scenes:Scene[];onClose:()=>void;onSave:(patch:Partial<Character>)=>void}){
  const linkedVideos=videos.filter(v=>v.characterIds?.includes(character.id));
  const [editing,setEditing]=useState(false);

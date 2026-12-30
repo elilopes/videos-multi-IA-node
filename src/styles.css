@@ -242,5 +242,19 @@
 
 .agent-admin-layout{display:grid;grid-template-columns:minmax(180px,.8fr) minmax(0,2fr);gap:18px;margin-top:18px}
 .agent-admin-pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-@media(max-width:760px){.agent-admin-layout,.agent-admin-pair{grid-template-columns:1fr}.notifications-popover{position:fixed;left:12px;right:12px;top:64px;width:auto}}
+.project-reference-panel{flex-wrap:wrap}
+.project-reference-header{display:flex;align-items:center;gap:18px;width:100%;min-width:0}
+.project-reference-ai-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:10px}
+.project-reference-ai-controls label{display:flex;flex-direction:column;gap:4px;font-size:10px;color:#aaa7b5}
+.project-reference-ai-controls select,.project-reference-ai-controls input{height:32px;padding:0 9px;border-radius:7px;border:1px solid #393943;background:#14141a;color:#eee;font-size:11px;min-width:160px}
+.project-reference-analysis{width:100%;border-top:1px solid #30303a;padding-top:14px;margin-top:4px;display:grid;gap:8px}
+.project-reference-analysis-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.project-reference-analysis-head strong{font-size:12px;color:#e5dcfb}
+.project-reference-analysis-status{font-size:10px;color:#b69aff}
+.project-reference-analysis-status.confirmed{color:#86efac}
+.project-reference-analysis textarea{width:100%;min-height:140px;resize:vertical;padding:11px 12px;border-radius:8px;border:1px solid #3b3848;background:#121218;color:#f1eff7;font-size:12px;line-height:1.55;font-family:inherit}
+.project-reference-analysis textarea:focus{outline:none;border-color:#8066bd}
+.project-reference-analysis-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.project-reference-analysis-error{margin:0;padding:8px 10px;border-radius:7px;border:1px solid rgba(248,113,113,.45);background:rgba(248,113,113,.1);color:#fecaca;font-size:11px}
+@media(max-width:760px){.project-reference-header{align-items:flex-start;flex-direction:column}.project-reference-ai-controls select,.project-reference-ai-controls input{min-width:0;width:100%}.project-reference-ai-controls label{width:100%}.agent-admin-layout,.agent-admin-pair{grid-template-columns:1fr}.notifications-popover{position:fixed;left:12px;right:12px;top:64px;width:auto}}
 
