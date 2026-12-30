@@ -117,11 +117,11 @@ export default function VideoMaskTrackingReviewPanel({project,videos=[],clips=[]
       </div>
      </div>
      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(125px,1fr))',gap:8}}>
-      {(sequence.maskFrames||[]).map(frame=><label key={frame.frameIndex} style={{display:'grid',gap:5,border:'1px solid var(--border,#444)',borderRadius:6,padding:6,opacity:frame.approved?1:.55}}>
+      {(sequence.maskFrames||[]).map(frame=><div key={frame.frameIndex} style={{display:'grid',gap:5,border:'1px solid var(--border,#444)',borderRadius:6,padding:6,opacity:frame.approved?1:.55}}>
        <button type="button" onClick={()=>{setReviewFrameIndex(frame.frameIndex);if(reviewVideoRef.current)reviewVideoRef.current.currentTime=frame.frameIndex/Math.max(.2,sequence.extractFps||4);}} style={{padding:0,border:reviewFrameIndex===frame.frameIndex?'2px solid var(--accent,#7c9cff)':'1px solid var(--border,#444)',background:'#111',borderRadius:5,cursor:'pointer'}}><img src={frame.sourceUrl} alt={'Máscara do quadro '+frame.frameIndex} loading="lazy" style={{display:'block',width:'100%',aspectRatio:'16/9',objectFit:'contain'}}/></button>
        <span style={{fontSize:11}}>Quadro {frame.frameIndex}</span>
-       <span style={{fontSize:11,display:'flex',gap:5,alignItems:'center'}}><input type="checkbox" checked={frame.approved} onChange={event=>toggleFrame(sequence,frame.frameIndex,event.target.checked)}/> Aprovar máscara</span>
-      </label>)}
+       <label style={{fontSize:11,display:'flex',gap:5,alignItems:'center'}}><input type="checkbox" checked={frame.approved} onChange={event=>toggleFrame(sequence,frame.frameIndex,event.target.checked)}/> Aprovar máscara</label>
+      </div>)}
      </div>
     </>}
    </div>)}
