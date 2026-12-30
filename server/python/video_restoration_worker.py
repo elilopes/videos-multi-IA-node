@@ -267,7 +267,7 @@ def run_propainter(p, source, weights, output):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         fail("FFmpeg é necessário para preservar o áudio original.")
-    run_checked([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(result_video), "-i", str(video), "-map", "0:v:0", "-map", "1:a?", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", str(muxed)], out, timeout=3600)
+    run_checked([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(result_video), "-i", str(video), "-map", "0:v:0", "-map", "1:a?", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", str(info["frameCount"] / info["fps"]), "-movflags", "+faststart", str(muxed)], out, timeout=3600)
     if not muxed.is_file() or muxed.stat().st_size < 1024:
         fail("A reconstrução terminou, mas a preservação do áudio falhou.")
     result_info = video_stream_info(muxed)
