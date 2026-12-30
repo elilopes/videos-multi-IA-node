@@ -187,10 +187,15 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
       catch(error){return {call,error};}
     }));
     for(const item of results){
+     const callState=(execution.calls||[]).find(call=>call.callId===item.call.callId);
+     if(callState?.status==='uncertain')continue;
      if(!hasToolResultInMessages(execution.messages,item.call.callId)){
       execution.messages.push(createProviderToolResult(protocol(execution.providerId),{id:item.call.callId,name:item.call.name},JSON.stringify(item.error?{error:safeError(item.error)}:item.result),{isError:Boolean(item.error)}));
      }
     }
+   }
+   if((execution.calls||[]).some(call=>call.status==='uncertain')){
+    execution.status='interrupted';execution.resumable=false;execution.error='Uma ou mais operações precisam de reconciliação antes de continuar.';execution.updatedAt=now();await save();return get(execution.id);
    }
    await save();
   }
@@ -226,7 +231,13 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
     try{return {item,result:await executeCall(execution,{...item,approvalGranted:item.approvalId?true:item.approvalGranted},new AbortController().signal)};}
     catch(error){return {item,error};}
    }));
-   for(const result of results)appendToolResult(execution,result.item,result.result,result.error);
+   for(const result of results){
+    const callState=(execution.calls||[]).find(call=>call.callId===result.item.callId);
+    if(callState?.status!=='uncertain')appendToolResult(execution,result.item,result.result,result.error);
+   }
+  }
+  if((execution.calls||[]).some(call=>call.status==='uncertain')){
+   execution.status='interrupted';execution.resumable=false;execution.error='Uma ou mais operações precisam de reconciliação antes de continuar.';execution.updatedAt=now();await save();return get(execution.id);
   }
   execution.status='running';execution.resumable=false;execution.error=null;execution.updatedAt=now();
   const controller=new AbortController();controllers.set(execution.id,controller);
