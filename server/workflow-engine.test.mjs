@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorkflow, createWorkflowEngine, validateWorkflow, topologicalOrder } from './workflow-engine.mjs';
 import { convertWorkflowForImport } from './workflow-import.mjs';
+import { createNativeNodeLibrary } from './native-node-library.mjs';
 
 test('workflow engine executes native nodes in dependency order',async()=>{
  const seen=[];
@@ -17,20 +18,62 @@ test('workflow validator rejects cycles and duplicate ids',()=>{
  const duplicate=createWorkflow({nodes:[{id:'a',type:'x'},{id:'a',type:'x'}]});
  assert.equal(validateWorkflow(duplicate).valid,false);
 });
-test('workflow JSON graph is converted without runtime calls and reports unsupported nodes',()=>{
- const {workflow,report}=convertWorkflowForImport({nodes:[{id:1,type:'LoadImage',inputs:{image:'input.png'}},{id:2,type:'CustomNodeFoo',inputs:{image:['1',0]}}],links:[[7,1,0,2,0]]});
+test('workflow JSON graph activates only source nodes with registered native adapters',()=>{
+ const nodeTypes=createNativeNodeLibrary().nodeTypes;
+ const {workflow,report}=convertWorkflowForImport({nodes:[
+  {id:1,type:'LoadImage',inputs:{image:'input.png'},outputs:[{name:'IMAGE'}]},
+  {id:2,type:'ImageScale',inputs:{image:['1',0],width:512,height:512},outputs:[{name:'IMAGE'}]},
+  {id:3,type:'CustomNodeFoo',inputs:{image:['2',0]}}
+ ],links:[[7,1,0,2,0],[8,2,0,3,0]]},{nodeTypes});
  assert.equal(workflow.format,'multiai.workflow');
- assert.equal(workflow.edges.length,1);
  assert.equal(workflow.nodes[0].type,'image.load');
- assert.equal(workflow.nodes[1].executable,false);
+ assert.equal(workflow.nodes[0].executable,undefined);
+ assert.equal(workflow.nodes[0].inputs.path,'input.png');
+ assert.equal(workflow.nodes[1].type,'image.transform');
+ assert.equal(workflow.nodes[1].executable,undefined);
+ assert.equal(workflow.edges.length,1);
+ assert.deepEqual(workflow.edges[0],{id:'7',from:{node:'1',port:'image'},to:{node:'2',port:'image'}});
+ assert.equal(workflow.nodes[2].executable,false);
+ assert.equal(report.converted,2);
  assert.equal(report.canExecute,false);
  assert.ok(report.unsupported.some(node=>node.sourceType==='CustomNodeFoo'));
+ assert.equal(validateWorkflow(workflow,{nodeTypes}).valid,true);
 });
-test('workflow API prompt JSON is converted and connections are reconstructed',()=>{
- const {workflow}=convertWorkflowForImport({prompt:{'1':{class_type:'LoadImage',inputs:{image:'x.png'}},'2':{class_type:'SaveImage',inputs:{images:['1',0]}}}});
+test('workflow API prompt import maps widget names and connection ports to native contracts',()=>{
+ const nodeTypes=createNativeNodeLibrary().nodeTypes;
+ const {workflow,report}=convertWorkflowForImport({prompt:{
+  '1':{class_type:'LoadImage',inputs:{image:'x.png'}},
+  '2':{class_type:'ImageScale',inputs:{image:['1',0],width:640,height:384}}
+ }},{nodeTypes});
  assert.equal(workflow.edges.length,1);
- assert.equal(workflow.edges[0].from.node,'1');
- assert.equal(workflow.edges[0].to.node,'2');
+ assert.deepEqual(workflow.edges[0].from,{node:'1',port:'image'});
+ assert.deepEqual(workflow.edges[0].to,{node:'2',port:'image'});
+ assert.equal(workflow.nodes[1].inputs.width,640);
+ assert.equal(workflow.nodes[1].inputs.height,384);
+ assert.equal(report.converted,2);
+ assert.equal(report.canExecute,true);
+ assert.equal(validateWorkflow(workflow,{nodeTypes}).valid,true);
+});
+test('importer blocks a known node when the requested source output has no native equivalent',()=>{
+ const nodeTypes=createNativeNodeLibrary().nodeTypes;
+ const {workflow,report}=convertWorkflowForImport({nodes:[
+  {id:1,type:'CheckpointLoaderSimple',inputs:{ckpt_name:'models/base.safetensors'},outputs:[{name:'MODEL'},{name:'CLIP'},{name:'VAE'}]},
+  {id:2,type:'CLIPTextEncode',inputs:{text:'cinematic'},outputs:[{name:'CONDITIONING'}]}
+ ],links:[[1,1,1,2,0]]},{nodeTypes});
+ assert.equal(workflow.edges.length,0);
+ assert.equal(workflow.nodes[0].executable,false);
+ assert.equal(workflow.nodes[1].executable,false);
+ assert.equal(report.canExecute,false);
+ assert.ok(report.unsupported.every(node=>node.reason));
+});
+test('graph JSON widget arrays are reconstructed and mapped to native input names',()=>{
+ const nodeTypes=createNativeNodeLibrary().nodeTypes;
+ const {workflow}=convertWorkflowForImport({nodes:[
+  {id:1,type:'LoadImage',inputs:[{name:'image',type:'STRING',widget:{name:'image'}}],outputs:[{name:'IMAGE'}],widgets_values:['refs/portrait.png']}
+ ]},{nodeTypes});
+ assert.equal(workflow.nodes[0].type,'image.load');
+ assert.equal(workflow.nodes[0].inputs.path,'refs/portrait.png');
+ assert.equal(workflow.nodes[0].executable,undefined);
 });
 test('engine refuses unknown or unsupported nodes instead of silently skipping',async()=>{
  const workflow=createWorkflow({nodes:[{id:'legacy',type:'import.unsupported',status:'unsupported',executable:false}]});
