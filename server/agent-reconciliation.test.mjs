@@ -20,6 +20,31 @@ test('reconciles uncertain operation once, records evidence and resumes interrup
   const saved=JSON.parse(await readFile(file,'utf8'));assert.equal(saved.executions.e2.calls[0].reconciliation.decidedBy,'admin');
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+test('recovers an approved tool call interrupted during dispatch without executing its side effect twice',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-approved-recovery-')),file=path.join(dir,'executions.json');
+ let executions=0;
+ const protectedTool={...tool,approvalRequired:true,mutating:true,operationClass:'mutating',execute:async()=>{executions++;throw new Error('connection reset after remote dispatch');}};
+ const adapter={request:async({messages})=>messages.some(item=>item.role==='tool')?finalResponse('approved operation reconciled'):({choices:[{message:{role:'assistant',content:null,tool_calls:[{id:'approved-call',type:'function',function:{name:'project_search',arguments:'{"query":"approved"}'}}]}}]})};
+ const service=createAgentExecutionService({filePath:file,adapter,tools:[protectedTool],authorize:async()=>true});
+ try{
+  await service.recover();
+  const pending=await service.start({actorId:'admin',agentId:'default',projectId:'p1',providerId:'openai',model:'test-model',messages:[{role:'user',content:'perform approved operation'}],allowedToolIds:['project.search']});
+  assert.equal(pending.status,'pending_approval');
+  const approvalId=pending.pendingCalls[0].approvalId;
+  await assert.rejects(service.decideApproval({approvalId,actorId:'admin',decision:'approve'}),/connection reset/i);
+  const interrupted=service.get(pending.id);
+  assert.equal(interrupted.status,'interrupted');
+  assert.equal(interrupted.calls[0].status,'uncertain');
+  assert.equal(interrupted.pendingCalls[0].approvalId,approvalId);
+  const recovered=await service.recover({autoReconcile:false});
+  assert.deepEqual(recovered.resumableIds,[]);
+  const resumed=await service.reconcile({executionId:pending.id,callId:'approved-call',actorId:'admin',decision:'confirm_completed',result:{query:'approved',found:true},note:'Verified operation completed in authoritative project state.'});
+  assert.equal(resumed.status,'completed');
+  assert.equal(resumed.finalAnswer,'approved operation reconciled');
+  assert.equal(executions,1);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
 test('does not accept unverified completion results or unauthorized actors',async()=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-reconcile-deny-')),file=path.join(dir,'executions.json');
  const service=createAgentExecutionService({filePath:file,adapter:{request:async()=>finalResponse('unused')},tools:[tool],authorize:async()=>true});
