@@ -4,7 +4,7 @@ type MaskFrame={frameIndex:number;assetId:string;sourceUrl:string;approved:boole
 type VisualEditItem={id:string;kind:'overlay'|'mask'|'pixel-mask';maskSequenceId?:string;sourceAssetId?:string;sourceVideoId?:string;extractFps?:number;maskFrames?:MaskFrame[];reviewStatus?:'pending'|'approved';startAt:number;duration:number;x:number;y:number;width:number;height:number;strength:number};
 type ClipOption={id:string;label:string;videoId?:string;assetId?:string;startOffset:number;duration:number};
 type TimelineAsset={id:string;projectId:string;runId:string;sourceUrl:string;filename:string;mimeType:string;videoId?:string;sceneId?:string;assetKind?:'video'|'video-continuation'|'video-extension'|'audio'|'image';durationSeconds?:number;providerId?:string;status?:string};
-type Dependency={id:string;runtimeReady?:boolean;sourceInstalled?:boolean;missingWeights?:string[];expectedWeights?:string[]};
+type Dependency={id:string;runtimeReady?:boolean;sourceInstalled?:boolean;missingWeights?:string[];expectedWeights?:string[];licenseReady?:boolean;licenseMode?:string};
 
 const field:React.CSSProperties={display:'grid',gap:4,fontSize:12};
 const input:React.CSSProperties={width:'100%',padding:8,borderRadius:8,border:'1px solid var(--border,#444)',background:'var(--panel,#171717)',color:'inherit'};
@@ -26,7 +26,7 @@ export default function VideoObjectRemovalPanel({project,clips=[],visualEdits=[]
  const approved=(selected?.maskFrames||[]).filter(frame=>frame.approved);
  const sourceClip=clips.find(clip=>clip.videoId&&clip.videoId===selected?.sourceVideoId)||clips.find(clip=>clip.assetId===selected?.sourceAssetId);
  const propainter=dependencies.find(item=>item.id==='propainter');
- const canRun=Boolean(selected?.reviewStatus==='approved'&&approved.length>=2&&selected.sourceAssetId&&!busy&&propainter?.runtimeReady);
+ const canRun=Boolean(selected?.reviewStatus==='approved'&&approved.length>=2&&selected.sourceAssetId&&!busy&&propainter?.runtimeReady&&propainter?.licenseReady);
  const loadDependencies=useCallback(async()=>{try{const response=await fetch('/api/video-restoration-dependencies/status',{credentials:'same-origin'});if(!response.ok)return;const data=await response.json();setDependencies(Array.isArray(data.models)?data.models:[]);}catch{}},[]);
  useEffect(()=>{void loadDependencies();},[loadDependencies]);
  const prepareProPainter=async()=>{setPreparing(true);try{const response=await fetch('/api/video-restoration-dependencies/install',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({component:'propainter'})});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Falha ao preparar ProPainter.');onNotice?.('Código e dependências ProPainter preparados. Adicione os três pesos oficiais à pasta indicada e atualize a verificação.');await loadDependencies();}catch(error){onNotice?.(error instanceof Error?error.message:String(error));}finally{setPreparing(false);}};
@@ -73,10 +73,10 @@ export default function VideoObjectRemovalPanel({project,clips=[],visualEdits=[]
    </div>
    <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
     <button type="button" className="primary-button" disabled={!canRun} onClick={()=>void runInpainting()}>{busy?'Reconstruindo o fundo…':'Remover objeto e reconstruir fundo'}</button>
-    <button type="button" className="secondary-button" disabled={preparing} onClick={()=>void prepareProPainter()}>{preparing?'Preparando…':'Preparar ProPainter'}</button>
+    <button type="button" className="secondary-button" disabled={preparing||!propainter?.licenseReady} onClick={()=>void prepareProPainter()}>{preparing?'Preparando…':'Preparar ProPainter'}</button>
     <button type="button" className="secondary-button" onClick={()=>void verifyProPainter()}>Verificar pesos</button>
    </div>
-   {!propainter?.runtimeReady&&<small>Runtime ProPainter ainda não está pronto. Instale o código/dependências e coloque ProPainter.pth, raft-things.pth e recurrent_flow_completion.pth em data/video-restoration/weights/propainter. O sistema não baixa pesos automaticamente.</small>}
+   {!propainter?.licenseReady&&<small>Licença obrigatória: o ProPainter oficial permite apenas uso não comercial. Configure MULTIAI_PROPAINTER_LICENSE_MODE=non-commercial para uso não comercial; para uso comercial, obtenha autorização dos titulares e configure commercial-authorized. A execução e a instalação ficam bloqueadas até essa configuração.</small>}{propainter?.licenseReady&&!propainter?.runtimeReady&&<small>Runtime ProPainter ainda não está pronto. Instale o código/dependências e coloque ProPainter.pth, raft-things.pth e recurrent_flow_completion.pth em data/video-restoration/weights/propainter. O sistema não baixa pesos automaticamente.</small>}
    {selected?.reviewStatus!=='approved'&&<small>O inpainting fica bloqueado até que todas as máscaras necessárias sejam revisadas e aprovadas.</small>}
    {approved.length<2&&<small>São necessárias pelo menos duas máscaras aprovadas para reconstrução temporal.</small>}
   </div>:<small>Primeiro segmente um objeto e gere uma sequência de máscaras no painel de rastreamento. Depois revise e aprove as máscaras.</small>}
