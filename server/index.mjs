@@ -2209,6 +2209,7 @@ server.headersTimeout = 60 * 1000;
           frames.push({frameIndex:frame.frameIndex,assetId:object.id,sourceUrl:asset.sourceUrl});
           maskAssets.push(asset);
         }
+        if(!frames.length)throw Object.assign(new Error('SAM 2 não produziu máscaras para nenhum quadro.'),{status:422});
         for(let offset=0;offset<maskAssets.length;offset+=500)await projectData.sync({projectId,collections:{assets:maskAssets.slice(offset,offset+500)}});
         if(trackingOutputDirectory)await fs.rm(trackingOutputDirectory,{recursive:true,force:true}).catch(()=>{});trackingOutputDirectory='';
         return send(res,200,{sequence:{id:maskSequenceId,maskSequenceId,component:'sam2',operation:'video-object-segmentation-and-tracking',sourceVideoAssetId:videoAssetId,extractFps,device:sequence.device,frameCount:frames.length,frames}});
