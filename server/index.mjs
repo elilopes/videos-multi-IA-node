@@ -2206,7 +2206,7 @@ server.headersTimeout = 60 * 1000;
           frames.push({frameIndex:frame.frameIndex,assetId:object.id,sourceUrl:asset.sourceUrl});
           maskAssets.push(asset);
         }
-        if(maskAssets.length)await projectData.sync({projectId,collections:{assets:maskAssets}});
+        for(let offset=0;offset<maskAssets.length;offset+=500)await projectData.sync({projectId,collections:{assets:maskAssets.slice(offset,offset+500)}});
         await fs.rm(sequence.outputDirectory,{recursive:true,force:true}).catch(()=>{});\n        return send(res,200,{sequence:{component:'sam2',operation:'video-object-segmentation-and-tracking',sourceVideoAssetId:videoAssetId,extractFps,device:sequence.device,frameCount:frames.length,frames}});
       }catch(error){return send(res,error.status||500,{error:error.message||'Falha na segmentação e rastreamento SAM 2.'});}
     }
