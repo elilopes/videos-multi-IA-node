@@ -225,33 +225,38 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
   }
   if(hasPendingApprovals(execution))throw fail('Pending approvals must be decided before resuming.',409);
   ensureToolResultsInMessages(execution);
-  const pending=[...(execution.pendingCalls||[])];
-  execution.pendingCalls=[];
-  for(let i=0;i<pending.length;i+=maxParallel){
-   const batch=pending.slice(i,i+maxParallel).filter(item=>{
-    const approval=item.approvalId?state.approvals[item.approvalId]:null;
-    return !item.approvalId||approval?.status==='approved';
-   });
-   const results=await Promise.all(batch.map(async item=>{
-    const existing=(execution.calls||[]).find(call=>call.callId===item.callId);
-    if(existing&&['completed','failed','not_executed','rejected'].includes(existing.status)){
-     return {item,result:existing.result,error:existing.status==='completed'?null:existing.error||'Tool call did not complete.'};
-    }
-    try{return {item,result:await executeCall(execution,{...item,approvalGranted:item.approvalId?true:item.approvalGranted},new AbortController().signal)};}
-    catch(error){return {item,error};}
-   }));
-   for(const result of results){
-    const callState=(execution.calls||[]).find(call=>call.callId===result.item.callId);
-    if(callState?.status!=='uncertain')appendToolResult(execution,result.item,result.result,result.error);
-   }
-  }
-  if((execution.calls||[]).some(call=>call.status==='uncertain')){
-   execution.status='interrupted';execution.resumable=false;execution.error='Uma ou mais operações precisam de reconciliação antes de continuar.';execution.updatedAt=now();await save();return get(execution.id);
-  }
-  execution.status='running';execution.resumable=false;execution.error=null;execution.updatedAt=now();
   const controller=new AbortController();controllers.set(execution.id,controller);
-  await save();
-  try{return await runLoop(execution,controller.signal);}finally{controllers.delete(execution.id);}
+  try{
+   const pending=[...(execution.pendingCalls||[])];
+   execution.pendingCalls=[];
+   for(let i=0;i<pending.length;i+=maxParallel){
+    const batch=pending.slice(i,i+maxParallel).filter(item=>{
+     const approval=item.approvalId?state.approvals[item.approvalId]:null;
+     return !item.approvalId||approval?.status==='approved';
+    });
+    const results=await Promise.all(batch.map(async item=>{
+     const existing=(execution.calls||[]).find(call=>call.callId===item.callId);
+     if(existing&&['completed','failed','not_executed','rejected'].includes(existing.status)){
+      return {item,result:existing.result,error:existing.status==='completed'?null:existing.error||'Tool call did not complete.'};
+     }
+     try{return {item,result:await executeCall(execution,{...item,approvalGranted:item.approvalId?true:item.approvalGranted},controller.signal)};}
+     catch(error){return {item,error};}
+    }));
+    for(const result of results){
+     const callState=(execution.calls||[]).find(call=>call.callId===result.item.callId);
+     if(callState?.status!=='uncertain')appendToolResult(execution,result.item,result.result,result.error);
+    }
+   }
+   if((execution.calls||[]).some(call=>call.status==='uncertain')){
+    execution.status=controller.signal.aborted?'cancelled':'interrupted';execution.resumable=false;execution.error='Uma ou mais operações precisam de reconciliação antes de continuar.';execution.updatedAt=now();await save();return get(execution.id);
+   }
+   if(controller.signal.aborted||execution.status==='cancelled'){
+    execution.status='cancelled';execution.resumable=false;execution.updatedAt=now();await save();return get(execution.id);
+   }
+   execution.status='running';execution.resumable=false;execution.error=null;execution.updatedAt=now();
+   await save();
+   return await runLoop(execution,controller.signal);
+  }finally{controllers.delete(execution.id);}
  }
  async function recover({autoReconcile=true,autoResume=false}={}){
   try{const saved=JSON.parse(await readFile(filePath,'utf8'));if(saved?.version===1&&record(saved.executions)&&record(saved.approvals))state=saved;}
