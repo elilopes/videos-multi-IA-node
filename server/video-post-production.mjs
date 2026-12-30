@@ -262,7 +262,7 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
        if(segmentEnd<=segmentStart)continue;
        const segmentOverlay='ov'+i+'_'+effectIndex+'_cam'+k,segmentNext=k===cameraFrames.length-1?next:'ve'+i+'_'+effectIndex+'_cam'+k;
        const sw=Math.min(width,frame.bw),sh=Math.min(height,frame.bh);
-       const perspectiveOptions=frame.points.map((point,index)=>'x'+index+'='+point[0].toFixed(2)+':y'+index+'='+point[1].toFixed(2)).join(':');
+       const perspectiveOptions=frame.points.map((point,index)=>'x'+index+'='+clamp(point[0],0,sw-1).toFixed(2)+':y'+index+'='+clamp(point[1],0,sh-1).toFixed(2)).join(':');
        filters.push('['+asset.inputIndex+':v:0]scale='+sw+':'+sh+':flags=lanczos,format=rgba,'+colorChain+',perspective='+perspectiveOptions+':sense=destination,setsar=1,setpts=PTS-STARTPTS['+segmentOverlay+']');
        let compositeBase=segmentCurrent;
        if(s.enabled===true&&Number(s.opacity)>0){
