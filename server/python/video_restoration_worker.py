@@ -54,6 +54,18 @@ def video_frames(video, folder, fps=None):
         fail("FFmpeg não extraiu frames do vídeo.")
     return frames
 
+def normalized_mp4(video, work_dir):
+    if video.suffix.lower() == ".mp4":
+        return video
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        fail("FFmpeg é necessário para converter este formato para MP4.")
+    target = work_dir / (video.stem + "-normalized.mp4")
+    run_checked([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(video), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(target)], work_dir, timeout=3600)
+    if not target.is_file() or target.stat().st_size < 1024:
+        fail("FFmpeg não conseguiu normalizar o vídeo para MP4.")
+    return target
+
 def sam2_track(p, source, weights, output):
     import numpy as np
     from PIL import Image
@@ -128,6 +140,7 @@ def run_propainter(p, source, weights, output):
                 os.link(weights / name, link)
             except OSError:
                 shutil.copy2(weights / name, link)
+    video = normalized_mp4(video, out)
     args = [sys.executable, str(source / "inference_propainter.py"), "--video", str(video), "--mask", str(mask), "--output", str(out), "--save_fps", str(int(p.get("fps", 24)))]
     if p.get("width") and p.get("height"):
         args += ["--width", str(int(p["width"])), "--height", str(int(p["height"]))]
@@ -152,6 +165,7 @@ def run_e2fgvi(p, source, weights, output):
     out = output / ("e2fgvi-" + uuid.uuid4().hex)
     out.mkdir(parents=True, exist_ok=False)
     # Official test.py writes its result under results/<video-stem>.
+    video = normalized_mp4(video, out)
     args = [sys.executable, str(source / "test.py"), "--video", str(video), "--ckpt", str(ckpt), "--mask", str(mask), "--model", model, "--savefps", str(int(p.get("fps", 24)))]
     if model == "e2fgvi_hq" and p.get("width") and p.get("height"):
         args += ["--set_size", "--width", str(int(p["width"])), "--height", str(int(p["height"]))]
