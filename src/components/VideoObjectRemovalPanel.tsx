@@ -16,6 +16,7 @@ export default function VideoObjectRemovalPanel({project,clips=[],visualEdits=[]
  const [sequenceId,setSequenceId]=useState('');
  const [model]=useState<'propainter'>('propainter');
  const [device,setDevice]=useState('auto');
+ const [subvideoLength,setSubvideoLength]=useState(20);
  const [busy,setBusy]=useState(false);
  const [result,setResult]=useState<TimelineAsset|null>(null);
  const [dependencies,setDependencies]=useState<Dependency[]>([]);
@@ -35,7 +36,7 @@ export default function VideoObjectRemovalPanel({project,clips=[],visualEdits=[]
   if(!selected||!canRun){onNotice?.('Aprove as máscaras da sequência selecionada e confirme pelo menos dois quadros antes de reconstruir o fundo.');return;}
   setBusy(true);setResult(null);
   try{
-   const response=await fetch('/api/video-object-removal/inpaint',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId:project.id,sourceAssetId:selected.sourceAssetId,sourceVideoId:selected.sourceVideoId,maskSequenceId:selected.maskSequenceId,extractFps:selected.extractFps||4,model,device,approvedFrameAssetIds:approved.map(frame=>frame.assetId)})});
+   const response=await fetch('/api/video-object-removal/inpaint',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId:project.id,sourceAssetId:selected.sourceAssetId,sourceVideoId:selected.sourceVideoId,maskSequenceId:selected.maskSequenceId,extractFps:selected.extractFps||4,model,device,subvideoLength,approvedFrameAssetIds:approved.map(frame=>frame.assetId)})});
    const data=await response.json().catch(()=>({}));
    if(!response.ok)throw new Error(data.error||'Falha na reconstrução temporal do fundo.');
    if(!data.asset?.id||!data.asset?.sourceUrl)throw new Error('A inferência terminou sem sincronizar o vídeo reconstruído à biblioteca.');
@@ -65,6 +66,9 @@ export default function VideoObjectRemovalPanel({project,clips=[],visualEdits=[]
     </label>
     <label style={field}>Acelerador
      <select style={input} value={device} onChange={event=>setDevice(event.target.value)}><option value="auto">Automático</option><option value="cuda">NVIDIA CUDA</option><option value="cpu">CPU</option></select>
+    </label>
+    <label style={field}>Memória por lote
+     <select style={input} value={subvideoLength} onChange={event=>setSubvideoLength(Number(event.target.value))}><option value={10}>10 quadros · mínimo</option><option value={20}>20 quadros · econômico</option><option value={40}>40 quadros · equilibrado</option><option value={80}>80 quadros · maior consumo</option></select>
     </label>
    </div>
    <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
