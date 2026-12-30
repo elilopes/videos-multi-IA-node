@@ -32,10 +32,15 @@ test('automatic routing compares configured prices and enforces global/project c
   await orchestrator.recover();
   const result=await orchestrator.handle({method:'POST'},{},new URL('http://local/api/video-orchestrator/jobs'),{readJson:async()=>({projectId:'project_a',videoId:'video_a',durationSeconds:8,outputGcsUri:'gs://bucket/out',variantsCount:2,variantVideoIds:['video_a1','video_a2']}),send:(res,status,data)=>({status,data})});
   assert.equal(result.status,202);assert.equal(result.data.jobs.length,2);assert.deepEqual(result.data.jobs.map(j=>j.videoId).sort(),['video_a1','video_a2']);assert.equal(result.data.plan.selected.providerId,'veo');
-  await new Promise(r=>setTimeout(r,35));
+  const waitFor = async predicate => {
+   const deadline = Date.now() + 2000;
+   while (!predicate() && Date.now() < deadline) await new Promise(r=>setTimeout(r,10));
+   assert.equal(predicate(),true,'timed out waiting for sequential project-concurrency submissions');
+  };
+  await waitFor(()=>submitted.length===1);
   await orchestrator.handle({method:'GET'},{},new URL('http://local/api/video-orchestrator/jobs?projectId=project_a'),{readJson:async()=>({}),send:(res,status,data)=>({status,data})});
-  await new Promise(r=>setTimeout(r,40));
-  assert.equal(maxActive,1);assert.equal(submitted.length,2);assert.ok(orchestrator.list().some(j=>j.status==='succeeded'));assert.ok(orchestrator.list().some(j=>j.status==='submitted'));
+  await waitFor(()=>submitted.length===2);
+  assert.equal(maxActive,1);assert.ok(orchestrator.list().some(j=>j.status==='succeeded'));assert.ok(orchestrator.list().some(j=>j.status==='submitted'));
  }finally{await await orchestrator.close();await rm(dir,{recursive:true,force:true});}
 });
 
