@@ -68,7 +68,7 @@ export default function VideoObjectInsertionPanel({project,clips=[],visualEdits=
   <h3>Inserção e composição de objetos em vídeo</h3>
   <p>Insira PNG/WebP/JPEG em um clipe, ajuste posição e duração e configure deformação em perspectiva, integração luminosa e sombra projetada. Os parâmetros ficam salvos na sequência da timeline e são consumidos pelo renderizador FFmpeg.</p>
   {clips.length>0&&onAddVisualEdit?<div style={{display:'grid',gap:8,padding:10,border:'1px solid var(--border,#444)',borderRadius:8}}>
-   <label style={field}>Clipe alvo<select style={inputStyle} value={selectedClip?.id||''} onChange={e=>setClipId(e.target.value)}>{clips.map(c=><option key={c.id} value={c.id}>{c.label} ({c.duration.toFixed(1)} s)</option>)}</select></label>
+   <label style={field}>Clipe alvo<select style={inputStyle} value={selectedClip?.id||''} onChange={e=>{setClipId(e.target.value);setAnalysis(null);setApprovedAnalysis(null);}}>{clips.map(c=><option key={c.id} value={c.id}>{c.label} ({c.duration.toFixed(1)} s)</option>)}</select></label>
    <div style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:8}}>
     <button type="button" className="secondary-button" disabled={analysisBusy||!selectedClip?.assetId} onClick={()=>void analyzeSelectedScene()}>{analysisBusy?'Analisando câmera e luz…':'Analisar geometria, câmera e iluminação'}</button>
     {analysis&&<small>{analysis.samples} amostras · confiança da câmera {(Number(analysis.geometry?.confidence||0)*100).toFixed(0)}% · {analysis.video?.width}×{analysis.video?.height}</small>}
