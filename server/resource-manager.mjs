@@ -1,3 +1,5 @@
+import os from 'node:os';
+
 const finiteBytes = value => {
   if (value === null || value === undefined || value === '') return null;
   const num = Number(value);
@@ -19,7 +21,10 @@ const normalizeDevice = device => {
 export function createResourceManager({
   budgets = {},
   telemetry = async () => ({}),
-  now = () => new Date().toISOString()
+  now = () => new Date().toISOString(),
+  safetyMarginRatio = 0.12,
+  pressureThresholds = { warning: 0.18, critical: 0.08 },
+  onPressure = async () => {}
 } = {}) {
   const reservations = new Map();
   const normalizedBudgets = {
@@ -28,6 +33,44 @@ export function createResourceManager({
     mpsBytes: finiteBytes(budgets.mpsBytes ?? process.env.MULTIAI_LOCAL_MPS_BUDGET_BYTES) || 0
   };
   let lockChain = Promise.resolve();
+  let monitorTimer = null;
+  let lastPressure = 'normal';
+  const safeRatio = Number.isFinite(safetyMarginRatio) ? Math.max(0, Math.min(0.5, safetyMarginRatio)) : 0.12;
+  const thresholds = {
+    warning: Number.isFinite(pressureThresholds?.warning) ? Math.max(0, Math.min(1, pressureThresholds.warning)) : 0.18,
+    critical: Number.isFinite(pressureThresholds?.critical) ? Math.max(0, Math.min(1, pressureThresholds.critical)) : 0.08
+  };
+  const systemMemory = () => {
+    const totalBytes = finiteBytes(os.totalmem());
+    const freeBytes = finiteBytes(os.freemem());
+    return {
+      totalBytes, freeBytes,
+      usedBytes: totalBytes !== null && freeBytes !== null ? Math.max(0, totalBytes - freeBytes) : null,
+      availableBytes: freeBytes,
+      source: 'node-os',
+      observedAt: now()
+    };
+  };
+  const classifyPressure = sample => {
+    const ratio = sample?.totalBytes > 0 && sample?.freeBytes !== null
+      ? sample.freeBytes / sample.totalBytes : null;
+    if (ratio === null) return { level: 'unknown', freeRatio: null };
+    return { level: ratio <= thresholds.critical ? 'critical' : ratio <= thresholds.warning ? 'warning' : 'normal', freeRatio: ratio };
+  };
+  async function sampleMemory() {
+    const external = await telemetry().catch(error => ({ telemetryError: String(error.message || error) }));
+    const system = systemMemory();
+    const hardware = external && typeof external === 'object' ? external : {};
+    const memory = { ...system, ...(hardware.systemMemory || {}) };
+    const pressure = classifyPressure(memory);
+    return { ...hardware, systemMemory: memory, pressure, observedAt: now() };
+  }
+  async function notifyPressure(sample) {
+    if (sample.pressure.level === lastPressure) return;
+    const previous = lastPressure;
+    lastPressure = sample.pressure.level;
+    await onPressure({ level: lastPressure, previous, sample }).catch(() => {});
+  }
   const withLock = fn => {
     const run = lockChain.then(fn, fn);
     lockChain = run.catch(() => {});
@@ -140,7 +183,8 @@ export function createResourceManager({
   }
 
   async function snapshot() {
-    const hardware = await telemetry().catch(error => ({ telemetryError: String(error.message || error) }));
+    const hardware = await sampleMemory();
+    await notifyPressure(hardware);
     const unestimatedIds = [];
     for (const item of reservations.values()) {
       if (item.unestimated) unestimatedIds.push(item.id);
@@ -203,6 +247,22 @@ export function createResourceManager({
       if (reservations.has(key)) return { ...reservations.get(key), reused: true };
       if (bytes !== null) {
         const { budget, used, label } = effectiveBudgetAndUsage(target);
+        const live = await sampleMemory();
+        const available = target === 'cpu' || (target === 'mps' && normalizedBudgets.mpsBytes === 0)
+          ? live.systemMemory?.availableBytes
+          : (live.devices || []).find(item => normalizeDevice(item.backend || item.device) === target)?.freeBytes
+            ?? live.acceleratorMemory?.[target]?.freeBytes
+            ?? null;
+        if (available !== null && available !== undefined) {
+          const usable = Math.max(0, Math.floor(available * (1 - safeRatio)));
+          if (bytes > usable) {
+            throw Object.assign(new Error('Memória livre insuficiente no dispositivo para iniciar ' + runtime + '/' + modelId + '.'), {
+              status: 429, code: 'LIVE_MEMORY_CAPACITY_EXCEEDED', device: target,
+              availableBytes: available, safetyMarginBytes: available - usable, requestedBytes: bytes
+            });
+          }
+        }
+        await notifyPressure(live);
         if (budget > 0 && used + bytes > budget) {
           throw Object.assign(
             new Error('Orçamento compartilhado de ' + label + ' excedido para ' + runtime + '/' + modelId + '.'),
@@ -300,5 +360,18 @@ export function createResourceManager({
     return item ? { ...item } : null;
   };
 
-  return { reserve, release, reconcile, releaseRuntime, snapshot, has, get };
+  function startMonitoring({ intervalMs = 2000 } = {}) {
+    const interval = Number.isFinite(intervalMs) ? Math.max(500, Math.min(60000, Math.floor(intervalMs))) : 2000;
+    if (monitorTimer) return { started: false, intervalMs: interval };
+    monitorTimer = setInterval(() => { sampleMemory().then(notifyPressure).catch(() => {}); }, interval);
+    monitorTimer.unref?.();
+    return { started: true, intervalMs: interval };
+  }
+  function stopMonitoring() {
+    if (!monitorTimer) return false;
+    clearInterval(monitorTimer);
+    monitorTimer = null;
+    return true;
+  }
+  return { reserve, release, reconcile, releaseRuntime, snapshot, has, get, sampleMemory, startMonitoring, stopMonitoring };
 }
