@@ -13,10 +13,10 @@ type VisualEditItem = {
 const field:React.CSSProperties={display:'grid',gap:4,fontSize:12};
 const inputStyle:React.CSSProperties={width:'100%',padding:7,borderRadius:8,border:'1px solid var(--border,#444)',background:'var(--panel,#171717)',color:'inherit'};
 const defaultPerspective={tlx:0,tly:0,trx:0,try:0,brx:0,bry:0,blx:0,bly:0};
-export default function VideoObjectInsertionPanel({project,clips=[],visualEdits=[],onAddVisualEdit,onRemoveVisualEdit,onUpdateVisualEdit,onNotice}:{
+export default function VideoObjectInsertionPanel({project,clips=[],visualEdits=[],onAddVisualEdit,onRemoveVisualEdit,onNotice}:{
  project?:{id:string};clips?:ClipOption[];visualEdits?:VisualEditItem[];
  onAddVisualEdit?:(edit:VisualEditItem)=>Promise<void>|void;onRemoveVisualEdit?:(id:string)=>void;
- onUpdateVisualEdit?:(id:string,patch:Partial<VisualEditItem>)=>void;onNotice?:(s:string)=>void;[key:string]:any;
+ onNotice?:(s:string)=>void;[key:string]:any;
 }){
  const [clipId,setClipId]=useState(''),[localStart,setLocalStart]=useState(0),[duration,setDuration]=useState(3);
  const [x,setX]=useState(65),[y,setY]=useState(10),[width,setWidth]=useState(25),[height,setHeight]=useState(25);
