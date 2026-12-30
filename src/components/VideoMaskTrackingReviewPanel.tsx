@@ -24,6 +24,7 @@ export default function VideoMaskTrackingReviewPanel({project,clips=[],assets=[]
  const [device,setDevice]=useState('auto');
  const [seedPoints,setSeedPoints]=useState<Array<{x:number;y:number;label:0|1}>>([]);
  const [trackingBusy,setTrackingBusy]=useState(false);
+ const [selectingPoints,setSelectingPoints]=useState(false);
  const [trackingTime,setTrackingTime]=useState(0);
  const [activeReviewId,setActiveReviewId]=useState('');
  const [reviewFrameIndex,setReviewFrameIndex]=useState<number|null>(null);
@@ -44,6 +45,7 @@ export default function VideoMaskTrackingReviewPanel({project,clips=[],assets=[]
  useEffect(()=>{void loadStatus();},[loadStatus]);
 
  const addSeedPoint=(event:React.MouseEvent<HTMLVideoElement>)=>{
+  if(!selectingPoints)return;
   const video=videoRef.current;if(!video||!video.videoWidth||!video.videoHeight)return;
   const rect=video.getBoundingClientRect();const scale=Math.min(rect.width/video.videoWidth,rect.height/video.videoHeight);
   const w=video.videoWidth*scale,h=video.videoHeight*scale,left=rect.left+(rect.width-w)/2,top=rect.top+(rect.height-h)/2;
@@ -64,7 +66,7 @@ export default function VideoMaskTrackingReviewPanel({project,clips=[],assets=[]
    const sequenceId=String(data.sequence?.maskSequenceId||requestedSequenceId);
    const sequence:VisualEditItem={id:sequenceId,kind:'pixel-mask',maskSequenceId:sequenceId,sourceAssetId:selectedAsset.id,sourceVideoId:selectedClip?.videoId,extractFps,startAt:selectedClip?.startOffset||0,duration:selectedClip?.duration||0,x:0,y:0,width:100,height:100,strength:100,maskFrames:frames,reviewStatus:'pending'};
    await onAddVisualEdit?.(sequence);
-   setActiveReviewId(sequenceId);setSeedPoints([]);
+   setActiveReviewId(sequenceId);setSeedPoints([]);setSelectingPoints(false);
    onNotice?.('Segmentação concluída. Revise e aprove as máscaras antes de iniciar a reconstrução do fundo.');
    await loadStatus();
   }catch(error){onNotice?.(error instanceof Error?error.message:String(error));}
@@ -80,7 +82,7 @@ export default function VideoMaskTrackingReviewPanel({project,clips=[],assets=[]
 
  return <section className="panel" style={{display:'grid',gap:12}}>
   <h3>Segmentação, propagação e revisão temporal de máscaras</h3>
-  <p style={{margin:0,fontSize:12}}>Pause o vídeo no quadro de referência e clique no objeto. Use Shift + clique para marcar regiões de fundo. As máscaras geradas são salvas como sequência revisável; somente quadros aprovados poderão ser enviados ao inpainting.</p>
+  <p style={{margin:0,fontSize:12}}>Pause o vídeo no quadro de referência, ative Marcar pontos e clique no objeto. Use Shift + clique para marcar regiões de fundo. As máscaras geradas são salvas como sequência revisável; somente quadros aprovados poderão ser enviados ao inpainting.</p>
   <div style={{display:'grid',gap:8,padding:10,border:'1px solid var(--border,#444)',borderRadius:8}}>
    <label style={field}>Clipe de origem
     <select style={input} value={selectedClip?.id||''} onChange={event=>{setSelectedClipId(event.target.value);setSeedPoints([]);}}>
@@ -94,6 +96,7 @@ export default function VideoMaskTrackingReviewPanel({project,clips=[],assets=[]
    </div>
    <small>{seedPoints.map((point,index)=>(point.label?'Objeto':'Fundo')+' '+(index+1)+' · '+point.x+','+point.y).join(' | ')||'Nenhum ponto marcado.'}</small>
    <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+    <button type="button" className="secondary-button" onClick={()=>setSelectingPoints(value=>!value)} disabled={!selectedAsset||trackingBusy}>{selectingPoints?'Concluir marcação':'Marcar pontos no vídeo'}</button>
     <button type="button" className="secondary-button" disabled={!seedPoints.length} onClick={()=>setSeedPoints([])}>Limpar pontos</button>
     <button type="button" className="primary-button" disabled={trackingBusy||!selectedAsset||!seedPoints.some(point=>point.label===1)||!sam2?.runtimeReady} onClick={()=>void runTracking()}>{trackingBusy?'Segmentando e propagando…':'Segmentar e propagar máscaras'}</button>
     <button type="button" className="secondary-button" onClick={()=>void fetch('/api/video-restoration-dependencies/install',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({component:'sam2'})}).then(async response=>{const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha ao preparar SAM 2');onNotice?.('SAM 2 preparado. Verifique os pesos oficiais e atualize o status.');await loadStatus();}).catch(error=>onNotice?.(String(error)))}>Preparar SAM 2.1</button>
