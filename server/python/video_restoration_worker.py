@@ -220,11 +220,23 @@ def run_propainter(p, source, weights, output):
     if p.get("width") and p.get("height"):
         args += ["--width", str(int(p["width"])), "--height", str(int(p["height"]))]
     device = str(p.get("device") or "auto").lower()
-    if device not in ("auto", "cuda", "cpu", "mps"):
-        fail("Dispositivo ProPainter inválido.")
+    if device not in ("auto", "cuda", "cpu"):
+        fail("Dispositivo ProPainter inválido; use auto, cuda ou cpu.")
+    env = os.environ.copy()
+    use_cuda = device != "cpu"
     if device == "cuda":
+        import torch
+        if not torch.cuda.is_available():
+            fail("CUDA foi selecionado, mas não está disponível neste ambiente PyTorch.")
+    elif device == "cpu":
+        env["CUDA_VISIBLE_DEVICES"] = ""
+        use_cuda = False
+    else:
+        import torch
+        use_cuda = torch.cuda.is_available()
+    if use_cuda:
         args.append("--fp16")
-    run_checked(args, source, timeout=24 * 3600)
+    run_checked(args, source, timeout=24 * 3600, env=env)
     candidates = [item for item in out.rglob("inpaint_out.mp4") if item.is_file()]
     if not candidates:
         fail("ProPainter terminou sem produzir inpaint_out.mp4.")
