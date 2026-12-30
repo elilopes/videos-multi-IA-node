@@ -983,9 +983,11 @@ export default function VideoJobsPanel({
                       ? Array.from({ length: model === 'kling-4.5-preview' ? 43 : model === 'kling-4.0' ? 28 : model === 'kling-4.0-flash' ? 18 : model === 'kling-o1' ? 8 : 13 }, (_, i) => i + 3)
                       : [4, 6, 8]);
 
-  const resolutionOptions: string[] = selectedCapability?.resolutions?.length
-    ? selectedCapability.resolutions
-    : (providerId === 'local' ? ['720p', '1080p'] : providerId === 'runway' ? ['720p'] : providerId === 'minimax' ? ['512p', '768p', '1080p'] : ['480p', '720p', '1080p', '4k']);
+  const resolutionOptions: string[] = providerId === 'local' && localRuntime === 'native'
+    ? ['240p', '480p', '720p', '1080p']
+    : selectedCapability?.resolutions?.length
+      ? selectedCapability.resolutions
+      : (providerId === 'local' ? ['480p', '720p', '1080p'] : providerId === 'runway' ? ['720p'] : providerId === 'minimax' ? ['512p', '768p', '1080p'] : ['480p', '720p', '1080p', '4k']);
 
   const modelChoicesForProvider = (): string[] => {
     if (transitionMode) {
@@ -1199,6 +1201,7 @@ export default function VideoJobsPanel({
           <select value={resolution} onChange={e => setResolution(e.target.value)}>
             {resolutionOptions.map(value => <option key={value} value={value}>{value.toUpperCase()}</option>)}
           </select>
+          {providerId === 'local' && localRuntime === 'native' && resolution === '240p' && <small>Saída local 426×240 (ou 240 px no lado menor em 9:16/1:1), codificada após a inferência. Provedores remotos continuam limitados às resoluções nativas documentadas.</small>}
         </label>
 
         <label>
