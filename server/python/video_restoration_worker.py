@@ -111,25 +111,35 @@ def prepare_dense_mask_sequence(mask_dir, sample_fps, video_info, output_dir):
     sample_fps = float(sample_fps or 4)
     if sample_fps <= 0 or sample_fps > 60:
         fail("FPS da sequência de máscaras inválido.")
+    from bisect import bisect_left
     sample_indices = sorted(indexed)
-    sample_arrays = {}
-    for index in sample_indices:
-        with Image.open(indexed[index]) as image:
-            sample_arrays[index] = np.asarray(image.convert("L").resize((video_info["width"], video_info["height"]), Image.NEAREST), dtype=np.uint8)
+    sample_cache = {}
+    def read_sample(index):
+        if index not in sample_cache:
+            with Image.open(indexed[index]) as image:
+                sample_cache[index] = np.asarray(image.convert("L").resize((video_info["width"], video_info["height"]), Image.NEAREST), dtype=np.uint8)
+        return sample_cache[index]
     dense_dir = output_dir / "dense-masks"
     dense_dir.mkdir(parents=True, exist_ok=False)
     last_index = sample_indices[-1]
     for frame_index in range(video_info["frameCount"]):
         sample_position = frame_index * sample_fps / video_info["fps"]
-        lower = max((value for value in sample_indices if value <= sample_position), default=sample_indices[0])
-        upper = min((value for value in sample_indices if value >= sample_position), default=last_index)
+        upper_pos = bisect_left(sample_indices, sample_position)
+        lower = sample_indices[max(0, upper_pos - 1)] if upper_pos < len(sample_indices) else last_index
+        upper = sample_indices[min(upper_pos, len(sample_indices) - 1)]
+        lower_mask = read_sample(lower)
         if lower == upper:
-            mask = sample_arrays[lower]
+            mask = lower_mask
         else:
+            upper_mask = read_sample(upper)
             ratio = (sample_position - lower) / float(upper - lower)
-            blended = sample_arrays[lower].astype(np.float32) * (1.0 - ratio) + sample_arrays[upper].astype(np.float32) * ratio
+            blended = lower_mask.astype(np.float32) * (1.0 - ratio) + upper_mask.astype(np.float32) * ratio
             mask = (blended >= 127.5).astype(np.uint8) * 255
         Image.fromarray(mask, mode="L").save(dense_dir / ("mask-%06d.png" % frame_index))
+        if len(sample_cache) > 2:
+            for cached_index in list(sample_cache):
+                if cached_index not in (lower, upper):
+                    del sample_cache[cached_index]
     return dense_dir
 
 
