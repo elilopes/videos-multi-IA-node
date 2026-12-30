@@ -57,7 +57,7 @@ const uploaded = await request('/api/storage/objects/' + mediaId + '?projectId='
   method: 'PUT', headers: { 'content-type': mime }, body: media
 });
 assert.equal(uploaded.response.ok, true, 'Upload real falhou: ' + (uploaded.body.error || uploaded.response.status));
-assert.equal(uploaded.body.object?.id || uploaded.body.id, mediaId, 'O backend não confirmou o identificador do objeto enviado.');
+assert.equal(uploaded.body.object?.id, mediaId, 'O backend não confirmou o identificador do objeto enviado.');
 
 const cancelledStart = await request('/api/subtitles/jobs', {
   method: 'POST', headers: { 'content-type': 'application/json' },
