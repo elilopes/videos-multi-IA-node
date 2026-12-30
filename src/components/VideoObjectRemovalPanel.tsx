@@ -27,7 +27,7 @@ export default function VideoObjectRemovalPanel({project,clips=[],visualEdits=[]
   if(!selected||!canRun){onNotice?.('Aprove as máscaras da sequência selecionada e confirme pelo menos dois quadros antes de reconstruir o fundo.');return;}
   setBusy(true);setResult(null);
   try{
-   const response=await fetch('/api/video-object-removal/inpaint',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId:project.id,sourceAssetId:selected.sourceAssetId,sourceVideoId:selected.sourceVideoId,maskSequenceId:selected.maskSequenceId,extractFps:selected.extractFps||4,model,device,maskFrames:approved.map(frame=>({frameIndex:frame.frameIndex,assetId:frame.assetId}))})});
+   const response=await fetch('/api/video-object-removal/inpaint',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId:project.id,sourceAssetId:selected.sourceAssetId,sourceVideoId:selected.sourceVideoId,maskSequenceId:selected.maskSequenceId,extractFps:selected.extractFps||4,model,device,approvedFrameAssetIds:approved.map(frame=>frame.assetId)})});
    const data=await response.json().catch(()=>({}));
    if(!response.ok)throw new Error(data.error||'Falha na reconstrução temporal do fundo.');
    if(!data.asset?.id||!data.asset?.sourceUrl)throw new Error('A inferência terminou sem sincronizar o vídeo reconstruído à biblioteca.');
