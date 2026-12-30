@@ -38,6 +38,9 @@ test('automatic routing compares configured prices and enforces global/project c
    assert.equal(predicate(),true,'timed out waiting for sequential project-concurrency submissions');
   };
   await waitFor(()=>submitted.length===1);
+  // The provider callback records submission before its promise resolves.
+  // Refresh only after the remote id has been persisted by the orchestrator.
+  await waitFor(()=>orchestrator.list().some(job=>job.status==='submitted'));
   await orchestrator.handle({method:'GET'},{},new URL('http://local/api/video-orchestrator/jobs?projectId=project_a'),{readJson:async()=>({}),send:(res,status,data)=>({status,data})});
   await waitFor(()=>submitted.length===2);
   assert.equal(maxActive,1);assert.ok(orchestrator.list().some(j=>j.status==='succeeded'));assert.ok(orchestrator.list().some(j=>j.status==='submitted'));
