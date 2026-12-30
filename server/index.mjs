@@ -2223,6 +2223,7 @@ server.headersTimeout = 60 * 1000;
         const projectId=String(input.projectId||''),sourceAssetId=String(input.sourceAssetId||''),maskSequenceId=String(input.maskSequenceId||'');workProjectId=projectId;
         if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId)||!/^[A-Za-z0-9_-]{1,128}$/.test(sourceAssetId)||!/^[A-Za-z0-9_-]{1,128}$/.test(maskSequenceId))throw Object.assign(new Error('Projeto, vídeo de origem e sequência de máscaras são obrigatórios.'),{status:400});
         if(String(input.model||'propainter')!=='propainter')throw Object.assign(new Error('Modelo de reconstrução não suportado por esta operação.'),{status:422});
+        if(!['non-commercial','commercial-authorized'].includes(String(process.env.MULTIAI_PROPAINTER_LICENSE_MODE||'').trim().toLowerCase()))throw Object.assign(new Error('Uso do ProPainter bloqueado: configure o modo de licença não comercial ou obtenha autorização comercial dos titulares.'),{status:403,code:'PROPAINTER_LICENSE_NOT_CONFIGURED'});
         const snapshot=projectData.snapshot(projectId),records=snapshot.collections?.assets||[];
         const sourceAsset=records.find(item=>item?.id===sourceAssetId&&String(item.mimeType||'').startsWith('video/'));
         if(!sourceAsset)throw Object.assign(new Error('O vídeo original não pertence à biblioteca deste projeto.'),{status:404});
