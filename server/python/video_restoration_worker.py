@@ -263,7 +263,8 @@ def analyze_scene(p, output):
             "corners": normalized,
             "inliers": inliers,
             "matches": matches_count,
-            "confidence": round(min(1.0, inliers / max(12, matches_count)) if matches_count else 0.0, 3)
+            "confidence": round(min(1.0, inliers / max(12, matches_count)) if matches_count else 0.0, 3),
+            "homography": [round(float(value), 9) for value in accumulated.reshape(-1).tolist()]
         })
         previous_gray = gray
         previous_keypoints = keypoints
