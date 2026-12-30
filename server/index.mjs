@@ -2178,6 +2178,7 @@ server.headersTimeout = 60 * 1000;
     if(url.pathname==='/api/video-restoration-dependencies/install'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,200,{installation:await videoRestorationDependencies.install(String(input.component||''))});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao preparar dependência de restauração.'});}}
     if(url.pathname==='/api/video-restoration-dependencies/verify-weights'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,200,{manifest:await videoRestorationDependencies.verifyWeights(String(input.component||''))});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao calcular SHA-256 dos pesos.'});}}
     if(url.pathname==='/api/video-object-segmentation/track'&&req.method==='POST'){
+      let trackingOutputDirectory='';
       try{
         const input=await bodyJson(req,32768);
         const projectId=String(input.projectId||''),videoAssetId=String(input.videoAssetId||'');
@@ -2197,6 +2198,7 @@ server.headersTimeout = 60 * 1000;
         if(box&&(!box.every(Number.isFinite)||box[0]<0||box[1]<0||box[2]<=box[0]||box[3]<=box[1]))throw Object.assign(new Error('Caixa delimitadora inválida.'),{status:422});
         const maskSequenceId=String(input.maskSequenceId||randomBytes(12).toString('hex'));if(!/^[A-Za-z0-9_-]{1,128}$/.test(maskSequenceId))throw Object.assign(new Error('Identificador da sequência de máscaras inválido.'),{status:400});
         const sequence=await videoRestorationRuntime.invoke('sam2',{videoPath:stored.path,config:'sam2.1/sam2.1_hiera_l.yaml',frameIndex,objectId,points,labels,box,extractFps,device:String(input.device||'auto')});
+        trackingOutputDirectory=String(sequence.outputDirectory||'');
         const frames=[],maskAssets=[];
         for(const frame of sequence.frames||[]){
           if(!frame?.maskPath)continue;
@@ -2208,9 +2210,10 @@ server.headersTimeout = 60 * 1000;
           maskAssets.push(asset);
         }
         for(let offset=0;offset<maskAssets.length;offset+=500)await projectData.sync({projectId,collections:{assets:maskAssets.slice(offset,offset+500)}});
-        await fs.rm(sequence.outputDirectory,{recursive:true,force:true}).catch(()=>{});
+        if(trackingOutputDirectory)await fs.rm(trackingOutputDirectory,{recursive:true,force:true}).catch(()=>{});trackingOutputDirectory='';
         return send(res,200,{sequence:{id:maskSequenceId,maskSequenceId,component:'sam2',operation:'video-object-segmentation-and-tracking',sourceVideoAssetId:videoAssetId,extractFps,device:sequence.device,frameCount:frames.length,frames}});
       }catch(error){return send(res,error.status||500,{error:error.message||'Falha na segmentação e rastreamento SAM 2.'});}
+      finally{if(trackingOutputDirectory)await fs.rm(trackingOutputDirectory,{recursive:true,force:true}).catch(()=>{});}
     }
     if(url.pathname==='/api/video-object-removal/inpaint'&&req.method==='POST'){
       let workDirectory='',resultOutputDirectory='';
