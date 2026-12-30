@@ -2177,6 +2177,19 @@ server.headersTimeout = 60 * 1000;
     if(url.pathname==='/api/video-restoration-dependencies/status'&&req.method==='GET')return send(res,200,await videoRestorationDependencies.inspect());
     if(url.pathname==='/api/video-restoration-dependencies/install'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,200,{installation:await videoRestorationDependencies.install(String(input.component||''))});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao preparar dependência de restauração.'});}}
     if(url.pathname==='/api/video-restoration-dependencies/verify-weights'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,200,{manifest:await videoRestorationDependencies.verifyWeights(String(input.component||''))});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao calcular SHA-256 dos pesos.'});}}
+    if(url.pathname==='/api/video-scene-analysis/analyze'&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,16384);
+        const projectId=String(input.projectId||''),videoAssetId=String(input.videoAssetId||'');
+        if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId)||!/^[A-Za-z0-9_-]{1,128}$/.test(videoAssetId))throw Object.assign(new Error('Projeto e ativo de vídeo são obrigatórios.'),{status:400});
+        const snapshot=projectData.snapshot(projectId);
+        const linked=(snapshot.collections?.assets||[]).find(item=>item?.id===videoAssetId&&String(item.mimeType||'').startsWith('video/'));
+        if(!linked)throw Object.assign(new Error('O vídeo selecionado não pertence à biblioteca deste projeto.'),{status:404});
+        const stored=await objectStorage.get(projectId,videoAssetId);
+        const analysis=await videoRestorationRuntime.invoke('sam2',{operation:'analyze-scene',videoPath:stored.path},{timeout:60*60*1000});
+        return send(res,200,{analysis});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha na análise automática da câmera e iluminação.'});}
+    }
     if(url.pathname==='/api/video-object-segmentation/track'&&req.method==='POST'){
       let trackingOutputDirectory='';
       try{
