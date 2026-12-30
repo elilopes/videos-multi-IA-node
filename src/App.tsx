@@ -55,6 +55,7 @@ const projectNav: {id: ProjectSection; label: string; icon: typeof Film}[] = [
 export default function App() {
   const [page,setPage]=useState<GlobalPage>('overview');
   const [settingsTab,setSettingsTab]=useState<'general'|'security'|'agents'>('general');
+  const [sidebarCollapsed,setSidebarCollapsed]=useState(false);
   useEffect(()=>{const token=new URLSearchParams(window.location.search).get('resetPassword');if(token){setPage('settings');setSettingsTab('security');}},[]);
   useEffect(()=>{const openAuth=()=>{setPage('settings');setSettingsTab('security');setNotice('');};window.addEventListener('multiai-open-auth',openAuth);return()=>window.removeEventListener('multiai-open-auth',openAuth);},[]);
   const [section,setSection]=useState<ProjectSection>('overview');
@@ -392,9 +393,9 @@ if(!answer.trim())throw new Error('O provedor concluiu a chamada, mas não retor
     }finally{setSending(false);}
   };
 
-  return <div className="app-shell">
+  return <div className={sidebarCollapsed?'app-shell sidebar-collapsed':'app-shell'}>
     <aside className="sidebar">
-      <div className="brand"><div className="brand-mark"><Clapperboard size={21}/></div><div><strong>Multi-AI</strong><span>FILM AUDIO VISUAL STUDIO</span></div></div>
+      <div className="sidebar-header-row"><div className="brand"><div className="brand-mark"><Clapperboard size={21}/></div><div><strong>Multi-AI</strong><span>FILM AUDIO VISUAL STUDIO</span></div></div><button type="button" className="icon-button sidebar-collapse-button" title={sidebarCollapsed?'Expandir barra lateral':'Retrair barra lateral'} aria-label={sidebarCollapsed?'Expandir barra lateral':'Retrair barra lateral'} onClick={()=>setSidebarCollapsed(v=>!v)}><ChevronRight size={16} style={{transform:sidebarCollapsed?'rotate(0deg)':'rotate(180deg)',transition:'transform 0.2s ease'}}/></button></div>
       <div className="nav-label">ESTÚDIO</div>
       <nav>
         <SideButton active={page==='overview'} icon={<Clapperboard/>} label="Visão geral" onClick={()=>setPage('overview')}/>
@@ -408,7 +409,7 @@ if(!answer.trim())throw new Error('O provedor concluiu a chamada, mas não retor
         <SideButton active={page==='libras'} icon={<AudioLines/>} label="Central Libras" onClick={()=>setPage('libras')}/>
         <SideButton active={page==='settings'} icon={<Settings/>} label="Configurações" onClick={()=>setPage('settings')}/>
       </nav>
-      <div className="sidebar-bottom"><div className="storage-card"><div className="storage-head"><HardDrive size={16}/> Armazenamento</div><div className="storage-track"><span/></div><small>Conteúdo local neste dispositivo</small></div><div className="profile"><div className="profile-avatar">EL</div><span><b>Meu perfil</b><small>Workspace pessoal</small></span></div></div>
+      <div className="sidebar-bottom"><div className="storage-card"><div className="storage-head"><HardDrive size={16}/> <span>Armazenamento</span></div><div className="storage-track"><span/></div><small>Conteúdo local neste dispositivo</small></div><div className="profile"><div className="profile-avatar">EL</div><span><b>Meu perfil</b><small>Workspace pessoal</small></span></div></div>
     </aside>
     <main className="main-area">
       <header className="topbar"><div className="breadcrumbs">Estúdio <ChevronRight size={14}/><strong>{page==='projects'?(currentProject?.title||'Projetos'):page==='overview'?'Visão geral':page==='providers'?'Provedores de IA':page==='workflows'?'Workflows nativos':page==='libras'?'Central Libras':'Configurações'}</strong>{page==='projects'&&currentProject&&<><ChevronRight size={14}/><span>{projectNav.find(n=>n.id===section)?.label}</span></>}</div>
@@ -797,7 +798,7 @@ function CharacterViewer({character,videos,scenes,onClose,onSave}:{character:Cha
  {editing?<div className="character-viewer-info"><strong>Revisão da ficha · nova versão { (character.visualVersion||1)+1 }</strong><p>Rosto, corpo e figurino definem a identidade visual a preservar. Registre mudanças narrativas em evolução, sem apagar o histórico anterior.</p><label>Rosto e aparência física<textarea rows={3} value={appearance} onChange={e=>setAppearance(e.target.value)}/></label><label>Corpo e proporções<textarea rows={3} value={bodyDescription} onChange={e=>setBodyDescription(e.target.value)}/></label><label>Figurino e acessórios<textarea rows={3} value={wardrobe} onChange={e=>setWardrobe(e.target.value)}/></label><label>Personalidade<textarea rows={3} value={personality} onChange={e=>setPersonality(e.target.value)}/></label><label>Comportamento e maneirismos<textarea rows={3} value={behavior} onChange={e=>setBehavior(e.target.value)}/></label><label>Evolução e continuidade<textarea rows={3} value={continuityNotes} onChange={e=>setContinuityNotes(e.target.value)}/></label><div className="modal-actions"><button className="secondary-button" onClick={()=>setEditing(false)}>Cancelar</button><button className="primary-button" onClick={save}>Salvar nova versão</button></div></div>:<><div className="character-viewer-info"><strong>Identidade visual · versão {character.visualVersion||1}</strong><p>{character.description||character.visualIdentity||'Nenhuma descrição cadastrada.'}</p><strong>Aparência e rosto</strong><p>{character.appearance||character.visualIdentity||'Não definido.'}</p><strong>Corpo e proporções</strong><p>{character.bodyDescription||'Não definido.'}</p><strong>Figurino</strong><p>{character.wardrobe||'Não definido.'}</p><strong>Personalidade</strong><p>{character.personality||'Não definida.'}</p><strong>Comportamento e maneirismos</strong><p>{character.behavior||'Não definido.'}</p><strong>Notas de continuidade e evolução</strong><p>{character.continuityNotes||character.evolution||'Sem evolução registrada.'}</p><strong>Continuidade em vídeos</strong><p>{linkedVideos.length?linkedVideos.map(v=>v.title).join(' · '):'Este personagem ainda não foi associado a vídeos.'}</p><strong>Cenas do projeto</strong><p>{scenes.filter(s=>s.characterIds.includes(character.id)).map(s=>s.title).join(' · ')||'Ainda não associado a cenas.'}</p></div><div className="modal-actions"><button className="secondary-button" onClick={onClose}>Fechar visualizador</button><button className="primary-button" onClick={()=>setEditing(true)}>Editar memória / evolução</button></div></>}
  </div></div>;
 }
-function SideButton({active,icon,label,onClick}:{active:boolean;icon:ReactNode;label:string;onClick:()=>void}){return <button type="button" className={active?'nav-item active':'nav-item'} aria-label={label} title={label} aria-current={active?'page':undefined} onClick={onClick}>{icon}{label}</button>}
+function SideButton({active,icon,label,onClick}:{active:boolean;icon:ReactNode;label:string;onClick:()=>void}){return <button type="button" className={active?'nav-item active':'nav-item'} aria-label={label} title={label} aria-current={active?'page':undefined} onClick={onClick}>{icon}<span>{label}</span></button>}
 function Stat({label,value}:{label:string;value:number}){return <div className="stat-card"><span>{label}</span><strong>{String(value).padStart(2,'0')}</strong><small>neste estúdio</small></div>}
 function PageTitle({title,subtitle,action}:{title:string;subtitle:string;action?:ReactNode}){return <div className="page-title"><div><h1>{title}</h1><p>{subtitle}</p></div>{action}</div>}
 function Workflow({icon,title,text}:{icon:ReactNode;title:string;text:string}){return <div className="workflow-card"><div>{icon}</div><strong>{title}</strong><p>{text}</p></div>}
