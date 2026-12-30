@@ -66,6 +66,7 @@ export function createVideoOrchestrator({
   let localActive = 0;
   let timer;
   let refreshing = false;
+  let closing = false;
   const activeByProject = new Map();
   const pendingTasks = new Set();
   const controllers = new Map();
@@ -374,6 +375,7 @@ export function createVideoOrchestrator({
   };
 
   const pump = () => {
+    if (closing) return;
     while (active < globalLimit) {
       const index = queue.findIndex(item => (activeByProject.get(item.projectId) || 0) < getProjectLimit(item.projectId) && (item.payload?.providerId !== 'local' || localActive < localLimit) && canStart({ payload: item.payload, job: jobs.find(job => job.id === item.id) }) !== false);
       if (index < 0) return;
@@ -821,12 +823,16 @@ export function createVideoOrchestrator({
     setProviderHealth,
     getProjectSpend: projectSpend,
     close: async () => {
-      clearInterval(timer);
-      while (pendingTasks.size || queue.length) {
-        pump();
-        if (pendingTasks.size) await Promise.allSettled([...pendingTasks]);
-        else if (queue.length) await new Promise(resolve => setImmediate(resolve));
+      if (closing) {
+        while (pendingTasks.size) await Promise.allSettled([...pendingTasks]);
+        await chain.catch(() => {});
+        return;
       }
+      closing = true;
+      clearInterval(timer);
+      queue = [];
+      for (const controller of controllers.values()) controller.abort();
+      while (pendingTasks.size) await Promise.allSettled([...pendingTasks]);
       await chain.catch(() => {});
     },
   };
