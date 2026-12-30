@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildPythonInstallPlan,isSupportedPythonVersion,selectPythonCandidate,buildPythonBootstrapPlan,normalizeAcceleratorInventory,classifyWindowsRelease} from './python-runtime-manager.mjs';
+import {buildPythonInstallPlan,isSupportedPythonVersion,selectPythonCandidate,buildPythonBootstrapPlan,normalizeAcceleratorInventory,classifyWindowsRelease,estimateDiffusersWorkingSetBytes} from './python-runtime-manager.mjs';
 
 test('PyTorch index override is isolated to torch and torchvision installation',()=>{
  const plan=buildPythonInstallPlan({cacheDir:'/cache/pip',torchIndexUrl:'https://download.pytorch.org/whl/cu128',platform:'linux'});
@@ -102,4 +102,14 @@ test('reports CPU-only hosts without inventing GPU availability',()=>{
  const inventory=normalizeAcceleratorInventory({accelerators:[],cuda:{available:false},rocm:{available:false},xpu:{available:false},mps:{available:false},directml:{available:false}});
  assert.equal(inventory.hasGpu,false);
  assert.deepEqual(inventory.acceleratorBackends,[]);
+});
+
+
+test('Diffusers resource estimate includes activations and responds to quantization/offload',()=>{
+ const base=estimateDiffusersWorkingSetBytes({weightBytes:4*1024**3,operation:'video-generate',payload:{width:1024,height:576,numFrames:32},device:'cuda:0'});
+ const optimized=estimateDiffusersWorkingSetBytes({weightBytes:4*1024**3,operation:'video-generate',payload:{width:1024,height:576,numFrames:32,quantization:'int4',offload:'sequential'},device:'cuda:0'});
+ const cpu=estimateDiffusersWorkingSetBytes({weightBytes:4*1024**3,operation:'generate',payload:{width:1024,height:576},device:'cpu'});
+ assert.ok(base>4*1024**3);
+ assert.ok(optimized<base);
+ assert.ok(cpu>0);
 });
