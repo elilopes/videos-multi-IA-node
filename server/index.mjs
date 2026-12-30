@@ -599,10 +599,12 @@ const { createWorkflow } = await import('./workflow-engine.mjs');
 const { convertWorkflowForImport } = await import('./workflow-import.mjs');
 const { createPythonRuntimeManager } = await import('./python-runtime-manager.mjs');
 const { createNativeNodeLibrary } = await import('./native-node-library.mjs');
+const { createVideoRestorationRuntime } = await import('./video-restoration-runtime.mjs');
+const videoRestorationRuntime = createVideoRestorationRuntime();
 const pythonRuntimeManager = createPythonRuntimeManager({ projectRoot: ROOT, modelsRoot: path.resolve(process.env.MULTIAI_MODELS_PATH || path.join(ROOT, 'data', 'models')), resourceManager });
 const { createTransformersRuntime } = await import('./transformers-runtime.mjs');
 const transformersRuntime = createTransformersRuntime({ pythonRuntimeManager, resourceManager });
-const nativeNodeLibrary = createNativeNodeLibrary({ pythonRuntime: pythonRuntimeManager, modelsRoot: pythonRuntimeManager.modelsRoot, resourceManager });
+const nativeNodeLibrary = createNativeNodeLibrary({ pythonRuntime: pythonRuntimeManager, restorationRuntime: videoRestorationRuntime, modelsRoot: pythonRuntimeManager.modelsRoot, resourceManager });
 const nativeWorkflowService = createNativeWorkflowService({
   nodeTypes: nativeNodeLibrary.nodeTypes,
   onResult: async ({ job, result, context }) => {
