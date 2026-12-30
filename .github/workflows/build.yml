@@ -38,6 +38,7 @@ jobs:
           node --check scripts/test-real-gguf-multimodal.mjs
           node --check scripts/test-real-transformers-inference.mjs
           node --check scripts/test-real-embeddings.mjs
+          node --check scripts/test-real-subtitles.mjs
           node --check scripts/test-real-simultaneous-residency.mjs
           node --check scripts/test-real-quantization-matrix.mjs
           node --check scripts/test-real-offload-recovery.mjs
@@ -162,6 +163,7 @@ jobs:
             'scripts/test-real-gguf-multimodal.mjs',
             'scripts/test-real-transformers-inference.mjs',
             'scripts/test-real-embeddings.mjs',
+            'scripts/test-real-subtitles.mjs',
             'scripts/test-real-simultaneous-residency.mjs',
             'scripts/test-real-quantization-matrix.mjs',
             'scripts/test-real-offload-recovery.mjs',
@@ -240,6 +242,7 @@ jobs:
             scripts/test-real-gguf-multimodal.mjs \
             scripts/test-real-transformers-inference.mjs \
             scripts/test-real-embeddings.mjs \
+            scripts/test-real-subtitles.mjs \
             scripts/test-real-simultaneous-residency.mjs \
             scripts/test-real-quantization-matrix.mjs \
             scripts/test-real-offload-recovery.mjs \
