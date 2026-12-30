@@ -61,9 +61,13 @@ export function createResourceManager({
     const external = await telemetry().catch(error => ({ telemetryError: String(error.message || error) }));
     const system = systemMemory();
     const hardware = external && typeof external === 'object' ? external : {};
-    const memory = { ...system, ...(hardware.systemMemory || {}) };
-    const pressure = classifyPressure(memory);
-    return { ...hardware, systemMemory: memory, pressure, observedAt: now() };
+    const memory = { ...system, ...(hardware.ram || {}), ...(hardware.systemMemory || {}) };
+    const devices = hardware.devices || hardware.gpu?.devices || [];
+    const pressure = classifyPressure({
+      totalBytes: memory.totalBytes,
+      freeBytes: memory.availableBytes ?? memory.freeBytes
+    });
+    return { ...hardware, systemMemory: memory, devices, pressure, observedAt: now() };
   }
   async function notifyPressure(sample) {
     if (sample.pressure.level === lastPressure) return;
@@ -248,11 +252,14 @@ export function createResourceManager({
       if (bytes !== null) {
         const { budget, used, label } = effectiveBudgetAndUsage(target);
         const live = await sampleMemory();
+        const [, requestedIndex] = String(device || '').split(':');
+        const matchingDevice = (live.devices || []).find(item =>
+          normalizeDevice(item.backend || item.device) === target &&
+          (requestedIndex === undefined || String(item.index) === requestedIndex)
+        );
         const available = target === 'cpu' || (target === 'mps' && normalizedBudgets.mpsBytes === 0)
-          ? live.systemMemory?.availableBytes
-          : (live.devices || []).find(item => normalizeDevice(item.backend || item.device) === target)?.freeBytes
-            ?? live.acceleratorMemory?.[target]?.freeBytes
-            ?? null;
+          ? (live.systemMemory?.availableBytes ?? live.systemMemory?.freeBytes)
+          : matchingDevice?.freeBytes ?? live.acceleratorMemory?.[target]?.freeBytes ?? null;
         if (available !== null && available !== undefined) {
           const usable = Math.max(0, Math.floor(available * (1 - safeRatio)));
           if (bytes > usable) {
