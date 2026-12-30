@@ -70,6 +70,8 @@ jobs:
       - run: npm run test:server
       - name: Validate native workflow engine, inventory, runtimes and homologation contracts
         run: npm run test:workflow
+      - name: Run dedicated agent recovery, interruption and concurrency suite
+        run: npm run test:agent-recovery
       - name: Export consolidated compatibility & certification snapshot
         run: node scripts/ci-homologation-preflight.mjs --certification-out artifacts/certification-matrix.json
       - name: Test TypeScript API SDK
