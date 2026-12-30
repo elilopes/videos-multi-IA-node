@@ -86,7 +86,14 @@ def sam2_track(p, source, weights, output):
     out.mkdir(parents=True, exist_ok=False)
     mask_dir.mkdir()
     frames = video_frames(video, frame_dir, p.get("extractFps"))
-    device = str(p.get("device") or ("cuda" if torch.cuda.is_available() else "cpu"))
+    requested_device = str(p.get("device") or "auto").lower()
+    device = ("cuda" if torch.cuda.is_available() else "cpu") if requested_device == "auto" else requested_device
+    if device == "cuda" and not torch.cuda.is_available():
+        fail("CUDA foi selecionado, mas não está disponível neste ambiente PyTorch.")
+    if device not in ("cuda", "cpu", "mps"):
+        fail("Dispositivo SAM2 inválido; use auto, cuda, cpu ou mps.")
+    if device == "mps" and not (hasattr(torch.backends, "mps") and torch.backends.mps.is_available()):
+        fail("MPS foi selecionado, mas não está disponível neste ambiente PyTorch.")
     predictor = build_sam2_video_predictor(str(Path("sam2") / "configs" / config_value), str(checkpoint), device=device)
     state = predictor.init_state(video_path=str(frame_dir), async_loading_frames=False)
     frame_idx = int(p.get("frameIndex", 0))
