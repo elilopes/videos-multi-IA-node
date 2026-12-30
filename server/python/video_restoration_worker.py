@@ -1,0 +1,166 @@
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+def fail(message):
+    raise RuntimeError(message)
+
+def run_checked(args, cwd, timeout=None):
+    result = subprocess.run(args, cwd=str(cwd), capture_output=True, text=True, timeout=timeout)
+    if result.returncode:
+        fail((result.stderr or result.stdout or "Falha no comando oficial do modelo")[-5000:])
+    return result
+
+def require_file(path, label):
+    item = Path(path).expanduser().resolve()
+    if not item.is_file():
+        fail(label + " não encontrado: " + str(item))
+    return item
+
+def video_frames(video, folder, fps=None):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        fail("FFmpeg não encontrado no PATH; a inferência de restauração exige FFmpeg.")
+    folder.mkdir(parents=True, exist_ok=False)
+    args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(video)]
+    if fps:
+        args += ["-vf", "fps=" + str(float(fps))]
+    args += ["-vsync", "0", str(folder / "frame-%06d.jpg")]
+    run_checked(args, folder.parent, timeout=3600)
+    frames = sorted(folder.glob("frame-*.jpg"))
+    if not frames:
+        fail("FFmpeg não extraiu frames do vídeo.")
+    return frames
+
+def sam2_track(p, source, weights, output):
+    import numpy as np
+    from PIL import Image
+    import torch
+    from sam2.build_sam import build_sam2_video_predictor
+
+    video = require_file(p.get("videoPath"), "Vídeo")
+    checkpoint = require_file(p.get("checkpointPath") or (weights / "sam2.1_hiera_large.pt"), "Checkpoint SAM2")
+    config_value = str(p.get("config") or "").strip()
+    if not config_value or Path(config_value).is_absolute() or ".." in Path(config_value).parts:
+        fail("Informe um caminho de configuração SAM2 relativo ao repositório oficial.")
+    config = (source / "sam2" / "configs" / config_value).resolve()
+    if not config.is_file() or not config.is_relative_to((source / "sam2" / "configs").resolve()):
+        fail("Configuração SAM2 não encontrada dentro do repositório oficial.")
+    out = output / ("sam2-" + uuid.uuid4().hex)
+    frame_dir = out / "frames"
+    mask_dir = out / "masks"
+    out.mkdir(parents=True, exist_ok=False)
+    mask_dir.mkdir()
+    frames = video_frames(video, frame_dir, p.get("extractFps"))
+    device = str(p.get("device") or ("cuda" if torch.cuda.is_available() else "cpu"))
+    predictor = build_sam2_video_predictor(str(Path("sam2") / "configs" / config_value), str(checkpoint), device=device)
+    state = predictor.init_state(video_path=str(frame_dir), async_loading_frames=False)
+    frame_idx = int(p.get("frameIndex", 0))
+    obj_id = int(p.get("objectId", 1))
+    points = p.get("points")
+    labels = p.get("labels")
+    box = p.get("box")
+    mask_path = p.get("seedMaskPath")
+    if mask_path:
+        seed = np.array(Image.open(require_file(mask_path, "Máscara inicial")).convert("L")) > 0
+        predictor.add_new_mask(state, frame_idx=frame_idx, obj_id=obj_id, mask=seed)
+    elif points is not None and labels is not None:
+        predictor.add_new_points_or_box(state, frame_idx=frame_idx, obj_id=obj_id, points=points, labels=labels, box=box, normalize_coords=True)
+    elif box is not None:
+        predictor.add_new_points_or_box(state, frame_idx=frame_idx, obj_id=obj_id, box=box, normalize_coords=True)
+    else:
+        fail("SAM2 exige seedMaskPath, points+labels ou box para iniciar o tracking.")
+    manifest = []
+    with torch.inference_mode():
+        for idx, object_ids, masks in predictor.propagate_in_video(state):
+            if obj_id not in object_ids:
+                continue
+            pos = object_ids.index(obj_id)
+            binary = (masks[pos, 0] > 0).detach().cpu().numpy().astype(np.uint8) * 255
+            target = mask_dir / ("mask-%06d.png" % int(idx))
+            Image.fromarray(binary, mode="L").save(target)
+            manifest.append({"frameIndex": int(idx), "maskPath": str(target)})
+    if not manifest:
+        fail("SAM2 não produziu máscaras propagadas.")
+    result = {"component": "sam2", "operation": "video-object-segmentation-and-tracking", "maskPaths": [x["maskPath"] for x in manifest], "frames": manifest, "count": len(manifest), "outputDirectory": str(out), "device": device}
+    (out / "manifest.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    return result
+
+def run_propainter(p, source, weights, output):
+    video = require_file(p.get("videoPath"), "Vídeo")
+    mask = Path(p.get("maskPath") or "").expanduser().resolve()
+    if not mask.exists():
+        fail("Máscara ou diretório de máscaras não encontrado.")
+    required = ["ProPainter.pth", "raft-things.pth", "recurrent_flow_completion.pth"]
+    missing = [name for name in required if not (weights / name).is_file()]
+    if missing:
+        fail("Pesos ProPainter ausentes (downloads automáticos bloqueados): " + ", ".join(missing))
+    out = output / ("propainter-" + uuid.uuid4().hex)
+    out.mkdir(parents=True, exist_ok=False)
+    args = [sys.executable, str(source / "inference_propainter.py"), "--video", str(video), "--mask", str(mask), "--output", str(out), "--save_fps", str(int(p.get("fps", 24)))]
+    if p.get("width") and p.get("height"):
+        args += ["--width", str(int(p["width"])), "--height", str(int(p["height"]))]
+    if p.get("fp16") and p.get("device", "cuda") != "cpu":
+        args.append("--fp16")
+    run_checked(args, source, timeout=24 * 3600)
+    candidates = list(out.rglob("inpaint_out.mp4"))
+    if not candidates:
+        fail("ProPainter terminou sem produzir inpaint_out.mp4.")
+    result_video = candidates[0]
+    return {"component": "propainter", "operation": "video-inpainting", "path": str(result_video), "outputDirectory": str(out), "sizeBytes": result_video.stat().st_size}
+
+def run_e2fgvi(p, source, weights, output):
+    video = require_file(p.get("videoPath"), "Vídeo")
+    mask = Path(p.get("maskPath") or "").expanduser().resolve()
+    if not mask.is_dir():
+        fail("E2FGVI exige diretório com uma máscara por frame.")
+    model = str(p.get("model") or "e2fgvi_hq")
+    if model not in ("e2fgvi", "e2fgvi_hq"):
+        fail("Modelo E2FGVI inválido.")
+    ckpt = require_file(p.get("checkpointPath") or (weights / ("E2FGVI-HQ.pth" if model == "e2fgvi_hq" else "E2FGVI.pth")), "Checkpoint E2FGVI")
+    out = output / ("e2fgvi-" + uuid.uuid4().hex)
+    out.mkdir(parents=True, exist_ok=False)
+    # Official test.py writes its result under results/<video-stem>.
+    args = [sys.executable, str(source / "test.py"), "--video", str(video), "--ckpt", str(ckpt), "--mask", str(mask), "--model", model, "--savefps", str(int(p.get("fps", 24)))]
+    if model == "e2fgvi_hq" and p.get("width") and p.get("height"):
+        args += ["--set_size", "--width", str(int(p["width"])), "--height", str(int(p["height"]))]
+    run_checked(args, source, timeout=24 * 3600)
+    candidates = sorted((source / "results").rglob("*.mp4"), key=lambda x: x.stat().st_mtime, reverse=True)
+    if not candidates:
+        fail("E2FGVI terminou sem produzir vídeo MP4; verifique o log oficial e os formatos de entrada.")
+    target = out / "inpaint_out.mp4"
+    shutil.copy2(candidates[0], target)
+    return {"component": "e2fgvi", "operation": "video-inpainting", "path": str(target), "outputDirectory": str(out), "sizeBytes": target.stat().st_size}
+
+def main():
+    request = json.loads(sys.stdin.readline())
+    p = request.get("payload") or {}
+    root = Path(p["root"]).resolve()
+    component = request.get("component")
+    source = (root / "sources" / component).resolve()
+    weights = (root / "weights" / component).resolve()
+    output = (root / "results").resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    if component not in ("sam2", "propainter", "e2fgvi"):
+        fail("Componente de restauração desconhecido.")
+    if not source.is_relative_to((root / "sources").resolve()) or not weights.is_relative_to((root / "weights").resolve()):
+        fail("Caminho do componente inválido.")
+    if component == "sam2":
+        result = sam2_track(p, source, weights, output)
+    elif component == "propainter":
+        result = run_propainter(p, source, weights, output)
+    else:
+        result = run_e2fgvi(p, source, weights, output)
+    print(json.dumps({"ok": True, "data": result}, ensure_ascii=False))
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+        sys.exit(1)
