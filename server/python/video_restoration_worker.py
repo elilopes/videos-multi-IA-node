@@ -111,16 +111,22 @@ def sam2_track(p, source, weights, output):
         predictor.add_new_points_or_box(state, frame_idx=frame_idx, obj_id=obj_id, box=box, normalize_coords=True)
     else:
         fail("SAM2 exige seedMaskPath, points+labels ou box para iniciar o tracking.")
-    manifest = []
+    tracked_masks = {}
     with torch.inference_mode():
-        for idx, object_ids, masks in predictor.propagate_in_video(state):
-            if obj_id not in object_ids:
-                continue
-            pos = object_ids.index(obj_id)
-            binary = (masks[pos, 0] > 0).detach().cpu().numpy().astype(np.uint8) * 255
-            target = mask_dir / ("mask-%06d.png" % int(idx))
-            Image.fromarray(binary, mode="L").save(target)
-            manifest.append({"frameIndex": int(idx), "maskPath": str(target)})
+        # Propagate in both directions from the annotated frame so an object
+        # selected in the middle of a clip is tracked across the full sequence.
+        for reverse in (True, False):
+            for idx, object_ids, masks in predictor.propagate_in_video(state, start_frame_idx=frame_idx, reverse=reverse):
+                if obj_id not in object_ids:
+                    continue
+                pos = object_ids.index(obj_id)
+                binary = (masks[pos, 0] > 0).detach().cpu().numpy().astype(np.uint8) * 255
+                tracked_masks[int(idx)] = binary
+    manifest = []
+    for idx in sorted(tracked_masks):
+        target = mask_dir / ("mask-%06d.png" % idx)
+        Image.fromarray(tracked_masks[idx], mode="L").save(target)
+        manifest.append({"frameIndex": idx, "maskPath": str(target)})
     if not manifest:
         fail("SAM2 não produziu máscaras propagadas.")
     result = {"component": "sam2", "operation": "video-object-segmentation-and-tracking", "maskPaths": [x["maskPath"] for x in manifest], "frames": manifest, "count": len(manifest), "outputDirectory": str(out), "device": device}
