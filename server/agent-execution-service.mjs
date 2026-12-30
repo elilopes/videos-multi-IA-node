@@ -375,9 +375,8 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
   execution.resumable=execution.status==='interrupted'&&!stillUncertain&&!stillPendingApproval;
   await save();
   if(execution.resumable){
-   execution.status='running';execution.resumable=false;execution.error=null;execution.updatedAt=now();
-   const controller=new AbortController();controllers.set(execution.id,controller);
-   try{return await runLoop(execution,controller.signal);}finally{controllers.delete(execution.id);}
+   execution.error=null;execution.updatedAt=now();await save();
+   return await resume(execution.id,actorId);
   }
   return get(execution.id);
  }
