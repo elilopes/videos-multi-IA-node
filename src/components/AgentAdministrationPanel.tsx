@@ -5,7 +5,8 @@ import type { Project } from '../lib/types';
 type AgentTool={id:string;name:string;description:string;permission:string;approvalRequired:boolean};
 type AgentProfile={id:string;name:string;enabled:boolean;toolIds:string[];permissions:string[];actorIds:string[];projectAccess:Record<string,boolean>;createdAt:string;updatedAt:string};
 type UncertainOperation={executionId:string;actorId:string;agentId:string;projectId:string;executionStatus:string;callId:string;toolId:string;name:string;args:Record<string,unknown>;error?:string|null;inspection?:{status:string;result?:Record<string,unknown>;message?:string}};
-type Execution={id:string;agentId?:string;projectId?:string;status:string;providerId:string;model:string;finalAnswer?:string;error?:string;rounds:number;totalCalls:number;createdAt?:string;updatedAt?:string;calls:Array<{callId:string;toolId:string;status:string;error?:string|null;approvalGranted?:boolean}>};
+type PendingCall={callId:string;toolId:string;name?:string;args?:Record<string,unknown>;approvalId?:string|null;approvalGranted?:boolean};
+type Execution={id:string;agentId?:string;projectId?:string;status:string;providerId:string;model:string;finalAnswer?:string;error?:string;rounds:number;totalCalls:number;createdAt?:string;updatedAt?:string;pendingCalls?:PendingCall[];calls:Array<{callId:string;toolId:string;status:string;error?:string|null;approvalGranted?:boolean}>};
 const panelStyle:CSSProperties={background:'var(--panel, #171a22)',border:'1px solid var(--border, #303541)',borderRadius:12,padding:18,marginBottom:16};
 const fieldStyle:React.CSSProperties={width:'100%',padding:'9px 11px',borderRadius:8,border:'1px solid var(--border, #424856)',background:'var(--input, #10131a)',color:'inherit'};
 const buttonStyle:React.CSSProperties={display:'inline-flex',alignItems:'center',gap:7,padding:'9px 12px',borderRadius:8,border:'1px solid var(--border, #424856)',background:'var(--button, #252b36)',color:'inherit',cursor:'pointer'};
@@ -36,9 +37,13 @@ export default function AgentAdministrationPanel({projects,onNotice}:{projects:P
  const [executions,setExecutions]=useState<Execution[]>([]);
  const [confirmDeleteId,setConfirmDeleteId]=useState('');
  const [testError,setTestError]=useState('');
+ const [busyApprovalId,setBusyApprovalId]=useState('');
+ const [liveUpdates,setLiveUpdates]=useState(true);
  const projectOptions=useMemo(()=>projects.map(project=>({id:project.id,title:project.title})),[projects]);
- const refresh=useCallback(async()=>{
-  setLoading(true);
+ const pendingApprovals=useMemo(()=>executions.flatMap(exec=>(exec.status==='pending_approval'?(exec.pendingCalls||[]):[]).filter(call=>Boolean(call.approvalId)).map(call=>({execution:exec,call,approvalId:String(call.approvalId)}))),[executions]);
+ const hasActiveExecution=useMemo(()=>executions.some(item=>['running','pending_approval'].includes(item.status)),[executions]);
+ const refresh=useCallback(async(silent=false)=>{
+  if(!silent)setLoading(true);
   try{
    const [profileData,toolData,operationData,executionData]=await Promise.all([
     api<{profiles:AgentProfile[];permissions:string[]}>('/api/agents/profiles'),
@@ -48,10 +53,37 @@ export default function AgentAdministrationPanel({projects,onNotice}:{projects:P
    ]);
    setProfiles(profileData.profiles);setPermissions(profileData.permissions);setTools(toolData.tools);setOperations(operationData.operations);setExecutions(executionData.executions||[]);
    setSelectedId(current=>profileData.profiles.some(item=>item.id===current)?current:(profileData.profiles[0]?.id||'default'));
-  }catch(error){onNotice('Não foi possível carregar a administração de agentes: '+errorText(error));}
-  finally{setLoading(false);}
+  }catch(error){if(!silent)onNotice('Não foi possível carregar a administração de agentes: '+errorText(error));}
+  finally{if(!silent)setLoading(false);}
  },[onNotice]);
  useEffect(()=>{void refresh();},[refresh]);
+ useEffect(()=>{
+  if(!liveUpdates)return;
+  const interval=window.setInterval(()=>{void refresh(true);},hasActiveExecution?2500:8000);
+  return()=>window.clearInterval(interval);
+ },[liveUpdates,hasActiveExecution,refresh]);
+ const decideApproval=async(approvalId:string,decision:'approve'|'reject')=>{
+  setBusyApprovalId(approvalId);
+  try{
+   const result=await api<{execution:Execution}>('/api/agents/approvals/'+encodeURIComponent(approvalId)+'/decision',{method:'POST',body:JSON.stringify({decision})});
+   setExecutions(current=>[result.execution,...current.filter(item=>item.id!==result.execution.id)]);
+   if(execution?.id===result.execution.id)setExecution(result.execution);
+   onNotice(decision==='approve'?'Operação aprovada e execução retomada.':'Operação rejeitada; execução atualizada.');
+   await refresh(true);
+  }catch(error){onNotice('Falha ao processar aprovação: '+errorText(error));}
+  finally{setBusyApprovalId('');}
+ };
+ const cancelExecution=async(executionId:string)=>{
+  setBusyApprovalId('cancel:'+executionId);
+  try{
+   const result=await api<{execution:Execution}>('/api/agents/executions/'+encodeURIComponent(executionId)+'/cancel',{method:'POST'});
+   setExecutions(current=>[result.execution,...current.filter(item=>item.id!==result.execution.id)]);
+   if(execution?.id===result.execution.id)setExecution(result.execution);
+   onNotice('Execução cancelada.');
+   await refresh(true);
+  }catch(error){onNotice('Falha ao cancelar execução: '+errorText(error));}
+  finally{setBusyApprovalId('');}
+ };
  useEffect(()=>{
   const selected=profiles.find(item=>item.id===selectedId);
   if(selected)setDraft({...selected,toolIds:[...selected.toolIds],permissions:[...selected.permissions],actorIds:[...selected.actorIds],projectAccess:{...selected.projectAccess}});
@@ -112,7 +144,20 @@ export default function AgentAdministrationPanel({projects,onNotice}:{projects:P
  };
  const projectLabel=(id:string)=>projectOptions.find(project=>project.id===id)?.title||id;
  return <div className="section-block">
-  <div className="section-heading"><div><h2>Administração de agentes</h2><p>Perfis, permissões, acesso por projeto, reconciliação e teste real de Function Calling.</p></div><button type="button" style={buttonStyle} onClick={()=>void refresh()} disabled={loading}><RefreshCw size={15}/> Atualizar</button></div>
+  <div className="section-heading"><div><h2>Administração de agentes</h2><p>Perfis, permissões, aprovações humanas, reconciliação e teste real de Function Calling.</p></div><div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}><label style={{display:'flex',alignItems:'center',gap:6,fontSize:12}}><input type="checkbox" checked={liveUpdates} onChange={e=>setLiveUpdates(e.target.checked)}/> Atualização ao vivo{hasActiveExecution?' (2,5s)':''}</label><button type="button" style={buttonStyle} onClick={()=>void refresh()} disabled={loading}><RefreshCw size={15}/> Atualizar</button></div></div>
+  <section style={panelStyle}>
+   <div className="section-heading"><div><h3>Fila de aprovações pendentes</h3><p>Operações que alteram dados ou enviam jobs aguardam sua aprovação explícita antes da execução.</p></div><span style={{fontSize:12,opacity:.75}}>{pendingApprovals.length} pendente(s)</span></div>
+   {pendingApprovals.length===0?<p style={{fontSize:13,opacity:.7}}>Nenhuma operação aguardando aprovação humana.</p>:pendingApprovals.map(({execution:exec,call,approvalId})=><article key={approvalId} style={{border:'1px solid var(--border, #303541)',borderRadius:10,padding:13,marginTop:10}}>
+    <div style={{display:'flex',justifyContent:'space-between',gap:12,flexWrap:'wrap'}}><strong>{call.toolId} · {exec.providerId}/{exec.model}</strong><span style={{fontSize:12,opacity:.75}}>Execução {exec.id.slice(0,8)}</span></div>
+    <p style={{fontSize:12,opacity:.7,margin:'6px 0'}}>Projeto: {exec.projectId?projectLabel(exec.projectId):'—'} · Agente: {exec.agentId||'default'}</p>
+    <details open><summary style={{cursor:'pointer',fontSize:12}}>Argumentos solicitados</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',fontSize:11}}>{JSON.stringify(call.args||{},null,2)}</pre></details>
+    <div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:9}}>
+     <button type="button" className="primary-button" disabled={busyApprovalId===approvalId} onClick={()=>void decideApproval(approvalId,'approve')}><CheckCircle2 size={14}/>{busyApprovalId===approvalId?'Processando…':'Aprovar e executar'}</button>
+     <button type="button" style={buttonStyle} disabled={busyApprovalId===approvalId} onClick={()=>void decideApproval(approvalId,'reject')}><AlertTriangle size={14}/> Rejeitar</button>
+     <button type="button" style={buttonStyle} disabled={busyApprovalId==='cancel:'+exec.id} onClick={()=>void cancelExecution(exec.id)}>Cancelar execução</button>
+    </div>
+   </article>)}
+  </section>
   <section style={panelStyle}>
    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12,flexWrap:'wrap'}}><div><h3 style={{margin:'0 0 5px'}}>Perfis e permissões</h3><p style={{margin:0,opacity:.72,fontSize:13}}>As permissões são aplicadas no servidor; ocultar uma ferramenta na interface não substitui a autorização.</p></div><button type="button" style={buttonStyle} onClick={startNew}><Plus size={15}/> Novo perfil</button></div>
    <div className="agent-admin-layout">

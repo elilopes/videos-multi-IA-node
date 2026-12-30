@@ -14,6 +14,9 @@ import { createExternalApiFacade } from './external-api.mjs';
 import { createExternalApiHttpHandler } from './external-api-http.mjs';
 import { normalizeProviderCredential, providerCredentialMetadata } from './provider-credentials.mjs';
 import { normalizeAdminEmails, isAuthorizedAdminEmail } from './admin-access.mjs';
+import { installConsoleRedaction } from './log-redactor.mjs';
+
+installConsoleRedaction();
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 try {
@@ -2041,6 +2044,11 @@ server.headersTimeout = 60 * 1000;
       const input=await bodyJson(req,1024*1024);
       try{return send(res,200,{result:await videoPostProduction.render(input)});}
       catch(error){return send(res,error.status||500,{error:error.message||'Falha na renderização audiovisual.'});}
+    }
+    if(url.pathname==='/api/video-post-production/extract-short'&&req.method==='POST'){
+      const input=await bodyJson(req,64*1024);
+      try{return send(res,200,{result:await videoPostProduction.extractShort(input)});}
+      catch(error){return send(res,error.status||500,{error:error.message||'Falha na extração do Short 9:16.'});}
     }
     const exportMatch=url.pathname.match(/^\/api\/video-post-production\/exports\/([a-f0-9-]{36})$/);
     if(exportMatch&&req.method==='GET'){

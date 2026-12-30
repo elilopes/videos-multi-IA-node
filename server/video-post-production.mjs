@@ -232,6 +232,55 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
   const stored=await objectStorage.put(createReadStream(output),{projectId,objectId:id,filename:'timeline-export-'+id+'.mp4',mimeType:'video/mp4'});
   return {id,filename:path.basename(output),resultUrl:'/api/video-post-production/exports/'+id,storageObjectId:stored.id,storageUrl:'/api/storage/objects/'+stored.id+'?projectId='+encodeURIComponent(projectId),format:'mp4',codec:'h264',audioPresent:metadata.audioPresent,width:metadata.video.width,height:metadata.video.height,durationSeconds:metadata.duration,sizeBytes:stat.size,visualEditsRendered:visualEdits.length,pixelMasksRendered:visualEdits.filter(edit=>edit.kind==='pixel-mask').length,stabilizedClips:clipData.filter(({clip})=>clip.stabilize===true).length,enhancedClips:clipData.filter(({clip})=>['balanced','strong'].includes(clip.enhancement)).length,transformedClips:clipData.filter(({clip})=>Number(clip.rotation||0)!==0||clip.flipHorizontal||clip.flipVertical||Number(clip.cropWidth??100)!==100||Number(clip.cropHeight??100)!==100).length,frameRateConversions:clipData.filter(({clip})=>clip.frameRateMode&&clip.frameRateMode!=='drop').length,compositedLayers:visualEdits.filter(edit=>edit.kind==='overlay').length,filteredClips:clipData.filter(({clip})=>clip.filterPreset&&clip.filterPreset!=='none'&&number(clip.filterIntensity,70,0,100)>0).length};
  };
+ const SHORT_FORMATS={ '540p':[540,960], '720p':[720,1280], '1080p':[1080,1920] };
+ const extractShort=async input=>{
+  const projectId=String(input?.projectId||'');
+  if(!SAFE_ID.test(projectId))throw bad('projectId inválido.');
+  const objectId=String(input?.objectId||'');
+  if(!SAFE_ID.test(objectId))throw bad('objectId de vídeo inválido.');
+  const item=await objectStorage.get(projectId,objectId);
+  const media=await probe(item.path);
+  if(!media.video||media.duration<=0)throw bad('O arquivo de origem não contém vídeo decodificável.',422);
+  const startSeconds=number(input.startSeconds,0,0,Math.max(0,media.duration-.25));
+  const rawEnd=input.endSeconds!==undefined?Number(input.endSeconds):startSeconds+30;
+  const maxDuration=Math.min(180,media.duration-startSeconds);
+  const requestedDuration=Number.isFinite(rawEnd)&&rawEnd>startSeconds?rawEnd-startSeconds:30;
+  const duration=number(requestedDuration,Math.min(30,maxDuration),.25,Math.max(.25,maxDuration));
+  const format=SHORT_FORMATS[String(input.resolution||'1080p').toLowerCase()]?String(input.resolution).toLowerCase():'1080p';
+  const [width,height]=SHORT_FORMATS[format];
+  const framing=input.framing==='crop'?'crop':'blur';
+  const fps=number(input.fps,30,24,60);
+  const title=typeof input.title==='string'?input.title.trim().slice(0,120):'';
+  await fs.mkdir(root,{recursive:true,mode:0o700});
+  const baseFilter=framing==='crop'
+   ?`[0:v:0]trim=start=${startSeconds.toFixed(3)}:duration=${duration.toFixed(3)},setpts=PTS-STARTPTS,scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1[vbase]`
+   :`[0:v:0]trim=start=${startSeconds.toFixed(3)}:duration=${duration.toFixed(3)},setpts=PTS-STARTPTS,split=2[bgsrc][fgsrc];[bgsrc]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},boxblur=24:2[bg];[fgsrc]scale=${width}:${height}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[vbase]`;
+  const filters=[baseFilter];
+  if(title){
+   const fontSize=Math.max(20,Math.round(height*0.032));
+   filters.push(`[vbase]drawtext=text='${escapeDrawtext(title)}':fontcolor=white:fontsize=${fontSize}:box=1:boxcolor=black@0.55:boxborderw=14:x=(w-text_w)/2:y=h*0.08[vout]`);
+  }else{
+   filters.push('[vbase]null[vout]');
+  }
+  if(media.audioPresent){
+   filters.push(`[0:a:0]atrim=start=${startSeconds.toFixed(3)}:duration=${duration.toFixed(3)},asetpts=PTS-STARTPTS,aresample=async=1:first_pts=0[aout]`);
+  }
+  const id=randomUUID(),output=path.join(root,'export-'+id+'.mp4');
+  const args=['-hide_banner','-y','-v','error','-i',item.path,'-filter_complex',filters.join(';'),'-map','[vout]'];
+  if(media.audioPresent)args.push('-map','[aout]');
+  args.push('-t',duration.toFixed(3),'-r',String(fps),'-c:v','libx264','-preset','veryfast','-crf',String(number(input.crf,20,16,28)),'-pix_fmt','yuv420p');
+  if(media.audioPresent)args.push('-c:a','aac','-b:a','192k');
+  args.push('-movflags','+faststart',output);
+  await run(process.env.FFMPEG_PATH||'ffmpeg',args);
+  const stat=await fs.stat(output);
+  if(stat.size<1024)throw bad('FFmpeg produziu um Short vazio ou inválido.',422);
+  const metadata=await probe(output);
+  if(!metadata.video||metadata.video.width!==width||metadata.video.height!==height||metadata.duration<=0)throw bad('A validação final do Short 9:16 falhou.',422);
+  const safeSlug=(title||'short').toLowerCase().replace(/[^a-z0-9]+/gi,'-').replace(/^-+|-+$/g,'').slice(0,48)||'short';
+  const filename=`short-${safeSlug}-${id.slice(0,8)}.mp4`;
+  const stored=await objectStorage.put(createReadStream(output),{projectId,objectId:id,filename,mimeType:'video/mp4'});
+  return {id,filename,resultUrl:'/api/video-post-production/exports/'+id,storageObjectId:stored.id,storageUrl:'/api/storage/objects/'+stored.id+'?projectId='+encodeURIComponent(projectId),format:'mp4',aspectRatio:'9:16',framing,codec:'h264',audioPresent:metadata.audioPresent,width:metadata.video.width,height:metadata.video.height,startSeconds,durationSeconds:metadata.duration,sizeBytes:stat.size};
+ };
  const get=async id=>{if(!/^[a-f0-9-]{36}$/.test(String(id)))throw bad('ID de exportação inválido.');const file=path.join(root,'export-'+id+'.mp4');try{const stat=await fs.stat(file);return {path:file,size:stat.size};}catch{throw bad('Exportação não encontrada.',404);}};
- return {render,get};
+ return {render,extractShort,get};
 }

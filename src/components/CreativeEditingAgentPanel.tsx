@@ -8,10 +8,10 @@ type Operation={type:string;reason?:string;clipId?:string;duration?:number;trans
 type Plan={summary:string;operations:Operation[]};
 const inputStyle:React.CSSProperties={width:'100%',padding:10,borderRadius:8,border:'1px solid var(--border,#444)',background:'var(--panel,#171717)',color:'inherit'};
 export default function CreativeEditingAgentPanel({project,onNotice}:{project:Project;onNotice:(message:string)=>void}){
- const [sequences,setSequences]=useState<any[]>([]),[sequenceId,setSequenceId]=useState(''),[prompt,setPrompt]=useState(''),[providerId,setProviderId]=useState<'openai'|'openai-compatible'|'local-gguf'>('openai'),[model,setModel]=useState('gpt-4o-mini'),[localModels,setLocalModels]=useState<Array<{id:string;name:string}>>([]),[plan,setPlan]=useState<Plan|null>(null),[busy,setBusy]=useState(false),[transcript,setTranscript]=useState(''),[shortsPlan,setShortsPlan]=useState<any[]>([]);
+ const [sequences,setSequences]=useState<any[]>([]),[sequenceId,setSequenceId]=useState(''),[prompt,setPrompt]=useState(''),[providerId,setProviderId]=useState<'openai'|'openai-compatible'|'local-gguf'>('openai'),[model,setModel]=useState('gpt-4o-mini'),[localModels,setLocalModels]=useState<Array<{id:string;name:string}>>([]),[plan,setPlan]=useState<Plan|null>(null),[busy,setBusy]=useState(false),[transcript,setTranscript]=useState(''),[shortsPlan,setShortsPlan]=useState<any[]>([]),[videoAssets,setVideoAssets]=useState<Array<{id:string;filename:string;sourceUrl:string;durationSeconds?:number}>>([]),[shortSourceId,setShortSourceId]=useState(''),[shortFraming,setShortFraming]=useState<'blur'|'crop'>('blur'),[extractingIndex,setExtractingIndex]=useState<number|null>(null),[extractedShorts,setExtractedShorts]=useState<Record<number,{filename:string;storageUrl:string;durationSeconds:number;width:number;height:number}>>({});
  const active=sequences.find(s=>s.id===sequenceId);
- const load=async()=>{const rows=await db.productionSequences.where('projectId').equals(project.id).toArray();setSequences(rows);if(!sequenceId&&rows[0])setSequenceId(rows[0].id);};
- useEffect(()=>{setSequenceId('');setPlan(null);void load();},[project.id]);
+ const load=async()=>{const [rows,assets]=await Promise.all([db.productionSequences.where('projectId').equals(project.id).toArray(),db.generatedAssets.where('projectId').equals(project.id).toArray()]);setSequences(rows);if(!sequenceId&&rows[0])setSequenceId(rows[0].id);const storedVideos=assets.filter((a:any)=>String(a.mimeType||'').startsWith('video/')&&String(a.sourceUrl||'').startsWith('/api/storage/objects/'));setVideoAssets(storedVideos);if(!shortSourceId&&storedVideos[0])setShortSourceId(storedVideos[0].id);};
+ useEffect(()=>{setSequenceId('');setPlan(null);setExtractedShorts({});void load();},[project.id]);
  useEffect(()=>{let active=true;void fetch('/api/local-ai/gguf/models',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(data=>{if(active&&Array.isArray(data?.models))setLocalModels(data.models);}).catch(()=>{});return()=>{active=false;};},[]);
  const clipLabels=useMemo(()=>new Map((active?.clips||[]).map((c:any,i:number)=>[c.id,'Clipe '+(i+1)+' · '+(c.duration||0)+'s'])),[active]);
  const requestPlan=async()=>{if(!active||!prompt.trim())return;setBusy(true);setPlan(null);try{const response=await fetch('/api/edit-director/plan',{method:'POST',headers:{'content-type':'application/json'},credentials:'same-origin',body:JSON.stringify({projectId:project.id,projectTitle:project.title,providerId,model,prompt,sequence:active})});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha ao planejar edição.');setPlan(data.plan);onNotice('Plano preparado. Revise as operações antes de aprovar.');}catch(error){onNotice(String(error));}finally{setBusy(false);}};
@@ -21,7 +21,26 @@ export default function CreativeEditingAgentPanel({project,onNotice}:{project:Pr
  next={...next,updatedAt:timestamp};
  try{await db.transaction('rw',[db.productionSequences,db.timelineVersions],async()=>{await db.timelineVersions.add(checkpoint);await db.productionSequences.put(next);});await recordProjectEvent({id:makeId(),projectId:project.id,type:'timeline.agent.approved',title:'Plano do agente aplicado',description:plan.summary+' · '+plan.operations.length+' operações',entityId:active.id,entityType:'productionSequence',createdAt:timestamp});await syncProjectSnapshot(project.id);setPlan(null);await load();onNotice('Alterações aprovadas e salvas. Checkpoint v'+version+' preservado para reversão.');}catch(error){onNotice('Não foi possível salvar o plano: '+String(error));}
  };
- const analyzeShorts=async()=>{if(!transcript.trim())return;setBusy(true);try{const response=await fetch('/api/edit-director/shorts',{method:'POST',headers:{'content-type':'application/json'},credentials:'same-origin',body:JSON.stringify({providerId,model,transcript})});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha na análise.');setShortsPlan(data.highlights||[]);onNotice('Sugestões de momentos geradas. Confirme os timestamps no material original antes de montar os clipes.');}catch(error){onNotice(String(error));}finally{setBusy(false);}};
+ const analyzeShorts=async()=>{if(!transcript.trim())return;setBusy(true);try{const response=await fetch('/api/edit-director/shorts',{method:'POST',headers:{'content-type':'application/json'},credentials:'same-origin',body:JSON.stringify({providerId,model,transcript})});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha na análise.');setShortsPlan(data.highlights||[]);setExtractedShorts({});onNotice('Sugestões de momentos geradas. Confirme os timestamps e extraia os Shorts em 9:16 via FFmpeg.');}catch(error){onNotice(String(error));}finally{setBusy(false);}};
+ const extractShort=async(highlight:any,index:number)=>{
+  const source=videoAssets.find(a=>a.id===shortSourceId);
+  if(!source){onNotice('Selecione um vídeo salvo no armazenamento central para extrair o Short.');return;}
+  const match=source.sourceUrl.match(/\/api\/storage\/objects\/([^?]+)/);
+  const objectId=match?decodeURIComponent(match[1]):source.id;
+  setExtractingIndex(index);
+  try{
+   const response=await fetch('/api/video-post-production/extract-short',{method:'POST',headers:{'content-type':'application/json'},credentials:'same-origin',body:JSON.stringify({projectId:project.id,objectId,startSeconds:Number(highlight.startSeconds)||0,endSeconds:Number(highlight.endSeconds)||undefined,framing:shortFraming,resolution:'1080p',title:String(highlight.title||'')})});
+   const data=await response.json().catch(()=>({}));
+   if(!response.ok)throw new Error(data.error||'Falha ao extrair Short 9:16.');
+   const result=data.result;
+   const asset={id:result.storageObjectId||result.id,projectId:project.id,runId:'short-extract-'+result.id,sourceUrl:result.storageUrl,filename:result.filename,mimeType:'video/mp4',size:result.sizeBytes,assetKind:'video' as const,durationSeconds:result.durationSeconds,providerId:'local' as const,model:'ffmpeg-shorts-9x16',status:'available' as const,createdAt:now(),updatedAt:now()};
+   await db.generatedAssets.put(asset);
+   await syncProjectSnapshot(project.id).catch(()=>{});
+   setExtractedShorts(current=>({...current,[index]:{filename:result.filename,storageUrl:result.storageUrl,durationSeconds:result.durationSeconds,width:result.width,height:result.height}}));
+   onNotice(`Short 9:16 extraído (${result.width}×${result.height} · ${result.durationSeconds.toFixed(1)}s) e salvo na biblioteca de mídia.`);
+  }catch(error){onNotice(error instanceof Error?error.message:String(error));}
+  finally{setExtractingIndex(null);}
+ };
  return <section className="section-block">
   <div className="section-heading"><div><h2>Agente de edição e ferramentas criativas</h2><p>O agente propõe alterações sobre a sequência existente. Nada é aplicado sem aprovação.</p></div></div>
   <div className="settings-card" style={{marginBottom:14}}>
@@ -34,12 +53,16 @@ export default function CreativeEditingAgentPanel({project,onNotice}:{project:Pr
    {!sequences.length&&<p className="chat-disclaimer">Crie uma sequência no editor audiovisual para habilitar o agente.</p>}
   </div>
   <div className="settings-card">
-   <h3>Detector de melhores momentos para Shorts</h3>
-   <p>Forneça uma transcrição com timestamps para receber sugestões de ganchos e trechos. O material original não é enviado para serviços externos; somente o texto informado é enviado ao provedor selecionado.</p>
+   <h3>Detector e extração real de Shorts (9:16)</h3>
+   <p>Forneça uma transcrição com timestamps para receber sugestões de ganchos e trechos. Cada destaque pode ser cortado e re-enquadrado em 1080×1920 via FFmpeg diretamente do vídeo salvo no projeto.</p>
    <textarea style={inputStyle} rows={5} value={transcript} onChange={e=>setTranscript(e.target.value)} placeholder="[00:01:12] A ideia principal é...&#10;[00:01:38] O maior erro que as pessoas cometem..."/>
+   <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(180px,1fr))',gap:10,marginTop:10,marginBottom:10}}>
+    <label style={{display:'grid',gap:6}}>Vídeo de origem (armazenamento central)<select style={inputStyle} value={shortSourceId} onChange={e=>setShortSourceId(e.target.value)}><option value="">Selecione um vídeo salvo</option>{videoAssets.map(v=><option key={v.id} value={v.id}>{v.filename}{v.durationSeconds?` · ${v.durationSeconds.toFixed(1)}s`:''}</option>)}</select></label>
+    <label style={{display:'grid',gap:6}}>Enquadramento vertical 9:16<select style={inputStyle} value={shortFraming} onChange={e=>setShortFraming(e.target.value as 'blur'|'crop')}><option value="blur">Fundo desfocado (preserva quadro inteiro)</option><option value="crop">Recorte central (tela cheia)</option></select></label>
+   </div>
    <button className="secondary-button" disabled={!transcript.trim()||busy} onClick={()=>void analyzeShorts()}>Analisar transcrição</button>
-   {shortsPlan.length>0&&<ol>{shortsPlan.map((h,i)=><li key={i}><strong>{h.title}</strong> · {h.startSeconds}s–{h.endSeconds}s · score {h.score}/100<p>{h.hook} — {h.reason}</p></li>)}</ol>}
+   {shortsPlan.length>0&&<ol style={{marginTop:12}}>{shortsPlan.map((h,i)=><li key={i} style={{marginBottom:12}}><strong>{h.title}</strong> · {h.startSeconds}s–{h.endSeconds}s · score {h.score}/100<p>{h.hook} — {h.reason}</p><div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}><button type="button" className="secondary-button" disabled={!shortSourceId||extractingIndex!==null} onClick={()=>void extractShort(h,i)}>{extractingIndex===i?'Extraindo 9:16…':'Extrair Short 9:16 (FFmpeg)'}</button>{extractedShorts[i]&&<a className="text-button" href={extractedShorts[i].storageUrl+(extractedShorts[i].storageUrl.includes('?')?'&':'?')+'download=1'} download={extractedShorts[i].filename}>Baixar {extractedShorts[i].filename} ({extractedShorts[i].width}×{extractedShorts[i].height} · {extractedShorts[i].durationSeconds.toFixed(1)}s)</a>}</div></li>)}</ol>}
   </div>
-  <p className="chat-disclaimer">VACE, geração completa de Shorts com diarização e motion graphics avançados dependem dos respectivos runtimes e modelos instalados. O editor atual, a timeline, máscaras, tracking, renderização FFmpeg e histórico de versões continuam sendo reutilizados.</p>
+  <p className="chat-disclaimer">A extração de Shorts usa FFmpeg local e salva o MP4 9:16 na Biblioteca de mídia. O editor atual, a timeline, máscaras, tracking, renderização FFmpeg e histórico de versões continuam sendo reutilizados.</p>
  </section>;
 }

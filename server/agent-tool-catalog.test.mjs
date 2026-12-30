@@ -8,7 +8,7 @@ test('catalog exposes only server-implemented tools with explicit permissions an
  const nativeWorkflowService={list:()=>[],get:()=>null};
  const catalog=createAgentToolCatalog({projectData,videoOrchestrator,nativeWorkflowService,runScriptStudio:async()=>({result:{}})});
  const items=catalog.list();
- assert.deepEqual(items.map(item=>item.id),['project.inspect','project.search','script.analyze','script.import_assets','storyboard.create_scenes','library.create_assets','video.submit','workflow.submit','timeline.inspect','timeline.edit','timeline.restore_version']);
+ assert.deepEqual(items.map(item=>item.id),['project.inspect','project.search','script.analyze','script.import_assets','storyboard.create_scenes','library.create_assets','video.submit','workflow.submit','timeline.inspect','timeline.edit','timeline.restore_version','character.list','character.create','media.list','video.job_status','video.cancel','workflow.list']);
  assert.equal(items.find(item=>item.id==='project.inspect').approvalRequired,false);
  assert.equal(items.find(item=>item.id==='video.submit').approvalRequired,true);
  assert.equal(items.find(item=>item.id==='video.submit').permission,'video:generate');
@@ -51,4 +51,47 @@ test('library.create_assets deduplicates against existing projectAssets records'
  assert.equal(result.created,1);
  assert.equal(synced.collections.projectAssets.length,1);
  assert.equal(synced.collections.projectAssets[0].name,'Lanterna');
+});
+
+test('expanded studio tools list/create characters, filter media, inspect/cancel jobs and list workflows scoped by project',async()=>{
+ let synced=null;let cancelledId=null;
+ const projectData={
+  projectIds:()=>['p1'],
+  snapshot:()=>({collections:{
+   characters:[{id:'c1',name:'Ana',appearance:'Cabelo escuro',wardrobe:'Jaqueta vermelha',visualVersion:2}],
+   generatedAssets:[{id:'a1',filename:'clip.mp4',mimeType:'video/mp4',sourceUrl:'/api/storage/objects/a1'},{id:'a2',filename:'voice.mp3',mimeType:'audio/mpeg',sourceUrl:'/api/storage/objects/a2'}]
+  },events:[]}),
+  sync:async payload=>{synced=payload;return {accepted:1};},
+  retrieve:()=>({results:[]})
+ };
+ const videoOrchestrator={
+  list:()=>[{id:'job-1',videoId:'v1',projectId:'p1',status:'queued'},{id:'job-other',videoId:'v2',projectId:'p2',status:'queued'}],
+  enqueue:async()=>({}),
+  cancel:async id=>{cancelledId=id;return {id,status:'cancelled'};}
+ };
+ const nativeWorkflowService={list:({projectId})=>projectId==='p1'?[{id:'wf1',name:'Fluxo A',format:'visual',revision:3,updatedAt:'2026-01-01'}]:[],get:()=>null};
+ const catalog=createAgentToolCatalog({projectData,videoOrchestrator,nativeWorkflowService,runScriptStudio:async()=>({result:{}})});
+ const byId=id=>catalog.tools.find(item=>item.id===id);
+
+ const chars=await byId('character.list').execute({projectId:'p1',input:{}});
+ assert.equal(chars.count,1);assert.equal(chars.characters[0].name,'Ana');
+
+ const dup=await byId('character.create').execute({projectId:'p1',input:{name:'ana'}});
+ assert.equal(dup.created,false);assert.equal(dup.existing,true);
+
+ const created=await byId('character.create').execute({projectId:'p1',input:{name:'Lucas',appearance:'Olhos castanhos',wardrobe:'Camisa azul'}});
+ assert.equal(created.created,true);assert.equal(synced.collections.characters[0].name,'Lucas');
+
+ const videos=await byId('media.list').execute({projectId:'p1',input:{kind:'video'}});
+ assert.equal(videos.count,1);assert.equal(videos.assets[0].id,'a1');
+
+ const jobs=await byId('video.job_status').execute({projectId:'p1',input:{}});
+ assert.equal(jobs.count,1);assert.equal(jobs.jobs[0].id,'job-1');
+
+ await assert.rejects(()=>byId('video.cancel').execute({projectId:'p1',input:{jobId:'job-other'}}),/not found/i);
+ const cancelled=await byId('video.cancel').execute({projectId:'p1',input:{jobId:'job-1'}});
+ assert.equal(cancelledId,'job-1');assert.equal(cancelled.cancelled,true);
+
+ const wfs=await byId('workflow.list').execute({projectId:'p1',input:{}});
+ assert.equal(wfs.count,1);assert.equal(wfs.workflows[0].id,'wf1');
 });

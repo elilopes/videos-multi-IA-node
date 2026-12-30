@@ -137,3 +137,31 @@ test('FFmpeg applies native frame transforms, frame-rate conversion and image co
   assert.equal(result.transformedClips,1);assert.equal(result.frameRateConversions,1);assert.equal(result.compositedLayers,1);assert.equal(result.width,854);assert.equal(result.height,480);assert.ok(result.sizeBytes>1024);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('FFmpeg extracts vertical 9:16 Shorts in blur and crop modes while preserving audio',async t=>{
+ const ffmpeg=spawnSync('ffmpeg',['-version'],{encoding:'utf8'}),ffprobe=spawnSync('ffprobe',['-version'],{encoding:'utf8'});
+ if(ffmpeg.error||ffprobe.error){t.skip('FFmpeg/ffprobe não instalados no runner.');return;}
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-shorts-extract-'));
+ try{
+  const video=path.join(dir,'source.mp4');
+  const source=spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','testsrc2=s=320x180:r=24:d=3','-f','lavfi','-i','sine=frequency=520:sample_rate=48000:duration=3','-shortest','-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac',video],{encoding:'utf8'});
+  assert.equal(source.status,0,source.stderr);
+  const objectStorage={get:async(projectId,id)=>({path:video,metadata:{projectId,id,mimeType:'video/mp4'}}),put:async(stream,options)=>{let bytes=0;for await(const chunk of stream)bytes+=chunk.length;return {id:options.objectId,size:bytes,projectId:options.projectId};}};
+  const service=createVideoPostProductionService({objectStorage,outputDir:path.join(dir,'exports')});
+  const blurShort=await service.extractShort({projectId:'project_shorts',objectId:'src_video',startSeconds:0.5,endSeconds:2.0,framing:'blur',resolution:'540p',fps:24,title:'Gancho Viral'});
+  assert.equal(blurShort.aspectRatio,'9:16');
+  assert.equal(blurShort.framing,'blur');
+  assert.equal(blurShort.width,540);
+  assert.equal(blurShort.height,960);
+  assert.equal(blurShort.audioPresent,true);
+  assert.ok(blurShort.durationSeconds>=1.3&&blurShort.durationSeconds<=1.7);
+  assert.ok(blurShort.sizeBytes>1024);
+
+  const cropShort=await service.extractShort({projectId:'project_shorts',objectId:'src_video',startSeconds:1.0,endSeconds:2.2,framing:'crop',resolution:'540p',fps:24});
+  assert.equal(cropShort.framing,'crop');
+  assert.equal(cropShort.width,540);
+  assert.equal(cropShort.height,960);
+  assert.equal(cropShort.audioPresent,true);
+  assert.ok(cropShort.durationSeconds>=1.0&&cropShort.durationSeconds<=1.4);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});

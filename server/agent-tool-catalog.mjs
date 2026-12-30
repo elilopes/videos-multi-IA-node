@@ -14,7 +14,13 @@ const definitions=[
 ['workflow.submit','workflow_submit','Submit a saved native workflow through the unified orchestrator.'],
 ['timeline.inspect','timeline_inspect','Inspect saved timeline records and versions.'],
 ['timeline.edit','timeline_edit','Create a version and persist a timeline edit.'],
-['timeline.restore_version','timeline_restore_version','Restore a timeline version while preserving a checkpoint.']
+['timeline.restore_version','timeline_restore_version','Restore a timeline version while preserving a checkpoint.'],
+['character.list','character_list','List characters and visual identity metadata in the project.'],
+['character.create','character_create','Create a character with visual identity metadata in the project.'],
+['media.list','media_list','List project media assets and generated videos.'],
+['video.job_status','video_job_status','Inspect the status of video generation jobs in this project.'],
+['video.cancel','video_cancel','Cancel a queued or running video job belonging to this project.'],
+['workflow.list','workflow_list','List saved native workflows in the project.']
 ].map(([id,name,description])=>{const policy=policyFor(id);return {id,name,description,permission:policy.permission,approvalRequired:policy.approval,parameters:schema[id]};});
 const clean=value=>typeof value==='string'?value.trim():value==null?'':String(value).trim();
 const timestamp=()=>new Date().toISOString(),id=()=>randomUUID(),stableVideoId=key=>'agent-'+createHash('sha256').update(String(key)).digest('hex').slice(0,40);
@@ -86,6 +92,45 @@ export function createAgentToolCatalog({projectData,videoOrchestrator,nativeWork
    if(!workflow||workflow.projectId!==projectId)throw fail('Workflow not found in this project.',404);
    const videoId=stableVideoId(idempotencyKey),result=await videoOrchestrator.enqueue({projectId,videoId,sceneId:input.sceneId||undefined,workflowId:input.workflowId,providerId:'local',localRuntime:'workflow',strategy:'manual',prompt:input.prompt,variantsCount:1},{clientId:'agent:'+actorId,idempotencyKey});
    return {videoId,...result};
+  }
+  if(definition.id==='character.list'){
+   const characters=collection(snapshot,'characters').map(c=>({id:c.id,name:c.name,description:c.description||'',appearance:c.appearance||c.visualIdentity||'',wardrobe:c.wardrobe||'',personality:c.personality||'',visualVersion:c.visualVersion||1}));
+   return {count:characters.length,characters};
+  }
+  if(definition.id==='character.create'){
+   const name=clean(input.name);if(!name)throw fail('Character name is required.');
+   const existing=collection(snapshot,'characters').find(c=>clean(c.name).toLowerCase()===name.toLowerCase());
+   if(existing)return {created:false,existing:true,character:{id:existing.id,name:existing.name}};
+   const record={id:id(),projectId,name,description:clean(input.description),visualIdentity:clean(input.appearance||input.description),appearance:clean(input.appearance),wardrobe:clean(input.wardrobe),personality:clean(input.personality),continuityNotes:clean(input.continuityNotes),visualVersion:1,createdAt:timestamp(),updatedAt:timestamp()};
+   await projectData.sync({projectId,collections:{characters:[record]}});
+   return {created:true,character:{id:record.id,name:record.name,visualVersion:1}};
+  }
+  if(definition.id==='media.list'){
+   const kind=clean(input.kind)||'all';
+   const rawAssets=collection(snapshot,'generatedAssets').concat(collection(snapshot,'assets'));
+   const seen=new Set();
+   const items=rawAssets.filter(item=>{if(!item?.id||seen.has(item.id))return false;seen.add(item.id);const mime=String(item.mimeType||'').toLowerCase();if(kind==='video')return mime.startsWith('video/');if(kind==='audio')return mime.startsWith('audio/');if(kind==='image')return mime.startsWith('image/');return true;}).map(item=>({id:item.id,filename:item.filename||item.name||item.id,mimeType:item.mimeType||'',size:item.size||0,providerId:item.providerId||null,sourceUrl:item.sourceUrl||'',googleDriveFileId:item.googleDriveFileId||null}));
+   return {count:items.length,assets:items.slice(0,100)};
+  }
+  if(definition.id==='video.job_status'){
+   const jobs=videoOrchestrator.list().filter(job=>job.projectId===projectId);
+   if(input.jobId){
+    const job=jobs.find(item=>item.id===input.jobId||item.videoId===input.jobId);
+    if(!job)throw fail('Video job not found in this project.',404);
+    return {job};
+   }
+   return {count:jobs.length,jobs:jobs.slice(0,50)};
+  }
+  if(definition.id==='video.cancel'){
+   const job=videoOrchestrator.list().find(item=>item.projectId===projectId&&(item.id===input.jobId||item.videoId===input.jobId));
+   if(!job)throw fail('Video job not found in this project.',404);
+   if(typeof videoOrchestrator.cancel!=='function')throw fail('Video orchestrator cancellation is unavailable.',501);
+   const cancelled=await videoOrchestrator.cancel(job.id);
+   return {jobId:job.id,status:cancelled.status,cancelled:cancelled.status==='cancelled'};
+  }
+  if(definition.id==='workflow.list'){
+   const items=nativeWorkflowService.list({projectId}).map(item=>({id:item.id,name:item.name,format:item.format,revision:item.revision,updatedAt:item.updatedAt}));
+   return {count:items.length,workflows:items};
   }
   throw fail('Tool implementation unavailable.',501);
  }}));

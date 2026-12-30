@@ -26,7 +26,13 @@ const toolSchemas={
  'workflow.submit':object({prompt:{type:'string',minLength:1,maxLength:12000},workflowId:{type:'string',maxLength:128},sceneId:{type:'string',maxLength:128},strategy:{type:'string',enum:['manual','automatic']},providerId:{type:'string',maxLength:64},durationSeconds:{type:'integer',minimum:1,maximum:3600},resolution:{type:'string',maxLength:32},quality:{type:'string',maxLength:32}},['prompt']),
  'timeline.inspect':object({objective:{type:'string',maxLength:1000}}),
  'timeline.edit':object({sequenceId:{type:'string',minLength:1,maxLength:128},sequenceTitle:{type:'string',maxLength:240},clips:array(clip,200),audioTracks:array(audioTrack,100),visualEdits:array(visualEdit,200),changeReason:{type:'string',maxLength:2000}},['sequenceId','clips']),
- 'timeline.restore_version':object({versionId:{type:'string',minLength:1,maxLength:128}})
+ 'timeline.restore_version':object({versionId:{type:'string',minLength:1,maxLength:128}}),
+ 'character.list':object({objective:{type:'string',maxLength:1000}}),
+ 'character.create':object({name:{type:'string',minLength:1,maxLength:160},description:{type:'string',maxLength:4000},appearance:{type:'string',maxLength:4000},wardrobe:{type:'string',maxLength:2000},personality:{type:'string',maxLength:2000},continuityNotes:{type:'string',maxLength:2000}},['name']),
+ 'media.list':object({kind:{type:'string',enum:['all','video','audio','image']}}),
+ 'video.job_status':object({jobId:{type:'string',minLength:1,maxLength:128}}),
+ 'video.cancel':object({jobId:{type:'string',minLength:1,maxLength:128}},['jobId']),
+ 'workflow.list':object({objective:{type:'string',maxLength:1000}})
 };
 const geminiType=value=>value?.type==='array'?'ARRAY':value?.type==='number'||value?.type==='integer'?'NUMBER':value?.type==='boolean'?'BOOLEAN':value?.type==='object'?'OBJECT':'STRING';
 const toGeminiSchema=schema=>({type:geminiType(schema),...(schema.description?{description:schema.description}:{}),...(schema.enum?{enum:schema.enum}:{}),...(schema.required?{required:schema.required}:{}),...(schema.properties?{properties:Object.fromEntries(Object.entries(schema.properties).map(([key,value])=>[key,toGeminiSchema(value)]))}:{}),...(schema.items?{items:toGeminiSchema(schema.items)}:{})});
