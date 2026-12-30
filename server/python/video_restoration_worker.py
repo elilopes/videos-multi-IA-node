@@ -94,7 +94,7 @@ def sam2_track(p, source, weights, output):
         fail("Dispositivo SAM2 inválido; use auto, cuda, cpu ou mps.")
     if device == "mps" and not (hasattr(torch.backends, "mps") and torch.backends.mps.is_available()):
         fail("MPS foi selecionado, mas não está disponível neste ambiente PyTorch.")
-    predictor = build_sam2_video_predictor(str(Path("sam2") / "configs" / config_value), str(checkpoint), device=device)
+    predictor = build_sam2_video_predictor(str(Path("configs") / config_value), str(checkpoint), device=device)
     state = predictor.init_state(video_path=str(frame_dir), async_loading_frames=False)
     frame_idx = int(p.get("frameIndex", 0))
     obj_id = int(p.get("objectId", 1))
