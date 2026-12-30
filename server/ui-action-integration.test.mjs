@@ -41,10 +41,10 @@ test('subtitle UI actions call upload, install, transcribe, poll and cancel back
   assert.match(panel, /method:\s*'DELETE'/);
   assert.match(panel, /setJob\(data\.job\)/);
   assert.match(panel, /onNotice\(e instanceof Error/);
-  assert.match(server, /url\.pathname === '\/api\/subtitles\/catalog' && req\.method === 'GET'/);
-  assert.match(server, /url\.pathname === '\/api\/subtitles\/status' && req\.method === 'GET'/);
-  assert.match(server, /url\.pathname === '\/api\/subtitles\/install' && req\.method === 'POST'/);
-  assert.match(server, /url\.pathname === '\/api\/subtitles\/jobs' && req\.method === 'POST'/);
+  assert.ok(server.includes("url.pathname==='/api/subtitles/catalog'&&req.method==='GET'"));
+  assert.ok(server.includes("url.pathname==='/api/subtitles/status'&&req.method==='GET'"));
+  assert.ok(server.includes("url.pathname==='/api/subtitles/install'&&req.method==='POST'"));
+  assert.ok(server.includes("url.pathname==='/api/subtitles/jobs'&&req.method==='POST'"));
   assert.match(server, /subtitleJobMatch/);
 });
 
