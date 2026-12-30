@@ -21,7 +21,7 @@ async function probe(file){
  return {duration:Number(data.format?.duration)||0,video:video?{width:Number(video.width),height:Number(video.height)}:null,audioPresent:streams.some(x=>x.codec_type==='audio')};
 }
 const bad=(message,status=400)=>Object.assign(new Error(message),{status});
-function escapeDrawtext(value){return String(value).replace(/\\/g,'\\').replace(/:/g,'\\:').replace(/'/g,"\'").replace(/%/g,'\\%').replace(/,/g,'\\,').replace(/[\r\n]/g,' ');}
+function escapeDrawtext(value){return String(value).replace(/\\/g,'\').replace(/:/g,'\\:').replace(/'/g,"\'").replace(/%/g,'\\%').replace(/,/g,'\\,').replace(/[\r\n]/g,' ');}
 function validateVisualEdit(edit,index){
  if(!edit||!['overlay','mask','pixel-mask','text'].includes(edit.kind))throw bad('Efeito visual '+(index+1)+' possui tipo inválido.');
  if(!SAFE_ID.test(String(edit.videoId||''))&&!SAFE_ID.test(String(edit.clipId||'')))throw bad('Efeito visual '+(index+1)+' não está associado a um clipe/vídeo válido.');
@@ -237,11 +237,11 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
      const temp=clamp(Number(l.temperature||0),-1,1)*.25;
      const colorChain='eq=brightness='+number(l.brightness,0,-1,1).toFixed(3)+':contrast='+(number(l.contrast,100,50,200)/100).toFixed(3)+':saturation='+(number(l.saturation,100,0,200)/100).toFixed(3)+',colorbalance=rs='+temp.toFixed(3)+':gs=0:bs='+(-temp).toFixed(3);
      const trimStart=number(clip.trimStart,0,0,Math.max(0,media.duration-.25));
-     let camera=null;
+     let cameraFrames=[];
      if(edit.cameraTrackApproved===true&&Array.isArray(edit.cameraTrack)&&edit.cameraTrack.length>=2){
       const sourceWidth=Number(edit.cameraTrackSourceSize?.width),sourceHeight=Number(edit.cameraTrackSourceSize?.height);
       const baseCorners=[[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
-      const keyframes=edit.cameraTrack.map(frame=>{
+      cameraFrames=edit.cameraTrack.map(frame=>{
        const matrix=frame.homography.map(Number),points=baseCorners.map(point=>{
         const sx=point[0]/width*sourceWidth,sy=point[1]/height*sourceHeight;
         const denominator=matrix[6]*sx+matrix[7]*sy+matrix[8];
@@ -250,36 +250,55 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
        });
        const minX=Math.min(...points.map(point=>point[0])),minY=Math.min(...points.map(point=>point[1]));
        const maxX=Math.max(...points.map(point=>point[0])),maxY=Math.max(...points.map(point=>point[1]));
-       return {time:Math.max(0,Number(frame.time)-trimStart),bx:clamp(minX,-width,width),by:clamp(minY,-height,height),bw:Math.max(2,maxX-minX),bh:Math.max(2,maxY-minY),...Object.fromEntries(points.map((point,index)=>['p'+index+'x',point[0]-minX])),...Object.fromEntries(points.map((point,index)=>['p'+index+'y',point[1]-minY]))};
+       const boxWidth=Math.max(2,even(maxX-minX)),boxHeight=Math.max(2,even(maxY-minY));
+       return {time:Math.max(0,Number(frame.time)-trimStart),bx:minX,by:minY,bw:boxWidth,bh:boxHeight,points:points.map(point=>[clamp(point[0]-minX,0,boxWidth-1),clamp(point[1]-minY,0,boxHeight-1)])};
       }).sort((a,b)=>a.time-b.time);
-      if(keyframes.length>=2){
-       if(keyframes[0].time>0)keyframes.unshift({...keyframes[0],time:0});
-       const expression=key=>{let expr=Number(keyframes[keyframes.length-1][key]).toFixed(3);for(let k=keyframes.length-2;k>=0;k--){const a=keyframes[k],b=keyframes[k+1],span=Math.max(.001,b.time-a.time),v0=Number(a[key]),v1=Number(b[key]);const lerp='('+v0.toFixed(3)+'+('+((v1-v0).toFixed(3))+')*(t-'+a.time.toFixed(3)+')/'+span.toFixed(3)+')';expr='if(lt(t,'+b.time.toFixed(3)+'),'+lerp+','+expr+')';}return 'if(lt(t,'+keyframes[0].time.toFixed(3)+'),'+Number(keyframes[0][key]).toFixed(3)+','+expr+')';};
-       camera={bx:expression('bx'),by:expression('by'),bw:expression('bw'),bh:expression('bh'),points:Array.from({length:4},(_,point)=>({x:expression('p'+point+'x'),y:expression('p'+point+'y')}))};
+      if(cameraFrames.length&&cameraFrames[0].time>0)cameraFrames.unshift({...cameraFrames[0],time:0});
+     }
+     if(cameraFrames.length>=2){
+      let segmentCurrent=current,segmentCount=0;
+      for(let k=0;k<cameraFrames.length;k++){
+       const frame=cameraFrames[k],segmentStart=Math.max(start,frame.time),segmentEnd=Math.min(end,k+1<cameraFrames.length?cameraFrames[k+1].time:end);
+       if(segmentEnd<=segmentStart)continue;
+       const segmentOverlay='ov'+i+'_'+effectIndex+'_cam'+k,segmentNext=k===cameraFrames.length-1?next:'ve'+i+'_'+effectIndex+'_cam'+k;
+       const sw=Math.min(width,frame.bw),sh=Math.min(height,frame.bh);
+       const perspectiveOptions=frame.points.map((point,index)=>'x'+index+'='+point[0].toFixed(2)+':y'+index+'='+point[1].toFixed(2)).join(':');
+       filters.push('['+asset.inputIndex+':v:0]scale='+sw+':'+sh+':flags=lanczos,format=rgba,'+colorChain+',perspective='+perspectiveOptions+':sense=destination,setsar=1,setpts=PTS-STARTPTS['+segmentOverlay+']');
+       let compositeBase=segmentCurrent;
+       if(s.enabled===true&&Number(s.opacity)>0){
+        const shadowCopy='ovshadowcopy'+i+'_'+effectIndex+'_cam'+k,shadow='ovshadow'+i+'_'+effectIndex+'_cam'+k,shadowed='ovshadowed'+i+'_'+effectIndex+'_cam'+k;
+        const alpha=(number(s.opacity,45,0,100)/100).toFixed(3),blur=number(s.blur,12,0,80);
+        filters.push('['+segmentOverlay+']split=2[ovshadowbase'+i+'_'+effectIndex+'_cam'+k+']['+shadowCopy+']');
+        let shadowChain='colorchannelmixer=rr=0:gg=0:bb=0:aa='+alpha;
+        if(blur>0)shadowChain+=',gblur=sigma='+blur.toFixed(2);
+        filters.push('['+shadowCopy+']'+shadowChain+'['+shadow+']');
+        filters.push('['+segmentCurrent+']['+shadow+']overlay='+Math.round(frame.bx+number(s.offsetX,8,-100,100))+':'+Math.round(frame.by+number(s.offsetY,12,-100,100))+':eof_action=pass:shortest=0:enable=\'between(t,'+segmentStart.toFixed(3)+','+segmentEnd.toFixed(3)+')\':['+shadowed+']');
+        compositeBase=shadowed;
+       }
+       const objectLayer=s.enabled===true&&Number(s.opacity)>0?'ovshadowbase'+i+'_'+effectIndex+'_cam'+k:segmentOverlay;
+       filters.push('['+compositeBase+']['+objectLayer+']overlay='+Math.round(frame.bx)+':'+Math.round(frame.by)+':eof_action=pass:shortest=0:enable=\'between(t,'+segmentStart.toFixed(3)+','+segmentEnd.toFixed(3)+')\':['+segmentNext+']');
+       segmentCurrent=segmentNext;segmentCount++;
       }
-     }
-     if(camera){
-      const perspectiveOptions=camera.points.map((point,index)=>'x'+index+'=\''+point.x+'\':y'+index+'=\''+point.y+'\'').join(':');
-      filters.push('['+asset.inputIndex+':v:0]scale=w=\'max(2,round(('+camera.bw+')/2)*2)\':h=\'max(2,round(('+camera.bh+')/2)*2)\':eval=frame:flags=lanczos,format=rgba,'+colorChain+',perspective='+perspectiveOptions+':sense=destination:eval=frame,setsar=1,setpts=PTS-STARTPTS['+overlay+']');
+      if(!segmentCount)filters.push('['+current+']null['+next+']');
+      else if(segmentCurrent!==next)filters.push('['+segmentCurrent+']null['+next+']');
      }else{
+      const x0=corner(0,p.tlx,w-1),y0=corner(0,p.tly,h-1),x1=corner(w-1,p.trx,w-1),y1=corner(0,p.try,h-1);
+      const x2=corner(0,p.blx,w-1),y2=corner(h-1,p.bly,h-1),x3=corner(w-1,p.brx,w-1),y3=corner(h-1,p.bry,h-1);
       filters.push('['+asset.inputIndex+':v:0]scale='+w+':'+h+':force_original_aspect_ratio=decrease,pad='+w+':'+h+':(ow-iw)/2:(oh-ih)/2:color=black@0,format=rgba,'+colorChain+',perspective=x0='+x0.toFixed(2)+':y0='+y0.toFixed(2)+':x1='+x1.toFixed(2)+':y1='+y1.toFixed(2)+':x2='+x2.toFixed(2)+':y2='+y2.toFixed(2)+':x3='+x3.toFixed(2)+':y3='+y3.toFixed(2)+':sense=destination,setsar=1,setpts=PTS-STARTPTS['+overlay+']');
+      let compositeBase=current;
+      if(s.enabled===true&&Number(s.opacity)>0){
+       const shadowCopy='ovshadowcopy'+i+'_'+effectIndex,shadow='ovshadow'+i+'_'+effectIndex,shadowed='ovshadowed'+i+'_'+effectIndex;
+       const alpha=(number(s.opacity,45,0,100)/100).toFixed(3),blur=number(s.blur,12,0,80);
+       filters.push('['+overlay+']split=2[ovshadowbase'+i+'_'+effectIndex+']['+shadowCopy+']');
+       let shadowChain='colorchannelmixer=rr=0:gg=0:bb=0:aa='+alpha;
+       if(blur>0)shadowChain+=',gblur=sigma='+blur.toFixed(2);
+       filters.push('['+shadowCopy+']'+shadowChain+'['+shadow+']');
+       filters.push('['+current+']['+shadow+']overlay='+Math.round(x+number(s.offsetX,8,-100,100))+':'+Math.round(y+number(s.offsetY,12,-100,100))+':eof_action=pass:shortest=0:enable=\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\':['+shadowed+']');
+       compositeBase=shadowed;
+      }
+      const objectLayer=s.enabled===true&&Number(s.opacity)>0?'ovshadowbase'+i+'_'+effectIndex:overlay;
+      filters.push('['+compositeBase+']['+objectLayer+']overlay='+x+':'+y+':eof_action=pass:shortest=0:enable=\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\':['+next+']');
      }
-     const overlayX=camera?"\'"+camera.bx+"\'":String(x),overlayY=camera?"\'"+camera.by+"\'":String(y);
-     let compositeBase=current;
-     if(s.enabled===true&&Number(s.opacity)>0){
-      const shadowCopy='ovshadowcopy'+i+'_'+effectIndex,shadow='ovshadow'+i+'_'+effectIndex,shadowed='ovshadowed'+i+'_'+effectIndex;
-      const alpha=(number(s.opacity,45,0,100)/100).toFixed(3),blur=number(s.blur,12,0,80);
-      filters.push('['+overlay+']split=2[ovshadowbase'+i+'_'+effectIndex+']['+shadowCopy+']');
-      let shadowChain='colorchannelmixer=rr=0:gg=0:bb=0:aa='+alpha;
-      if(blur>0)shadowChain+=',gblur=sigma='+blur.toFixed(2);
-      const shadowX=camera?"\'("+camera.bx+'+'+number(s.offsetX,8,-100,100)+")\'":String(Math.round(x+number(s.offsetX,8,-100,100)));
-      const shadowY=camera?"\'("+camera.by+'+'+number(s.offsetY,12,-100,100)+")\'":String(Math.round(y+number(s.offsetY,12,-100,100)));
-      filters.push('['+shadowCopy+']'+shadowChain+'['+shadow+']');
-      filters.push('['+current+']['+shadow+']overlay=x='+shadowX+':y='+shadowY+':eval=frame:eof_action=pass:shortest=0:enable=\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\':['+shadowed+']');
-      compositeBase=shadowed;
-     }
-     const objectLayer=s.enabled===true&&Number(s.opacity)>0?'ovshadowbase'+i+'_'+effectIndex:overlay;
-     filters.push('['+compositeBase+']['+objectLayer+']overlay=x='+overlayX+':y='+overlayY+':eval=frame:eof_action=pass:shortest=0:enable=\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\':['+next+']');
     }
     current=next;
    }
