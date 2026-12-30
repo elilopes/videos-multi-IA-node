@@ -30,8 +30,8 @@ test('captures and persists the last frame, then remains idempotent for the same
    put:async(stream,meta)=>{const chunks=[];for await(const c of stream)chunks.push(c);const id='frame_asset_1';objects.set(id,Buffer.concat(chunks));return {id,projectId:meta.projectId,filename:meta.filename,mimeType:meta.mimeType,size:objects.get(id).length,createdAt:new Date().toISOString()};},
    get:async(projectId,id)=>({metadata:{id,projectId},path:video})
   };
-  let storedScene={id:'scene_a',title:'Cena'};
-  const projectData={snapshot:()=>({collections:{scenes:[storedScene],assets:[]}}),sync:async({collections})=>{if(collections.scenes)storedScene=collections.scenes[0];}};
+  let storedScenes=[{id:'scene_a',title:'Cena A',sequenceId:'sequence_a',sequenceIndex:0},{id:'scene_b',title:'Cena B',sequenceId:'sequence_a',sequenceIndex:1}];
+  const projectData={snapshot:()=>({collections:{scenes:storedScenes,assets:[]}}),sync:async({collections})=>{for(const scene of collections.scenes||[])storedScenes=storedScenes.map(item=>item.id===scene.id?scene:item);}};
   const service=createLastFrameCaptureService({objectStorage,projectData,ffmpegPath:ffmpeg});
   const job={id:'job_a',projectId:'project_a',sceneId:'scene_a',videoId:'video_a',providerId:'local',model:'fixture',resultUrl:'/api/storage/objects/video_asset?projectId=project_a'};
   const result=await service.capture({job});
