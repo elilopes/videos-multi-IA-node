@@ -21,7 +21,7 @@ async function probe(file){
  return {duration:Number(data.format?.duration)||0,video:video?{width:Number(video.width),height:Number(video.height)}:null,audioPresent:streams.some(x=>x.codec_type==='audio')};
 }
 const bad=(message,status=400)=>Object.assign(new Error(message),{status});
-function escapeDrawtext(value){return String(value).replace(/\\/g,'\\\').replace(/:/g,'\\:').replace(/'/g,"\'").replace(/%/g,'\\%').replace(/,/g,'\\,').replace(/[\r\n]/g,' ');}
+function escapeDrawtext(value){return String(value).replace(/\\/g,'\\').replace(/:/g,'\\:').replace(/'/g,"\'").replace(/%/g,'\\%').replace(/,/g,'\\,').replace(/[\r\n]/g,' ');}
 function validateVisualEdit(edit,index){
  if(!edit||!['overlay','mask','pixel-mask','text'].includes(edit.kind))throw bad('Efeito visual '+(index+1)+' possui tipo inválido.');
  if(!SAFE_ID.test(String(edit.videoId||''))&&!SAFE_ID.test(String(edit.clipId||'')))throw bad('Efeito visual '+(index+1)+' não está associado a um clipe/vídeo válido.');
@@ -259,12 +259,12 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
       }
      }
      if(camera){
-      const perspectiveOptions=camera.points.map((point,index)=>'x'+index+'=\\''+point.x+'\\':y'+index+'=\\''+point.y+'\\'').join(':');
-      filters.push('['+asset.inputIndex+':v:0]scale=w=\\'max(2,round(('+camera.bw+')/2)*2)\\':h=\\'max(2,round(('+camera.bh+')/2)*2)\\':eval=frame:flags=lanczos,format=rgba,'+colorChain+',perspective='+perspectiveOptions+':sense=destination:eval=frame,setsar=1,setpts=PTS-STARTPTS['+overlay+']');
+      const perspectiveOptions=camera.points.map((point,index)=>'x'+index+'=\''+point.x+'\':y'+index+'=\''+point.y+'\'').join(':');
+      filters.push('['+asset.inputIndex+':v:0]scale=w=\'max(2,round(('+camera.bw+')/2)*2)\':h=\'max(2,round(('+camera.bh+')/2)*2)\':eval=frame:flags=lanczos,format=rgba,'+colorChain+',perspective='+perspectiveOptions+':sense=destination:eval=frame,setsar=1,setpts=PTS-STARTPTS['+overlay+']');
      }else{
       filters.push('['+asset.inputIndex+':v:0]scale='+w+':'+h+':force_original_aspect_ratio=decrease,pad='+w+':'+h+':(ow-iw)/2:(oh-ih)/2:color=black@0,format=rgba,'+colorChain+',perspective=x0='+x0.toFixed(2)+':y0='+y0.toFixed(2)+':x1='+x1.toFixed(2)+':y1='+y1.toFixed(2)+':x2='+x2.toFixed(2)+':y2='+y2.toFixed(2)+':x3='+x3.toFixed(2)+':y3='+y3.toFixed(2)+':sense=destination,setsar=1,setpts=PTS-STARTPTS['+overlay+']');
      }
-     const overlayX=camera?"\\'"+camera.bx+"\\'":String(x),overlayY=camera?"\\'"+camera.by+"\\'":String(y);
+     const overlayX=camera?"\'"+camera.bx+"\'":String(x),overlayY=camera?"\'"+camera.by+"\'":String(y);
      let compositeBase=current;
      if(s.enabled===true&&Number(s.opacity)>0){
       const shadowCopy='ovshadowcopy'+i+'_'+effectIndex,shadow='ovshadow'+i+'_'+effectIndex,shadowed='ovshadowed'+i+'_'+effectIndex;
@@ -272,14 +272,14 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
       filters.push('['+overlay+']split=2[ovshadowbase'+i+'_'+effectIndex+']['+shadowCopy+']');
       let shadowChain='colorchannelmixer=rr=0:gg=0:bb=0:aa='+alpha;
       if(blur>0)shadowChain+=',gblur=sigma='+blur.toFixed(2);
-      const shadowX=camera?"\\'("+camera.bx+'+'+number(s.offsetX,8,-100,100)+")\\'":String(Math.round(x+number(s.offsetX,8,-100,100)));
-      const shadowY=camera?"\\'("+camera.by+'+'+number(s.offsetY,12,-100,100)+")\\'":String(Math.round(y+number(s.offsetY,12,-100,100)));
+      const shadowX=camera?"\'("+camera.bx+'+'+number(s.offsetX,8,-100,100)+")\'":String(Math.round(x+number(s.offsetX,8,-100,100)));
+      const shadowY=camera?"\'("+camera.by+'+'+number(s.offsetY,12,-100,100)+")\'":String(Math.round(y+number(s.offsetY,12,-100,100)));
       filters.push('['+shadowCopy+']'+shadowChain+'['+shadow+']');
-      filters.push('['+current+']['+shadow+']overlay=x='+shadowX+':y='+shadowY+':eval=frame:eof_action=pass:shortest=0:enable=\\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\\':['+shadowed+']');
+      filters.push('['+current+']['+shadow+']overlay=x='+shadowX+':y='+shadowY+':eval=frame:eof_action=pass:shortest=0:enable=\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\':['+shadowed+']');
       compositeBase=shadowed;
      }
      const objectLayer=s.enabled===true&&Number(s.opacity)>0?'ovshadowbase'+i+'_'+effectIndex:overlay;
-     filters.push('['+compositeBase+']['+objectLayer+']overlay=x='+overlayX+':y='+overlayY+':eval=frame:eof_action=pass:shortest=0:enable=\\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\\':['+next+']');
+     filters.push('['+compositeBase+']['+objectLayer+']overlay=x='+overlayX+':y='+overlayY+':eval=frame:eof_action=pass:shortest=0:enable=\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\':['+next+']');
     }
     current=next;
    }
