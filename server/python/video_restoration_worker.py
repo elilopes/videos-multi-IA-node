@@ -143,6 +143,106 @@ def prepare_dense_mask_sequence(mask_dir, sample_fps, video_info, output_dir):
     return dense_dir
 
 
+
+def analyze_scene(p, output):
+    import cv2
+    import numpy as np
+
+    video = require_file(p.get("videoPath"), "Vídeo")
+    cap = cv2.VideoCapture(str(video))
+    if not cap.isOpened():
+        fail("OpenCV não conseguiu abrir o vídeo para análise da cena.")
+    fps = float(cap.get(cv2.CAP_PROP_FPS) or 0)
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+    if fps <= 0 or total < 2 or width < 2 or height < 2:
+        cap.release()
+        fail("Metadados de vídeo insuficientes para estimar a câmera.")
+    sample_step = max(1, int(round(fps * 0.5)))
+    max_side = 960
+    scale = min(1.0, max_side / float(max(width, height)))
+    sample_width = max(2, int(round(width * scale)))
+    sample_height = max(2, int(round(height * scale)))
+    orb = cv2.ORB_create(nfeatures=1800, scaleFactor=1.2, nlevels=8)
+    matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
+    previous_gray = None
+    previous_keypoints = None
+    previous_descriptors = None
+    accumulated = np.eye(3, dtype=np.float64)
+    trajectory = []
+    light_samples = []
+    index = 0
+    reference_corners = np.float32([[[0, 0]], [[sample_width-1, 0]], [[sample_width-1, sample_height-1]], [[0, sample_height-1]]])
+    while index < total and len(trajectory) < 240:
+        cap.set(cv2.CAP_PROP_POS_FRAMES, index)
+        ok, frame = cap.read()
+        if not ok:
+            break
+        frame = cv2.resize(frame, (sample_width, sample_height), interpolation=cv2.INTER_AREA) if scale < 1 else frame
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
+        rgb_mean = frame.mean(axis=(0, 1))
+        light_samples.append({
+            "time": round(index / fps, 3),
+            "brightness": float(hsv[:, :, 2].mean() / 255.0),
+            "contrast": float(lab[:, :, 0].std() / 64.0),
+            "saturation": float(hsv[:, :, 1].mean() / 255.0),
+            "temperature": float((rgb_mean[2] - rgb_mean[0]) / 255.0)
+        })
+        keypoints, descriptors = orb.detectAndCompute(gray, None)
+        inliers = 0
+        matches_count = 0
+        if previous_gray is not None and descriptors is not None and previous_descriptors is not None and len(keypoints) >= 8 and len(previous_keypoints) >= 8:
+            pairs = matcher.knnMatch(previous_descriptors, descriptors, k=2)
+            good = [a for pair in pairs if len(pair) == 2 for a, b in [pair] if a.distance < 0.75 * b.distance]
+            matches_count = len(good)
+            if len(good) >= 8:
+                src = np.float32([previous_keypoints[m.queryIdx].pt for m in good]).reshape(-1, 1, 2)
+                dst = np.float32([keypoints[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
+                step_h, inlier_mask = cv2.findHomography(src, dst, cv2.RANSAC, 3.5)
+                if step_h is not None and inlier_mask is not None:
+                    inliers = int(inlier_mask.sum())
+                    accumulated = step_h @ accumulated
+        projected = cv2.perspectiveTransform(reference_corners, accumulated).reshape(4, 2)
+        normalized = [[round(float(point[0] / sample_width), 6), round(float(point[1] / sample_height), 6)] for point in projected]
+        trajectory.append({
+            "time": round(index / fps, 3),
+            "corners": normalized,
+            "inliers": inliers,
+            "matches": matches_count,
+            "confidence": round(min(1.0, inliers / max(12, matches_count)) if matches_count else 0.0, 3)
+        })
+        previous_gray = gray
+        previous_keypoints = keypoints
+        previous_descriptors = descriptors
+        index += sample_step
+    cap.release()
+    if len(trajectory) < 2:
+        fail("Não foi possível detectar pontos suficientes para rastrear a perspectiva da câmera.")
+    brightness = float(np.median([x["brightness"] for x in light_samples]))
+    contrast = float(np.median([x["contrast"] for x in light_samples]))
+    saturation = float(np.median([x["saturation"] for x in light_samples]))
+    temperature = float(np.median([x["temperature"] for x in light_samples]))
+    lighting = {
+        "brightness": round(max(-0.25, min(0.25, 0.5 - brightness)) * 1.5, 3),
+        "contrast": round(max(75, min(135, 100 + (0.42 - contrast) * 35)), 1),
+        "saturation": round(max(70, min(130, 100 + (0.45 - saturation) * 35)), 1),
+        "temperature": round(max(-0.25, min(0.25, -temperature)), 3),
+        "measured": {"brightness": round(brightness, 3), "contrast": round(contrast, 3), "saturation": round(saturation, 3), "temperature": round(temperature, 3)}
+    }
+    confidences = [x["confidence"] for x in trajectory[1:] if x["matches"]]
+    return {
+        "component": "opencv-scene-analysis",
+        "operation": "camera-perspective-and-lighting-estimation",
+        "video": {"width": width, "height": height, "fps": fps, "frameCount": total, "durationSeconds": round(total / fps, 3)},
+        "geometry": {"type": "dominant-planar-homography", "trajectory": trajectory, "confidence": round(float(np.median(confidences)) if confidences else 0.0, 3), "limitations": "Estimativa 2D do plano dominante; não representa reconstrução métrica 3D nem separa objetos móveis do fundo em todas as cenas."},
+        "lighting": lighting,
+        "requiresUserApproval": True,
+        "samples": len(trajectory)
+    }
+
 def sam2_track(p, source, weights, output):
     import numpy as np
     from PIL import Image
@@ -315,7 +415,9 @@ def main():
         fail("Componente de restauração desconhecido.")
     if not is_relative_to(source, (root / "sources").resolve()) or not is_relative_to(weights, (root / "weights").resolve()):
         fail("Caminho do componente inválido.")
-    if component == "sam2":
+    if component == "sam2" and p.get("operation") == "analyze-scene":
+        result = analyze_scene(p, output)
+    elif component == "sam2":
         result = sam2_track(p, source, weights, output)
     elif component == "propainter":
         result = run_propainter(p, source, weights, output)
