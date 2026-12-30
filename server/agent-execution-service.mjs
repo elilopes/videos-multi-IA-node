@@ -337,7 +337,7 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
   }catch(error){
    const failedCall=(execution.calls||[]).find(item=>item.callId===call.callId);
    if(failedCall?.status==='uncertain'){
-    execution.status=hasPendingApprovals(execution)?'pending_approval':'interrupted';
+    execution.status=controller.signal.aborted||execution.status==='cancelled'?'cancelled':(hasPendingApprovals(execution)?'pending_approval':'interrupted');
     execution.resumable=false;execution.error='A execução da ferramenta foi interrompida e exige reconciliação antes de continuar.';
    }else{
     execution.status='failed';execution.error=safeError(error);
