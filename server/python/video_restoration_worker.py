@@ -70,13 +70,20 @@ def video_stream_info(video):
     ffprobe = shutil.which("ffprobe")
     if not ffprobe:
         fail("FFprobe não encontrado no PATH; a reconstrução temporal exige FFprobe.")
-    result = run_checked([ffprobe, "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=width,height,avg_frame_rate,nb_read_frames,duration", "-of", "json", str(video)], video.parent, timeout=3600)
+    result = run_checked([ffprobe, "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=width,height,avg_frame_rate,r_frame_rate,nb_read_frames,duration", "-of", "json", str(video)], video.parent, timeout=3600)
     try:
         stream = json.loads(result.stdout)["streams"][0]
-        numerator, denominator = stream["avg_frame_rate"].split("/")
-        fps = float(numerator) / max(1.0, float(denominator))
+        rate = stream.get("avg_frame_rate") or stream.get("r_frame_rate") or "0/0"
+        numerator, denominator = rate.split("/")
+        fps = float(numerator) / float(denominator) if float(denominator) else 0.0
+        if fps <= 0:
+            numerator, denominator = str(stream.get("r_frame_rate") or "0/0").split("/")
+            fps = float(numerator) / float(denominator) if float(denominator) else 0.0
         width, height = int(stream["width"]), int(stream["height"])
-        count = int(stream.get("nb_read_frames") or 0)
+        try:
+            count = int(stream.get("nb_read_frames") or 0)
+        except (TypeError, ValueError):
+            count = 0
         if count <= 0:
             count = int(float(stream.get("duration") or 0) * fps + 0.5)
     except Exception:
