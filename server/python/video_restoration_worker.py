@@ -96,7 +96,7 @@ def prepare_dense_mask_sequence(mask_dir, sample_fps, video_info, output_dir):
     for file in mask_dir.iterdir():
         if not file.is_file() or file.suffix.lower() not in (".png", ".jpg", ".jpeg"):
             continue
-        match = re.search(r"(\\d+)", file.stem)
+        match = re.search(r"(\d+)", file.stem)
         if match:
             indexed[int(match.group(1))] = file
     if len(indexed) < 2:
