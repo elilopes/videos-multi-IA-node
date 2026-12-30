@@ -251,7 +251,7 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
   const outputDir=path.join(DATA,'outputs');await fs.mkdir(outputDir,{recursive:true});
   const runStamp=Date.now();
   const payloadFile=path.join(outputDir,'native-input-'+modelId+'-'+runStamp+'.json');
-  const output=path.join(outputDir,(input.validationTest?'validation-':'')+modelId+'-'+runStamp+'.mp4');
+  let output=path.join(outputDir,(input.validationTest?'validation-':'')+modelId+'-'+runStamp+'.mp4');
   const reservationId='native-video:'+modelId+':'+runStamp;
   const knownWeightBytes=Number(check.weights?.checksumResults?.reduce((sum,item)=>sum+Number(item.sizeBytes||0),0)||0);
   if(resourceManager){
@@ -271,6 +271,19 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
   }finally{
    await fs.unlink(payloadFile).catch(()=>{});
    resourceManager?.release(reservationId);
+  }
+  if(String(input.resolution||'').toLowerCase()==='240p'){
+   const ratioParts=String(input.aspectRatio||'16:9').split(':').map(Number);
+   const ratio=ratioParts.length===2&&ratioParts.every(value=>Number.isFinite(value)&&value>0)?ratioParts[0]/ratioParts[1]:16/9;
+   const even=value=>Math.max(2,Math.round(value/2)*2);
+   const targetWidth=ratio>=1?even(240*ratio):240;
+   const targetHeight=ratio>=1?240:even(240/ratio);
+   const lowResolutionPath=output.replace(/\\.mp4$/i,'-240p.mp4');
+   await run(process.env.FFMPEG_PATH||'ffmpeg',['-hide_banner','-loglevel','error','-y','-i',output,'-map','0:v:0','-map','0:a?','-vf','scale='+targetWidth+':'+targetHeight+':force_original_aspect_ratio=decrease:flags=lanczos,pad='+targetWidth+':'+targetHeight+':(ow-iw)/2:(oh-ih)/2:color=black,setsar=1','-c:v','libx264','-preset','veryfast','-crf','28','-pix_fmt','yuv420p','-c:a','aac','-b:a','96k','-movflags','+faststart',lowResolutionPath]);
+   const lowStat=await fs.stat(lowResolutionPath);
+   if(lowStat.size<1024)throw Object.assign(new Error('A conversão 240p terminou sem produzir um vídeo válido.'),{status:422});
+   await fs.unlink(output).catch(()=>{});
+   output=lowResolutionPath;
   }
   await fs.access(output);
   return publishGenerated({id:'local-'+runStamp,status:'succeeded',resultUrl:'/api/local/videos/'+path.basename(output),resultStorageUri:output,providerId:'local',model:modelId},input,output);
