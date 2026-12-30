@@ -69,7 +69,7 @@ export function createResourceManager({
     if (sample.pressure.level === lastPressure) return;
     const previous = lastPressure;
     lastPressure = sample.pressure.level;
-    await onPressure({ level: lastPressure, previous, sample }).catch(() => {});
+    await Promise.resolve().then(() => onPressure({ level: lastPressure, previous, sample })).catch(() => {});
   }
   const withLock = fn => {
     const run = lockChain.then(fn, fn);
