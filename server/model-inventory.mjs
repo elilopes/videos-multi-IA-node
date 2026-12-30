@@ -154,6 +154,11 @@ export function createModelInventoryService({
 
       const spec = getModelCompatibility(model.id);
       const isNativeOnly = Boolean(spec?.native && !spec?.runtime?.includes('diffusers'));
+      let nativePythonProfile = null;
+      if (isNativeOnly && pythonRuntimeManager?.getProfile) {
+        try { nativePythonProfile = await pythonRuntimeManager.getProfile('native-' + model.id); }
+        catch (error) { errors.push({ runtime: 'native', scope: 'python-profile', modelId: model.id, error: error.message }); }
+      }
       const modelRuntime = isNativeOnly ? 'native' : 'diffusers';
       const hostCompat = spec
         ? evaluateHostCompatibility({
@@ -234,7 +239,10 @@ export function createModelInventoryService({
         partialFileCount: partialFiles.length,
         hasConfig,
         dependencies: isNativeOnly
-          ? [{ name: 'python-profile', required: true, available: false, version: spec?.minPython || null, note: 'Consulte /api/local-ai/status para inspecionar o perfil nativo.' }]
+          ? [
+              { name: 'python', required: true, available: Boolean(nativePythonProfile?.pythonPath), version: nativePythonProfile?.pythonVersion || spec?.minPython || null },
+              ...['torch','torchvision','diffusers','transformers','accelerate','safetensors','peft'].map(name => ({ name, required: ['torch','torchvision','diffusers','transformers','accelerate','safetensors'].includes(name), available: Boolean(nativePythonProfile?.modules?.[name]), version: nativePythonProfile?.modules?.[name] ? (nativePythonProfile?.versions?.[name] || null) : null })),
+            ]
           : diffusersDeps,
         integrity,
         checksumChecked,
@@ -250,7 +258,8 @@ export function createModelInventoryService({
           requiresCuda: Boolean(spec?.requiresCuda),
           linuxOnly: Boolean(spec?.linuxOnly),
           auxComponents: spec?.auxComponents || [],
-          homologationStatus: spec?.homologationStatus || 'unverified',
+          homologationStatus: isNativeOnly ? (nativePythonProfile?.validation?.ok ? 'dependencies-validated' : 'unverified') : (spec?.homologationStatus || 'unverified'),
+          dependencyValidation: isNativeOnly ? (nativePythonProfile?.validation || null) : null,
           hostCompatible: hostCompat ? hostCompat.compatible : null,
           issues: hostCompat?.issues || [],
           warnings: hostCompat?.warnings || [],
