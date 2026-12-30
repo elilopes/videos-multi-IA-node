@@ -310,6 +310,15 @@ export async function runConcurrencyStressSuite({
           durationSeconds: 1,
         });
         releaseGate();
+        // Shutdown preserves queued jobs for recovery; this stage verifies drainage.
+        const drainDeadline = Date.now() + 2000;
+        while (Date.now() < drainDeadline) {
+          const snapshot = orch1.list();
+          const queuedDone = snapshot.find(j => j.id === queuedWhileFull.jobs[0].id)?.status === 'succeeded';
+          const heldDone = snapshot.find(j => j.id === holdEnqueued.jobs[0].id)?.status === 'succeeded';
+          if (queuedDone && heldDone) break;
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }
         await orch1.close();
 
         const cancelledJob = orch1.list().find(j => j.id === cancelEnqueued.jobs[0].id);
