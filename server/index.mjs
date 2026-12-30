@@ -2229,7 +2229,7 @@ server.headersTimeout = 60 * 1000;
         if(approvedIds.length<2||approvedIds.length>20000||approvedIds.some(id=>typeof id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(id))||new Set(approvedIds).size!==approvedIds.length)throw Object.assign(new Error('Aprovação inválida: selecione entre 2 e 20.000 máscaras únicas.'),{status:422});
         const approvedSet=new Set(approvedIds);
         const masks=records.filter(item=>item?.artifactType==='segmentation-mask'&&item?.sourceVideoAssetId===sourceAssetId&&item?.maskSequenceId===maskSequenceId&&approvedSet.has(item.id)).sort((a,b)=>Number(a.frameIndex)-Number(b.frameIndex));
-        if(masks.length!==approvedIds.length||masks.some((item,index)=>index>0&&Number(item.frameIndex)<=Number(masks[index-1].frameIndex)))throw Object.assign(new Error('Uma ou mais máscaras aprovadas não pertencem a esta sequência ou possuem quadros duplicados.'),{status:422});
+        if(masks.length!==approvedIds.length||masks.some((item,index)=>!Number.isSafeInteger(Number(item.frameIndex))||Number(item.frameIndex)<0||index>0&&Number(item.frameIndex)<=Number(masks[index-1].frameIndex)))throw Object.assign(new Error('Uma ou mais máscaras aprovadas não pertencem a esta sequência ou possuem índices de quadro inválidos/duplicados.'),{status:422});
         const source=await objectStorage.get(projectId,sourceAssetId);
         workDirectory=path.join(videoRestorationRuntime.root,'.runtime-inputs','inpaint-'+randomBytes(12).toString('hex'));
         const maskDirectory=path.join(workDirectory,'masks');
