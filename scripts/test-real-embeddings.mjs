@@ -46,5 +46,6 @@ const searchResponse = await fetch(base + '/api/project-data/search?projectId=' 
 const search = await searchResponse.json().catch(() => ({}));
 assert.equal(searchResponse.ok, true, 'Busca semântica real falhou: ' + (search.error || searchResponse.status));
 assert.equal(search.vectorAvailable, true, 'A busca não utilizou vetores do checkpoint ativo.');
-assert.ok(['hybrid-semantic-rerank', 'lexical-rerank-fallback'].includes(search.strategy));
-console.log(JSON.stringify({ engine, model, dimensions, positiveSimilarity: positiveScore, negativeSimilarity: negativeScore, indexedChunks: reindex.stats.chunks, searchStrategy: search.strategy, vectorAvailable: search.vectorAvailable }, null, 2));
+assert.equal(search.strategy, 'hybrid-semantic-rerank', 'A homologação real não aceita fallback lexical como inferência semântica.');
+assert.ok(search.total > 0, 'A consulta semântica real não retornou candidatos.');
+console.log(JSON.stringify({ engine, model, dimensions, positiveSimilarity: positiveScore, negativeSimilarity: negativeScore, indexedChunks: reindex.stats.chunks, searchStrategy: search.strategy, vectorAvailable: search.vectorAvailable, resultCount: search.results?.length || 0 }, null, 2));
