@@ -8,7 +8,7 @@ type VisualEditItem = {
  perspective?:{tlx:number;tly:number;trx:number;try:number;brx:number;bry:number;blx:number;bly:number};
  lighting?:{brightness:number;contrast:number;saturation:number;temperature:number};
  shadow?:{enabled:boolean;opacity:number;blur:number;offsetX:number;offsetY:number};
- cameraTrack?:Array<{time:number;corners:number[][];confidence:number;homography:number[]}>; cameraTrackApproved?:boolean;
+ cameraTrack?:Array<{time:number;corners:number[][];confidence:number;homography:number[]}>; cameraTrackApproved?:boolean; cameraTrackSourceSize?:{width:number;height:number};
 };
 const field:React.CSSProperties={display:'grid',gap:4,fontSize:12};
 const inputStyle:React.CSSProperties={width:'100%',padding:7,borderRadius:8,border:'1px solid var(--border,#444)',background:'var(--panel,#171717)',color:'inherit'};
@@ -59,7 +59,7 @@ export default function VideoObjectInsertionPanel({project,clips=[],visualEdits=
    const safeW=Math.max(2,Math.min(100-safeX,Number(width)||20)),safeH=Math.max(2,Math.min(100-safeY,Number(height)||20));
    const safeStart=Math.max(0,Math.min(selectedClip.duration-.1,Number(localStart)||0));
    const safeDuration=Math.max(.1,Math.min(selectedClip.duration-safeStart,Number(duration)||selectedClip.duration));
-   const cameraTrack=approvedAnalysis?.geometry?.trajectory?.filter((_:any,index:number,all:any[])=>index%Math.max(1,Math.ceil(all.length/60))===0||index===all.length-1).map((frame:any)=>({time:Number(frame.time)||0,corners:Array.isArray(frame.corners)?frame.corners.map((point:number[])=>[Number(point[0]),Number(point[1])]):[],confidence:Number(frame.confidence)||0,homography:Array.isArray(frame.homography)?frame.homography.map(Number):[]})).filter((frame:any)=>frame.corners.length===4&&frame.homography.length===9);\n   await onAddVisualEdit({id:makeId(),kind:'overlay',clipId:selectedClip.id,videoId:selectedClip.videoId,assetId,startAt:selectedClip.startOffset+safeStart,duration:safeDuration,x:safeX,y:safeY,width:safeW,height:safeH,strength:1,perspective:{...perspective},lighting:{...lighting},shadow:{...shadow},...(approvedAnalysis&&cameraTrack.length>=2?{cameraTrack,cameraTrackApproved:true}: {})});
+   const cameraTrack=approvedAnalysis?.geometry?.trajectory?.filter((_:any,index:number,all:any[])=>index%Math.max(1,Math.ceil(all.length/60))===0||index===all.length-1).map((frame:any)=>({time:Number(frame.time)||0,corners:Array.isArray(frame.corners)?frame.corners.map((point:number[])=>[Number(point[0]),Number(point[1])]):[],confidence:Number(frame.confidence)||0,homography:Array.isArray(frame.homography)?frame.homography.map(Number):[]})).filter((frame:any)=>frame.corners.length===4&&frame.homography.length===9);\n   await onAddVisualEdit({id:makeId(),kind:'overlay',clipId:selectedClip.id,videoId:selectedClip.videoId,assetId,startAt:selectedClip.startOffset+safeStart,duration:safeDuration,x:safeX,y:safeY,width:safeW,height:safeH,strength:1,perspective:{...perspective},lighting:{...lighting},shadow:{...shadow},...(approvedAnalysis&&cameraTrack.length>=2?{cameraTrack,cameraTrackApproved:true,cameraTrackSourceSize:{width:Number(approvedAnalysis.video?.width)||0,height:Number(approvedAnalysis.video?.height)||0}}: {})});
    onNotice?.('Objeto inserido na trilha de efeitos visuais. Perspectiva, iluminação e sombra serão aplicadas na prévia renderizada/exportação.');
   }catch(error){onNotice?.('Falha ao inserir imagem: '+(error instanceof Error?error.message:String(error)));}
   finally{setBusy(false);}
