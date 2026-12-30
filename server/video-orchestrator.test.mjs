@@ -342,10 +342,13 @@ test('orchestrator shutdown does not wait forever for queued jobs blocked by acc
   while(orchestrator.list().filter(job=>job.status==='submitted').length!==1&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,10));
   assert.equal(orchestrator.list().filter(job=>job.status==='submitted').length,1);
   assert.equal(orchestrator.list().filter(job=>job.status==='queued').length,1);
-  await Promise.race([
-   orchestrator.close(),
-   new Promise((_,reject)=>setTimeout(()=>reject(new Error('orchestrator shutdown remained blocked by a queued job')),1000))
-  ]);
+  let timeout;
+  try{
+   await Promise.race([
+    orchestrator.close(),
+    new Promise((_,reject)=>{timeout=setTimeout(()=>reject(new Error('orchestrator shutdown remained blocked by a queued job')),1000);timeout.unref?.();})
+   ]);
+  }finally{clearTimeout(timeout);}
   orchestrator=null;
  }finally{
   await orchestrator?.close();
