@@ -1,71 +1,237 @@
 /**
- * Converts legacy workflow JSON into the MultiAI internal graph format.
- * It never contacts, starts, downloads, or requires workflow legado.
+ * Converts external workflow JSON to the MultiAI graph format.
+ * Imported nodes are executable only when a registered native implementation
+ * and an explicit source-schema adapter both exist.
  */
 import { createWorkflow, WORKFLOW_FORMAT, WORKFLOW_VERSION } from './workflow-engine.mjs';
 
-const NODE_MAP={
- CheckpointLoaderSimple:'model.checkpoint.load',
- UNETLoader:'model.unet.load',
- VAELoader:'model.vae.load',
- LoraLoader:'model.lora.apply',
- CLIPTextEncode:'text.encode',
- EmptyLatentImage:'latent.empty',
- KSampler:'sampling.k_sampler',
- VAEDecode:'image.vae.decode',
- LoadImage:'image.load',
- SaveImage:'image.save',
- ImageScale:'image.scale',
- ImageUpscaleWithModel:'image.upscale',
- ControlNetLoader:'controlnet.load',
- ControlNetApply:'controlnet.apply',
-};
-const safeId=value=>String(value).replace(/[^A-Za-z0-9_-]/g,'_').slice(0,128)||'node';
-const unsupported=(type)=>({status:'unsupported',executable:false,sourceType:type,reason:'Este tipo de nó ainda não possui implementação nativa validada no MultiAI.'});
+const NODE_ADAPTERS = Object.freeze({
+  CheckpointLoaderSimple: {
+    type: 'model.checkpoint.load',
+    inputs: { ckpt_name: 'model', model: 'model', modelId: 'modelId' },
+    outputs: { MODEL: 'model', model: 'model', 0: 'model' },
+  },
+  VAELoader: {
+    type: 'model.vae.load',
+    inputs: { vae_name: 'vae', vae: 'vae' },
+    outputs: { VAE: 'vae', vae: 'vae', 0: 'vae' },
+  },
+  LoraLoader: {
+    type: 'model.lora.apply',
+    inputs: { lora_name: 'lora', lora: 'lora', strength_model: 'scale', scale: 'scale', model: 'model' },
+    outputs: { MODEL: 'pipeline', model: 'pipeline', pipeline: 'pipeline', 0: 'pipeline' },
+  },
+  CLIPTextEncode: {
+    type: 'conditioning.prompt',
+    inputs: { text: 'text' },
+    outputs: { CONDITIONING: 'prompt', prompt: 'prompt', 0: 'prompt' },
+  },
+  LoadImage: {
+    type: 'image.load',
+    inputs: { image: 'path', path: 'path' },
+    outputs: { IMAGE: 'image', image: 'image', 0: 'image' },
+  },
+  ImageScale: {
+    type: 'image.transform',
+    inputs: { image: 'image', width: 'width', height: 'height' },
+    outputs: { IMAGE: 'image', image: 'image', 0: 'image' },
+  },
+  ControlNetLoader: {
+    type: 'model.controlnet.load',
+    inputs: { control_net_name: 'controlnet', controlnet: 'controlnet', adapter: 'adapter' },
+    outputs: { CONTROL_NET: 'controlnet', controlnet: 'controlnet', 0: 'controlnet' },
+  },
+});
 
-export function convertWorkflowForImport(input,{name='Imported workflow'}={}) {
-  let source=input;
-  if(typeof source==='string'){try{source=JSON.parse(source);}catch{throw new Error('JSON do workflow inválido.');}}
-  if(!source||typeof source!=='object'||Array.isArray(source)) throw new Error('Workflow de origem precisa ser um objeto JSON.');
-  if(source.format===WORKFLOW_FORMAT&&source.version===WORKFLOW_VERSION) return {workflow:source,report:{source:'multiai',converted:0,unsupported:[],warnings:[]}};
-  const apiPrompt=source.prompt&&typeof source.prompt==='object'&&!Array.isArray(source.prompt);
-  const graphNodes=apiPrompt?source.prompt:source;
-  const nodes=Array.isArray(graphNodes.nodes)?graphNodes.nodes:Object.entries(graphNodes).filter(([,v])=>v&&typeof v==='object'&&v.class_type).map(([id,v])=>({id,...v}));
-  if(!nodes.length) throw new Error('Nenhum nó reconhecido no JSON de origem.');
-  const converted=[];const unsupportedNodes=[];const warnings=[];
-  const normalized=nodes.map((node,index)=>{
-    const sourceType=String(node.type||node.class_type||node.classType||'Unknown');
-    const mapped=NODE_MAP[sourceType];
-    const id=safeId(node.id??index);
-    const inputs={...(node.inputs||{})};
-    if(Array.isArray(node.widgets_values)) inputs.widgetsValues=node.widgets_values;
-    const item={id,type:mapped||'import.unsupported',label:sourceType,inputs,metadata:{source:'external-graph-json',sourceNodeId:String(node.id??index),sourceType}};
-    // Mapping identifies a planned native equivalent, not an implementation.
-    // Until a tested adapter is registered, every imported node stays non-executable.
-    Object.assign(item,unsupported(sourceType));
-    if(mapped) converted.push({id,sourceType,targetType:mapped,status:'mapped-not-implemented'});
-    unsupportedNodes.push({id,sourceType,targetType:mapped||null});
+const safeId = value => String(value).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 128) || 'node';
+const own = (value, key) => Object.prototype.hasOwnProperty.call(value || {}, key);
+
+function sourceInputName(node, slot) {
+  if (Array.isArray(node.inputs)) return node.inputs[Number(slot)]?.name || null;
+  if (node.inputs && typeof node.inputs === 'object') return Object.keys(node.inputs)[Number(slot)] || null;
+  return null;
+}
+function sourceOutputName(node, slot) {
+  if (Array.isArray(node.outputs)) return node.outputs[Number(slot)]?.name || null;
+  return String(slot);
+}
+function readWidgetInputs(node) {
+  if (!Array.isArray(node.inputs)) return { ...(node.inputs || {}) };
+  const values = {};
+  for (const input of node.inputs) {
+    if (!input || typeof input !== 'object' || !input.name) continue;
+    if (own(input, 'value')) values[input.name] = input.value;
+  }
+  const widgets = Array.isArray(node.widgets_values) ? node.widgets_values : [];
+  let widgetIndex = 0;
+  for (const input of node.inputs) {
+    if (!input || typeof input !== 'object' || !input.name || !input.widget) continue;
+    if (widgetIndex < widgets.length && values[input.name] === undefined) values[input.name] = widgets[widgetIndex];
+    widgetIndex++;
+  }
+  return values;
+}
+function mapInputs(sourceType, rawInputs) {
+  const adapter = NODE_ADAPTERS[sourceType];
+  const mapped = {};
+  const ignored = [];
+  for (const [name, value] of Object.entries(rawInputs)) {
+    if (Array.isArray(value) && value.length === 2 && (typeof value[0] === 'string' || typeof value[0] === 'number')) continue;
+    const target = adapter?.inputs?.[name];
+    if (target) mapped[target] = value;
+    else if (value !== undefined && value !== null) ignored.push(name);
+  }
+  return { inputs: mapped, ignored };
+}
+
+export function convertWorkflowForImport(input, { name = 'Imported workflow', nodeTypes = {} } = {}) {
+  let source = input;
+  if (typeof source === 'string') {
+    try { source = JSON.parse(source); } catch { throw new Error('JSON do workflow inválido.'); }
+  }
+  if (!source || typeof source !== 'object' || Array.isArray(source)) throw new Error('Workflow de origem precisa ser um objeto JSON.');
+  if (source.format === WORKFLOW_FORMAT && source.version === WORKFLOW_VERSION) {
+    return { workflow: source, report: { source: 'multiai', converted: 0, unsupported: [], warnings: [], canExecute: true } };
+  }
+
+  const apiPrompt = source.prompt && typeof source.prompt === 'object' && !Array.isArray(source.prompt);
+  const graphNodes = apiPrompt ? source.prompt : source;
+  const nodes = Array.isArray(graphNodes.nodes)
+    ? graphNodes.nodes
+    : Object.entries(graphNodes).filter(([, value]) => value && typeof value === 'object' && value.class_type).map(([id, value]) => ({ id, ...value }));
+  if (!nodes.length) throw new Error('Nenhum nó reconhecido no JSON de origem.');
+
+  const warnings = [];
+  const sourceById = new Map();
+  const sourceTypeById = new Map();
+  const idBySource = new Map();
+  nodes.forEach((node, index) => {
+    const sourceId = String(node.id ?? index);
+    const id = safeId(sourceId);
+    sourceById.set(sourceId, node);
+    sourceTypeById.set(sourceId, String(node.type || node.class_type || node.classType || 'Unknown'));
+    idBySource.set(sourceId, id);
+  });
+
+  const unsupportedNodes = [];
+  const converted = [];
+  const normalized = nodes.map((node, index) => {
+    const sourceId = String(node.id ?? index);
+    const sourceType = sourceTypeById.get(sourceId);
+    const adapter = NODE_ADAPTERS[sourceType];
+    const targetType = adapter?.type || null;
+    const spec = targetType ? nodeTypes[targetType] : null;
+    const rawInputs = readWidgetInputs(node);
+    const mapped = mapInputs(sourceType, rawInputs);
+    const id = idBySource.get(sourceId);
+    const reasons = [];
+
+    if (!adapter) reasons.push('Não existe adaptador de conversão para este tipo de nó.');
+    else if (!spec || typeof spec.execute !== 'function') reasons.push('O operador equivalente não está registrado no runtime nativo.');
+    for (const inputName of mapped.ignored) reasons.push('Entrada de origem sem mapeamento nativo: ' + inputName + '.');
+    if (spec) {
+      for (const [inputName, value] of Object.entries(mapped.inputs)) {
+        const definition = spec.inputs?.[inputName];
+        if (!definition) reasons.push('O operador nativo não aceita a entrada ' + inputName + '.');
+        else if (definition.type && !matchesInputType(value, definition.type)) reasons.push('A entrada ' + inputName + ' possui tipo incompatível.');
+      }
+    }
+
+    const item = {
+      id,
+      type: spec && adapter ? targetType : 'import.unsupported',
+      label: sourceType,
+      inputs: mapped.inputs,
+      metadata: { source: 'external-graph-json', sourceNodeId: sourceId, sourceType, ...(targetType ? { proposedTargetType: targetType } : {}) },
+    };
+    if (reasons.length) {
+      Object.assign(item, { status: 'unsupported', executable: false, reason: reasons.join(' ') });
+      unsupportedNodes.push({ id, sourceType, targetType, reason: item.reason });
+    } else {
+      item.metadata = { ...item.metadata, importStatus: 'adapted' };
+      converted.push({ id, sourceType, targetType, status: 'adapted' });
+    }
     return item;
   });
-  const edges=[];
-  if(Array.isArray(graphNodes.links)){
-    for(const link of graphNodes.links){
-      if(!Array.isArray(link)||link.length<5) {warnings.push('Conexão malformada ignorada.');continue;}
-      const [linkId,from,fromSlot,to,toSlot]=link;
-      edges.push({id:String(linkId),from:{node:safeId(from),port:String(fromSlot)},to:{node:safeId(to),port:String(toSlot)}});
+
+  const rawEdges = [];
+  if (Array.isArray(graphNodes.links)) {
+    for (const link of graphNodes.links) {
+      if (!Array.isArray(link) || link.length < 5) {
+        warnings.push('Conexão malformada ignorada.');
+        continue;
+      }
+      const [linkId, from, fromSlot, to, toSlot] = link;
+      rawEdges.push({ id: String(linkId), fromSource: String(from), fromSlot, toSource: String(to), toSlot });
     }
-  } else if(apiPrompt){
-    for(const node of nodes){
-      const target=safeId(node.id);
-      for(const [port,value] of Object.entries(node.inputs||{})){
-        if(Array.isArray(value)&&value.length===2) edges.push({id:target+'-'+port,from:{node:safeId(value[0]),port:String(value[1])},to:{node:target,port}});
+  } else if (apiPrompt) {
+    for (const [targetSourceId, node] of Object.entries(graphNodes)) {
+      for (const [inputName, value] of Object.entries(node.inputs || {})) {
+        if (Array.isArray(value) && value.length === 2) {
+          rawEdges.push({ id: safeId(targetSourceId) + '-' + inputName, fromSource: String(value[0]), fromSlot: value[1], toSource: targetSourceId, toSlot: inputName });
+        }
       }
     }
   } else warnings.push('O JSON não contém links; conexões não puderam ser reconstruídas.');
-  const ids=new Set(normalized.map(node=>node.id));
-  const validEdges=edges.filter(edge=>ids.has(edge.from.node)&&ids.has(edge.to.node));
-  if(validEdges.length!==edges.length) warnings.push((edges.length-validEdges.length)+' conexão(ões) inválida(s) foram descartadas.');
-  const workflow=createWorkflow({name, nodes:normalized, edges:validEdges, outputs:[]});
-  workflow.metadata={importedFrom:'external-graph-json',importedAt:new Date().toISOString(),sourceVersion:source.version||null};
-  return {workflow,report:{source:'external-graph-json',converted:converted.length,unsupported:unsupportedNodes,warnings,canExecute:false}};
+
+  const edges = [];
+  for (const edge of rawEdges) {
+    const sourceNode = sourceById.get(edge.fromSource);
+    const targetNode = sourceById.get(edge.toSource);
+    const sourceType = sourceTypeById.get(edge.fromSource);
+    const targetType = sourceTypeById.get(edge.toSource);
+    const sourceAdapter = NODE_ADAPTERS[sourceType];
+    const targetAdapter = NODE_ADAPTERS[targetType];
+    const sourcePortName = apiPrompt ? String(edge.fromSlot) : sourceOutputName(sourceNode || {}, edge.fromSlot);
+    const targetPortName = apiPrompt ? String(edge.toSlot) : sourceInputName(targetNode || {}, edge.toSlot);
+    const fromPort = sourceAdapter?.outputs?.[sourcePortName] ?? sourceAdapter?.outputs?.[String(edge.fromSlot)];
+    const toPort = targetAdapter?.inputs?.[targetPortName ?? String(edge.toSlot)];
+    const sourceItem = normalized.find(item => item.id === idBySource.get(edge.fromSource));
+    const targetItem = normalized.find(item => item.id === idBySource.get(edge.toSource));
+    if (!sourceNode || !targetNode || !fromPort || !toPort || sourceItem?.executable === false || targetItem?.executable === false) {
+      const reason = !fromPort ? 'porta de saída não compatível' : !toPort ? 'porta de entrada não compatível' : 'nó conectado não executável';
+      warnings.push('Conexão ' + edge.id + ' não foi importada: ' + reason + '.');
+      if (sourceItem && sourceItem.status !== 'unsupported') {
+        sourceItem.status = 'unsupported'; sourceItem.executable = false; sourceItem.reason = 'Conexão de origem não compatível.';
+        unsupportedNodes.push({ id: sourceItem.id, sourceType, targetType: sourceAdapter?.type || null, reason: sourceItem.reason });
+      }
+      if (targetItem && targetItem.status !== 'unsupported') {
+        targetItem.status = 'unsupported'; targetItem.executable = false; targetItem.reason = 'Conexão de destino não compatível.';
+        unsupportedNodes.push({ id: targetItem.id, sourceType: targetType, targetType: targetAdapter?.type || null, reason: targetItem.reason });
+      }
+      continue;
+    }
+    edges.push({
+      id: safeId(edge.id),
+      from: { node: idBySource.get(edge.fromSource), port: fromPort },
+      to: { node: idBySource.get(edge.toSource), port: toPort },
+    });
+  }
+
+  // Re-check edges after compatibility propagation so no edge targets a blocked node.
+  const executableIds = new Set(normalized.filter(node => node.executable !== false).map(node => node.id));
+  const validEdges = edges.filter(edge => executableIds.has(edge.from.node) && executableIds.has(edge.to.node));
+  const workflow = createWorkflow({ name, nodes: normalized, edges: validEdges, outputs: [] });
+  workflow.metadata = { importedFrom: 'external-graph-json', importedAt: new Date().toISOString(), sourceVersion: source.version || null };
+  const uniqueUnsupported = [...new Map(unsupportedNodes.map(item => [item.id, item])).values()];
+  return {
+    workflow,
+    report: {
+      source: 'external-graph-json',
+      converted: converted.filter(item => executableIds.has(item.id)).length,
+      unsupported: uniqueUnsupported,
+      warnings,
+      canExecute: uniqueUnsupported.length === 0 && normalized.length > 0,
+    },
+  };
+}
+
+function matchesInputType(value, declared) {
+  const types = Array.isArray(declared) ? declared : [declared];
+  return types.some(type => type === 'any' || type === 'null' && value === null ||
+    type === 'array' && Array.isArray(value) ||
+    type === 'object' && value !== null && typeof value === 'object' && !Array.isArray(value) ||
+    type === 'number' && typeof value === 'number' && Number.isFinite(value) ||
+    type === 'integer' && Number.isSafeInteger(value) ||
+    typeof value === type);
 }
