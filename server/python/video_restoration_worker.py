@@ -273,6 +273,8 @@ def run_propainter(p, source, weights, output):
     result_info = video_stream_info(muxed)
     if result_info["frameCount"] < 2:
         fail("O vídeo reconstruído não passou na verificação mínima de quadros.")
+    if result_info["frameCount"] != info["frameCount"] or result_info["width"] != info["width"] or result_info["height"] != info["height"] or abs(result_info["fps"] - info["fps"]) > 0.1:
+        fail("A validação temporal falhou: o vídeo reconstruído não preservou contagem de quadros, resolução e FPS do original.")
     return {"component": "propainter", "operation": "video-inpainting", "path": str(muxed), "outputDirectory": str(out), "sizeBytes": muxed.stat().st_size, "frameCount": result_info["frameCount"], "fps": result_info["fps"], "width": result_info["width"], "height": result_info["height"]}
 
 def run_e2fgvi(p, source, weights, output):
