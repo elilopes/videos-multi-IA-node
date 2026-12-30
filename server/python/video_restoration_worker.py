@@ -93,9 +93,11 @@ def video_stream_info(video):
     return {"fps": fps, "width": width, "height": height, "frameCount": count}
 
 
-def prepare_dense_mask_sequence(mask_dir, sample_fps, video_info, output_dir):
+def prepare_dense_mask_sequence(mask_dir, sample_fps, video_info, output_dir, video_path=None):
+    import cv2
     import numpy as np
     from PIL import Image
+    from bisect import bisect_left
 
     if not mask_dir.is_dir():
         fail("A sequência de máscaras aprovada não foi encontrada.")
@@ -103,7 +105,7 @@ def prepare_dense_mask_sequence(mask_dir, sample_fps, video_info, output_dir):
     for file in mask_dir.iterdir():
         if not file.is_file() or file.suffix.lower() not in (".png", ".jpg", ".jpeg"):
             continue
-        match = re.search(r"(\d+)", file.stem)
+        match = re.search(r"(\\d+)", file.stem)
         if match:
             indexed[int(match.group(1))] = file
     if len(indexed) < 2:
@@ -111,38 +113,87 @@ def prepare_dense_mask_sequence(mask_dir, sample_fps, video_info, output_dir):
     sample_fps = float(sample_fps or 4)
     if sample_fps <= 0 or sample_fps > 60:
         fail("FPS da sequência de máscaras inválido.")
-    from bisect import bisect_left
-    sample_indices = sorted(indexed)
+    if not video_path:
+        fail("O vídeo original é necessário para propagar máscaras com fluxo óptico.")
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        fail("OpenCV não conseguiu abrir o vídeo para propagar as máscaras.")
+    flow_scale = min(1.0, 640.0 / float(max(video_info["width"], video_info["height"])))
+    flow_width = max(2, int(round(video_info["width"] * flow_scale)))
+    flow_height = max(2, int(round(video_info["height"] * flow_scale)))
+    sample_frames = {max(0, min(video_info["frameCount"] - 1, int(round(index * video_info["fps"] / sample_fps)))): index for index in sorted(indexed)}
+    ordered_frames = sorted(sample_frames)
     sample_cache = {}
-    def read_sample(index):
-        if index not in sample_cache:
-            with Image.open(indexed[index]) as image:
-                sample_cache[index] = np.asarray(image.convert("L").resize((video_info["width"], video_info["height"]), Image.NEAREST), dtype=np.uint8)
-        return sample_cache[index]
+    def read_sample(sample_index):
+        if sample_index not in sample_cache:
+            with Image.open(indexed[sample_index]) as image:
+                mask = np.asarray(image.convert("L").resize((flow_width, flow_height), Image.NEAREST), dtype=np.uint8)
+            sample_cache[sample_index] = mask
+        return sample_cache[sample_index]
+    def nearest_sample(frame_index):
+        pos = bisect_left(ordered_frames, frame_index)
+        candidates = ordered_frames[max(0, pos - 1):min(len(ordered_frames), pos + 1)]
+        chosen = min(candidates, key=lambda value: abs(value - frame_index)) if candidates else ordered_frames[0]
+        return read_sample(sample_frames[chosen])
     dense_dir = output_dir / "dense-masks"
     dense_dir.mkdir(parents=True, exist_ok=False)
-    last_index = sample_indices[-1]
-    for frame_index in range(video_info["frameCount"]):
-        sample_position = frame_index * sample_fps / video_info["fps"]
-        upper_pos = bisect_left(sample_indices, sample_position)
-        lower = sample_indices[max(0, upper_pos - 1)] if upper_pos < len(sample_indices) else last_index
-        upper = sample_indices[min(upper_pos, len(sample_indices) - 1)]
-        lower_mask = read_sample(lower)
-        if lower == upper:
-            mask = lower_mask
-        else:
-            upper_mask = read_sample(upper)
-            ratio = (sample_position - lower) / float(upper - lower)
-            blended = lower_mask.astype(np.float32) * (1.0 - ratio) + upper_mask.astype(np.float32) * ratio
-            mask = (blended >= 127.5).astype(np.uint8) * 255
-        Image.fromarray(mask, mode="L").save(dense_dir / ("mask-%06d.png" % frame_index))
+    grid_x, grid_y = np.meshgrid(np.arange(flow_width, dtype=np.float32), np.arange(flow_height, dtype=np.float32))
+    previous_gray = None
+    current_mask = None
+    ff_error_count = 0
+    frame_index = 0
+    while frame_index < video_info["frameCount"]:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        small = cv2.resize(frame, (flow_width, flow_height), interpolation=cv2.INTER_AREA) if flow_scale < 1 else frame
+        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+        exact_sample = sample_frames.get(frame_index)
+        if exact_sample is not None:
+            current_mask = read_sample(exact_sample).copy()
+        elif current_mask is None:
+            current_mask = nearest_sample(frame_index).copy()
+        elif previous_gray is not None:
+            try:
+                forward = cv2.calcOpticalFlowFarneback(previous_gray, gray, None, 0.5, 3, 17, 3, 5, 1.1, 0)
+                backward = cv2.calcOpticalFlowFarneback(gray, previous_gray, None, 0.5, 3, 17, 3, 5, 1.1, 0)
+                map_x = grid_x + backward[:, :, 0]
+                map_y = grid_y + backward[:, :, 1]
+                warped = cv2.remap(current_mask, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+                sampled_forward_x = cv2.remap(forward[:, :, 0], map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+                sampled_forward_y = cv2.remap(forward[:, :, 1], map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+                residual_x = backward[:, :, 0] + sampled_forward_x
+                residual_y = backward[:, :, 1] + sampled_forward_y
+                residual = np.sqrt(residual_x * residual_x + residual_y * residual_y)
+                magnitude = np.sqrt(backward[:, :, 0] ** 2 + backward[:, :, 1] ** 2)
+                confidence = np.exp(-residual / (1.0 + 0.05 * magnitude))
+                confidence[residual > 2.5] = 0.0
+                fallback = nearest_sample(frame_index)
+                blended = warped.astype(np.float32) * confidence + fallback.astype(np.float32) * (1.0 - confidence)
+                current_mask = (blended >= 127.5).astype(np.uint8) * 255
+                current_mask = cv2.morphologyEx(current_mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+            except Exception:
+                ff_error_count += 1
+                current_mask = nearest_sample(frame_index).copy()
+        output_mask = cv2.resize(current_mask, (video_info["width"], video_info["height"]), interpolation=cv2.INTER_NEAREST) if flow_scale < 1 else current_mask
+        Image.fromarray(output_mask, mode="L").save(dense_dir / ("mask-%06d.png" % frame_index))
+        previous_gray = gray
+        frame_index += 1
         if len(sample_cache) > 2:
+            current_sample = sample_frames.get(frame_index - 1)
+            keep = set()
+            if current_sample is not None:
+                keep.add(current_sample)
+            next_pos = bisect_left(ordered_frames, frame_index)
+            for frame_key in ordered_frames[max(0, next_pos - 1):min(len(ordered_frames), next_pos + 1)]:
+                keep.add(sample_frames[frame_key])
             for cached_index in list(sample_cache):
-                if cached_index not in (lower, upper):
+                if cached_index not in keep:
                     del sample_cache[cached_index]
+    cap.release()
+    if frame_index < video_info["frameCount"]:
+        fail("O vídeo terminou antes do número de quadros esperado durante a propagação das máscaras.")
     return dense_dir
-
-
 
 def analyze_scene(p, output):
     import cv2
@@ -332,7 +383,7 @@ def run_propainter(p, source, weights, output):
                 shutil.copy2(weights / name, link)
     video = normalized_mp4(video, out)
     info = video_stream_info(video)
-    dense_masks = prepare_dense_mask_sequence(mask, p.get("extractFps", 4), info, out)
+    dense_masks = prepare_dense_mask_sequence(mask, p.get("extractFps", 4), info, out, video)
     args = [sys.executable, str(source / "inference_propainter.py"), "--video", str(video), "--mask", str(dense_masks), "--output", str(out)]
     if p.get("width") and p.get("height"):
         args += ["--width", str(int(p["width"])), "--height", str(int(p["height"]))]
