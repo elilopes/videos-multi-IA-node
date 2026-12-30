@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 type MaskFrame={frameIndex:number;assetId:string;sourceUrl:string;approved:boolean};
 type VisualEditItem={id:string;kind:'overlay'|'mask'|'pixel-mask';maskSequenceId?:string;sourceAssetId?:string;sourceVideoId?:string;extractFps?:number;maskFrames?:MaskFrame[];reviewStatus?:'pending'|'approved';startAt:number;duration:number;x:number;y:number;width:number;height:number;strength:number};
 type ClipOption={id:string;label:string;videoId?:string;assetId?:string;startOffset:number;duration:number};
-type TimelineAsset={id:string;projectId:string;runId:string;sourceUrl:string;filename:string;mimeType:string;videoId?:string;sceneId?:string;assetKind?:'video'|'video-continuation'|'video-extension'|'audio'|'image';durationSeconds?:number;providerId?:string;status?:string};\ntype Dependency={id:string;runtimeReady?:boolean;sourceInstalled?:boolean;missingWeights?:string[];expectedWeights?:string[]};
+type TimelineAsset={id:string;projectId:string;runId:string;sourceUrl:string;filename:string;mimeType:string;videoId?:string;sceneId?:string;assetKind?:'video'|'video-continuation'|'video-extension'|'audio'|'image';durationSeconds?:number;providerId?:string;status?:string};
+type Dependency={id:string;runtimeReady?:boolean;sourceInstalled?:boolean;missingWeights?:string[];expectedWeights?:string[]};
 
 const field:React.CSSProperties={display:'grid',gap:4,fontSize:12};
 const input:React.CSSProperties={width:'100%',padding:8,borderRadius:8,border:'1px solid var(--border,#444)',background:'var(--panel,#171717)',color:'inherit'};
@@ -16,7 +17,9 @@ export default function VideoObjectRemovalPanel({project,clips=[],visualEdits=[]
  const [model,setModel]=useState<'propainter'|'e2fgvi'>('propainter');
  const [device,setDevice]=useState('auto');
  const [busy,setBusy]=useState(false);
- const [result,setResult]=useState<TimelineAsset|null>(null);\n const [dependencies,setDependencies]=useState<Dependency[]>([]);\n const [preparing,setPreparing]=useState(false);
+ const [result,setResult]=useState<TimelineAsset|null>(null);
+ const [dependencies,setDependencies]=useState<Dependency[]>([]);
+ const [preparing,setPreparing]=useState(false);
  const sequences=useMemo(()=>visualEdits.filter(item=>item.kind==='pixel-mask'&&item.maskSequenceId&&Array.isArray(item.maskFrames)),[visualEdits]);
  const selected=sequences.find(item=>item.maskSequenceId===sequenceId)||sequences[0];
  const approved=(selected?.maskFrames||[]).filter(frame=>frame.approved);
