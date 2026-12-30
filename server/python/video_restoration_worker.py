@@ -210,7 +210,7 @@ def analyze_scene(p, output):
     if fps <= 0 or total < 2 or width < 2 or height < 2:
         cap.release()
         fail("Metadados de vídeo insuficientes para estimar a câmera.")
-    sample_step = max(1, int(round(fps * 0.2)))
+    sample_step = max(1, int(round(fps * max(0.2, (total / fps) / 239.0))))
     max_side = 960
     scale = min(1.0, max_side / float(max(width, height)))
     sample_width = max(2, int(round(width * scale)))
