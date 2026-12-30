@@ -3,7 +3,7 @@
  * Imported nodes are executable only when a registered native implementation
  * and an explicit source-schema adapter both exist.
  */
-import { createWorkflow, WORKFLOW_FORMAT, WORKFLOW_VERSION } from './workflow-engine.mjs';
+import { createWorkflow, validateWorkflow, WORKFLOW_FORMAT, WORKFLOW_VERSION } from './workflow-engine.mjs';
 
 const NODE_ADAPTERS = Object.freeze({
   CheckpointLoaderSimple: {
@@ -211,17 +211,33 @@ export function convertWorkflowForImport(input, { name = 'Imported workflow', no
   // Re-check edges after compatibility propagation so no edge targets a blocked node.
   const executableIds = new Set(normalized.filter(node => node.executable !== false).map(node => node.id));
   const validEdges = edges.filter(edge => executableIds.has(edge.from.node) && executableIds.has(edge.to.node));
-  const workflow = createWorkflow({ name, nodes: normalized, edges: validEdges, outputs: [] });
+  let workflow = createWorkflow({ name, nodes: normalized, edges: validEdges, outputs: [] });
   workflow.metadata = { importedFrom: 'external-graph-json', importedAt: new Date().toISOString(), sourceVersion: source.version || null };
+  let validation = validateWorkflow(workflow, { nodeTypes });
+  if (!validation.valid) {
+    for (const node of workflow.nodes) {
+      const nodeErrors = validation.errors.filter(message => message.includes(node.id + '.') || message.startsWith(node.id + ':'));
+      if (!nodeErrors.length || node.executable === false) continue;
+      node.status = 'unsupported';
+      node.executable = false;
+      node.reason = nodeErrors.join(' ');
+      unsupportedNodes.push({ id: node.id, sourceType: node.metadata?.sourceType || node.type, targetType: node.type, reason: node.reason });
+    }
+    const stillExecutable = new Set(workflow.nodes.filter(node => node.executable !== false).map(node => node.id));
+    workflow.edges = workflow.edges.filter(edge => stillExecutable.has(edge.from.node) && stillExecutable.has(edge.to.node));
+    validation = validateWorkflow(workflow, { nodeTypes });
+    if (!validation.valid) warnings.push(...validation.errors);
+  }
   const uniqueUnsupported = [...new Map(unsupportedNodes.map(item => [item.id, item])).values()];
+  const executableCount = workflow.nodes.filter(node => node.executable !== false).length;
   return {
     workflow,
     report: {
       source: 'external-graph-json',
-      converted: converted.filter(item => executableIds.has(item.id)).length,
+      converted: converted.filter(item => workflow.nodes.some(node => node.id === item.id && node.executable !== false)).length,
       unsupported: uniqueUnsupported,
       warnings,
-      canExecute: uniqueUnsupported.length === 0 && normalized.length > 0,
+      canExecute: validation.valid && uniqueUnsupported.length === 0 && executableCount > 0,
     },
   };
 }
