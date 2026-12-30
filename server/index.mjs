@@ -347,8 +347,7 @@ async function googleAccessToken(account) {
   const expiresIn = Number(data.expires_in || 3600);
   googleTokenCache.set(cacheKey, { token: data.access_token, expiresAt: Date.now() + Math.max(0, expiresIn - 60) * 1000 });
   return data.access_token;
-}function endpointPath(value) {
-  if (typeof value !== 'string' || value.length > 2048 || !value.startsWith('/') || value.startsWith('//') ||
+}function endpointPath(value) {  if (typeof value !== 'string' || value.length > 2048 || !value.startsWith('/') || value.startsWith('//') ||
       value.includes('\\\\') || value.includes('#') || value.includes('://') ||
       value.split('?')[0].split('/').some(p => p === '.' || p === '..')) {
     throw Object.assign(new Error('Endpoint inválido; use somente um caminho iniciado por /. '), { status: 400 });
@@ -697,8 +696,7 @@ const projectData = await createProjectDataService({
       const deletedByCollection = new Map();
       for (const change of Array.isArray(changes) ? changes : []) {
         if (change?.deleted && typeof change.collection === 'string' && typeof change.id === 'string') {          const list = deletedByCollection.get(change.collection) || [];
-          list.push(change.id);
-          deletedByCollection.set(change.collection, list);
+          list.push(change.id);          deletedByCollection.set(change.collection, list);
         }
       }
       for (const [collection, ids] of deletedByCollection) {
@@ -879,6 +877,32 @@ const runNativeWorkflow=async input=>{
   const asset=result?.assets?.[0];if(!asset)throw Object.assign(new Error('O workflow não publicou um vídeo na biblioteca do projeto.'),{status:422});
   return {resultUrl:asset.sourceUrl,resultStorageUri:asset.sourceUrl,assetId:asset.id,asset,workflowId};
 };
+const sceneSequenceOrder=scene=>[scene?.sequenceIndex,scene?.orderIndex,scene?.sceneIndex,scene?.position,scene?.order,scene?.number].map(Number).find(Number.isFinite);
+const sceneSequenceKey=scene=>scene?.sequenceId||scene?.productionSequenceId||scene?.storyboardId||scene?.sequence?.id||'';
+const sceneContinuityReady=({payload}={})=>{
+  if(!payload?.sceneId||!payload?.projectId)return true;
+  const snapshot=projectData.snapshot(payload.projectId),scenes=snapshot.collections?.scenes||[];
+  const scene=scenes.find(item=>item?.id===payload.sceneId);if(!scene)return true;
+  let previous=null;
+  if(scene.continuitySourceSceneId)previous=scenes.find(item=>item?.id===scene.continuitySourceSceneId)||null;
+  if(!previous){
+    previous=scenes.find(item=>item?.nextSceneId===scene.id)||null;
+    if(!previous){
+      const sequences=snapshot.collections?.productionSequences||[];
+      for(const sequence of sequences){
+        const ids=Array.isArray(sequence?.sceneIds)?sequence.sceneIds:Array.isArray(sequence?.scenes)?sequence.scenes.map(item=>typeof item==='string'?item:item?.sceneId||item?.id):[];
+        const index=ids.indexOf(scene.id);
+        if(index>0){previous=scenes.find(item=>item?.id===ids[index-1])||null;break;}
+      }
+    }
+    if(!previous){
+      const key=sceneSequenceKey(scene),order=sceneSequenceOrder(scene);
+      if(key&&order!==undefined)previous=scenes.filter(item=>item?.id!==scene.id&&sceneSequenceKey(item)===key&&sceneSequenceOrder(item)<order).sort((a,b)=>sceneSequenceOrder(b)-sceneSequenceOrder(a))[0]||null;
+    }
+  }
+  if(!previous)return true;
+  return Boolean(previous.lastFrameAssetId&&previous.lastFrameImage&&scene.continuitySourceSceneId===previous.id&&scene.startFrameAssetId===previous.lastFrameAssetId);
+};
 const videoOrchestrator = createVideoOrchestrator({
   statePath: legacyOrchestratorPath,
   jobStore: videoJobStore,
@@ -887,6 +911,7 @@ const videoOrchestrator = createVideoOrchestrator({
   runLocalVideo: input => input.runtime==='workflow'?runNativeWorkflow(input):input.runtime==='diffusers'?runNativeDiffusersVideo(input):localVideoRuntime.generate(input),
   getVideoJobs: () => videoJobs.list(),
   isConfigured: id => configuredVideoProviders.has(id),
+  canStart: sceneContinuityReady,
   onVideoCompleted: async ({job,remote}) => {
     const mediaIngest = await videoMediaIngest.ingest({job,remote}).catch(error => ({ status: 'failed', error: String(error.message || error) }));
     const localUrl = mediaIngest?.videoAsset?.sourceUrl || '';
@@ -1047,8 +1072,7 @@ const consistencyChecker = createConsistencyChecker({ objectStorage, projectData
 const { createReferenceImageAnalyzer } = await import('./reference-image-analysis.mjs');
 const analyzeReferenceImage = createReferenceImageAnalyzer({
   callProvider: providerCall,  callLocalGgufVision: input => multimodalRuntime.vision(input),
-  callLocalTransformersVision: input => transformersRuntime.vision(input),
-});
+  callLocalTransformersVision: input => transformersRuntime.vision(input),});
 const agentCatalog = createAgentToolCatalog({ projectData, vectorIndex, videoOrchestrator, nativeWorkflowService, runScriptStudio, videoPostProduction, consistencyChecker });
 const agentProfileStore = createAgentProfileStore({filePath:path.resolve(process.env.MULTIAI_AGENT_PROFILES_PATH||path.join(ROOT,'data','agent-profiles.json')),tools:agentCatalog.tools,projectIds:()=>projectData.projectIds()});
 await agentProfileStore.initialize();
@@ -1397,8 +1421,7 @@ server.headersTimeout = 60 * 1000;
       attempts.delete(ip);
       const expiry = Math.floor(Date.now() / 1000) + TTL;      return send(res, 200, { authenticated: true, expires_at: expiry }, { 'set-cookie': cookie(sessionToken(expiry), TTL) });
     }
-    if (url.pathname === '/api/session' && req.method === 'GET') return send(res, authenticated(req) ? 200 : 401, { authenticated: authenticated(req) });
-    if (url.pathname === '/api/session/password' && req.method === 'PUT') {
+    if (url.pathname === '/api/session' && req.method === 'GET') return send(res, authenticated(req) ? 200 : 401, { authenticated: authenticated(req) });    if (url.pathname === '/api/session/password' && req.method === 'PUT') {
       if (!authenticated(req)) return send(res, 401, { error: 'Autentique a sessão antes de alterar a senha.' });
       const input = await bodyJson(req, 16384);
       if (!await verifyLoginPassword(input.currentPassword || '')) return send(res, 401, { error: 'A senha atual está incorreta.' });
@@ -1747,8 +1770,7 @@ server.headersTimeout = 60 * 1000;
       catch(error){return send(res,error.status||500,{error:error.message||'Falha ao montar contexto narrativo.'});}    }
     if(url.pathname==='/api/project-data/environments'&&req.method==='GET'){
       const projectId=String(url.searchParams.get('projectId')||'');if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))return send(res,400,{error:'projectId inválido.'});const snapshot=projectData.snapshot(projectId);return send(res,200,{environments:snapshot.collections.environments||[]});
-    }
-    if(url.pathname==='/api/project-data/environments'&&req.method==='POST'){
+    }    if(url.pathname==='/api/project-data/environments'&&req.method==='POST'){
       try{const input=await bodyJson(req,12*1024*1024),projectId=String(input.projectId||'');if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))throw Object.assign(new Error('projectId inválido.'),{status:400});const environment=validateEnvironment(input.environment,projectId);await projectData.sync({projectId,collections:{environments:[environment]}});return send(res,200,{environment});}
       catch(error){return send(res,error.status||500,{error:error.message||'Falha ao salvar ambiente.'});}
     }
@@ -2097,8 +2119,7 @@ server.headersTimeout = 60 * 1000;
     if(url.pathname==='/api/avatar-lipsync/status'&&req.method==='GET'){try{return send(res,200,await avatarLipSync.inspect(String(url.searchParams.get('engine')||'')));}catch(error){return send(res,error.status||500,{error:error.message});}}
     if(url.pathname==='/api/avatar-lipsync/install'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,202,{job:avatarLipSync.installJob({engine:String(input.engine||'')})});}catch(error){return send(res,error.status||500,{error:error.message});}}
     if(url.pathname==='/api/avatar-lipsync/jobs'&&req.method==='POST'){
-      try{const input=await bodyJson(req,32768),projectId=String(input.projectId||''),task=String(input.task||''),assets=input.assets||{},required=task==='image-audio'?[['imageId','image/'],['audioId','audio/']]:task==='video-audio'?[['videoId','video/'],['audioId','audio/']]:[];if(!required.length)throw Object.assign(new Error('Operação inválida.'),{status:400});for(const [key,prefix] of required){if(!/^[a-zA-Z0-9_-]{1,128}$/.test(String(assets[key]||'')))throw Object.assign(new Error('Arquivo obrigatório ausente: '+key),{status:400});const item=await objectStorage.get(projectId,String(assets[key]));if(!String(item.metadata?.mimeType||'').toLowerCase().startsWith(prefix))throw Object.assign(new Error('Tipo de mídia inválido: '+key),{status:400});}const engine=String(input.engine||''),runtime=await avatarLipSync.inspect(engine);if(!runtime.installed)throw Object.assign(new Error('O ambiente e os checkpoints deste motor ainda não estão instalados.'),{status:409});if(!runtime.hardwareCompatible)throw Object.assign(new Error('GPU NVIDIA/CUDA não compatível ou VRAM abaixo de '+runtime.requirements.minimumVramGB+' GB.'),{status:409});return send(res,202,{job:avatarLipSync.submit({projectId,engine,task,assets,options:input.options||{}})});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao enfileirar inferência.'});}
-    }
+      try{const input=await bodyJson(req,32768),projectId=String(input.projectId||''),task=String(input.task||''),assets=input.assets||{},required=task==='image-audio'?[['imageId','image/'],['audioId','audio/']]:task==='video-audio'?[['videoId','video/'],['audioId','audio/']]:[];if(!required.length)throw Object.assign(new Error('Operação inválida.'),{status:400});for(const [key,prefix] of required){if(!/^[a-zA-Z0-9_-]{1,128}$/.test(String(assets[key]||'')))throw Object.assign(new Error('Arquivo obrigatório ausente: '+key),{status:400});const item=await objectStorage.get(projectId,String(assets[key]));if(!String(item.metadata?.mimeType||'').toLowerCase().startsWith(prefix))throw Object.assign(new Error('Tipo de mídia inválido: '+key),{status:400});}const engine=String(input.engine||''),runtime=await avatarLipSync.inspect(engine);if(!runtime.installed)throw Object.assign(new Error('O ambiente e os checkpoints deste motor ainda não estão instalados.'),{status:409});if(!runtime.hardwareCompatible)throw Object.assign(new Error('GPU NVIDIA/CUDA não compatível ou VRAM abaixo de '+runtime.requirements.minimumVramGB+' GB.'),{status:409});return send(res,202,{job:avatarLipSync.submit({projectId,engine,task,assets,options:input.options||{}})});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao enfileirar inferência.'});}    }
     const avatarJobMatch=url.pathname.match(/^\/api\/avatar-lipsync\/jobs\/([a-f0-9-]{36})(?:\/(output))?$/);
     if(avatarJobMatch&&req.method==='GET'){try{if(avatarJobMatch[2]){const item=avatarLipSync.output(avatarJobMatch[1]);res.writeHead(200,{'content-type':'video/mp4','content-length':item.size,'content-disposition':'attachment; filename="'+item.fileName.replace(/"/g,'')+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'});return createReadStream(item.path).pipe(res);}return send(res,200,{job:avatarLipSync.get(avatarJobMatch[1])});}catch(error){return send(res,error.status||404,{error:error.message});}}
     if(avatarJobMatch&&req.method==='DELETE'){try{return send(res,200,{job:await avatarLipSync.cancel(avatarJobMatch[1])});}catch(error){return send(res,error.status||404,{error:error.message});}}
