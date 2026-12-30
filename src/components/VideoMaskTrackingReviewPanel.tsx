@@ -30,15 +30,21 @@ type RestorationDependency = {
 export default function VideoMaskTrackingReviewPanel({
  visualEdits = [],
  onRemoveVisualEdit,
+ onUpdateVisualEdit,
  onNotice,
 }: {
  visualEdits?: VisualEditItem[];
  onRemoveVisualEdit?: (id: string) => void;
+ onUpdateVisualEdit?: (id: string, patch: Partial<VisualEditItem>) => void;
  onNotice?: (message: string) => void;
  [key: string]: any;
 }) {
  const [deps, setDeps] = useState<RestorationDependency[]>([]);
  const [busyComponent, setBusyComponent] = useState('');
+ const [selectedMaskId, setSelectedMaskId] = useState('');
+ const selectedMask = visualEdits.find(edit => edit.id === selectedMaskId) || visualEdits.find(edit => edit.kind === 'mask' || edit.kind === 'pixel-mask');
+ const updateSelectedMask = (patch: Partial<VisualEditItem>) => { if (selectedMask) onUpdateVisualEdit?.(selectedMask.id, patch); };
+ const numberField: React.CSSProperties = { width: '100%', minWidth: 0, padding: '6px 8px', borderRadius: 6, border: '1px solid var(--border,#444)', background: 'var(--panel,#171717)', color: 'inherit' };
 
  const loadStatus = useCallback(async () => {
   try {
@@ -128,6 +134,26 @@ export default function VideoMaskTrackingReviewPanel({
        </span>
       </div>
      ))}
+    </div>
+   )}
+   {selectedMask && onUpdateVisualEdit && (
+    <div style={{ display: 'grid', gap: 8, padding: 10, border: '1px solid var(--border,#444)', borderRadius: 8 }}>
+     <strong style={{ fontSize: 12 }}>Edição manual da máscara</strong>
+     <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
+      Máscara selecionada
+      <select style={numberField} value={selectedMask.id} onChange={event => setSelectedMaskId(event.target.value)}>
+       {visualEdits.filter(edit => edit.kind === 'mask' || edit.kind === 'pixel-mask').map(edit => <option key={edit.id} value={edit.id}>{edit.kind === 'pixel-mask' ? 'Máscara PNG' : 'Máscara regional'} · {edit.id.slice(0, 8)}</option>)}
+      </select>
+     </label>
+     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(110px,1fr))', gap: 8 }}>
+      {(['x','y','width','height','startAt','duration','strength'] as const).map(key => (
+       <label key={key} style={{ display: 'grid', gap: 4, fontSize: 12 }}>
+        {({x:'Posição X (%)',y:'Posição Y (%)',width:'Largura (%)',height:'Altura (%)',startAt:'Início na timeline (s)',duration:'Duração (s)',strength:'Intensidade'})[key]}
+        <input style={numberField} type="number" min={key === 'width' || key === 'height' || key === 'duration' || key === 'strength' ? (key === 'strength' ? 1 : 0.1) : 0} max={key === 'x' || key === 'y' || key === 'width' || key === 'height' ? 100 : key === 'strength' ? 100 : undefined} step={key === 'startAt' || key === 'duration' ? 0.1 : 1} value={selectedMask[key]} onChange={event => { const value = Number(event.target.value); if (!Number.isFinite(value)) return; const limits = {x:[0,98],y:[0,98],width:[2,100-selectedMask.x],height:[2,100-selectedMask.y],startAt:[0,Number.MAX_SAFE_INTEGER],duration:[0.1,Number.MAX_SAFE_INTEGER],strength:[1,100]} as const; const [min,max] = limits[key]; updateSelectedMask({[key]:Math.max(min,Math.min(max,value))}); }} />
+       </label>
+      ))}
+     </div>
+     <small>Também é possível arrastar a máscara no preview e redimensioná-la pelos quatro cantos. As alterações ficam registradas no histórico da timeline.</small>
     </div>
    )}
    {visualEdits.length > 0 ? (
