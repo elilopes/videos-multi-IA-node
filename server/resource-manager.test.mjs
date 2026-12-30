@@ -129,3 +129,19 @@ test('pressure monitoring can be started and stopped without creating duplicate 
   assert.equal(manager.stopMonitoring(), true);
   assert.equal(manager.stopMonitoring(), false);
 });
+
+
+test('normalizes the shared host telemetry contract used by all local runtimes', async () => {
+  const manager = createResourceManager({
+    telemetry: async () => ({
+      ram: { totalBytes: 2000, freeBytes: 100, usedBytes: 1900, measured: true },
+      gpu: {
+        devices: [{ index: 0, backend: 'cuda', totalBytes: 4000, freeBytes: 300, measured: true }]
+      }
+    })
+  });
+  const snapshot = await manager.snapshot();
+  assert.equal(snapshot.hardware.systemMemory.freeBytes, 100);
+  assert.equal(snapshot.hardware.devices[0].freeBytes, 300);
+  assert.equal(snapshot.hardware.pressure.level, 'critical');
+});
