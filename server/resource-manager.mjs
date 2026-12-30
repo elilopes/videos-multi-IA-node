@@ -63,11 +63,20 @@ export function createResourceManager({
     const hardware = external && typeof external === 'object' ? external : {};
     const memory = { ...system, ...(hardware.ram || {}), ...(hardware.systemMemory || {}) };
     const devices = hardware.devices || hardware.gpu?.devices || [];
-    const pressure = classifyPressure({
+    const systemPressure = classifyPressure({
       totalBytes: memory.totalBytes,
       freeBytes: memory.availableBytes ?? memory.freeBytes
     });
-    return { ...hardware, systemMemory: memory, devices, pressure, observedAt: now() };
+    const devicePressures = devices.map(device => ({
+      backend: device.backend, index: device.index,
+      ...classifyPressure({ totalBytes: device.totalBytes, freeBytes: device.freeBytes })
+    }));
+    const rank = { normal: 0, warning: 1, critical: 2, unknown: -1 };
+    const pressure = devicePressures.reduce((worst, item) =>
+      (rank[item.level] ?? -1) > (rank[worst.level] ?? -1) ? item : worst,
+      systemPressure
+    );
+    return { ...hardware, systemMemory: memory, devices, pressure, systemPressure, devicePressures, observedAt: now() };
   }
   async function notifyPressure(sample) {
     if (sample.pressure.level === lastPressure) return;
