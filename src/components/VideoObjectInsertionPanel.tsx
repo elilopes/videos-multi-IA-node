@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { db, makeId, now } from '../lib/db';
 
-type ClipOption = { id:string; label:string; videoId?:string; startOffset:number; duration:number };
+type ClipOption = { id:string; label:string; videoId?:string; assetId?:string; startOffset:number; duration:number };
 type VisualEditItem = {
  id:string; kind:'overlay'|'mask'|'pixel-mask'; clipId?:string; videoId?:string; assetId?:string;
  startAt:number; duration:number; x:number; y:number; width:number; height:number; strength:number;
  perspective?:{tlx:number;tly:number;trx:number;try:number;brx:number;bry:number;blx:number;bly:number};
  lighting?:{brightness:number;contrast:number;saturation:number;temperature:number};
  shadow?:{enabled:boolean;opacity:number;blur:number;offsetX:number;offsetY:number};
+ cameraTrack?:Array<{time:number;corners:number[][];confidence:number}>; cameraTrackApproved?:boolean;
 };
 const field:React.CSSProperties={display:'grid',gap:4,fontSize:12};
 const inputStyle:React.CSSProperties={width:'100%',padding:7,borderRadius:8,border:'1px solid var(--border,#444)',background:'var(--panel,#171717)',color:'inherit'};
@@ -22,9 +23,27 @@ export default function VideoObjectInsertionPanel({project,clips=[],visualEdits=
  const [busy,setBusy]=useState(false),[perspective,setPerspective]=useState(defaultPerspective);
  const [lighting,setLighting]=useState({brightness:0,contrast:100,saturation:100,temperature:0});
  const [shadow,setShadow]=useState({enabled:true,opacity:45,blur:12,offsetX:8,offsetY:12});
- const [advanced,setAdvanced]=useState(true);
+ const [advanced,setAdvanced]=useState(true),[analysis,setAnalysis]=useState<any>(null),[analysisBusy,setAnalysisBusy]=useState(false),[approvedAnalysis,setApprovedAnalysis]=useState<any>(null);
  const selectedClip=clips.find(c=>c.id===clipId)||clips[0];
  const overlays=visualEdits.filter(e=>e.kind==='overlay');
+ const analyzeSelectedScene=async()=>{
+  if(!project?.id||!selectedClip?.assetId){onNotice?.('O clipe precisa estar associado a um arquivo de vídeo da biblioteca do projeto.');return;}
+  setAnalysisBusy(true);setAnalysis(null);setApprovedAnalysis(null);
+  try{
+   const response=await fetch('/api/video-scene-analysis/analyze',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId:project.id,videoAssetId:selectedClip.assetId})});
+   const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Falha ao analisar a cena.');
+   if(!data.analysis?.geometry?.trajectory?.length)throw new Error('A análise não encontrou uma trajetória de câmera utilizável.');
+   setAnalysis(data.analysis);
+   onNotice?.('Análise concluída. Confira confiança, perspectiva e iluminação; nada foi aplicado ainda.');
+  }catch(error){onNotice?.(error instanceof Error?error.message:String(error));}
+  finally{setAnalysisBusy(false);}
+ };
+ const approveSceneAnalysis=()=>{
+  if(!analysis)return;
+  setApprovedAnalysis(analysis);
+  if(analysis.lighting)setLighting({brightness:analysis.lighting.brightness,contrast:analysis.lighting.contrast,saturation:analysis.lighting.saturation,temperature:analysis.lighting.temperature});
+  onNotice?.('Estimativas aprovadas. A próxima inserção receberá a trajetória de câmera e os ajustes de iluminação; você ainda poderá revisar os controles antes de inserir.');
+ };
  const uploadAndInsertOverlay=async(file?:File)=>{
   if(!file||!project?.id||!selectedClip||!onAddVisualEdit)return;
   if(!file.type.startsWith('image/')){onNotice?.('Selecione uma imagem PNG, WebP ou JPEG.');return;}
@@ -40,7 +59,7 @@ export default function VideoObjectInsertionPanel({project,clips=[],visualEdits=
    const safeW=Math.max(2,Math.min(100-safeX,Number(width)||20)),safeH=Math.max(2,Math.min(100-safeY,Number(height)||20));
    const safeStart=Math.max(0,Math.min(selectedClip.duration-.1,Number(localStart)||0));
    const safeDuration=Math.max(.1,Math.min(selectedClip.duration-safeStart,Number(duration)||selectedClip.duration));
-   await onAddVisualEdit({id:makeId(),kind:'overlay',clipId:selectedClip.id,videoId:selectedClip.videoId,assetId,startAt:selectedClip.startOffset+safeStart,duration:safeDuration,x:safeX,y:safeY,width:safeW,height:safeH,strength:1,perspective:{...perspective},lighting:{...lighting},shadow:{...shadow}});
+   const cameraTrack=approvedAnalysis?.geometry?.trajectory?.filter((_:any,index:number,all:any[])=>index%Math.max(1,Math.ceil(all.length/60))===0||index===all.length-1).map((frame:any)=>({time:Number(frame.time)||0,corners:Array.isArray(frame.corners)?frame.corners.map((point:number[])=>[Number(point[0]),Number(point[1])]):[],confidence:Number(frame.confidence)||0})).filter((frame:any)=>frame.corners.length===4);\n   await onAddVisualEdit({id:makeId(),kind:'overlay',clipId:selectedClip.id,videoId:selectedClip.videoId,assetId,startAt:selectedClip.startOffset+safeStart,duration:safeDuration,x:safeX,y:safeY,width:safeW,height:safeH,strength:1,perspective:{...perspective},lighting:{...lighting},shadow:{...shadow},...(approvedAnalysis&&cameraTrack.length>=2?{cameraTrack,cameraTrackApproved:true}: {})});
    onNotice?.('Objeto inserido na trilha de efeitos visuais. Perspectiva, iluminação e sombra serão aplicadas na prévia renderizada/exportação.');
   }catch(error){onNotice?.('Falha ao inserir imagem: '+(error instanceof Error?error.message:String(error)));}
   finally{setBusy(false);}
@@ -50,6 +69,18 @@ export default function VideoObjectInsertionPanel({project,clips=[],visualEdits=
   <p>Insira PNG/WebP/JPEG em um clipe, ajuste posição e duração e configure deformação em perspectiva, integração luminosa e sombra projetada. Os parâmetros ficam salvos na sequência da timeline e são consumidos pelo renderizador FFmpeg.</p>
   {clips.length>0&&onAddVisualEdit?<div style={{display:'grid',gap:8,padding:10,border:'1px solid var(--border,#444)',borderRadius:8}}>
    <label style={field}>Clipe alvo<select style={inputStyle} value={selectedClip?.id||''} onChange={e=>setClipId(e.target.value)}>{clips.map(c=><option key={c.id} value={c.id}>{c.label} ({c.duration.toFixed(1)} s)</option>)}</select></label>
+   <div style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:8}}>
+    <button type="button" className="secondary-button" disabled={analysisBusy||!selectedClip?.assetId} onClick={()=>void analyzeSelectedScene()}>{analysisBusy?'Analisando câmera e luz…':'Analisar geometria, câmera e iluminação'}</button>
+    {analysis&&<small>{analysis.samples} amostras · confiança da câmera {(Number(analysis.geometry?.confidence||0)*100).toFixed(0)}% · {analysis.video?.width}×{analysis.video?.height}</small>}
+   </div>
+   {analysis&&<div style={{display:'grid',gap:6,padding:9,border:'1px solid var(--border,#444)',borderRadius:8}}>
+    <strong style={{fontSize:12}}>Proposta automática · ainda não aplicada</strong>
+    <small>Iluminação estimada: brilho {analysis.lighting?.measured?.brightness} · contraste {analysis.lighting?.measured?.contrast} · saturação {analysis.lighting?.measured?.saturation} · temperatura {analysis.lighting?.measured?.temperature}.</small>
+    <small>Rastreamento de perspectiva: {analysis.geometry?.trajectory?.length||0} keyframes; confiança mediana {(Number(analysis.geometry?.confidence||0)*100).toFixed(0)}%.</small>
+    <small>{analysis.geometry?.limitations}</small>
+    <button type="button" className="secondary-button" onClick={approveSceneAnalysis} disabled={Boolean(approvedAnalysis)}>{approvedAnalysis?'Estimativas aprovadas':'Aprovar e usar nesta inserção'}</button>
+    {approvedAnalysis&&<small>Os ajustes só serão gravados quando você inserir a imagem. Nenhuma composição existente foi alterada.</small>}
+   </div>}
    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(110px,1fr))',gap:8}}>
     {([['Início no clipe (s)',localStart,setLocalStart],['Duração (s)',duration,setDuration],['X (%)',x,setX],['Y (%)',y,setY],['Largura (%)',width,setWidth],['Altura (%)',height,setHeight]] as const).map(([label,value,set])=><label key={label} style={field}>{label}<input style={inputStyle} type="number" min="0" step=".1" value={value} onChange={e=>set(Number(e.target.value))}/></label>)}
    </div>
