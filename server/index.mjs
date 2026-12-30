@@ -1688,7 +1688,7 @@ server.headersTimeout = 60 * 1000;
     if (url.pathname === '/api/workflows/native/import' && req.method === 'POST') {
       try {
         const input = await bodyJson(req, 12 * 1024 * 1024);
-        const converted = convertWorkflowForImport(input.workflow, { name: String(input.name || 'Imported workflow').slice(0, 200) });
+        const converted = convertWorkflowForImport(input.workflow, { name: String(input.name || 'Imported workflow').slice(0, 200), nodeTypes: nativeNodeLibrary.nodeTypes });
         return send(res, 200, converted);
       } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao converter workflow.' }); }
     }
