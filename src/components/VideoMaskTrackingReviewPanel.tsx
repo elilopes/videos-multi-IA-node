@@ -52,11 +52,12 @@ export default function VideoMaskTrackingReviewPanel({project,videos=[],clips=[]
   if(!project?.id||!selectedAsset?.id||!seedPoints.some(point=>point.label===1)){onNotice?.('Selecione um vídeo e marque pelo menos um ponto positivo no objeto.');return;}
   setTrackingBusy(true);
   try{
-   const response=await fetch('/api/video-object-segmentation/track',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId:project.id,videoAssetId:selectedAsset.id,frameIndex:Math.max(0,Math.floor(trackingTime*extractFps)),objectId:1,points:seedPoints.map(point=>[point.x,point.y]),labels:seedPoints.map(point=>point.label),extractFps,device})});
+   const requestedSequenceId='mask-sequence-'+Date.now().toString(36);
+   const response=await fetch('/api/video-object-segmentation/track',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({projectId:project.id,videoAssetId:selectedAsset.id,maskSequenceId:requestedSequenceId,frameIndex:Math.max(0,Math.floor(trackingTime*extractFps)),objectId:1,points:seedPoints.map(point=>[point.x,point.y]),labels:seedPoints.map(point=>point.label),extractFps,device})});
    const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Falha no rastreamento SAM 2.');
    const frames=(data.sequence?.frames||[]).map((frame:any)=>({...frame,approved:true}));
    if(!frames.length)throw new Error('O SAM 2 não retornou máscaras para revisão.');
-   const sequenceId='mask-sequence-'+Date.now().toString(36);
+   const sequenceId=String(data.sequence?.maskSequenceId||requestedSequenceId);
    const sequence:MaskSequence={id:sequenceId,kind:'pixel-mask',maskSequenceId:sequenceId,sourceAssetId:selectedAsset.id,sourceVideoId:selectedClip?.videoId,extractFps,startAt:selectedClip?.startOffset||0,duration:selectedClip?.duration||0,x:0,y:0,width:100,height:100,strength:100,maskFrames:frames,reviewStatus:'pending'};
    await onAddVisualEdit?.(sequence);
    setActiveReviewId(sequenceId);setSeedPoints([]);
