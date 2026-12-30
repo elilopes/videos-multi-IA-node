@@ -40,7 +40,7 @@ export default function VideoMaskTrackingReviewPanel({project,videos=[],clips=[]
  useEffect(()=>{if(activeReviewFrame&&reviewVideoRef.current){reviewVideoRef.current.currentTime=activeReviewFrame.frameIndex/Math.max(.2,activeReview?.extractFps||4);}},[activeReviewFrame?.frameIndex,activeReview?.extractFps]);
 
  const loadStatus=useCallback(async()=>{
-  try{const response=await fetch('/api/video-restoration-dependencies/status',{credentials:'same-origin'});if(!response.ok)return;const data=await response.json();setDeps(Array.isArray(data.components)?data.components:[]);}catch{}
+  try{const response=await fetch('/api/video-restoration-dependencies/status',{credentials:'same-origin'});if(!response.ok)return;const data=await response.json();setDeps(Array.isArray(data.models)?data.models:Array.isArray(data.components)?data.components:[]);}catch{}
  },[]);
  useEffect(()=>{void loadStatus();},[loadStatus]);
 
