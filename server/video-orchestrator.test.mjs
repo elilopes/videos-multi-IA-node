@@ -328,3 +328,27 @@ test('automatically invokes the last-frame completion hook for local successful 
   assert.equal(captures.length,1);assert.equal(captures[0].sceneId,'scene_frame');
  }finally{await orchestrator?.close();await rm(dir,{recursive:true,force:true});}
 });
+
+
+test('orchestrator shutdown does not wait forever for queued jobs blocked by accepted remote work',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-orchestrator-close-'));
+ let orchestrator;
+ try{
+  orchestrator=createVideoOrchestrator({statePath:path.join(dir,'queue.json'),isConfigured:()=>true,maxConcurrent:1,maxProjectConcurrent:1,pricing:{kling:{'kling-4.0':0.1}},submitVideo:async()=>({id:'remote-accepted'})});
+  await orchestrator.recover();
+  await orchestrator.enqueue({providerId:'kling',projectId:'project_close_a',videoId:'video_close_a',durationSeconds:5,strategy:'manual',allowedProviders:['kling'],models:{kling:'kling-4.0'}});
+  await orchestrator.enqueue({providerId:'kling',projectId:'project_close_b',videoId:'video_close_b',durationSeconds:5,strategy:'manual',allowedProviders:['kling'],models:{kling:'kling-4.0'}});
+  const deadline=Date.now()+2000;
+  while(orchestrator.list().filter(job=>job.status==='submitted').length!==1&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(orchestrator.list().filter(job=>job.status==='submitted').length,1);
+  assert.equal(orchestrator.list().filter(job=>job.status==='queued').length,1);
+  await Promise.race([
+   orchestrator.close(),
+   new Promise((_,reject)=>setTimeout(()=>reject(new Error('orchestrator shutdown remained blocked by a queued job')),1000))
+  ]);
+  orchestrator=null;
+ }finally{
+  await orchestrator?.close();
+  await rm(dir,{recursive:true,force:true});
+ }
+});
