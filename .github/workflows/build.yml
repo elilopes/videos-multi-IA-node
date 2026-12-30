@@ -107,6 +107,8 @@ jobs:
         run: npm run build
       - name: Run native workflow, inventory and persistent-worker tests
         run: npm run test:workflow
+      - name: Run dedicated agent recovery, interruption and concurrency suite on Windows
+        run: npm run test:agent-recovery
       - name: Test TypeScript API SDK on Windows
         run: npm run test:sdk:typescript
       - name: Run Diffusers adapter and cache contract tests
@@ -195,6 +197,8 @@ jobs:
           npm run build
       - name: Run native workflow, inventory and runtime tests on macOS
         run: npm run test:workflow
+      - name: Run dedicated agent recovery, interruption and concurrency suite on macOS
+        run: npm run test:agent-recovery
       - name: Test TypeScript API SDK on macOS
         run: npm run test:sdk:typescript
       - name: Run Python adapter and contract tests on macOS
