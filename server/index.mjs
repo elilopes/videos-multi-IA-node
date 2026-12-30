@@ -2216,7 +2216,7 @@ server.headersTimeout = 60 * 1000;
       finally{if(trackingOutputDirectory)await fs.rm(trackingOutputDirectory,{recursive:true,force:true}).catch(()=>{});}
     }
     if(url.pathname==='/api/video-object-removal/inpaint'&&req.method==='POST'){
-      let workDirectory='',resultOutputDirectory='';
+      let workDirectory='',resultOutputDirectory='',createdAssetId='';
       try{
         const input=await bodyJson(req,2*1024*1024);
         const projectId=String(input.projectId||''),sourceAssetId=String(input.sourceAssetId||''),maskSequenceId=String(input.maskSequenceId||'');
@@ -2243,14 +2243,14 @@ server.headersTimeout = 60 * 1000;
         resultOutputDirectory=String(result.outputDirectory||'');
         const resultFile=String(result.path||'');
         if(!resultFile||!resultFile.startsWith(videoRestorationRuntime.root))throw Object.assign(new Error('O runtime retornou um caminho de resultado inválido.'),{status:500});
-        const stored=await objectStorage.put(createReadStream(resultFile),{projectId,filename:'object-removed-'+Date.now()+'.mp4',mimeType:'video/mp4'});
+        const stored=await objectStorage.put(createReadStream(resultFile),{projectId,filename:'object-removed-'+Date.now()+'.mp4',mimeType:'video/mp4'});createdAssetId=stored.id;
         const nowIso=new Date().toISOString();
         const asset={id:stored.id,projectId,runId:'video-inpainting-'+randomBytes(10).toString('hex'),sourceUrl:'/api/storage/objects/'+stored.id+'?projectId='+encodeURIComponent(projectId),filename:stored.filename,mimeType:'video/mp4',size:stored.size,videoId:String(input.sourceVideoId||sourceAsset.videoId||''),sceneId:sourceAsset.sceneId||'',parentRunId:sourceAsset.runId||'',assetKind:'video',sourceAssetId,maskSequenceId,model:'ProPainter',providerId:'local',status:'ready',durationSeconds:result.fps?result.frameCount/result.fps:undefined,createdAt:nowIso,updatedAt:nowIso};
-        await projectData.sync({projectId,collections:{assets:[asset]}});
+        await projectData.sync({projectId,collections:{assets:[asset]}});createdAssetId='';
         await fs.rm(result.outputDirectory,{recursive:true,force:true}).catch(()=>{});
         return send(res,200,{asset,operation:{component:'propainter',frameCount:result.frameCount,fps:result.fps,width:result.width,height:result.height,maskCount:masks.length,sourcePreserved:true}});
       }catch(error){return send(res,error.status||500,{error:error.message||'Falha na remoção generativa e reconstrução do fundo.'});}
-      finally{if(workDirectory)await fs.rm(workDirectory,{recursive:true,force:true}).catch(()=>{});if(resultOutputDirectory)await fs.rm(resultOutputDirectory,{recursive:true,force:true}).catch(()=>{});}
+      finally{if(createdAssetId)await objectStorage.remove(String(projectId||''),createdAssetId).catch(()=>{});if(workDirectory)await fs.rm(workDirectory,{recursive:true,force:true}).catch(()=>{});if(resultOutputDirectory)await fs.rm(resultOutputDirectory,{recursive:true,force:true}).catch(()=>{});}
     }
     if (url.pathname === '/api/prompt-quality/review' && req.method === 'POST') return await reviewPrompt(req, res);
     if (url.pathname === '/api/providers/request' && req.method === 'POST') return await providerRequest(req, res);
