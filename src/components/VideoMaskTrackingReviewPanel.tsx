@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 type MaskFrame = { frameIndex:number; assetId:string; sourceUrl:string; approved:boolean };
-type MaskSequence = { id:string; kind:'pixel-mask'; maskSequenceId:string; sourceAssetId:string; sourceVideoId?:string; extractFps:number; maskFrames:MaskFrame[]; startAt:number; duration:number; x:number; y:number; width:number; height:number; strength:number; reviewStatus:'pending'|'approved' };
 type VisualEditItem = {
  id:string; kind:'overlay'|'mask'|'pixel-mask'; clipId?:string; videoId?:string; assetId?:string; maskAssetId?:string;
  startAt:number; duration:number; x:number; y:number; width:number; height:number; strength:number;
@@ -14,7 +13,7 @@ type Dependency = { id:string; name:string; runtimeReady?:boolean; sourceInstall
 const field:React.CSSProperties={display:'grid',gap:4,fontSize:12};
 const input:React.CSSProperties={width:'100%',padding:7,borderRadius:7,border:'1px solid var(--border,#444)',background:'var(--panel,#171717)',color:'inherit'};
 
-export default function VideoMaskTrackingReviewPanel({project,videos=[],clips=[],assets=[],visualEdits=[],onAddVisualEdit,onRemoveVisualEdit,onUpdateVisualEdit,onNotice}:{
+export default function VideoMaskTrackingReviewPanel({project,clips=[],assets=[],visualEdits=[],onAddVisualEdit,onRemoveVisualEdit,onUpdateVisualEdit,onNotice}:{
  project?:{id:string}; videos?:unknown[]; clips?:ClipOption[]; assets?:AssetOption[]; visualEdits?:VisualEditItem[];
  onAddVisualEdit?:(edit:VisualEditItem)=>Promise<void>|void; onRemoveVisualEdit?:(id:string)=>void;
  onUpdateVisualEdit?:(id:string,patch:Partial<VisualEditItem>)=>void; onNotice?:(message:string)=>void;
