@@ -185,3 +185,34 @@ test('frame.last_capture extracts the final frame for scene continuity and compa
   assert.ok(mismatch.issues.length>=2);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+
+test('registers native SAM2, ProPainter and E2FGVI inference operators', () => {
+ const library=createNativeNodeLibrary({restorationRuntime:{invoke:async()=>({})}});
+ const types=new Set(library.catalog().map(item=>item.type));
+ for(const type of ['video.restoration.sam2.track','video.restoration.propainter.inpaint','video.restoration.e2fgvi.inpaint']) assert.ok(types.has(type),type);
+});
+
+test('SAM2 operator forwards video prompts to the real restoration runtime', async () => {
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-sam2-node-'));
+ try {
+  await writeFile(path.join(dir,'source.mp4'),'video');
+  const calls=[];
+  const library=createNativeNodeLibrary({modelsRoot:dir,restorationRuntime:{invoke:async(component,payload)=>{calls.push({component,payload});return {component,maskPaths:['/tmp/mask-000001.png'],count:1};}}});
+  const result=await library.nodeTypes['video.restoration.sam2.track'].execute({node:{inputs:{videoPath:'source.mp4',config:'sam2.1/sam2.1_hiera_l.yaml',box:[10,10,90,90],objectId:3}}});
+  assert.equal(result.maskSequence.component,'sam2');
+  assert.equal(calls[0].component,'sam2');
+  assert.deepEqual(calls[0].payload.box,[10,10,90,90]);
+ } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+test('ProPainter and E2FGVI operators validate their media inputs before inference', async () => {
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-restoration-inputs-'));
+ try {
+  await writeFile(path.join(dir,'source.mp4'),'video');
+  await writeFile(path.join(dir,'mask.png'),'mask');
+  const library=createNativeNodeLibrary({modelsRoot:dir,restorationRuntime:{invoke:async()=>({path:'/tmp/out.mp4'})}});
+  await assert.rejects(()=>library.nodeTypes['video.restoration.propainter.inpaint'].execute({node:{inputs:{videoPath:'source.mp4',maskPath:'missing.png'}}}),error=>error.code==='MODEL_NOT_FOUND');
+  await assert.rejects(()=>library.nodeTypes['video.restoration.e2fgvi.inpaint'].execute({node:{inputs:{videoPath:'source.mp4',maskPath:'mask.png'}}}),error=>error.code==='MASK_SEQUENCE_INVALID');
+ } finally { await rm(dir,{recursive:true,force:true}); }
+});
