@@ -4,6 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { invokePersistentPythonWorker, closePersistentPythonWorkers } from './python-worker-client.mjs';
+import { resolvePythonModelProfile, listPythonModelProfiles } from './python-model-profiles.mjs';
 
 const run=(command,args,timeout=20000,input='',signal,env={},cwd)=>new Promise((resolve,reject)=>{
  const child=spawn(command,args,{windowsHide:true,stdio:['pipe','pipe','pipe'],cwd,env:{...process.env,...env}});
@@ -400,7 +401,47 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
  async function listProfiles(){let entries=[];try{entries=await fs.readdir(profilesRoot,{withFileTypes:true});}catch(error){if(error.code!=='ENOENT')throw error;}const profiles=[];for(const entry of entries){if(!entry.isDirectory()||!safeProfileId(entry.name))continue;const record=await readProfile(entry.name).catch(()=>null);if(record)profiles.push(record);}return profiles;}
  async function syncUvProfile(profileId,sourceDir,options={}){const record=await readProfile(profileId,options.legacyPythonPath);if(!record)throw Object.assign(new Error('Perfil Python não provisionado para sincronização uv.'),{status:503,code:'PYTHON_PROFILE_NOT_FOUND'});const env={...profileEnvironment(profileId),VIRTUAL_ENV:record.envPath,UV_PROJECT_ENVIRONMENT:record.envPath};try{return await run(uvCommand,['sync','--locked','--active'],0,'',options.signal,env,sourceDir);}catch(error){if(error.code==='WORKFLOW_CANCELLED')throw error;return run('npx',['--yes','@astral-sh/uv','sync','--locked','--active'],0,'',options.signal,env,sourceDir);}}
 
- async function invoke(operation,payload={},options={}){
+
+ async function validateModelProfile(modelId,options={}){
+  const spec=resolvePythonModelProfile(modelId);
+  const record=await readProfile(spec.profileId);
+  if(!record)throw Object.assign(new Error('Perfil Python não provisionado para '+modelId+'.'),{status:503,code:'PYTHON_PROFILE_NOT_FOUND'});
+  const pip=await run(record.pythonPath,['-m','pip','check'],60000,'',options.signal,runtimeEnv);
+  const code=[
+   'import importlib.util,importlib.metadata,json,sys',
+   'required='+JSON.stringify(spec.imports),
+   'imports={name:bool(importlib.util.find_spec(name)) for name in required}',
+   'versions={}',
+   'for name in '+JSON.stringify(spec.requiredDistributions)+':',
+   ' try: versions[name]=importlib.metadata.version(name)',
+   ' except Exception: versions[name]=None',
+   'result={"python":sys.version.split()[0],"imports":imports,"versions":versions,"torchSmoke":False,"accelerators":{}}',
+   'import torch',
+   'x=torch.ones((2,2),dtype=torch.float32); result["torchSmoke"]=bool(torch.equal(x@x,torch.full((2,2),2.0)))',
+   'result["accelerators"]["cpu"]=result["torchSmoke"]',
+   'if torch.cuda.is_available():',
+   ' y=torch.ones((2,2),device="cuda"); torch.cuda.synchronize(); result["accelerators"]["cuda"]=bool(torch.equal(y@y,torch.full((2,2),2.0,device="cuda")))',
+   'if hasattr(torch,"xpu") and torch.xpu.is_available():',
+   ' y=torch.ones((2,2),device="xpu"); torch.xpu.synchronize(); result["accelerators"]["xpu"]=bool(torch.equal(y@y,torch.full((2,2),2.0,device="xpu")))',
+   'if hasattr(torch.backends,"mps") and torch.backends.mps.is_available():',
+   ' y=torch.ones((2,2),device="mps"); result["accelerators"]["mps"]=bool(torch.equal(y@y,torch.full((2,2),2.0,device="mps")))',
+   'print(json.dumps(result))'
+  ].join('\\n');
+  const probe=await run(record.pythonPath,['-c',code],120000,'',options.signal,runtimeEnv);
+  const diagnostics=JSON.parse(probe.stdout.trim().split(/\\r?\\n/).at(-1));
+  const missingImports=spec.imports.filter(name=>!diagnostics.imports?.[name]);
+  const missingVersions=spec.requiredDistributions.filter(name=>!diagnostics.versions?.[name]);
+  const ok=missingImports.length===0&&missingVersions.length===0&&diagnostics.torchSmoke===true;
+  return {modelId:spec.modelId,family:spec.family,profileId:spec.profileId,ok,pipCheckOk:true,missingImports,missingVersions,diagnostics,validatedAt:new Date().toISOString()};
+ }
+ async function provisionModelProfile(modelId,options={}){
+  const spec=resolvePythonModelProfile(modelId);
+  const profile=await provisionProfile({profileId:spec.profileId,pythonVersion:spec.pythonVersion,torchPackages:spec.torchPackages,packages:spec.packages,torchIndexUrl:options.torchIndexUrl??process.env.MULTIAI_TORCH_INDEX_URL,basePython:options.basePython,signal:options.signal,onProgress:options.onProgress});
+  const validation=await validateModelProfile(modelId,options);
+  if(!validation.ok)throw Object.assign(new Error('Dependências do perfil '+spec.family+' foram instaladas, mas a validação operacional falhou.'),{status:503,code:'PYTHON_MODEL_PROFILE_VALIDATION_FAILED',details:validation});
+  return {...profile,modelProfile:spec,validation,provisioning:'validated-model-profile'};
+ }
+\n async function invoke(operation,payload={},options={}){
   let state=await detect();
   if(!state.selected?.compatible)state=await provision({signal:options.signal});
   if(!state.selected?.compatible)throw Object.assign(new Error('Nenhum ambiente Python compatível com PyTorch e Diffusers está disponível.'),{code:'DIFFUSERS_RUNTIME_UNAVAILABLE',status:503,details:state});
@@ -512,5 +553,5 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
  async function unload(payload={},options={}){
   return invoke('unload',payload,options);
  }
- return {detect,provision,invoke,unload,provisionProfile,repairProfile,getProfile,runProfile,refreshProfile,listProfiles,syncUvProfile,close:closePersistentPythonWorkers,modelsRoot,environmentPath:envPath,profilesRoot,cacheRoot};
+ return {detect,provision,invoke,unload,provisionProfile,repairProfile,getProfile,runProfile,refreshProfile,listProfiles,syncUvProfile,provisionModelProfile,validateModelProfile,listPythonModelProfiles,close:closePersistentPythonWorkers,modelsRoot,environmentPath:envPath,profilesRoot,cacheRoot};
 }
