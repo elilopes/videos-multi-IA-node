@@ -367,8 +367,8 @@ export function createResourceManager({
     return item ? { ...item } : null;
   };
 
-  function startMonitoring({ intervalMs = 2000 } = {}) {
-    const interval = Number.isFinite(intervalMs) ? Math.max(500, Math.min(60000, Math.floor(intervalMs))) : 2000;
+  function startMonitoring({ intervalMs = 10000 } = {}) {
+    const interval = Number.isFinite(intervalMs) ? Math.max(500, Math.min(60000, Math.floor(intervalMs))) : 10000;
     if (monitorTimer) return { started: false, intervalMs: interval };
     monitorTimer = setInterval(() => { sampleMemory().then(notifyPressure).catch(() => {}); }, interval);
     monitorTimer.unref?.();
