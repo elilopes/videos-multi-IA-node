@@ -79,6 +79,25 @@ const versionAtLeast=(value,minimum)=>{
  return true;
 };
 
+/** Conservative working-set estimate; checkpoint bytes alone understate inference memory. */
+export function estimateDiffusersWorkingSetBytes({weightBytes=0,operation='generate',payload={},device='cuda'}={}) {
+ const weights=Math.max(0,Number(weightBytes)||0);
+ const backend=String(device||'').split(':')[0].toLowerCase();
+ const quant=String(payload.quantization||'none').toLowerCase();
+ const offload=String(payload.offload||'none').toLowerCase();
+ const quantFactor=quant.includes('4')?0.38:quant.includes('8')?0.58:1;
+ const offloadFactor=offload==='none'?1:offload.includes('sequential')?0.42:0.68;
+ const width=Math.max(256,Math.min(4096,Number(payload.width)||1024));
+ const height=Math.max(256,Math.min(4096,Number(payload.height)||576));
+ const frames=Math.max(1,Math.min(512,Number(payload.numFrames||payload.frames)||1));
+ const pixels=(width*height)/(1024*1024);
+ const videoFactor=/video|frame|animate|i2v|t2v/i.test(String(operation))?Math.max(1,frames/8):1;
+ const activation=backend==='cpu'?Math.max(512, pixels*frames*18)*1024*1024:Math.max(768,pixels*frames*30)*1024*1024;
+ const multiplier=backend==='cpu'?1.35:backend==='mps'?1.9:2.25;
+ const estimate=weights*multiplier*quantFactor*offloadFactor+activation*videoFactor;
+ return Number.isFinite(estimate)?Math.ceil(estimate):null;
+}
+
 export function normalizeAcceleratorInventory(data={}) {
  const devices=Array.isArray(data.accelerators)?data.accelerators:[];
  const backends=[...new Set(devices.map(item=>String(item.backend||'').toLowerCase()).filter(Boolean))];
@@ -427,8 +446,8 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
     runtime:'diffusers',
     modelId,
     device,
-    estimatedBytes:totalBytes>0?totalBytes:null,
-    estimationStatus:totalBytes>0?'file-size':'unavailable',
+    estimatedBytes:totalBytes>0?estimateDiffusersWorkingSetBytes({weightBytes:totalBytes,operation,payload,device}):null,
+    estimationStatus:totalBytes>0?'conservative-working-set-estimate':'unavailable',
     metadata:{operation,mode,offload:String(payload.offload||'none'),quantization:String(payload.quantization||'none'),transient:isTransient}
    });
    reusedReservation=Boolean(reserved?.reused);
