@@ -54,6 +54,16 @@ test('workflow API prompt import maps widget names and connection ports to nativ
  assert.equal(report.canExecute,true);
  assert.equal(validateWorkflow(workflow,{nodeTypes}).valid,true);
 });
+test('adapted imported nodes execute through the native workflow engine',async()=>{
+ const nodeTypes=createNativeNodeLibrary().nodeTypes;
+ const {workflow,report}=convertWorkflowForImport({nodes:[
+  {id:9,type:'CLIPTextEncode',inputs:{text:'A cinematic ocean at sunset'},outputs:[{name:'CONDITIONING'}]}
+ ]},{nodeTypes});
+ assert.equal(report.canExecute,true);
+ assert.equal(workflow.nodes[0].executable,undefined);
+ const result=await createWorkflowEngine({nodeTypes}).execute(workflow);
+ assert.equal(result.results['9'].prompt,'A cinematic ocean at sunset');
+});
 test('importer blocks a known node when the requested source output has no native equivalent',()=>{
  const nodeTypes=createNativeNodeLibrary().nodeTypes;
  const {workflow,report}=convertWorkflowForImport({nodes:[
