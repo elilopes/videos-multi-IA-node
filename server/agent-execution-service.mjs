@@ -70,7 +70,7 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
    if(typeof inspectCall==='function'){
     try{inspection=await Promise.resolve(inspectCall({execution:publicExecution(execution),call:clone(call)}));}catch{inspection=null;}
    }
-   const crashedReadOnly=!inspection&&crashedWhileExecuting.has(execution.id+':'+call.callId)&&tool&&!tool.approvalRequired;
+   const crashedReadOnly=!inspection&&crashedWhileExecuting.has(execution.id+':'+call.callId)&&tool&&!tool.approvalRequired&&tool.mutating!==true&&tool.sideEffecting!==true&&tool.operationClass!=='mutating';
    if(inspection&&['completed','accepted'].includes(inspection.status)&&record(inspection.result)&&JSON.stringify(inspection.result).length<=256*1024){
     const note='Reconciliado automaticamente com estado autoritativo ('+inspection.status+').';
     call.reconciliation={decision:'confirm_completed',note,decidedBy:'system-auto-recovery',decidedAt:now()};
@@ -86,7 +86,7 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
     call.error=safeError(inspection.message||'Execução autoritativa terminou sem sucesso.');
     call.updatedAt=now();
     count++;
-   }else if(((inspection&&inspection.status==='safe_retry'&&inspection.retryable===true)||crashedReadOnly)&&(!tool||!tool.approvalRequired)){
+   }else if(((inspection&&inspection.status==='safe_retry'&&inspection.retryable===true)||crashedReadOnly)&&(!tool||(!tool.approvalRequired&&tool.mutating!==true&&tool.sideEffecting!==true&&tool.operationClass!=='mutating')){
     const note='Operação somente leitura interrompida antes de concluir; liberada para repetição segura.';
     call.reconciliation={decision:'confirm_not_executed',note,decidedBy:'system-auto-recovery',decidedAt:now()};
     call.status='not_executed';
@@ -121,17 +121,20 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
    if(existing.status==='executing'||existing.status==='uncertain')throw fail('Duplicate or uncertain tool call blocked; reconciliation is required.',409);
    if(existing.status==='rejected')throw fail('Tool call was rejected.',403);
   }
-  const entry=existing||{callId:call.callId,toolId:call.toolId,name:tool.name,args:clone(call.args),fingerprint,createdAt:now()};
+  const mutating=tool.mutating===true||tool.sideEffecting===true||tool.operationClass==='mutating';
+  const idempotencyKey=execution.id+':'+call.callId;
+  const entry=existing||{callId:call.callId,toolId:call.toolId,name:tool.name,args:clone(call.args),fingerprint,operationClass:mutating?'mutating':'read-only',idempotencyKey,createdAt:now()};
+  entry.operationClass=mutating?'mutating':'read-only';entry.idempotencyKey=idempotencyKey;
   if(!existing)execution.calls.push(entry);
   entry.status='executing';entry.updatedAt=now();await save();
   try{
-   const result=await tool.execute({input:call.args,projectId:execution.projectId,actorId:execution.actorId,agentId:execution.agentId,signal,providerId:execution.providerId,model:execution.model,idempotencyKey:execution.id+':'+call.callId});
+   const result=await tool.execute({input:call.args,projectId:execution.projectId,actorId:execution.actorId,agentId:execution.agentId,signal,providerId:execution.providerId,model:execution.model,idempotencyKey});
    if(signal.aborted)throw fail('Execution cancelled after tool returned; outcome requires reconciliation.',499);
    if(!record(result))throw fail('Tool must return a JSON object.',502);
    if(JSON.stringify(result).length>256*1024)throw fail('Tool result exceeds 256 KiB; the external operation may have completed and requires reconciliation.',502);
    entry.status='completed';entry.result=result;entry.updatedAt=now();await save();return result;
   }catch(error){
-   entry.status=tool.approvalRequired?'uncertain':'failed';entry.error=safeError(error);entry.updatedAt=now();await save();throw error;
+   entry.status=(mutating||tool.approvalRequired)&&error?.definitive!==true?'uncertain':'failed';entry.error=safeError(error);entry.updatedAt=now();await save();throw error;
   }
  }
  async function runLoop(execution,signal){
