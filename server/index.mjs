@@ -2195,6 +2195,7 @@ server.headersTimeout = 60 * 1000;
         if(points&&(!labels||labels.length!==points.length||points.some(point=>point.length!==2||point.some(value=>!Number.isFinite(value)||value<0))||labels.some(value=>value!==0&&value!==1)))throw Object.assign(new Error('Pontos e rótulos de segmentação inválidos.'),{status:422});
         if(!box&&!points?.length)throw Object.assign(new Error('Marque pelo menos um ponto positivo no objeto ou informe uma caixa delimitadora.'),{status:422});
         if(box&&(!box.every(Number.isFinite)||box[0]<0||box[1]<0||box[2]<=box[0]||box[3]<=box[1]))throw Object.assign(new Error('Caixa delimitadora inválida.'),{status:422});
+        const maskSequenceId=String(input.maskSequenceId||randomBytes(12).toString('hex'));if(!/^[A-Za-z0-9_-]{1,128}$/.test(maskSequenceId))throw Object.assign(new Error('Identificador da sequência de máscaras inválido.'),{status:400});
         const sequence=await videoRestorationRuntime.invoke('sam2',{videoPath:stored.path,config:'sam2.1/sam2.1_hiera_l.yaml',frameIndex,objectId,points,labels,box,extractFps,device:String(input.device||'auto')});
         const frames=[],maskAssets=[];
         for(const frame of sequence.frames||[]){
@@ -2202,13 +2203,49 @@ server.headersTimeout = 60 * 1000;
           const filename='sam2-'+videoAssetId+'-frame-'+String(frame.frameIndex).padStart(6,'0')+'.png';
           const object=await objectStorage.put(createReadStream(frame.maskPath),{projectId,filename,mimeType:'image/png'});
           await fs.unlink(frame.maskPath).catch(()=>{});
-          const asset={id:object.id,projectId,runId:'sam2-segmentation',filename:object.filename,mimeType:'image/png',size:object.size,providerId:'local',model:'sam2.1',sourceUrl:'/api/storage/objects/'+object.id+'?projectId='+encodeURIComponent(projectId),status:'available',createdAt:object.createdAt,updatedAt:object.createdAt,frameIndex:frame.frameIndex,artifactType:'segmentation-mask',sourceVideoAssetId:videoAssetId};
+          const asset={id:object.id,projectId,runId:'sam2-segmentation',filename:object.filename,mimeType:'image/png',size:object.size,providerId:'local',model:'sam2.1',sourceUrl:'/api/storage/objects/'+object.id+'?projectId='+encodeURIComponent(projectId),status:'available',createdAt:object.createdAt,updatedAt:object.createdAt,frameIndex:frame.frameIndex,artifactType:'segmentation-mask',sourceVideoAssetId:videoAssetId,maskSequenceId};
           frames.push({frameIndex:frame.frameIndex,assetId:object.id,sourceUrl:asset.sourceUrl});
           maskAssets.push(asset);
         }
         for(let offset=0;offset<maskAssets.length;offset+=500)await projectData.sync({projectId,collections:{assets:maskAssets.slice(offset,offset+500)}});
-        await fs.rm(sequence.outputDirectory,{recursive:true,force:true}).catch(()=>{});\n        return send(res,200,{sequence:{component:'sam2',operation:'video-object-segmentation-and-tracking',sourceVideoAssetId:videoAssetId,extractFps,device:sequence.device,frameCount:frames.length,frames}});
+        await fs.rm(sequence.outputDirectory,{recursive:true,force:true}).catch(()=>{});\n        return send(res,200,{sequence:{id:maskSequenceId,maskSequenceId,component:'sam2',operation:'video-object-segmentation-and-tracking',sourceVideoAssetId:videoAssetId,extractFps,device:sequence.device,frameCount:frames.length,frames}});
       }catch(error){return send(res,error.status||500,{error:error.message||'Falha na segmentação e rastreamento SAM 2.'});}
+    }
+    if(url.pathname==='/api/video-object-removal/inpaint'&&req.method==='POST'){
+      let workDirectory='';
+      try{
+        const input=await bodyJson(req,2*1024*1024);
+        const projectId=String(input.projectId||''),sourceAssetId=String(input.sourceAssetId||''),maskSequenceId=String(input.maskSequenceId||'');
+        if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId)||!/^[A-Za-z0-9_-]{1,128}$/.test(sourceAssetId)||!/^[A-Za-z0-9_-]{1,128}$/.test(maskSequenceId))throw Object.assign(new Error('Projeto, vídeo de origem e sequência de máscaras são obrigatórios.'),{status:400});
+        if(String(input.model||'propainter')!=='propainter')throw Object.assign(new Error('Modelo de reconstrução não suportado por esta operação.'),{status:422});
+        const snapshot=projectData.snapshot(projectId),records=snapshot.collections?.assets||[];
+        const sourceAsset=records.find(item=>item?.id===sourceAssetId&&String(item.mimeType||'').startsWith('video/'));
+        if(!sourceAsset)throw Object.assign(new Error('O vídeo original não pertence à biblioteca deste projeto.'),{status:404});
+        const approvedIds=Array.isArray(input.approvedFrameAssetIds)?input.approvedFrameAssetIds:[];
+        if(approvedIds.length<2||approvedIds.length>20000||approvedIds.some(id=>typeof id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(id))||new Set(approvedIds).size!==approvedIds.length)throw Object.assign(new Error('Aprovação inválida: selecione entre 2 e 20.000 máscaras únicas.'),{status:422});
+        const approvedSet=new Set(approvedIds);
+        const masks=records.filter(item=>item?.artifactType==='segmentation-mask'&&item?.sourceVideoAssetId===sourceAssetId&&item?.maskSequenceId===maskSequenceId&&approvedSet.has(item.id)).sort((a,b)=>Number(a.frameIndex)-Number(b.frameIndex));
+        if(masks.length!==approvedIds.length||masks.some((item,index)=>index>0&&Number(item.frameIndex)<=Number(masks[index-1].frameIndex)))throw Object.assign(new Error('Uma ou mais máscaras aprovadas não pertencem a esta sequência ou possuem quadros duplicados.'),{status:422});
+        const source=await objectStorage.get(projectId,sourceAssetId);
+        workDirectory=path.join(videoRestorationRuntime.root,'.runtime-inputs','inpaint-'+randomBytes(12).toString('hex'));
+        const maskDirectory=path.join(workDirectory,'masks');
+        await fs.mkdir(maskDirectory,{recursive:true,mode:0o700});
+        for(const mask of masks){
+          const storedMask=await objectStorage.get(projectId,mask.id);
+          const target=path.join(maskDirectory,'mask-'+String(Number(mask.frameIndex)).padStart(6,'0')+'.png');
+          await fs.copyFile(storedMask.path,target);
+        }
+        const result=await videoRestorationRuntime.invoke('propainter',{videoPath:source.path,maskPath:maskDirectory,extractFps:Math.max(0.2,Math.min(60,Number(input.extractFps)||4)),device:String(input.device||'auto'),fp16:String(input.device||'auto')==='cuda'});
+        const resultFile=String(result.path||'');
+        if(!resultFile||!resultFile.startsWith(videoRestorationRuntime.root))throw Object.assign(new Error('O runtime retornou um caminho de resultado inválido.'),{status:500});
+        const stored=await objectStorage.put(createReadStream(resultFile),{projectId,filename:'object-removed-'+Date.now()+'.mp4',mimeType:'video/mp4'});
+        const nowIso=new Date().toISOString();
+        const asset={id:stored.id,projectId,runId:'video-inpainting-'+randomBytes(10).toString('hex'),sourceUrl:'/api/storage/objects/'+stored.id+'?projectId='+encodeURIComponent(projectId),filename:stored.filename,mimeType:'video/mp4',size:stored.size,videoId:String(input.sourceVideoId||sourceAsset.videoId||''),sceneId:sourceAsset.sceneId||'',parentRunId:sourceAsset.runId||'',assetKind:'video',sourceAssetId,maskSequenceId,model:'ProPainter',providerId:'local',status:'ready',durationSeconds:result.fps?result.frameCount/result.fps:undefined,createdAt:nowIso,updatedAt:nowIso};
+        await projectData.sync({projectId,collections:{assets:[asset]}});
+        await fs.rm(result.outputDirectory,{recursive:true,force:true}).catch(()=>{});
+        return send(res,200,{asset,operation:{component:'propainter',frameCount:result.frameCount,fps:result.fps,width:result.width,height:result.height,maskCount:masks.length,sourcePreserved:true}});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha na remoção generativa e reconstrução do fundo.'});}
+      finally{if(workDirectory)await fs.rm(workDirectory,{recursive:true,force:true}).catch(()=>{});}
     }
     if (url.pathname === '/api/prompt-quality/review' && req.method === 'POST') return await reviewPrompt(req, res);
     if (url.pathname === '/api/providers/request' && req.method === 'POST') return await providerRequest(req, res);
