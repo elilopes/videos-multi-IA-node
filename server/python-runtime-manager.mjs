@@ -404,35 +404,44 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
 
  async function validateModelProfile(modelId,options={}){
   const spec=resolvePythonModelProfile(modelId);
-  const profileId=String(options.profileId||spec.profileId);\n  const record=await readProfile(profileId);
+  const profileId=String(options.profileId||spec.profileId);
+  const record=await readProfile(profileId);
   if(!record)throw Object.assign(new Error('Perfil Python não provisionado para '+modelId+'.'),{status:503,code:'PYTHON_PROFILE_NOT_FOUND'});
-  const pip=await run(record.pythonPath,['-m','pip','check'],60000,'',options.signal,runtimeEnv);
+  let pipCheck={ok:true,error:null};
+  try{await run(record.pythonPath,['-m','pip','check'],60000,'',options.signal,runtimeEnv);}
+  catch(error){if(error.code==='WORKFLOW_CANCELLED')throw error;pipCheck={ok:false,error:String(error.message||error)};}
   const code=[
-   'import importlib.util,importlib.metadata,json,sys',
+   'import importlib.util,importlib.metadata,json,sys,torch',
    'required='+JSON.stringify(spec.imports),
-   'imports={name:bool(importlib.util.find_spec(name)) for name in required}',
+   'imports={}',
+   'for name in required:',
+   ' try: imports[name]=bool(importlib.util.find_spec(name))',
+   ' except Exception: imports[name]=False',
    'versions={}',
    'for name in '+JSON.stringify(spec.requiredDistributions)+':',
    ' try: versions[name]=importlib.metadata.version(name)',
    ' except Exception: versions[name]=None',
-   'result={"python":sys.version.split()[0],"imports":imports,"versions":versions,"torchSmoke":False,"accelerators":{}}',
-   'import torch',
-   'x=torch.ones((2,2),dtype=torch.float32); result["torchSmoke"]=bool(torch.equal(x@x,torch.full((2,2),2.0)))',
-   'result["accelerators"]["cpu"]=result["torchSmoke"]',
+   'result={"python":sys.version.split()[0],"imports":imports,"versions":versions,"torchSmoke":False,"accelerators":{"cpu":False},"acceleratorErrors":{}}',
+   'try:',
+   ' x=torch.ones((2,2),dtype=torch.float32); result["torchSmoke"]=bool(torch.equal(x@x,torch.full((2,2),2.0))); result["accelerators"]["cpu"]=result["torchSmoke"]',
+   'except Exception as exc: result["acceleratorErrors"]["cpu"]=str(exc)',
    'if torch.cuda.is_available():',
-   ' y=torch.ones((2,2),device="cuda"); torch.cuda.synchronize(); result["accelerators"]["cuda"]=bool(torch.equal(y@y,torch.full((2,2),2.0,device="cuda")))',
+   ' try: y=torch.ones((2,2),device="cuda"); torch.cuda.synchronize(); result["accelerators"]["cuda"]=bool(torch.equal(y@y,torch.full((2,2),2.0,device="cuda")))',
+   ' except Exception as exc: result["acceleratorErrors"]["cuda"]=str(exc)',
    'if hasattr(torch,"xpu") and torch.xpu.is_available():',
-   ' y=torch.ones((2,2),device="xpu"); torch.xpu.synchronize(); result["accelerators"]["xpu"]=bool(torch.equal(y@y,torch.full((2,2),2.0,device="xpu")))',
+   ' try: y=torch.ones((2,2),device="xpu"); torch.xpu.synchronize(); result["accelerators"]["xpu"]=bool(torch.equal(y@y,torch.full((2,2),2.0,device="xpu")))',
+   ' except Exception as exc: result["acceleratorErrors"]["xpu"]=str(exc)',
    'if hasattr(torch.backends,"mps") and torch.backends.mps.is_available():',
-   ' y=torch.ones((2,2),device="mps"); result["accelerators"]["mps"]=bool(torch.equal(y@y,torch.full((2,2),2.0,device="mps")))',
+   ' try: y=torch.ones((2,2),device="mps"); result["accelerators"]["mps"]=bool(torch.equal(y@y,torch.full((2,2),2.0,device="mps")))',
+   ' except Exception as exc: result["acceleratorErrors"]["mps"]=str(exc)',
    'print(json.dumps(result))'
   ].join('\\n');
   const probe=await run(record.pythonPath,['-c',code],120000,'',options.signal,runtimeEnv);
   const diagnostics=JSON.parse(probe.stdout.trim().split(/\\r?\\n/).at(-1));
   const missingImports=spec.imports.filter(name=>!diagnostics.imports?.[name]);
   const missingVersions=spec.requiredDistributions.filter(name=>!diagnostics.versions?.[name]);
-  const ok=missingImports.length===0&&missingVersions.length===0&&diagnostics.torchSmoke===true;
-  return {modelId:spec.modelId,family:spec.family,profileId,ok,pipCheckOk:true,missingImports,missingVersions,diagnostics,validatedAt:new Date().toISOString()};
+  const ok=pipCheck.ok&&missingImports.length===0&&missingVersions.length===0&&diagnostics.torchSmoke===true;
+  return {modelId:spec.modelId,family:spec.family,profileId,ok,pipCheckOk:pipCheck.ok,pipCheckError:pipCheck.error,missingImports,missingVersions,diagnostics,validatedAt:new Date().toISOString()};
  }
  async function provisionModelProfile(modelId,options={}){
   const spec=resolvePythonModelProfile(modelId);
