@@ -5,6 +5,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
+import { resolvePythonModelProfile } from './python-model-profiles.mjs';
 
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const DATA=path.resolve(process.env.MULTIAI_LOCAL_AI_PATH||path.join(ROOT,'data','local-ai'));
@@ -100,7 +101,10 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
   if(modelId==='mochi'&&pythonVersion.startsWith('3.10.'))throw Object.assign(new Error('Mochi oficial exige Python 3.11 ou superior.'),{status:400});
   if(modelId==='skyv3'&&!pythonVersion.startsWith('3.12'))throw Object.assign(new Error('SkyReels-V3 oficial exige Python 3.12.'),{status:400});
   const baseRequirements=['mochi','ltx2','ltx23','minimax-h3'].includes(modelId)?[]:(registry[modelId].nativeTorch||requirements.native);
+  const dependencyProfile=resolvePythonModelProfile(modelId);
   const torchPackages=baseRequirements.filter(item=>/^(torch|torchvision|torchaudio)(?:[<=>!~]|$)/i.test(item));const sharedPackages=baseRequirements.filter(item=>!torchPackages.includes(item));
+  const basePackageNames=new Set(['diffusers','transformers','accelerate','safetensors','pillow','imageio','imageio-ffmpeg','peft','packaging']);
+  for(const packageSpec of dependencyProfile.packages){const name=packageSpec.toLowerCase().split(/[<=>!~[]/)[0].trim();if(!basePackageNames.has(name)&&!sharedPackages.some(existing=>existing.toLowerCase().split(/[<=>!~[]/)[0].trim()===name))sharedPackages.push(packageSpec);}
   report('python-environment','Criando ou reutilizando ambiente Python',{pythonVersion,profileId,existingProfile:Boolean(existingProfile)});
   report('python-profile','Configurando perfil isolado de dependências do modelo',{profileId,pythonVersion});
   const profile=await pythonRuntimeManager.provisionProfile({onProgress:report,profileId,pythonVersion,basePython:['pyramid','pyramid-mini'].includes(modelId)?(process.env.MULTIAI_PYTHON_PYRAMID||process.env.MULTIAI_PYTHON||'python3'):undefined,legacyPythonPath:legacyPath,torchPackages,packages:sharedPackages,torchIndexUrl:process.env.MULTIAI_TORCH_INDEX_URL||''});
@@ -165,7 +169,9 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
     await fs.writeFile(path.join(sourceDir,'multiai-source-lock.json'),JSON.stringify({repository:sourceSpec.repo,branch:sourceSpec.branch,commit:sourceCommit,installedAt:new Date().toISOString()},null,2),{mode:0o600});
 
   }
-  report('adapter-validation','Validando os requisitos do adaptador para o modelo',{modelId,runtime});
+  report('adapter-validation','Validando imports, versões e integridade de dependências do adaptador',{modelId,family:dependencyProfile.family,runtime});
+  const dependencyValidation=await pythonRuntimeManager.validateModelProfile(modelId,{profileId,signal:undefined});
+  if(!dependencyValidation.ok)throw Object.assign(new Error('Dependências Python do adaptador '+modelId+' não passaram na validação.'),{status:503,code:'NATIVE_ADAPTER_DEPENDENCIES_INVALID',details:dependencyValidation});
   report('runtime-diagnostics','Verificando PyTorch, Diffusers, aceleradores e módulos');
   const result=await inspect(runtime,modelId,pythonRuntimeManager);
   report('runtime-lock','Coletando versões e registrando manifesto do ambiente');
@@ -174,7 +180,7 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
   report('profile-refresh','Atualizando diagnóstico do perfil Python');
   await pythonRuntimeManager.refreshProfile(profileId,{legacyPythonPath:legacyPath});await fs.mkdir(profile.envPath,{recursive:true});await fs.writeFile(path.join(profile.envPath,'multiai-runtime-lock.json'),JSON.stringify(lock,null,2),{mode:0o600});
   report('completed','Runtime preparado e diagnóstico concluído',{python:result.python,torch:result.torch,diffusers:result.diffusers});
-  return {runtime,installed:true,modelId,sourceCommit,sourceDir,lock,diagnostics:result};
+  return {runtime,installed:true,modelId,sourceCommit,sourceDir,lock,diagnostics:result,dependencyValidation};
  };
  const validate=async({modelId,runtime})=>{
   if(runtime==='diffusers'){
