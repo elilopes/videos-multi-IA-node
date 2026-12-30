@@ -47,9 +47,9 @@ def video_frames(video, folder, fps=None):
     args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(video)]
     if fps:
         args += ["-vf", "fps=" + str(float(fps))]
-    args += ["-vsync", "0", str(folder / "frame-%06d.jpg")]
+    args += ["-vsync", "0", str(folder / "%06d.jpg")]
     run_checked(args, folder.parent, timeout=3600)
-    frames = sorted(folder.glob("frame-*.jpg"))
+    frames = sorted(folder.glob("*.jpg"))
     if not frames:
         fail("FFmpeg não extraiu frames do vídeo.")
     return frames
