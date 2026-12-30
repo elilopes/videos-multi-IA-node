@@ -51,6 +51,10 @@ jobs:
           node --check server/certification-matrix.mjs
           node --check server/hardware-compatibility-matrix.mjs
           node --check server/memory-telemetry.mjs
+          node --check server/agent-execution-service.mjs
+          node --check server/agent-execution-service.test.mjs
+          node --check server/agent-reconciliation.test.mjs
+          node --check server/concurrency-recovery.test.mjs
           node --check scripts/check-windows-runtime.mjs
       - name: Audit npm dependency tree (diagnostic)
         continue-on-error: true
@@ -129,6 +133,10 @@ jobs:
             'server/model-inventory.mjs',
             'server/native-workflow-storage.mjs',
             'server/video-orchestrator.mjs',
+            'server/agent-execution-service.mjs',
+            'server/agent-execution-service.test.mjs',
+            'server/agent-reconciliation.test.mjs',
+            'server/concurrency-recovery.test.mjs',
             'server/hardware-compatibility-matrix.mjs',
             'server/certification-matrix.mjs',
             'server/memory-telemetry.mjs',
@@ -196,6 +204,10 @@ jobs:
             server/python-runtime-manager.mjs \
             server/native-workflow-storage.mjs \
             server/video-orchestrator.mjs \
+            server/agent-execution-service.mjs \
+            server/agent-execution-service.test.mjs \
+            server/agent-reconciliation.test.mjs \
+            server/concurrency-recovery.test.mjs \
             server/hardware-compatibility-matrix.mjs \
             server/certification-matrix.mjs \
             server/memory-telemetry.mjs \
