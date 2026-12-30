@@ -128,6 +128,7 @@ test('unified inventory flags incomplete partial downloads and native-only CUDA 
     const inventory = createModelInventoryService({
       modelsRoot: root,
       localModelManager: { async list() { return [{ id: 'wan21', name: 'Wan 2.1' }]; } },
+      pythonRuntimeManager: { async getProfile() { return { pythonPath: '/profiles/native-wan21/bin/python', pythonVersion: '3.12.4', modules: { torch: true, torchvision: true, diffusers: true, transformers: true, accelerate: true, safetensors: true, peft: true }, versions: { torch: '2.7.1', diffusers: '0.35.1', peft: '0.17.0' }, validation: { ok: true, pipCheckOk: true, validatedAt: '2026-12-30T00:00:00.000Z' } }; } },
     });
     const report = await inventory.build();
     assert.equal(report.items[0].runtime, 'native');
@@ -136,6 +137,10 @@ test('unified inventory flags incomplete partial downloads and native-only CUDA 
     assert.equal(report.items[0].partialFileCount, 1);
     assert.equal(report.items[0].compatibility.requiresCuda, true);
     assert.equal(report.items[0].compatibility.hostCompatible, false);
+    assert.equal(report.items[0].dependencies.find(item => item.name === 'python').available, true);
+    assert.equal(report.items[0].dependencies.find(item => item.name === 'peft').available, true);
+    assert.equal(report.items[0].compatibility.homologationStatus, 'dependencies-validated');
+    assert.equal(report.items[0].compatibility.dependencyValidation.pipCheckOk, true);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
