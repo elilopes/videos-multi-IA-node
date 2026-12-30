@@ -103,8 +103,8 @@ export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,re
   const baseRequirements=['mochi','ltx2','ltx23','minimax-h3'].includes(modelId)?[]:(registry[modelId].nativeTorch||requirements.native);
   const dependencyProfile=resolvePythonModelProfile(modelId);
   const torchPackages=baseRequirements.filter(item=>/^(torch|torchvision|torchaudio)(?:[<=>!~]|$)/i.test(item));const sharedPackages=baseRequirements.filter(item=>!torchPackages.includes(item));
-  const basePackageNames=new Set(['diffusers','transformers','accelerate','safetensors','pillow','imageio','imageio-ffmpeg','peft','packaging']);
-  for(const packageSpec of dependencyProfile.packages){const name=packageSpec.toLowerCase().split(/[<=>!~[]/)[0].trim();if(!basePackageNames.has(name)&&!sharedPackages.some(existing=>existing.toLowerCase().split(/[<=>!~[]/)[0].trim()===name))sharedPackages.push(packageSpec);}
+  const customDiffusersProfiles=new Set(['onlyflow','skyv1','skya','ltx096','ltx098','ltx2','ltx23','mochi']);
+  for(const packageSpec of dependencyProfile.packages){const name=packageSpec.toLowerCase().split(/[<=>!~[]/)[0].trim();if(name==='diffusers'&&customDiffusersProfiles.has(modelId))continue;if(!sharedPackages.some(existing=>existing.toLowerCase().split(/[<=>!~[]/)[0].trim()===name))sharedPackages.push(packageSpec);}
   report('python-environment','Criando ou reutilizando ambiente Python',{pythonVersion,profileId,existingProfile:Boolean(existingProfile)});
   report('python-profile','Configurando perfil isolado de dependências do modelo',{profileId,pythonVersion});
   const profile=await pythonRuntimeManager.provisionProfile({onProgress:report,profileId,pythonVersion,basePython:['pyramid','pyramid-mini'].includes(modelId)?(process.env.MULTIAI_PYTHON_PYRAMID||process.env.MULTIAI_PYTHON||'python3'):undefined,legacyPythonPath:legacyPath,torchPackages,packages:sharedPackages,torchIndexUrl:process.env.MULTIAI_TORCH_INDEX_URL||''});
