@@ -473,6 +473,15 @@ export default function MediaLibraryPanel({
                 <div style={{ minWidth: 200 }}>
                   <strong>{asset.filename}</strong>
                   <small>
+                    {asset.runId?.startsWith('object-') ? (
+                      <span style={{ display: 'inline-block', background: '#1e293b', color: '#60a5fa', padding: '1px 6px', borderRadius: 4, fontSize: 10, fontWeight: 600, marginRight: 6, border: '1px solid #3b82f640' }}>
+                        Upload do usuário
+                      </span>
+                    ) : (
+                      <span style={{ display: 'inline-block', background: '#3b1c1c', color: '#fb923c', padding: '1px 6px', borderRadius: 4, fontSize: 10, fontWeight: 600, marginRight: 6, border: '1px solid #f9731640' }}>
+                        {mediaKind === 'video' ? 'Vídeo gerado' : mediaKind === 'audio' ? 'Áudio gerado' : mediaKind === 'image' ? 'Imagem gerada' : 'Gerado por IA'}
+                      </span>
+                    )}
                     {providerLabel(asset)}
                     {asset.model && asset.providerId !== 'local' ? ' · ' + asset.model : ''}
                     {asset.durationSeconds ? ' · ' + asset.durationSeconds.toFixed(1) + 's' : ''}
