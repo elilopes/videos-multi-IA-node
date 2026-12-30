@@ -46,6 +46,13 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
   writeChain=writeChain.then(async()=>{await mkdir(path.dirname(filePath),{recursive:true});const temp=filePath+'.'+process.pid+'.tmp';await writeFile(temp,snapshot,{mode:0o600});await rename(temp,filePath);});
   return writeChain;
  }
+ function hasPendingApprovals(execution){
+  return (execution.pendingCalls||[]).some(item=>item.approvalId&&state.approvals[item.approvalId]?.status==='pending');
+ }
+ function appendToolResult(execution,item,result,error=null){
+  if(hasToolResultInMessages(execution.messages,item.callId))return;
+  execution.messages.push(createProviderToolResult(protocol(execution.providerId),{id:item.callId,name:item.name||item.toolId},JSON.stringify(error?{error:safeError(error)}:result||{}),{isError:Boolean(error)}));
+ }
  function ensureToolResultsInMessages(execution){
   if(!Array.isArray(execution.messages))execution.messages=[];
   for(const call of execution.calls||[]){
@@ -197,13 +204,30 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
   if(execution.status==='completed')throw fail('Execution is already completed.',409);
   if(['running','pending_approval'].includes(execution.status))throw fail('Execution cannot be resumed in status '+execution.status+'.',409);
   if((execution.calls||[]).some(item=>item.status==='uncertain'))throw fail('Uncertain operations must be reconciled before resuming.',409);
-  if((execution.pendingCalls||[]).some(item=>item.approvalId))throw fail('Pending approvals must be decided before resuming.',409);
+  if(hasPendingApprovals(execution))throw fail('Pending approvals must be decided before resuming.',409);
   if(execution.status==='cancelled'){
    execution.resumedFromCancelledAt=now();
    execution.cancelledPendingCalls=[];
    execution.resumableAfterCancel=false;
   }
   ensureToolResultsInMessages(execution);
+  const pending=[...(execution.pendingCalls||[])];
+  execution.pendingCalls=[];
+  for(let i=0;i<pending.length;i+=maxParallel){
+   const batch=pending.slice(i,i+maxParallel).filter(item=>{
+    const approval=item.approvalId?state.approvals[item.approvalId]:null;
+    return !item.approvalId||approval?.status==='approved';
+   });
+   const results=await Promise.all(batch.map(async item=>{
+    const existing=(execution.calls||[]).find(call=>call.callId===item.callId);
+    if(existing&&['completed','failed','not_executed','rejected'].includes(existing.status)){
+     return {item,result:existing.result,error:existing.status==='completed'?null:existing.error||'Tool call did not complete.'};
+    }
+    try{return {item,result:await executeCall(execution,{...item,approvalGranted:item.approvalId?true:item.approvalGranted},new AbortController().signal)};}
+    catch(error){return {item,error};}
+   }));
+   for(const result of results)appendToolResult(execution,result.item,result.result,result.error);
+  }
   execution.status='running';execution.resumable=false;execution.error=null;execution.updatedAt=now();
   const controller=new AbortController();controllers.set(execution.id,controller);
   await save();
@@ -221,7 +245,8 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
    if(execution.status==='interrupted'){
     if(autoReconcile)autoReconciled+=await tryAutoReconcileExecution(execution,crashedWhileExecuting);
     const hasUncertain=(execution.calls||[]).some(item=>item.status==='uncertain');
-    const hasPendingApproval=(execution.pendingCalls||[]).some(item=>item.approvalId);
+    const hasPendingApproval=hasPendingApprovals(execution);
+    if(execution.status==='pending_approval'&&!hasPendingApproval)execution.status='interrupted';
     execution.resumable=!hasUncertain&&!hasPendingApproval;
     if(execution.resumable){
      resumableIds.push(execution.id);
@@ -316,7 +341,8 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
   ensureToolResultsInMessages(execution);
   call.reconciliation.inspectionSource=typeof inspectCall==='function'?'service-inspector':(tool.inspectCall?'tool-inspector':'manual');
   const stillUncertain=(execution.calls||[]).some(item=>item.status==='uncertain');
-  const stillPendingApproval=Boolean(execution.pendingCalls?.some(item=>item.approvalId));
+  const stillPendingApproval=hasPendingApprovals(execution);
+  if(execution.status==='pending_approval'&&!stillPendingApproval)execution.status='interrupted';
   execution.resumable=execution.status==='interrupted'&&!stillUncertain&&!stillPendingApproval;
   await save();
   if(execution.resumable){
