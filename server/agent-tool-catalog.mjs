@@ -34,7 +34,7 @@ const collection=(snapshot,name)=>Array.isArray(snapshot.collections?.[name])?sn
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 export function createAgentToolCatalog({projectData,videoOrchestrator,nativeWorkflowService,runScriptStudio,vectorIndex=null,videoPostProduction=null,consistencyChecker=null}={}){
  if(!projectData||!videoOrchestrator||!nativeWorkflowService||typeof runScriptStudio!=='function')throw new TypeError('Agent catalog requires project data, video orchestrator, native workflows and Script Studio.');
- const tools=definitions.map(definition=>({...definition,execute:async({input,projectId,idempotencyKey,actorId,signal,providerId,model})=>{
+ const tools=definitions.map(definition=>({...definition,idempotencySupport:['video.submit','workflow.submit'].includes(definition.id)?'video-orchestrator-keyed':'unverified',execute:async({input,projectId,idempotencyKey,actorId,signal,providerId,model})=>{
   if(!projectData.projectIds().includes(projectId))throw fail('Project not found or not accessible.',404);
   if(signal?.aborted)throw fail('Execution cancelled.',499);
   const snapshot=projectData.snapshot(projectId);
@@ -205,5 +205,6 @@ export function createAgentToolCatalog({projectData,videoOrchestrator,nativeWork
   if(['failed','cancelled'].includes(job.status))return {status:job.status,videoId,job,message:job.error||job.providerError||'O job terminou sem sucesso.'};
   return {status:'uncertain',videoId,job,message:'O estado do job ainda não permite uma conclusão segura.'};
  };
+ for(const tool of tools)if(['video.submit','workflow.submit'].includes(tool.id))tool.inspectCall=inspectUncertain;
  return {list:()=>definitions.map(item=>({...item})),tools,inspectUncertain};
 }
