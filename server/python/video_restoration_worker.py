@@ -12,8 +12,8 @@ from pathlib import Path
 def fail(message):
     raise RuntimeError(message)
 
-def run_checked(args, cwd, timeout=None):
-    result = subprocess.run(args, cwd=str(cwd), capture_output=True, text=True, timeout=timeout)
+def run_checked(args, cwd, timeout=None, env=None):
+    result = subprocess.run(args, cwd=str(cwd), capture_output=True, text=True, timeout=timeout, env=env)
     if result.returncode:
         fail((result.stderr or result.stdout or "Falha no comando oficial do modelo")[-5000:])
     return result
