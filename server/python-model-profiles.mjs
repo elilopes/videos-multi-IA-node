@@ -16,7 +16,7 @@ const PROFILES = {
   "cogvideox": { packages: ["sentencepiece", "protobuf", "opencv-python", "imageio-ffmpeg"], imports: ["torch", "torchvision", "diffusers", "transformers", "accelerate", "safetensors", "sentencepiece"] },
   "svd": { packages: ["opencv-python", "imageio-ffmpeg"], imports: ["torch", "torchvision", "diffusers", "transformers", "accelerate", "safetensors"] },
   "animatediff": { packages: ["omegaconf", "einops", "ftfy", "opencv-python", "imageio-ffmpeg"], imports: ["torch", "torchvision", "diffusers", "transformers", "accelerate", "omegaconf", "einops"] },
-  "mochi": { packages: ["einops", "t einops".replace("t ",""), "timm", "imageio-ffmpeg", "av"], imports: ["torch", "torchvision", "diffusers", "transformers", "accelerate", "einops", "timm", "av"] },
+  "mochi": { packages: ["einops", "einops", "timm", "imageio-ffmpeg", "av"], imports: ["torch", "torchvision", "diffusers", "transformers", "accelerate", "einops", "timm", "av"] },
   "pyramid": { packages: ["einops", "timm", "sentencepiece", "imageio-ffmpeg"], imports: ["torch", "torchvision", "diffusers", "transformers", "accelerate", "einops", "timm"] },
   "opensora": { packages: ["einops", "mmengine", "mmcv", "timm", "ftfy", "omegaconf", "hydra-core", "sentencepiece", "decord", "imageio-ffmpeg"], imports: ["torch", "torchvision", "einops", "mmengine", "timm", "omegaconf", "decord"] },
   "minimax": { packages: ["einops", "sentencepiece", "protobuf", "opencv-python", "imageio-ffmpeg"], imports: ["torch", "torchvision", "diffusers", "transformers", "accelerate", "einops", "sentencepiece"] },
