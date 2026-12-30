@@ -2177,6 +2177,38 @@ server.headersTimeout = 60 * 1000;
     if(url.pathname==='/api/video-restoration-dependencies/status'&&req.method==='GET')return send(res,200,await videoRestorationDependencies.inspect());
     if(url.pathname==='/api/video-restoration-dependencies/install'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,200,{installation:await videoRestorationDependencies.install(String(input.component||''))});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao preparar dependência de restauração.'});}}
     if(url.pathname==='/api/video-restoration-dependencies/verify-weights'&&req.method==='POST'){try{const input=await bodyJson(req,16384);return send(res,200,{manifest:await videoRestorationDependencies.verifyWeights(String(input.component||''))});}catch(error){return send(res,error.status||500,{error:error.message||'Falha ao calcular SHA-256 dos pesos.'});}}
+    if(url.pathname==='/api/video-object-segmentation/track'&&req.method==='POST'){
+      try{
+        const input=await bodyJson(req,32768);
+        const projectId=String(input.projectId||''),videoAssetId=String(input.videoAssetId||'');
+        if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId)||!/^[A-Za-z0-9_-]{1,128}$/.test(videoAssetId))throw Object.assign(new Error('Projeto e asset de vídeo são obrigatórios.'),{status:400});
+        const snapshot=projectData.snapshot(projectId);
+        const linked=(snapshot.collections?.assets||[]).find(item=>item?.id===videoAssetId&&String(item.mimeType||'').startsWith('video/'));
+        if(!linked)throw Object.assign(new Error('O vídeo selecionado não pertence à biblioteca deste projeto.'),{status:404});
+        const stored=await objectStorage.get(projectId,videoAssetId);
+        const frameIndex=Math.max(0,Math.min(100000,Math.floor(Number(input.frameIndex)||0)));
+        const objectId=Math.max(1,Math.min(65535,Math.floor(Number(input.objectId)||1)));
+        const extractFps=Math.max(0.2,Math.min(12,Number(input.extractFps)||4));
+        const points=Array.isArray(input.points)?input.points.slice(0,32).map(point=>[Number(point[0]),Number(point[1])]):undefined;
+        const labels=Array.isArray(input.labels)?input.labels.slice(0,32).map(Number):undefined;
+        const box=Array.isArray(input.box)&&input.box.length===4?input.box.map(Number):undefined;
+        if(points&&(!labels||labels.length!==points.length||points.some(point=>point.length!==2||point.some(value=>!Number.isFinite(value)||value<0))||labels.some(value=>value!==0&&value!==1)))throw Object.assign(new Error('Pontos e rótulos de segmentação inválidos.'),{status:422});
+        if(!box&&!points?.length)throw Object.assign(new Error('Marque pelo menos um ponto positivo no objeto ou informe uma caixa delimitadora.'),{status:422});
+        if(box&&(!box.every(Number.isFinite)||box[0]<0||box[1]<0||box[2]<=box[0]||box[3]<=box[1]))throw Object.assign(new Error('Caixa delimitadora inválida.'),{status:422});
+        const sequence=await videoRestorationRuntime.invoke('sam2',{videoPath:stored.path,config:'sam2.1/sam2.1_hiera_l.yaml',frameIndex,objectId,points,labels,box,extractFps,device:String(input.device||'auto')});
+        const frames=[];
+        for(const frame of sequence.frames||[]){
+          if(!frame?.maskPath)continue;
+          const filename='sam2-'+videoAssetId+'-frame-'+String(frame.frameIndex).padStart(6,'0')+'.png';
+          const object=await objectStorage.put(createReadStream(frame.maskPath),{projectId,filename,mimeType:'image/png'});
+          await fs.unlink(frame.maskPath).catch(()=>{});
+          const asset={id:object.id,projectId,runId:'sam2-segmentation',filename:object.filename,mimeType:'image/png',size:object.size,providerId:'local',model:'sam2.1',sourceUrl:'/api/storage/objects/'+object.id+'?projectId='+encodeURIComponent(projectId),status:'available',createdAt:object.createdAt,updatedAt:object.createdAt,frameIndex:frame.frameIndex,artifactType:'segmentation-mask',sourceVideoAssetId:videoAssetId};
+          frames.push({frameIndex:frame.frameIndex,assetId:object.id,sourceUrl:asset.sourceUrl});
+          await projectData.sync({projectId,collections:{assets:[asset]}});
+        }
+        return send(res,200,{sequence:{component:'sam2',operation:'video-object-segmentation-and-tracking',sourceVideoAssetId:videoAssetId,extractFps,device:sequence.device,frameCount:frames.length,frames}});
+      }catch(error){return send(res,error.status||500,{error:error.message||'Falha na segmentação e rastreamento SAM 2.'});}
+    }
     if (url.pathname === '/api/prompt-quality/review' && req.method === 'POST') return await reviewPrompt(req, res);
     if (url.pathname === '/api/providers/request' && req.method === 'POST') return await providerRequest(req, res);
     if (url.pathname === '/api/video-orchestrator' || url.pathname.startsWith('/api/video-orchestrator/')) { const handled = await videoOrchestrator.handle(req, res, url, { readJson: bodyJson, send }); if (handled !== false) return handled; }
