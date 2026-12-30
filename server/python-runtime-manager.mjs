@@ -458,7 +458,7 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
   if(!validation.ok)throw Object.assign(new Error('Dependências do perfil '+spec.family+' foram instaladas, mas a validação operacional falhou.'),{status:503,code:'PYTHON_MODEL_PROFILE_VALIDATION_FAILED',details:validation});
   return {...profile,modelProfile:spec,validation,provisioning:'validated-model-profile'};
  }
-\n async function invoke(operation,payload={},options={}){
+ async function invoke(operation,payload={},options={}){
   let state=await detect();
   if(!state.selected?.compatible)state=await provision({signal:options.signal});
   if(!state.selected?.compatible)throw Object.assign(new Error('Nenhum ambiente Python compatível com PyTorch e Diffusers está disponível.'),{code:'DIFFUSERS_RUNTIME_UNAVAILABLE',status:503,details:state});
