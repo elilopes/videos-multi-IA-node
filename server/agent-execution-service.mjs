@@ -224,6 +224,9 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
    }
   }
   if(hasPendingApprovals(execution))throw fail('Pending approvals must be decided before resuming.',409);
+  // An explicitly authorized resume leaves the cancelled state before dispatching work.
+  // Otherwise the post-dispatch cancellation guard would mistake this new run for the old one.
+  execution.status='running';execution.resumable=false;execution.error=null;execution.updatedAt=now();
   ensureToolResultsInMessages(execution);
   const controller=new AbortController();controllers.set(execution.id,controller);
   try{
