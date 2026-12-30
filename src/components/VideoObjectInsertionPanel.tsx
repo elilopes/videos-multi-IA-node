@@ -45,7 +45,6 @@ export default function VideoObjectInsertionPanel({project,clips=[],visualEdits=
   }catch(error){onNotice?.('Falha ao inserir imagem: '+(error instanceof Error?error.message:String(error)));}
   finally{setBusy(false);}
  };
- const update=(id:string,patch:Partial<VisualEditItem>)=>onUpdateVisualEdit?.(id,patch);
  return <section className="panel native-capability-notice" style={{display:'grid',gap:10}}>
   <h3>Inserção e composição de objetos em vídeo</h3>
   <p>Insira PNG/WebP/JPEG em um clipe, ajuste posição e duração e configure deformação em perspectiva, integração luminosa e sombra projetada. Os parâmetros ficam salvos na sequência da timeline e são consumidos pelo renderizador FFmpeg.</p>
