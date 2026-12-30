@@ -91,3 +91,41 @@ test('serializes concurrent reservations atomically against shared budgets', asy
   assert.equal((await manager.snapshot()).reserved.vramBytes, 60);
 });
 
+
+
+test('uses live accelerator free memory and preserves a safety margin before admission', async () => {
+  const manager = createResourceManager({
+    safetyMarginRatio: 0.2,
+    telemetry: async () => ({
+      devices: [{ backend: 'cuda', index: 0, freeBytes: 1000, totalBytes: 2000 }]
+    })
+  });
+  await assert.rejects(
+    () => manager.reserve({ id: 'diffusers:large', runtime: 'diffusers', modelId: 'large', device: 'cuda:0', estimatedBytes: 850 }),
+    error => error.code === 'LIVE_MEMORY_CAPACITY_EXCEEDED' && error.availableBytes === 1000
+  );
+  const accepted = await manager.reserve({
+    id: 'diffusers:small', runtime: 'diffusers', modelId: 'small', device: 'cuda:0', estimatedBytes: 700
+  });
+  assert.equal(accepted.reused, false);
+});
+
+test('exposes global system memory and pressure telemetry alongside runtime reservations', async () => {
+  const manager = createResourceManager({
+    telemetry: async () => ({
+      systemMemory: { totalBytes: 1000, freeBytes: 50, availableBytes: 50, source: 'test' }
+    })
+  });
+  const snapshot = await manager.snapshot();
+  assert.equal(snapshot.hardware.systemMemory.totalBytes, 1000);
+  assert.equal(snapshot.hardware.systemMemory.freeBytes, 50);
+  assert.equal(snapshot.hardware.pressure.level, 'critical');
+});
+
+test('pressure monitoring can be started and stopped without creating duplicate timers', () => {
+  const manager = createResourceManager();
+  assert.equal(manager.startMonitoring({ intervalMs: 500 }).started, true);
+  assert.equal(manager.startMonitoring({ intervalMs: 500 }).started, false);
+  assert.equal(manager.stopMonitoring(), true);
+  assert.equal(manager.stopMonitoring(), false);
+});
