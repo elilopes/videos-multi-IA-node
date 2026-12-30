@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { prepareProviderContinuity } from './provider-continuity.mjs';
+import { prepareProviderContinuity, getProviderReferenceCapability } from './provider-continuity.mjs';
 const image='data:image/png;base64,AAAA';
 const context={promptAppendix:'Personagem: Lia; ambiente: estação',characters:[{id:'c'}],environment:{id:'e'},referenceImages:{characters:[{characterId:'c',dataUrl:image}],environment:[]}};
 test('adds approved narrative text and image refs to Kling 4',()=>{const out=prepareProviderContinuity({providerId:'kling',model:'kling-4.0',prompt:'Cena',mode:'image-to-video'},context);assert.match(out.prompt,/CONTINUIDADE NARRATIVA APROVADA/);assert.equal(out.referenceImages.length,1);assert.equal(out.continuityReport.referenceImagesApplied,1);});
@@ -103,3 +103,14 @@ test('applies image references even when textual appendix is empty and drops inv
  assert.ok(out.continuityReport.warnings.some(w=>/inválido/i.test(w)));
 });
 
+
+
+test('provider capability contract never claims remote acceptance',()=>{
+ const capability=getProviderReferenceCapability('runway','Gen-4.5','text-to-video');
+ assert.equal(capability.kind,'text-only');
+ assert.equal(capability.maxImages,0);
+ assert.equal(capability.remoteAcceptanceVerified,false);
+ const out=prepareProviderContinuity({providerId:'kling',model:'kling-4.5-preview',prompt:'Scene',mode:'image-to-video'},context);
+ assert.equal(out.continuityReport.referenceDeliveryVerification.remoteAcceptanceVerified,false);
+ assert.equal(out.continuityReport.referenceDeliveryVerification.locallyValidatedAndMapped,true);
+});
