@@ -23,19 +23,203 @@ def ass_stamp(seconds):
 def clean(text):
     return str(text or "").replace("\r", " ").strip()
 
+SUPPORTED_DEVICES = ("auto", "cpu", "cuda", "rocm", "xpu", "mps", "directml")
+SUPPORTED_COMPUTE_TYPES = ("auto", "default", "int8", "float16", "float32")
+
+
+def probe_accelerators():
+    ct2_version = None
+    ct2_cuda_count = 0
+    try:
+        import ctranslate2
+        ct2_version = getattr(ctranslate2, "__version__", "installed")
+        if hasattr(ctranslate2, "get_cuda_device_count"):
+            ct2_cuda_count = max(0, int(ctranslate2.get_cuda_device_count()))
+    except Exception:
+        pass
+
+    cuda_available = ct2_cuda_count > 0
+    rocm_available = False
+    xpu_available = False
+    mps_available = False
+    directml_available = False
+    accelerators = []
+
+    try:
+        import torch
+        hip_version = getattr(getattr(torch, "version", None), "hip", None)
+        raw_cuda = bool(torch.cuda.is_available())
+        if raw_cuda and hip_version:
+            rocm_available = True
+            for idx in range(torch.cuda.device_count()):
+                accelerators.append({
+                    "index": idx,
+                    "backend": "rocm",
+                    "vendor": "AMD",
+                    "name": torch.cuda.get_device_name(idx),
+                    "ctranslate2Supported": False,
+                })
+        elif raw_cuda:
+            cuda_available = True
+            for idx in range(torch.cuda.device_count()):
+                accelerators.append({
+                    "index": idx,
+                    "backend": "cuda",
+                    "vendor": "NVIDIA",
+                    "name": torch.cuda.get_device_name(idx),
+                    "ctranslate2Supported": ct2_cuda_count > 0,
+                })
+        if hasattr(torch, "xpu") and torch.xpu.is_available():
+            xpu_available = True
+            for idx in range(torch.xpu.device_count()):
+                accelerators.append({
+                    "index": idx,
+                    "backend": "xpu",
+                    "vendor": "Intel",
+                    "name": torch.xpu.get_device_name(idx),
+                    "ctranslate2Supported": False,
+                })
+        if getattr(getattr(torch, "backends", None), "mps", None) and torch.backends.mps.is_available():
+            mps_available = True
+            accelerators.append({
+                "index": 0,
+                "backend": "mps",
+                "vendor": "Apple",
+                "name": "Apple Metal Performance Shaders",
+                "ctranslate2Supported": False,
+            })
+    except Exception:
+        pass
+
+    try:
+        import torch_directml
+        dml_count = max(0, int(torch_directml.device_count()))
+        if dml_count > 0:
+            directml_available = True
+            for idx in range(dml_count):
+                accelerators.append({
+                    "index": idx,
+                    "backend": "directml",
+                    "vendor": "DirectML-compatible",
+                    "name": str(torch_directml.device(idx)),
+                    "ctranslate2Supported": False,
+                })
+    except Exception:
+        pass
+
+    if ct2_cuda_count > 0 and not any(a["backend"] == "cuda" for a in accelerators):
+        for idx in range(ct2_cuda_count):
+            accelerators.append({
+                "index": idx,
+                "backend": "cuda",
+                "vendor": "NVIDIA",
+                "name": f"CUDA device {idx} (CTranslate2)",
+                "ctranslate2Supported": True,
+            })
+
+    non_cuda = [name for name, ok in (("rocm", rocm_available), ("xpu", xpu_available), ("mps", mps_available), ("directml", directml_available)) if ok]
+    if ct2_cuda_count > 0:
+        recommended = "cuda"
+        note = "CTranslate2/faster-whisper com aceleração nativa NVIDIA CUDA disponível."
+    elif non_cuda:
+        recommended = "cpu"
+        note = (
+            f"GPU genérica/integrada detectada ({', '.join(x.upper() for x in non_cuda)}), "
+            "mas faster-whisper/CTranslate2 acelera nativamente apenas NVIDIA CUDA; "
+            "a transcrição usará CPU com compute_type='int8'."
+        )
+    else:
+        recommended = "cpu"
+        note = "Nenhum acelerador NVIDIA CUDA detectado para CTranslate2; a transcrição usará CPU com compute_type='int8'."
+
+    return {
+        "ctranslate2Version": ct2_version,
+        "ctranslate2CudaDevices": ct2_cuda_count,
+        "cudaAvailable": cuda_available,
+        "rocmAvailable": rocm_available,
+        "xpuAvailable": xpu_available,
+        "mpsAvailable": mps_available,
+        "directmlAvailable": directml_available,
+        "accelerators": accelerators,
+        "supportedDevices": list(SUPPORTED_DEVICES),
+        "recommendedDevice": recommended,
+        "deviceNote": note,
+    }
+
+
+def resolve_whisper_device(requested="auto", compute_type="auto", probe=None):
+    req = str(requested or "auto").strip().lower()
+    ctype = str(compute_type or "auto").strip().lower()
+    if req not in SUPPORTED_DEVICES:
+        raise ValueError(f"Dispositivo inválido para transcrição: {req}")
+    if ctype not in SUPPORTED_COMPUTE_TYPES:
+        raise ValueError(f"compute_type inválido para transcrição: {ctype}")
+    info = probe if probe is not None else probe_accelerators()
+    ct2_cuda = int(info.get("ctranslate2CudaDevices") or 0)
+
+    if req == "cuda":
+        if ct2_cuda <= 0:
+            raise RuntimeError("CUDA foi solicitado para transcrição, mas CTranslate2 não detectou GPU NVIDIA CUDA disponível.")
+        resolved_ctype = "float16" if ctype in ("auto", "default") else ctype
+        return "cuda", resolved_ctype, None, "Execução acelerada via NVIDIA CUDA (CTranslate2)."
+
+    if req in ("rocm", "xpu", "mps", "directml"):
+        resolved_ctype = "int8" if ctype in ("auto", "default") else ctype
+        reason = (
+            f"faster-whisper/CTranslate2 acelera nativamente apenas NVIDIA CUDA; "
+            f"fallback seguro para CPU ({resolved_ctype}) ao solicitar {req.upper()}."
+        )
+        return "cpu", resolved_ctype, reason, reason
+
+    if req == "auto":
+        if ct2_cuda > 0:
+            resolved_ctype = "float16" if ctype in ("auto", "default") else ctype
+            return "cuda", resolved_ctype, None, "Execução automática em NVIDIA CUDA (CTranslate2)."
+        resolved_ctype = "int8" if ctype in ("auto", "default") else ctype
+        non_cuda = [
+            name.upper() for name in ("rocm", "xpu", "mps", "directml")
+            if info.get(f"{name}Available")
+        ]
+        if non_cuda:
+            reason = (
+                f"GPU genérica/integrada detectada ({', '.join(non_cuda)}), mas faster-whisper/CTranslate2 "
+                f"não oferece aceleração nativa para esse backend; usando CPU ({resolved_ctype})."
+            )
+            return "cpu", resolved_ctype, reason, reason
+        return "cpu", resolved_ctype, None, f"Execução automática em CPU ({resolved_ctype})."
+
+    resolved_ctype = "int8" if ctype in ("auto", "default") else ctype
+    return "cpu", resolved_ctype, None, f"Execução em CPU ({resolved_ctype})."
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--input", required=True)
-    parser.add_argument("--model", required=True)
+    parser.add_argument("--probe", action="store_true")
+    parser.add_argument("--input")
+    parser.add_argument("--model")
     parser.add_argument("--language", default="auto")
-    parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--output-dir")
     parser.add_argument("--word-timestamps", default="true")
+    parser.add_argument("--device", default="auto")
+    parser.add_argument("--compute-type", default="auto")
     args = parser.parse_args()
+
+    probe = probe_accelerators()
+    if args.probe:
+        print(json.dumps(probe, ensure_ascii=False))
+        return
+
+    if not args.input or not args.model or not args.output_dir:
+        parser.error("--input, --model e --output-dir são obrigatórios quando --probe não é usado.")
+
+    device_used, compute_type_used, fallback_reason, device_note = resolve_whisper_device(
+        args.device, args.compute_type, probe
+    )
 
     from faster_whisper import WhisperModel
 
     os.makedirs(args.output_dir, exist_ok=True)
-    model = WhisperModel(args.model, device="auto", compute_type="default")
+    model = WhisperModel(args.model, device=device_used, compute_type=compute_type_used)
     language = None if args.language == "auto" else args.language
     segments, info = model.transcribe(
         args.input,
@@ -85,6 +269,11 @@ def main():
         "language_probability": float(info.language_probability),
         "duration": float(info.duration),
         "model": args.model,
+        "requestedDevice": args.device,
+        "deviceUsed": device_used,
+        "computeType": compute_type_used,
+        "fallbackReason": fallback_reason,
+        "deviceNote": device_note,
         "segments": rows,
     }
     (out / "captions.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -93,6 +282,11 @@ def main():
         "duration": float(info.duration),
         "segments": len(rows),
         "model": args.model,
+        "requestedDevice": args.device,
+        "deviceUsed": device_used,
+        "computeType": compute_type_used,
+        "fallbackReason": fallback_reason,
+        "deviceNote": device_note,
     }, ensure_ascii=False))
 
 if __name__ == "__main__":

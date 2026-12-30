@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Activity, AlertTriangle, Play, RefreshCw } from 'lucide-react';
+import { Activity, AlertTriangle, Play, RefreshCw, Square } from 'lucide-react';
 import type { Scene } from '../lib/types';
 
 type Workflow={id:string;projectId?:string;name:string;nodes:Array<{id:string;type:string;status?:string;executable?:boolean}>;edges:any[];outputs:any[]};
@@ -56,7 +56,7 @@ const request=async<T,>(url:string,init:RequestInit={}):Promise<T>=>{
  return data as T;
 };
 export default function NativeWorkflowLaunchPanel({projectId,scenes,onNotice,onOpenAuth,initialPrompt,integrationSource='project'}:Props){
- const [workflows,setWorkflows]=useState<Workflow[]>([]),[workflowId,setWorkflowId]=useState(''),[sceneId,setSceneId]=useState(''),[prompt,setPrompt]=useState(initialPrompt||''),[jobs,setJobs]=useState<Job[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[authError,setAuthError]=useState(false);
+ const [workflows,setWorkflows]=useState<Workflow[]>([]),[workflowId,setWorkflowId]=useState(''),[sceneId,setSceneId]=useState(''),[prompt,setPrompt]=useState(initialPrompt||''),[jobs,setJobs]=useState<Job[]>([]),[busy,setBusy]=useState(false),[cancellingId,setCancellingId]=useState(''),[error,setError]=useState(''),[authError,setAuthError]=useState(false);
  const clearError=()=>{setError('');setAuthError(false);};
  const applyError=(err:unknown)=>{const next=toErrorState(err);setError(next.message);setAuthError(next.isAuth);};
  const selected=useMemo(()=>workflows.find(item=>item.id===workflowId),[workflows,workflowId]);
@@ -67,6 +67,7 @@ export default function NativeWorkflowLaunchPanel({projectId,scenes,onNotice,onO
  useEffect(()=>{if(initialPrompt?.trim())setPrompt(current=>current.trim()?current:initialPrompt.trim());},[initialPrompt]);
  useEffect(()=>{const timer=window.setInterval(()=>void refresh().catch(()=>{}),3000);return()=>window.clearInterval(timer);},[refresh]);
  const execute=async()=>{if(!selected){setAuthError(false);setError('Salve um workflow nativo no editor antes de executar.');return;}if(!scene){setAuthError(false);setError('Selecione a cena de destino.');return;}if(!prompt.trim()){setAuthError(false);setError('Informe o prompt de geração.');return;}if(selected.nodes.some(node=>node.status==='unsupported'||node.executable===false)){setAuthError(false);setError('O workflow contém nós importados ainda sem adaptadores nativos. Abra o editor e substitua esses nós antes da execução.');return;}setBusy(true);clearError();try{const result=await request<{job:Job}>('/api/workflows/native/'+encodeURIComponent(selected.id)+'/execute',{method:'POST',body:JSON.stringify({context:{projectId,sceneId:scene.id,prompt:prompt.trim(),sourceModule:integrationSource}})});setJobs(old=>[result.job,...old.filter(job=>job.id!==result.job.id)]);onNotice('Workflow nativo adicionado à fila local MultiAI.');}catch(err){applyError(err);}finally{setBusy(false);}};
+ const cancelJob=async(jobId:string)=>{setCancellingId(jobId);clearError();try{const result=await request<{job:Job}>('/api/workflows/native/jobs/'+encodeURIComponent(jobId)+'/cancel',{method:'POST'});setJobs(old=>old.map(job=>job.id===jobId?result.job:job));onNotice('Cancelamento solicitado para o job '+jobId.slice(0,8)+'.');}catch(err){applyError(err);}finally{setCancellingId('');}};
  const active=jobs.filter(job=>['queued','running','submitting','cancelling'].includes(job.status));
  return <section className="studio-panel studio-native-launch">
   <div className="studio-panel-title"><Activity/><div><h3>Execução nativa MultiAI</h3><p>Workflows salvos no projeto são executados pela engine nativa MultiAI.</p></div></div>
@@ -75,7 +76,7 @@ export default function NativeWorkflowLaunchPanel({projectId,scenes,onNotice,onO
   <div className="studio-actions"><label>Cena<select value={sceneId} onChange={event=>setSceneId(event.target.value)}><option value="">Selecione…</option>{scenes.map(item=><option key={item.id} value={item.id}>{item.title}</option>)}</select></label></div>
   <label>Prompt<textarea rows={3} value={prompt} onChange={event=>setPrompt(event.target.value)} placeholder="Descreva o vídeo que deseja gerar…"/></label>
   <div className="studio-actions"><button className="primary-button" disabled={busy||!selected||!scene} onClick={()=>void execute()}><Play size={14}/> {busy?'Enviando…':'Executar workflow nativo'}</button><span className="studio-muted">{active.length} job(s) em andamento</span></div>
-  {jobs.slice(0,5).map(job=><div className="studio-edge" key={job.id}><strong>{job.status}</strong><small>{job.id} · {new Date(job.updatedAt).toLocaleString()}</small>{job.error&&<small className="warning">{job.error}</small>}{job.resultUrl&&<small><a href={job.resultUrl} target="_blank" rel="noreferrer">Abrir vídeo gerado</a></small>}</div>)}
+  {jobs.slice(0,5).map(job=><div className="studio-edge" key={job.id}><strong>{job.status}</strong><small>{job.id} · {new Date(job.updatedAt).toLocaleString()}</small>{job.error&&<small className="warning">{job.error}</small>}{job.resultUrl&&<small><a href={job.resultUrl} target="_blank" rel="noreferrer">Abrir vídeo gerado</a></small>}{['queued','running','submitting'].includes(job.status)&&<button type="button" className="secondary-button" disabled={cancellingId===job.id} onClick={()=>void cancelJob(job.id)}><Square size={12}/> {cancellingId===job.id?'Cancelando…':'Cancelar'}</button>}</div>)}
   {!workflows.length&&<p className="studio-muted">Nenhum workflow salvo neste projeto. Abra a seção Workflows nativos para criar ou importar um grafo.</p>}
  </section>;
 }

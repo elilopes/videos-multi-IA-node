@@ -25,6 +25,8 @@ export default function CharacterMemoryPanel({projectId,characters,onNotice,onRe
  const [versions,setVersions]=useState<Version[]>([]);
  const [busy,setBusy]=useState('');
  const [selectedCompare,setSelectedCompare]=useState<Record<string,string>>({});
+ const [pendingVisualApprovalId,setPendingVisualApprovalId]=useState('');
+ const [pendingRevertVersionId,setPendingRevertVersionId]=useState('');
  const refreshHistory=async()=>{
   await hydrateProjectSnapshot(projectId).catch(()=>{});
   const [pending,history]=await Promise.all([db.narrativeSuggestions.where('projectId').equals(projectId).toArray(),db.characterVersions.where('projectId').equals(projectId).toArray()]);
@@ -84,7 +86,7 @@ export default function CharacterMemoryPanel({projectId,characters,onNotice,onRe
  const approveVisual=async(s:Suggestion)=>{
   const character=getCharacter(s.characterId);if(!character){onNotice('Personagem não encontrado.');return;}
   if(!Object.keys(s.proposedIdentity||{}).length){onNotice('A IA não forneceu campos concretos de identidade para aplicar. Revise a evidência e edite o personagem manualmente.');return;}
-  if(!window.confirm('Aprovar alteração PERMANENTE da identidade visual de '+character.name+'? Isso criará uma nova versão reversível.'))return;
+  setPendingVisualApprovalId('');
   setBusy(s.id);
   try{
    const after={...character,...s.proposedIdentity,visualVersion:(character.visualVersion||1)+1,updatedAt:now()};
@@ -110,7 +112,7 @@ export default function CharacterMemoryPanel({projectId,characters,onNotice,onRe
  };
  const revert=async(version:Version)=>{
   const character=getCharacter(version.characterId);if(!character)return;
-  if(!window.confirm('Reverter '+character.name+' para o estado anterior à versão '+version.version+'? O estado atual será preservado no histórico.'))return;
+  setPendingRevertVersionId('');
   setBusy(version.id);
   try{
    const restored={...character,...version.before,id:character.id,projectId:character.projectId,visualVersion:Math.max(character.visualVersion||1,version.before.visualVersion||1)+1,updatedAt:now()};
@@ -131,7 +133,7 @@ export default function CharacterMemoryPanel({projectId,characters,onNotice,onRe
    <small>Estado narrativo: {statusLabel(s.narrativeStatus||((s.narrativeEvents.length||s.temporaryVisualChanges.length)?'pending':'not-applicable'))} · Estado visual: {statusLabel(s.visualStatus||(s.permanentIdentityChanges.length?'pending':'not-applicable'))}</small>
    <div className="context-inline-actions">
     {(s.narrativeStatus||((s.narrativeEvents.length||s.temporaryVisualChanges.length)?'pending':'not-applicable'))==='pending'&&<button className="primary-button" disabled={busy===s.id} onClick={()=>void approveNarrative(s)}>Aprovar evolução narrativa</button>}
-    {(s.visualStatus||(s.permanentIdentityChanges.length?'pending':'not-applicable'))==='pending'&&<button className="primary-button" disabled={busy===s.id} onClick={()=>void approveVisual(s)}>Aprovar identidade visual</button>}
+    {(s.visualStatus||(s.permanentIdentityChanges.length?'pending':'not-applicable'))==='pending'&&(pendingVisualApprovalId===s.id?<><button className="primary-button" disabled={busy===s.id} onClick={()=>void approveVisual(s)}>Confirmar identidade permanente</button><button className="secondary-button" disabled={busy===s.id} onClick={()=>setPendingVisualApprovalId('')}>Cancelar</button></>:<button className="primary-button" disabled={busy===s.id} onClick={()=>setPendingVisualApprovalId(s.id)}>Aprovar identidade visual</button>)}
     <button className="secondary-button" disabled={busy===s.id} onClick={()=>void reject(s)}>Recusar</button>
    </div>
   </div></article>)}
@@ -145,7 +147,7 @@ export default function CharacterMemoryPanel({projectId,characters,onNotice,onRe
    return <article className="conversation-row" key={'history-'+character.id}><div className="memory-suggestion"><strong>{character.name} · {history.length} versões</strong><select value={chosen.id} onChange={e=>setSelectedCompare(x=>({...x,[character.id]:e.target.value}))}>{history.map(v=><option key={v.id} value={v.id}>v{v.version} · {v.changeType} · {new Date(v.createdAt).toLocaleString('pt-BR')}</option>)}</select>
     <div className="version-compare"><div><b>Antes</b>{chosen.before.referenceImage?<img src={chosen.before.referenceImage} alt="Imagem anterior" style={{width:'100%',maxWidth:220,maxHeight:220,objectFit:'contain'}}/>:<p>Sem imagem</p>}<small>{chosen.before.appearance||chosen.before.visualIdentity||'Identidade não registrada'}</small></div><div><b>Depois</b>{chosen.after.referenceImage?<img src={chosen.after.referenceImage} alt="Imagem posterior" style={{width:'100%',maxWidth:220,maxHeight:220,objectFit:'contain'}}/>:<p>Sem imagem</p>}<small>{chosen.after.appearance||chosen.after.visualIdentity||'Identidade não registrada'}</small></div></div>
     <p>{chosen.title}</p>{chosen.evidenceMessageIds.length>0&&<small>Mensagens de origem: {chosen.evidenceMessageIds.join(', ')}</small>}
-    <button className="secondary-button" disabled={busy===chosen.id||!chosen.before.id||history.some(item=>item.revertsVersionId===chosen.id)} onClick={()=>void revert(chosen)}>{!chosen.before.id?'Versão inicial · sem estado anterior':history.some(item=>item.revertsVersionId===chosen.id)?'Versão já revertida':'Reverter para estado anterior a esta versão'}</button>
+    {pendingRevertVersionId===chosen.id?<div className="context-inline-actions"><button className="primary-button" disabled={busy===chosen.id} onClick={()=>void revert(chosen)}>Confirmar reversão para antes da v{chosen.version}</button><button className="secondary-button" disabled={busy===chosen.id} onClick={()=>setPendingRevertVersionId('')}>Cancelar</button></div>:<button className="secondary-button" disabled={busy===chosen.id||!chosen.before.id||history.some(item=>item.revertsVersionId===chosen.id)} onClick={()=>setPendingRevertVersionId(chosen.id)}>{!chosen.before.id?'Versão inicial · sem estado anterior':history.some(item=>item.revertsVersionId===chosen.id)?'Versão já revertida':'Reverter para estado anterior a esta versão'}</button>}
    </div></article>;
   })}
  </section>;

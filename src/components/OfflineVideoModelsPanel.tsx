@@ -33,8 +33,33 @@ common('onlyflow','OnlyFlow · Obvious Research','Condicionamento por fluxo ópt
 
 type Hardware={platform?:string;arch?:string;cpuCount?:number;ramTotalGB?:number;ramFreeGB?:number;gpu?:{name:string;memoryTotalMB?:number;memoryFreeMB?:number;memoryType?:string;sharedMemory?:boolean;sharedMemoryMaxMB?:number;driver?:string}[];cuda?:{available:boolean;version?:string;detail?:string};torchHardware?:{accelerator?:string;device?:string;torchVersion?:string;devices?:any[]};gpuDetection?:string;detection?:string};
 const STORAGE='multiai-native-offline-runtime-v2';
-const formatModelSize=(bytes:number)=>(bytes/1024**3).toFixed(2)+' GiB ('+Math.round(bytes/1024/1024).toLocaleString('pt-BR')+' MiB)';
-const formatTransferRate=(bytes:number)=>bytes>=1024**2?(bytes/1024**2).toFixed(1)+' MiB/s':(bytes/1024).toFixed(0)+' KiB/s';
+const formatModelSize=(bytes:number)=>{
+ if(!Number.isFinite(bytes)||bytes<=0)return '0 MiB';
+ if(bytes>=1024**3)return (bytes/1024**3).toFixed(2).replace('.',',')+' GiB ('+Math.round(bytes/1024/1024).toLocaleString('pt-BR')+' MiB)';
+ if(bytes>=1024**2)return (bytes/1024**2).toFixed(1).replace('.',',')+' MiB';
+ return Math.round(bytes/1024).toLocaleString('pt-BR')+' KiB';
+};
+const formatShortSize=(bytes:number)=>{
+ if(!Number.isFinite(bytes)||bytes<=0)return '0 MiB';
+ if(bytes>=1024**3)return (bytes/1024**3).toFixed(2).replace('.',',')+' GiB';
+ if(bytes>=1024**2)return (bytes/1024**2).toFixed(1).replace('.',',')+' MiB';
+ return Math.round(bytes/1024).toLocaleString('pt-BR')+' KiB';
+};
+const formatPercent=(value?:number)=>{
+ const n=Number(value||0);
+ if(!Number.isFinite(n)||n<=0)return '0%';
+ if(n>=100)return '100%';
+ return n.toFixed(1).replace('.',',')+'%';
+};
+const formatEta=(seconds?:number|null)=>{
+ const s=Number(seconds||0);
+ if(!Number.isFinite(s)||s<=0)return '';
+ const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),rem=Math.floor(s%60);
+ if(h>0)return `${h}h ${String(m).padStart(2,'0')}m`;
+ if(m>0)return `${m}m ${String(rem).padStart(2,'0')}s`;
+ return `${rem}s`;
+};
+const formatTransferRate=(bytes:number)=>bytes>=1024**2?(bytes/1024**2).toFixed(1).replace('.',',')+' MiB/s':(bytes/1024).toFixed(0)+' KiB/s';
 const readApiJson=async(response:Response)=>{const body=await response.text();let data:any;try{data=body?JSON.parse(body):null;}catch{throw new Error('O servidor local respondeu com dados inválidos (HTTP '+response.status+'). Reinicie o MultiAI e tente novamente.');}if(!response.ok)throw new Error(data?.error||'O servidor local não conseguiu concluir a operação (HTTP '+response.status+').');return data;};
 const describeRequestError=(error:unknown,action:string,model?:Model)=>{
  const raw=error instanceof Error?error.message:String(error||'');
@@ -47,41 +72,88 @@ const describeRequestError=(error:unknown,action:string,model?:Model)=>{
  return 'Não foi possível concluir a operação local. '+raw;
 };
 export default function OfflineVideoModelsPanel({onNotice}:{onNotice:(message:string)=>void}){
- const [selected,setSelected]=useState<Model|null>(null),[runtime,setRuntime]=useState<Runtime>('native'),[variant,setVariant]=useState('default'),[hardware,setHardware]=useState<Hardware|null>(null),[python,setPython]=useState<any>(null),[installedModels,setInstalledModels]=useState<any[]>([]),[busy,setBusy]=useState(''),[error,setError]=useState(''),[downloadProgress,setDownloadProgress]=useState<any>(null),[runtimeProgress,setRuntimeProgress]=useState<Record<string,any>>({}),[modelSizes,setModelSizes]=useState<Record<string,any>>({});
+ const [selected,setSelected]=useState<Model|null>(null),[runtime,setRuntime]=useState<Runtime>('native'),[variant,setVariant]=useState('default'),[hardware,setHardware]=useState<Hardware|null>(null),[python,setPython]=useState<any>(null),[installedModels,setInstalledModels]=useState<any[]>([]),[busy,setBusy]=useState(''),[error,setError]=useState(''),[confirmDeleteId,setConfirmDeleteId]=useState(''),[downloadProgress,setDownloadProgress]=useState<any>(null),[downloadJobs,setDownloadJobs]=useState<Record<string,any>>({}),[diskPartials,setDiskPartials]=useState<Record<string,any>>({}),[runtimeProgress,setRuntimeProgress]=useState<Record<string,any>>({}),[modelSizes,setModelSizes]=useState<Record<string,any>>({});
  const configPanelRef=useRef<HTMLDivElement|null>(null);
+ const pollTokensRef=useRef<Record<string,number>>({});
+ const mountedRef=useRef(true);
  const [choices,setChoices]=useState<Record<string,Runtime>>(()=>{try{return JSON.parse(localStorage.getItem(STORAGE)||'{}')}catch{return {}}});
  const runtimeOf=(model:Model):Runtime=>{const saved=choices[model.id];return saved&&model.runtimes.includes(saved)?saved:model.runtimes[0]||'native';};
- const refresh=async()=>{
-  const [hardwareResult,pythonResult,modelsResult]=await Promise.all([
+ useEffect(()=>{mountedRef.current=true;return()=>{mountedRef.current=false;};},[]);
+ const pollDownloadJob=async(jobId:string,modelId:string,setBusyState=true)=>{
+  const token=(pollTokensRef.current[modelId]||0)+1;
+  pollTokensRef.current[modelId]=token;
+  if(setBusyState)setBusy('download:'+modelId);
+  try{
+   let finished=false;
+   while(!finished&&mountedRef.current&&pollTokensRef.current[modelId]===token){
+    const status=await fetch('/api/local/models/downloads/'+encodeURIComponent(jobId),{credentials:'same-origin'}).then(readApiJson);
+    const job=status.job;
+    if(!mountedRef.current||pollTokensRef.current[modelId]!==token)return;
+    setDownloadProgress({modelId,...job});
+    setDownloadJobs(prev=>({...prev,[modelId]:job}));
+    if(job.status==='completed'){
+     finished=true;
+     onNotice('Snapshot oficial baixado e verificado: '+modelId+'.');
+     await refresh(false);
+    }else if(job.status==='cancelled'||job.status==='interrupted'){
+     finished=true;
+     setError(job.error||'Download interrompido. Os dados parciais foram preservados.');
+     await refresh(false);
+    }else if(job.status==='failed'){
+     finished=true;
+     throw new Error(job.error||'Falha no download do modelo.');
+    }else{
+     await new Promise(resolve=>window.setTimeout(resolve,1000));
+    }
+   }
+  }catch(e){
+   const message=describeRequestError(e,'download',models.find(m=>m.id===modelId));
+   if(mountedRef.current){setError(message);onNotice(message);}
+  }finally{
+   if(setBusyState&&mountedRef.current&&pollTokensRef.current[modelId]===token)setBusy(current=>current==='download:'+modelId?'':current);
+  }
+ };
+ const refresh=async(resumeActive=true)=>{
+  const [hardwareResult,pythonResult,modelsResult,downloadsResult]=await Promise.all([
    fetch('/api/local/hardware',{credentials:'same-origin'}).then(readApiJson).catch(()=>null),
    fetch('/api/local/python-runtime',{credentials:'same-origin'}).then(readApiJson).catch(()=>null),
-   fetch('/api/local/models',{credentials:'same-origin'}).then(readApiJson).catch(()=>({models:[]}))
+   fetch('/api/local/models',{credentials:'same-origin'}).then(readApiJson).catch(()=>({models:[]})),
+   fetch('/api/local/models/downloads',{credentials:'same-origin'}).then(readApiJson).catch(()=>({jobs:[],partials:{}}))
   ]);
+  if(!mountedRef.current)return;
   setHardware(hardwareResult);setPython(pythonResult);setInstalledModels(modelsResult.models||[]);
-  void fetch('/api/local/models/sizes',{credentials:'same-origin'}).then(readApiJson).then(data=>setModelSizes(data.sizes||{})).catch(()=>{});
+  setDiskPartials(downloadsResult.partials||{});
+  const latestByModel:Record<string,any>={};
+  for(const job of (Array.isArray(downloadsResult.jobs)?downloadsResult.jobs:[])){
+   if(job?.modelId&&!latestByModel[job.modelId])latestByModel[job.modelId]=job;
+  }
+  setDownloadJobs(latestByModel);
+  if(resumeActive){
+   const activeJob=(Array.isArray(downloadsResult.jobs)?downloadsResult.jobs:[]).find((j:any)=>['queued','running','cancelling'].includes(j.status));
+   if(activeJob){
+    setDownloadProgress({modelId:activeJob.modelId,...activeJob});
+    void pollDownloadJob(activeJob.id,activeJob.modelId,true);
+   }
+  }
+  void fetch('/api/local/models/sizes',{credentials:'same-origin'}).then(readApiJson).then(data=>{if(mountedRef.current)setModelSizes(data.sizes||{});}).catch(()=>{});
  };
- useEffect(()=>{void refresh();},[]);
+ useEffect(()=>{void refresh(true);},[]);
  useEffect(()=>{if(selected)configPanelRef.current?.scrollIntoView({behavior:'smooth',block:'start'});},[selected]);
  const chooseRuntime=(model:Model,next:Runtime)=>{setRuntime(next);const value={...choices,[model.id]:next};setChoices(value);localStorage.setItem(STORAGE,JSON.stringify(value));window.dispatchEvent(new CustomEvent('multiai-offline-runtime-changed',{detail:{[model.id]:next}}));};
  const request=async(action:string,target:Model|null=selected)=>{
   if(!target)return;setBusy(action+':'+target.id);setError('');
   try{
    if(action==='download'){
-    setDownloadProgress({modelId:target.id,status:'queued',phase:'queued',percent:0,completedFiles:0,totalFiles:0});
+    const prior=downloadJobs[target.id]||modelSizes[target.id]||diskPartials[target.id];
+    const priorBytes=Number(prior?.completedBytes||prior?.downloadedBytes||prior?.partialBytes||0);
+    const priorTotal=Number(prior?.totalBytes||modelSizes[target.id]?.totalBytes||0);
+    setDownloadProgress({modelId:target.id,status:'queued',phase:'queued',percent:priorTotal>0?Math.min(99.9,Math.round(priorBytes/priorTotal*1000)/10):0,completedFiles:prior?.completedFiles||0,totalFiles:prior?.totalFiles||modelSizes[target.id]?.files||0,completedBytes:priorBytes,totalBytes:priorTotal,weightsBytes:modelSizes[target.id]?.weightsBytes||0,resumedBytes:priorBytes});
     const response=await fetch('/api/local/models/download',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({modelId:target.id,variant:target.id===selected?.id?variant:'default'})});
     const started=await readApiJson(response);
     const jobId=started.job?.id;
     if(!jobId)throw new Error('O backend não retornou o identificador do download.');
-    let finished=false;
-    while(!finished){
-      const status=await fetch('/api/local/models/downloads/'+encodeURIComponent(jobId),{credentials:'same-origin'}).then(readApiJson);
-      const job=status.job;
-      setDownloadProgress({modelId:target.id,...job});
-      if(job.status==='completed'){finished=true;onNotice('Snapshot oficial baixado e verificado: '+target.id+'.');await refresh();}
-      else if(job.status==='cancelled'){finished=true;setError(job.error||'Download cancelado. Os dados parciais foram preservados.');}
-      else if(job.status==='failed'){throw new Error(job.error||'Falha no download do modelo.');}
-      else await new Promise(resolve=>window.setTimeout(resolve,1000));
-    }
+    if(started.job){setDownloadProgress({modelId:target.id,...started.job});setDownloadJobs(prev=>({...prev,[target.id]:started.job}));}
+    await pollDownloadJob(jobId,target.id,false);
     return;
    }
    if(action==='prepare'){
@@ -99,7 +171,7 @@ export default function OfflineVideoModelsPanel({onNotice}:{onNotice:(message:st
         finished=true;
         if(runtime==='diffusers')setPython(job.result);
         onNotice('Runtime preparado com sucesso para '+target.id+'.');
-        await refresh();
+        await refresh(false);
       }else if(job.status==='failed'){
         throw new Error(job.error||'Falha ao preparar runtime.');
       }else await new Promise(resolve=>window.setTimeout(resolve,1200));
@@ -113,37 +185,80 @@ export default function OfflineVideoModelsPanel({onNotice}:{onNotice:(message:st
    }
   }catch(e){const message=describeRequestError(e,action,target);setError(message);onNotice(message);}finally{setBusy('');}
  };
- const cancelDownload=async()=>{
-  const jobId=downloadProgress?.id;
+ const cancelDownload=async(targetId?:string)=>{
+  const jobId=targetId?downloadJobs[targetId]?.id:downloadProgress?.id;
   if(!jobId)return;
   try{
-   await readApiJson(await fetch('/api/local/models/downloads/'+encodeURIComponent(jobId)+'/cancel',{method:'POST',credentials:'same-origin'}));
-   setDownloadProgress((previous:any)=>previous?{...previous,status:'cancelling',phase:'cancelling'}:previous);
+   const result=await readApiJson(await fetch('/api/local/models/downloads/'+encodeURIComponent(jobId)+'/cancel',{method:'POST',credentials:'same-origin'}));
+   if(result.job){
+    setDownloadProgress((previous:any)=>previous?.id===jobId?{...previous,...result.job}:previous);
+    setDownloadJobs(prev=>({...prev,[result.job.modelId]:result.job}));
+   }
   }catch(e){const message=describeRequestError(e,'download',selected||undefined);setError(message);onNotice(message);}
  };
  const deleteModel=async(model:Model)=>{
-  if(!window.confirm('Excluir os pesos locais de '+model.family+'? O modelo será movido para a lixeira local e poderá ser restaurado pelo backend.'))return;
-  setBusy('delete:'+model.id);setError('');
+  setBusy('delete:'+model.id);setError('');setConfirmDeleteId('');
   try{
    await readApiJson(await fetch('/api/local/models/'+encodeURIComponent(model.id),{method:'DELETE',credentials:'same-origin'}));
-   onNotice('Modelo removido da biblioteca local: '+model.id+'.');await refresh();
+   onNotice('Modelo movido para a lixeira local: '+model.id+'.');await refresh(false);
   }catch(e){const message=describeRequestError(e,'delete',model);setError(message);onNotice(message);}finally{setBusy('');}
  };
+ const getModelProgress=(modelId:string)=>{
+  if(downloadProgress?.modelId===modelId)return downloadProgress;
+  if(downloadJobs[modelId])return downloadJobs[modelId];
+  const sizeInfo=modelSizes[modelId];
+  const partial=diskPartials[modelId];
+  if(partial?.resumable||sizeInfo?.resumable){
+   const total=Number(sizeInfo?.totalBytes||0);
+   const done=Number(sizeInfo?.downloadedBytes||partial?.downloadedBytes||partial?.partialBytes||0);
+   const pct=total>0?Math.min(99.9,Math.round(done/total*1000)/10):0;
+   return {modelId,status:'interrupted',phase:'interrupted',percent:pct,completedBytes:done,totalBytes:total,weightsBytes:sizeInfo?.weightsBytes||0,remainingBytes:total>0?Math.max(0,total-done):0,resumedBytes:done,resumable:true};
+  }
+  return null;
+ };
  const activeRuntimeProgress=selected?runtimeProgress[selected.id]:null;
+ const selectedDownload=selected?getModelProgress(selected.id):null;
+ const selectedSize=selected?modelSizes[selected.id]:null;
  const vram=hardware?.gpu?.reduce((max,gpu)=>Math.max(max,gpu.memoryTotalMB||0),0)||0;
  return <section className="offline-models-panel" style={{display:'grid',gap:14}}>
-  <header style={{display:'flex',gap:12,alignItems:'center',justifyContent:'space-between',flexWrap:'wrap'}}><div><h2>Modelos de vídeo locais</h2><p>Biblioteca de pesos e adaptadores nativos. A geração local usa adaptadores nativos e Diffusers.</p></div><button className="secondary-button" onClick={()=>void refresh()}><RefreshCw size={14}/> Atualizar diagnóstico</button></header>
+  <header style={{display:'flex',gap:12,alignItems:'center',justifyContent:'space-between',flexWrap:'wrap'}}><div><h2>Modelos de vídeo locais</h2><p>Biblioteca de pesos e adaptadores nativos. A geração local usa adaptadores nativos e Diffusers.</p></div><button className="secondary-button" onClick={()=>void refresh(true)}><RefreshCw size={14}/> Atualizar diagnóstico</button></header>
   {error&&<div className="studio-error"><AlertTriangle size={15}/>{error}</div>}
   <div className="studio-panel" style={{display:'grid',gap:6}}><strong>Hardware e runtime</strong><span>{hardware?.platform||navigator.platform} · {hardware?.cpuCount||navigator.hardwareConcurrency||'CPU'} núcleos</span><span>{hardware?.gpu?.length?hardware.gpu.map(gpu=>gpu.name+(gpu.memoryTotalMB?' ('+(gpu.memoryTotalMB/1024).toFixed(1)+' GB reportados)':'')+(gpu.sharedMemory?(gpu.sharedMemoryMaxMB!=null?' · memória compartilhada até '+(gpu.sharedMemoryMaxMB/1024).toFixed(1)+' GB':' · memória compartilhada (limite não informado)'):'')).join(', '):'Nenhum adaptador gráfico detectado pelo backend'}</span><span>CUDA: {hardware?.cuda?.available?'disponível':'não detectado'} · VRAM dedicada reportada: {vram?(vram/1024).toFixed(1)+' GB':'não informada'}</span><span>PyTorch: {python?.selected?.torch||hardware?.torchHardware?.torchVersion||'não detectado'} · Dispositivo: {hardware?.torchHardware?.device||'não identificado'} · Diffusers: {python?.selected?.modules?.diffusers?'disponível':'ausente'}</span><span>{hardware?.cuda?.detail||hardware?.detection||''}</span><span>Execução local: {python?.localExecutionSupported===false?'não suportada nesta plataforma':'dependente do ambiente e do modelo'}</span></div>
-  <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(260px,1fr))',gap:10}}>{models.map(model=>{const local=installedModels.find(item=>item.id===model.id);return <article key={model.id} className="studio-panel" style={{display:'grid',gap:7}}><div><strong>{model.family}</strong><div style={{fontSize:11,color:'var(--muted)'}}>{model.variant} · Tamanho: {local?.totalBytes?formatModelSize(local.totalBytes):modelSizes[model.id]?.available?formatModelSize(modelSizes[model.id].totalBytes):modelSizes[model.id]?'indisponível':'consultando tamanho oficial…'}</div></div><p>{model.description}</p><div style={{fontSize:10,color:'var(--muted)'}}>Parâmetros: {model.params} · VRAM: {model.vram} · RAM: {model.ram}</div><div style={{display:'flex',gap:5,flexWrap:'wrap'}}>{model.capabilities.map(cap=><span key={cap} className="studio-muted">{cap}</span>)}</div><div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}><span className="studio-muted">{local?'Local: '+(local.verified?'manifest verificado':'pasta detectada'):'Pesos não detectados'}</span>{!local&&<button className="secondary-button" disabled={!!busy} onClick={()=>{setSelected(model);setRuntime(runtimeOf(model));setVariant('default');void request('download',model);}}>{busy==='download:'+model.id?<LoaderCircle size={13}/>:<Download size={13}/>} Baixar pesos</button>}{local&&<button className="secondary-button" disabled={!!busy} onClick={()=>void deleteModel(model)}>{busy==='delete:'+model.id?<LoaderCircle size={13}/>:<Trash2 size={13}/>} Excluir modelo</button>}<button className="secondary-button" onClick={()=>{setSelected(model);setRuntime(runtimeOf(model));setVariant('default');}}><Settings2 size={13}/> Configurar</button></div></article>;})}</div>
-  {selected&&<div ref={configPanelRef} className="studio-panel" style={{display:'grid',gap:10,scrollMarginTop:24}}><div style={{display:'flex',justifyContent:'space-between',gap:10}}><div><h3>{selected.family} · {selected.variant}</h3><p>{selected.description}</p></div><button className="icon-button" onClick={()=>setSelected(null)}><X size={16}/></button></div>
+  <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(260px,1fr))',gap:10}}>{models.map(model=>{
+   const local=installedModels.find(item=>item.id===model.id);
+   const sizeInfo=modelSizes[model.id];
+   const prog=getModelProgress(model.id);
+   const hasResumable=Boolean(!local?.verified&&(prog&&['cancelled','failed','interrupted'].includes(prog.status)||diskPartials[model.id]?.resumable||sizeInfo?.resumable));
+   const isActive=Boolean(prog&&['queued','running','cancelling'].includes(prog.status));
+   const totalReal=local?.totalBytes||sizeInfo?.totalBytes||prog?.totalBytes||0;
+   const weightsReal=local?.weightsBytes||sizeInfo?.weightsBytes||prog?.weightsBytes||0;
+   return <article key={model.id} className="studio-panel" style={{display:'grid',gap:7}}>
+    <div><strong>{model.family}</strong><div style={{fontSize:11,color:'var(--muted)'}}>{model.variant} · Total: {totalReal?formatModelSize(totalReal):sizeInfo?'indisponível':'consultando tamanho oficial…'}</div>{weightsReal>0&&<div style={{fontSize:11,color:'var(--muted)'}}>Pesos: {formatShortSize(weightsReal)}{sizeInfo?.weightsFiles?` (${sizeInfo.weightsFiles} arq. de pesos / ${sizeInfo.files} no total)`:''}</div>}</div>
+    <p>{model.description}</p>
+    <div style={{fontSize:10,color:'var(--muted)'}}>Parâmetros: {model.params} · VRAM: {model.vram} · RAM: {model.ram}</div>
+    {(isActive||hasResumable)&&prog&&<div style={{display:'grid',gap:4}}>
+     <div style={{display:'flex',justifyContent:'space-between',fontSize:11}}><span>{isActive?'Baixando…':'Parcial preservado'}</span><strong>{formatPercent(prog.percent)}</strong></div>
+     <div style={{height:6,background:'var(--border)',borderRadius:6,overflow:'hidden'}}><div style={{height:'100%',width:Math.max(0,Math.min(100,prog.percent||0))+'%',background:'var(--accent)',transition:'width .25s'}}/></div>
+     <span style={{fontSize:10,color:'var(--muted)'}}>{formatShortSize(prog.completedBytes||0)}{prog.totalBytes>0?' / '+formatShortSize(prog.totalBytes):''}{prog.bytesPerSecond>0?' · '+formatTransferRate(prog.bytesPerSecond):''}{prog.etaSeconds>0?' · ETA '+formatEta(prog.etaSeconds):''}</span>
+    </div>}
+    <div style={{display:'flex',gap:5,flexWrap:'wrap'}}>{model.capabilities.map(cap=><span key={cap} className="studio-muted">{cap}</span>)}</div>
+    <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>
+     <span className="studio-muted">{local?.verified?'Local: manifest verificado':hasResumable?'Retomável':local?'Pasta parcial/sem manifesto':'Pesos não detectados'}</span>
+     {!local?.verified&&<button className={hasResumable?'primary-button':'secondary-button'} disabled={!!busy} onClick={()=>{setSelected(model);setRuntime(runtimeOf(model));setVariant('default');void request('download',model);}}>{busy==='download:'+model.id?<LoaderCircle size={13}/>:<Download size={13}/>} {hasResumable?'Retomar download':'Baixar pesos'}</button>}
+     {isActive&&<button className="secondary-button" disabled={prog?.status==='cancelling'} onClick={()=>void cancelDownload(model.id)}><X size={13}/> Cancelar</button>}
+     {local&&(confirmDeleteId===model.id?<><button className="secondary-button" disabled={!!busy} onClick={()=>void deleteModel(model)}>{busy==='delete:'+model.id?<LoaderCircle size={13}/>:<Trash2 size={13}/>} Confirmar exclusão</button><button className="secondary-button" disabled={!!busy} onClick={()=>setConfirmDeleteId('')}>Cancelar</button></>:<button className="secondary-button" disabled={!!busy} onClick={()=>setConfirmDeleteId(model.id)}><Trash2 size={13}/> Excluir modelo</button>)}
+     <button className="secondary-button" onClick={()=>{setSelected(model);setRuntime(runtimeOf(model));setVariant('default');}}><Settings2 size={13}/> Configurar</button>
+    </div>
+   </article>;
+  })}</div>
+  {selected&&<div ref={configPanelRef} className="studio-panel" style={{display:'grid',gap:10,scrollMarginTop:24}}><div style={{display:'flex',justifyContent:'space-between',gap:10}}><div><h3>{selected.family} · {selected.variant}</h3><p>{selected.description}</p>{selectedSize?.available&&<small style={{color:'var(--muted)'}}>Tamanho real: {formatModelSize(selectedSize.totalBytes)}{selectedSize.weightsBytes>0?' · Pesos: '+formatShortSize(selectedSize.weightsBytes):''}{selectedSize.files?' · '+selectedSize.files+' arquivo(s)':''}</small>}</div><button className="icon-button" onClick={()=>setSelected(null)}><X size={16}/></button></div>
    <label>Runtime<select value={runtime} onChange={event=>chooseRuntime(selected,event.target.value as Runtime)}>{selected.runtimes.map(item=><option key={item} value={item}>{item==='diffusers'?'PyTorch + Diffusers':'Adaptador nativo do modelo'}</option>)}</select></label>
    <label>Variante<input value={variant} onChange={event=>setVariant(event.target.value)} placeholder="default, t2v, i2v…"/></label>
-   <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button className="primary-button" disabled={!!busy} onClick={()=>void request('download')}>{busy==='download:'+selected.id?<LoaderCircle size={14}/> :<Download size={14}/>} Baixar pesos oficiais</button><button className="secondary-button" disabled={!!busy} onClick={()=>void request('prepare')}>{busy==='prepare:'+selected.id?<LoaderCircle size={14}/>:<Cpu size={14}/>} Preparar runtime</button><button className="secondary-button" disabled={!!busy} onClick={()=>void request('validate')}>{busy==='validate:'+selected.id?<LoaderCircle size={14}/>:<CheckCircle2 size={14}/>} Validar</button></div>
+   <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button className="primary-button" disabled={!!busy} onClick={()=>void request('download')}>{busy==='download:'+selected.id?<LoaderCircle size={14}/> :<Download size={14}/>} {selectedDownload&&['cancelled','failed','interrupted'].includes(selectedDownload.status)?'Retomar download':'Baixar pesos oficiais'}</button><button className="secondary-button" disabled={!!busy} onClick={()=>void request('prepare')}>{busy==='prepare:'+selected.id?<LoaderCircle size={14}/>:<Cpu size={14}/>} Preparar runtime</button><button className="secondary-button" disabled={!!busy} onClick={()=>void request('validate')}>{busy==='validate:'+selected.id?<LoaderCircle size={14}/>:<CheckCircle2 size={14}/>} Validar</button></div>
    {activeRuntimeProgress?.modelId===selected.id&&<div className="studio-panel" style={{display:'grid',gap:8}}><div style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}><strong>{activeRuntimeProgress.status==='completed'?'Runtime preparado':activeRuntimeProgress.status==='failed'?'Falha ao preparar runtime':'Preparando runtime · '+(activeRuntimeProgress.history?.length||0)+' etapas registradas'}</strong><span>{activeRuntimeProgress.status==='running'?'Em execução':activeRuntimeProgress.status==='completed'?'Concluído':activeRuntimeProgress.status==='failed'?'Falhou':'Aguardando'}</span></div><strong>{activeRuntimeProgress.label||'Aguardando início…'}</strong>{activeRuntimeProgress.details&&Object.keys(activeRuntimeProgress.details).length>0&&<span style={{fontSize:11,color:'var(--muted)',overflowWrap:'anywhere'}}>{Object.entries(activeRuntimeProgress.details).map(([key,value])=>key+': '+(typeof value==='string'?value:JSON.stringify(value))).join(' · ')}</span>}<div style={{display:'grid',gap:5}}>{(activeRuntimeProgress.history||[]).map((item:any,index:number)=><div key={item.phase+'-'+index} style={{display:'flex',gap:8,alignItems:'flex-start',fontSize:12}}><span style={{color:item.status==='failed'?'var(--danger)':item.status==='running'?'var(--accent)':'var(--muted)'}}>{item.status==='completed'?'✓':item.status==='failed'?'!':'•'}</span><span>{item.label}</span></div>)}</div>{activeRuntimeProgress.error&&<div className="studio-error"><AlertTriangle size={14}/>{activeRuntimeProgress.error}</div>}</div>}
-   {downloadProgress?.modelId===selected.id&&<div className="studio-panel" style={{display:'grid',gap:6}}><div style={{display:'flex',justifyContent:'space-between',gap:8}}><strong>{downloadProgress.status==='completed'?'Download concluído':downloadProgress.status==='failed'?'Falha no download':downloadProgress.status==='cancelled'?'Download cancelado':downloadProgress.status==='cancelling'?'Cancelando download…':downloadProgress.status==='completed'?'Download concluído':'Download dos pesos oficiais'}</strong><strong>{Math.round(downloadProgress.percent||0)}%</strong></div><div style={{height:8,background:'var(--border)',borderRadius:8,overflow:'hidden'}}><div style={{height:'100%',width:Math.max(0,Math.min(100,downloadProgress.percent||0))+'%',background:'var(--accent)',transition:'width .25s'}}/></div><span>{downloadProgress.status==='cancelled'?'Arquivos parciais preservados. Clique em “Continuar download” para retomar.':downloadProgress.status==='cancelling'?'Interrompendo transferência e preservando o arquivo parcial…':downloadProgress.phase==='verifying'?'Verificando integridade SHA-256…':downloadProgress.phase==='inspecting'?'Consultando arquivos oficiais na Hugging Face…':downloadProgress.phase==='completed'?'Manifesto verificado e salvo.':'Arquivos concluídos: '+(downloadProgress.completedFiles||0)+' / '+(downloadProgress.totalFiles||'…')}</span>{downloadProgress.currentFile&&<span style={{fontSize:11,color:'var(--muted)',overflowWrap:'anywhere'}}>Arquivo: {downloadProgress.currentFile}</span>}{downloadProgress.totalBytes>0&&<span style={{fontSize:11,color:'var(--muted)'}}>{(downloadProgress.completedBytes/1024/1024/1024).toFixed(2)} / {(downloadProgress.totalBytes/1024/1024/1024).toFixed(2)} GiB contabilizados</span>}{downloadProgress.currentFileBytes>0&&<span style={{fontSize:11,color:'var(--muted)'}}>Arquivo atual: {(downloadProgress.currentFileBytes/1024/1024).toFixed(0)} MiB{downloadProgress.currentFileTotalBytes>0?' / '+(downloadProgress.currentFileTotalBytes/1024/1024).toFixed(0)+' MiB':''}{downloadProgress.bytesPerSecond>0?' · '+formatTransferRate(downloadProgress.bytesPerSecond):''}</span>}</div>}
-   {downloadProgress?.modelId===selected.id&&['queued','running','cancelling'].includes(downloadProgress.status)&&<button className="secondary-button" disabled={downloadProgress.status==='cancelling'} onClick={()=>void cancelDownload()}><X size={14}/> {downloadProgress.status==='cancelling'?'Cancelando…':'Cancelar download'}</button>}
-   {downloadProgress?.modelId===selected.id&&['cancelled','failed'].includes(downloadProgress.status)&&<button className="primary-button" disabled={!!busy} onClick={()=>void request('download')}><Download size={14}/> Continuar download</button>}
+   {selectedDownload&&<div className="studio-panel" style={{display:'grid',gap:6}}><div style={{display:'flex',justifyContent:'space-between',gap:8}}><strong>{selectedDownload.status==='completed'?'Download concluído':selectedDownload.status==='failed'?'Falha no download':selectedDownload.status==='interrupted'?'Download interrompido (retomável)':selectedDownload.status==='cancelled'?'Download cancelado (retomável)':selectedDownload.status==='cancelling'?'Cancelando download…':'Download dos pesos oficiais'}</strong><strong>{formatPercent(selectedDownload.percent)}</strong></div><div style={{height:8,background:'var(--border)',borderRadius:8,overflow:'hidden'}}><div style={{height:'100%',width:Math.max(0,Math.min(100,selectedDownload.percent||0))+'%',background:'var(--accent)',transition:'width .25s'}}/></div><span>{['cancelled','interrupted'].includes(selectedDownload.status)?'Arquivos parciais preservados. Clique em “Continuar download” para retomar sem reiniciar do zero.':selectedDownload.status==='cancelling'?'Interrompendo transferência e preservando o arquivo parcial…':selectedDownload.phase==='verifying'?'Verificando integridade SHA-256…':selectedDownload.phase==='inspecting'?'Consultando arquivos oficiais na Hugging Face…':selectedDownload.phase==='completed'?'Manifesto verificado e salvo.':'Arquivos concluídos: '+(selectedDownload.completedFiles||0)+' / '+(selectedDownload.totalFiles||'…')}</span>{selectedDownload.currentFile&&<span style={{fontSize:11,color:'var(--muted)',overflowWrap:'anywhere'}}>Arquivo: {selectedDownload.currentFile}</span>}{selectedDownload.totalBytes>0&&<span style={{fontSize:11,color:'var(--muted)'}}>Progresso real: {formatShortSize(selectedDownload.completedBytes||0)} / {formatShortSize(selectedDownload.totalBytes)}{selectedDownload.remainingBytes>0?' · restante '+formatShortSize(selectedDownload.remainingBytes):''}{selectedDownload.weightsBytes>0?' · pesos: '+formatShortSize(selectedDownload.weightsBytes):''}</span>}{selectedDownload.resumedBytes>0&&<span style={{fontSize:11,color:'var(--muted)'}}>Retomado do disco: {formatShortSize(selectedDownload.resumedBytes)}{selectedDownload.sessionBytes>0?' · transferido nesta sessão: '+formatShortSize(selectedDownload.sessionBytes):''}</span>}{selectedDownload.currentFileBytes>0&&<span style={{fontSize:11,color:'var(--muted)'}}>Arquivo atual: {formatShortSize(selectedDownload.currentFileBytes)}{selectedDownload.currentFileTotalBytes>0?' / '+formatShortSize(selectedDownload.currentFileTotalBytes)+' ('+formatPercent(selectedDownload.currentFileBytes/selectedDownload.currentFileTotalBytes*100)+')':''}{selectedDownload.bytesPerSecond>0?' · '+formatTransferRate(selectedDownload.bytesPerSecond):''}{selectedDownload.etaSeconds>0?' · ETA '+formatEta(selectedDownload.etaSeconds):''}</span>}</div>}
+   {selectedDownload&&['queued','running','cancelling'].includes(selectedDownload.status)&&<button className="secondary-button" disabled={selectedDownload.status==='cancelling'} onClick={()=>void cancelDownload(selected.id)}><X size={14}/> {selectedDownload.status==='cancelling'?'Cancelando…':'Cancelar download'}</button>}
+   {selectedDownload&&['cancelled','failed','interrupted'].includes(selectedDownload.status)&&<button className="primary-button" disabled={!!busy} onClick={()=>void request('download')}><Download size={14}/> Continuar download</button>}
    <div><strong>Requisitos</strong><p>{selected.limitations.join(' ')}</p></div>
    <div><strong>Downloads oficiais</strong>{selected.downloads.map(item=><p key={item.url}><a href={item.url} target="_blank" rel="noreferrer">{item.label} <ExternalLink size={12}/></a></p>)}</div>
   </div>}

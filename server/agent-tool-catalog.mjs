@@ -51,7 +51,7 @@ export function createAgentToolCatalog({projectData,videoOrchestrator,nativeWork
    await projectData.sync({projectId,collections:{scenes}});return {created:scenes.length,scenes:scenes.map(item=>({id:item.id,title:item.title,sceneNumber:item.sceneNumber})),createdIds:scenes.map(item=>item.id)};
   }
   if(definition.id==='library.create_assets'){
-   const seen=new Set(collection(snapshot,'assets').map(item=>clean(item.category)+'|'+clean(item.name).toLowerCase())),assets=[];
+   const seen=new Set(collection(snapshot,'projectAssets').map(item=>clean(item.category)+'|'+clean(item.name).toLowerCase())),assets=[];
    for(const item of input.assets){const name=clean(item.name),key=clean(item.category)+'|'+name.toLowerCase();if(!name||seen.has(key))continue;assets.push({id:id(),projectId,name,category:item.category,description:clean(item.description),sourceKey:'agent:'+key,createdAt:timestamp(),updatedAt:timestamp()});seen.add(key);}
    await projectData.sync({projectId,collections:{projectAssets:assets}});return {created:assets.length,assets:assets.map(item=>({id:item.id,name:item.name,category:item.category})),createdIds:assets.map(item=>item.id)};
   }

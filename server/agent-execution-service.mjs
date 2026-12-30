@@ -136,10 +136,10 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,no
     await authorize({actorId:execution.actorId,agentId:execution.agentId,projectId:execution.projectId,toolId:call.toolId,permission:registry.get(call.toolId).permission,operation:registry.get(call.toolId).operation||call.toolId,approvalGranted:true,phase:'execute'});
     call.approvalGranted=true;
     const result=await executeCall(execution,call,controller.signal);
-    execution.messages.push(createProviderToolResult(execution.providerId,{id:call.callId,name:call.name},JSON.stringify(result)));
+    execution.messages.push(createProviderToolResult(protocol(execution.providerId),{id:call.callId,name:call.name},JSON.stringify(result)));
    }else{
     const entry={callId:call.callId,toolId:call.toolId,status:'rejected',error:'Human approval rejected.',updatedAt:now()};execution.calls.push(entry);
-    execution.messages.push(createProviderToolResult(execution.providerId,{id:call.callId,name:call.name},'Human approval rejected.',{isError:true}));
+    execution.messages.push(createProviderToolResult(protocol(execution.providerId),{id:call.callId,name:call.name},'Human approval rejected.',{isError:true}));
    }
    execution.pendingCalls=execution.pendingCalls.filter(item=>item.approvalId!==approvalId);
    if(execution.pendingCalls.some(item=>item.approvalId)){execution.status='pending_approval';await save();return get(execution.id);}
@@ -147,7 +147,7 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,no
    for(let i=0;i<ready.length;i+=maxParallel){
     const batch=ready.slice(i,i+maxParallel);
     const results=await Promise.all(batch.map(async item=>{try{return {item,result:await executeCall(execution,item,controller.signal)};}catch(error){return {item,error};}}));
-    for(const item of results)execution.messages.push(createProviderToolResult(execution.providerId,{id:item.item.callId,name:item.item.name},JSON.stringify(item.error?{error:safeError(item.error)}:item.result),{isError:Boolean(item.error)}));
+    for(const item of results)execution.messages.push(createProviderToolResult(protocol(execution.providerId),{id:item.item.callId,name:item.item.name},JSON.stringify(item.error?{error:safeError(item.error)}:item.result),{isError:Boolean(item.error)}));
    }
    execution.status='running';await save();return await runLoop(execution,controller.signal);
   }catch(error){execution.status='failed';execution.error=safeError(error);execution.updatedAt=now();await save();throw error;}

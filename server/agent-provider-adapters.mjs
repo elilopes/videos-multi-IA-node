@@ -48,7 +48,7 @@ export function createAgentProviderAdapter({providerCall,nativeLlmRuntime}={}){
     if(signal?.aborted)throw fail('Agent request cancelled.',499);
     let response;
     if(providerId==='openai'||providerId==='openai-compatible'){
-      response=await providerCall(providerId,'/v1/chat/completions','POST',{model,messages,tools,tool_choice:tools?.length?'auto':'none',temperature,max_tokens:maxTokens},null,180000);
+      response=await providerCall(providerId,'/v1/chat/completions','POST',{model,messages,tools,tool_choice:tools?.length?'auto':'none',temperature,max_tokens:maxTokens},null,180000,signal);
     }else if(providerId==='gemini'){
       const system=messages.filter(item=>item.role==='system').map(item=>String(item.content||'')).join('\n\n');
       const body={contents:geminiContents(messages),...(system?{systemInstruction:{parts:[{text:system}]}}:{}),...(tools?.length?{tools,toolConfig:{functionCallingConfig:{mode:'AUTO'}}}:{}),generationConfig:{temperature,maxOutputTokens:maxTokens}};
@@ -56,7 +56,7 @@ export function createAgentProviderAdapter({providerCall,nativeLlmRuntime}={}){
     }else if(providerId==='claude'){
       const system=messages.filter(item=>item.role==='system').map(item=>String(item.content||'')).join('\n\n');
       const body={model,messages:claudeMessages(messages),max_tokens:maxTokens,temperature,...(system?{system}:{}),...(tools?.length?{tools,tool_choice:{type:'auto'}}:{})};
-      response=await providerCall('claude','/v1/messages','POST',body,null,180000);
+      response=await providerCall('claude','/v1/messages','POST',body,null,180000,signal);
     }else if(providerId==='local'){
       if(!nativeLlmRuntime||typeof nativeLlmRuntime.chat!=='function')throw fail('Runtime LLM local indisponível.',503);
       response=await nativeLlmRuntime.chat({model,messages,tools,toolChoice:tools?.length?'auto':'none',temperature,maxTokens,signal});

@@ -61,6 +61,24 @@ const hashFile = async file => {
 };
 const shouldDownload = name => !/(^|\/)(README\.md|LICENSE|NOTICE|\.gitattributes|\.gitignore)$/i.test(name)
   && !/\.(md|markdown|png|jpe?g|webp|gif|svg)$/i.test(name);
+const WEIGHT_FILE_RE = /\.(safetensors|bin|pt|pth|ckpt|gguf)$/i;
+const isWeightFile = name => WEIGHT_FILE_RE.test(String(name || ''));
+const SAFE_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const computePercent = (completedBytes, totalBytes, completedFiles = 0, totalFiles = 0, cap = 99.9) => {
+  const safeCompleted = Math.max(0, Number(completedBytes || 0));
+  const safeTotal = Math.max(0, Number(totalBytes || 0));
+  if (safeTotal > 0) {
+    return Math.min(cap, Math.max(0, Math.round((safeCompleted / safeTotal) * 1000) / 10));
+  }
+  if (totalFiles > 0) {
+    return Math.min(cap, Math.max(0, Math.round((Math.max(0, completedFiles) / totalFiles) * 1000) / 10));
+  }
+  return 0;
+};
+const parseContentLength = header => {
+  const value = Number(String(header || '').trim());
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+};
 
 async function readHuggingFaceJson(response, repository) {
   const body = await response.text();
@@ -172,6 +190,7 @@ export async function downloadFile(url, destination, expectedSize, options = {})
     }
 
     let resuming = false;
+    let headerTotal = null;
     if (offset > 0 && response.status === 206) {
       const range = parseContentRange(response.headers?.get?.('content-range'));
       if (!range || range.start !== offset || (expectedSize && range.total !== null && range.total !== expectedSize)) {
@@ -180,20 +199,25 @@ export async function downloadFile(url, destination, expectedSize, options = {})
         if (attempt === 0) continue;
         throw Object.assign(new Error('Cabeçalho Content-Range inválido ao retomar ' + path.basename(destination) + '.'), { status: 502, code: 'INVALID_CONTENT_RANGE' });
       }
+      headerTotal = range.total;
       resuming = true;
+    } else if (response.status === 200) {
+      headerTotal = parseContentLength(response.headers?.get?.('content-length'));
     }
 
+    const effectiveExpectedSize = expectedSize || headerTotal || null;
     const etag = response.headers?.get?.('etag') || meta?.etag || null;
     await writePartialMeta(metaPath, {
       url,
       revision,
-      expectedSize: expectedSize || null,
+      expectedSize: effectiveExpectedSize,
       expectedSha256,
       etag,
       updatedAt: new Date().toISOString()
     });
 
     const flags = resuming ? 'a' : 'w';
+    const resumedOffset = resuming ? offset : 0;
     let receivedBytes = 0;
     let lastProgressAt = 0;
     const progressStream = new Transform({
@@ -202,12 +226,12 @@ export async function downloadFile(url, destination, expectedSize, options = {})
         const now = Date.now();
         if (now - lastProgressAt >= 250) {
           lastProgressAt = now;
-          options.onProgress?.({ downloadedBytes: offset + receivedBytes, receivedBytes, expectedBytes: expectedSize || null });
+          options.onProgress?.({ downloadedBytes: resumedOffset + receivedBytes, receivedBytes, resumedBytes: resumedOffset, expectedBytes: effectiveExpectedSize });
         }
         callback(null, chunk);
       }
     });
-    options.onProgress?.({ downloadedBytes: offset, receivedBytes: 0, expectedBytes: expectedSize || null });
+    options.onProgress?.({ downloadedBytes: resumedOffset, receivedBytes: 0, resumedBytes: resumedOffset, expectedBytes: effectiveExpectedSize });
     try {
       await pipeline(Readable.fromWeb(response.body), progressStream, createWriteStream(partial, { flags, mode: 0o600 }), { signal: options.signal });
     } catch (error) {
@@ -216,7 +240,7 @@ export async function downloadFile(url, destination, expectedSize, options = {})
       }
       throw error;
     }
-    options.onProgress?.({ downloadedBytes: offset + receivedBytes, receivedBytes, expectedBytes: expectedSize || null });
+    options.onProgress?.({ downloadedBytes: resumedOffset + receivedBytes, receivedBytes, resumedBytes: resumedOffset, expectedBytes: effectiveExpectedSize });
     const stat = await fs.stat(partial);
     if (expectedSize && stat.size !== expectedSize) {
       throw Object.assign(new Error('Download incompleto: ' + path.basename(destination) + ' (' + stat.size + '/' + expectedSize + ' bytes). Execute novamente para retomar.'), { status: 502, code: 'DOWNLOAD_INCOMPLETE', receivedBytes: stat.size, expectedBytes: expectedSize });
@@ -288,22 +312,84 @@ export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch
     if (!modelDir.startsWith(modelsDir + path.sep)) throw new Error('Destino de instalação inválido.');
     await fs.mkdir(modelDir, { recursive: true, mode: 0o700 });
     let totalBytes = files.reduce((sum, file) => sum + (Number.isFinite(file.size) ? file.size : 0), 0);
-    if (totalBytes > 0 && fs.statfs) {
+    const weightsBytes = files.reduce((sum, file) => sum + (isWeightFile(file.path) && Number.isFinite(file.size) ? file.size : 0), 0);
+    const weightsFiles = files.filter(file => isWeightFile(file.path)).length;
+    // Pre-scan existing complete and .partial files so resumed downloads show real progress immediately.
+    const existingBytesByFile = new Map();
+    let initialCompletedBytes = 0;
+    let initialResumedFiles = 0;
+    for (const file of files) {
+      const relativePath = file.destinationPrefix ? file.destinationPrefix + '/' + file.path : file.path;
+      const destination = path.resolve(modelDir, ...relativePath.split('/'));
+      if (!destination.startsWith(modelDir + path.sep)) continue;
+      let existingBytes = 0;
+      try {
+        const stat = await fs.stat(destination);
+        if (stat.isFile() && (!file.size || stat.size === file.size)) {
+          existingBytes = stat.size;
+          initialResumedFiles += 1;
+        }
+      } catch {
+        try {
+          const pstat = await fs.stat(destination + '.partial');
+          if (pstat.isFile()) {
+            existingBytes = file.size ? Math.min(pstat.size, file.size) : pstat.size;
+          }
+        } catch {}
+      }
+      if (existingBytes > 0) {
+        existingBytesByFile.set(relativePath, existingBytes);
+        initialCompletedBytes += existingBytes;
+      }
+    }
+    const remainingToDownload = Math.max(0, totalBytes - initialCompletedBytes);
+    if (remainingToDownload > 0 && fs.statfs) {
       const disk = await fs.statfs(modelsDir);
       const free = Number(disk.bavail) * Number(disk.bsize);
-      if (free < totalBytes * 1.05) throw Object.assign(new Error('Espaço em disco insuficiente. Necessário aproximadamente ' + Math.ceil(totalBytes / 1024 ** 3) + ' GiB; disponível ' + Math.floor(free / 1024 ** 3) + ' GiB.'), { status: 507 });
+      if (free < remainingToDownload * 1.05) throw Object.assign(new Error('Espaço em disco insuficiente. Necessário aproximadamente ' + Math.ceil(remainingToDownload / 1024 ** 3) + ' GiB livres; disponível ' + Math.floor(free / 1024 ** 3) + ' GiB.'), { status: 507 });
     }
-    const manifest = { schemaVersion: 1, modelId, modelVersion, variant, source: 'huggingface', repository, requestedRevision: revision, revision: resolvedRevision, downloadedAt: new Date().toISOString(), totalBytes: 0, files: [] };
+    const manifest = { schemaVersion: 1, modelId, modelVersion, variant, source: 'huggingface', repository, requestedRevision: revision, revision: resolvedRevision, downloadedAt: new Date().toISOString(), totalBytes: 0, weightsBytes: 0, files: [] };
     let completedFiles = 0;
     let completedBytes = 0;
-    onProgress({ phase: 'downloading', completedFiles, totalFiles: files.length, completedBytes, totalBytes, currentFile: null, percent: 0 });
+    let sessionBytes = 0;
+    let pendingPreexistingBytes = initialCompletedBytes;
+    const emitDownloadProgress = (extra = {}) => {
+      const currentTotal = Math.max(totalBytes, completedBytes);
+      const effectiveCompleted = Math.min(currentTotal || Number.MAX_SAFE_INTEGER, Number(extra.completedBytes ?? (completedBytes + pendingPreexistingBytes)));
+      const remainingBytes = currentTotal > 0 ? Math.max(0, currentTotal - effectiveCompleted) : 0;
+      const pct = extra.percent !== undefined ? extra.percent : computePercent(effectiveCompleted, currentTotal, completedFiles, files.length, 99.9);
+      onProgress({
+        phase: 'downloading',
+        completedFiles,
+        totalFiles: files.length,
+        completedBytes: effectiveCompleted,
+        totalBytes: currentTotal,
+        weightsBytes,
+        weightsFiles,
+        resumedBytes: initialCompletedBytes,
+        resumedFiles: initialResumedFiles,
+        sessionBytes,
+        remainingBytes,
+        currentFile: null,
+        percent: pct,
+        ...extra,
+      });
+    };
+    emitDownloadProgress({ completedBytes: initialCompletedBytes });
     for (const file of files) {
       if (signal?.aborted) throw Object.assign(new Error('Download cancelado pelo usuário. Os arquivos parciais foram preservados.'), { status: 409, code: 'DOWNLOAD_CANCELLED' });
       const relativePath = file.destinationPrefix ? file.destinationPrefix + '/' + file.path : file.path;
       const destination = path.resolve(modelDir, ...relativePath.split('/'));
       if (!destination.startsWith(modelDir + path.sep)) throw new Error('Caminho de arquivo fora do diretório do modelo.');
       const fileRepository = file.repository || repository;
-      onProgress({ phase: 'downloading', completedFiles, totalFiles: files.length, completedBytes, totalBytes, currentFile: relativePath, percent: totalBytes ? Math.round(completedBytes / totalBytes * 100) : 0 });
+      const preExistingForFile = existingBytesByFile.get(relativePath) || 0;
+      const otherPreexisting = Math.max(0, pendingPreexistingBytes - preExistingForFile);
+      emitDownloadProgress({
+        currentFile: relativePath,
+        completedBytes: completedBytes + pendingPreexistingBytes,
+        currentFileBytes: preExistingForFile,
+        currentFileTotalBytes: file.size || 0,
+      });
       const fileRevision = file.sourceRevision || resolvedRevision;
       const url = 'https://huggingface.co/' + fileRepository + '/resolve/' + fileRevision + '/' + file.path.split('/').map(encodeURIComponent).join('/') + '?download=true';
       let size;
@@ -314,34 +400,149 @@ export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch
         if ((!file.size || existing.size === file.size) && (!file.lfsSha256 || currentHash === file.lfsSha256)) { size = existing.size; sha256 = currentHash; }
       } catch {}
       if (sha256 === undefined) {
+        const baseSessionBytes = sessionBytes;
         size = await downloadFile(url, destination, file.size || undefined, {
           expectedSha256: file.lfsSha256, revision: fileRevision, fetchImpl, signal,
-          onProgress: transfer => onProgress({
-            phase: 'downloading', completedFiles, totalFiles: files.length,
-            completedBytes: completedBytes + transfer.downloadedBytes, totalBytes,
-            currentFile: relativePath, currentFileBytes: transfer.downloadedBytes,
-            currentFileTotalBytes: transfer.expectedBytes || file.size || 0,
-            percent: totalBytes ? Math.min(99, Math.round((completedBytes + transfer.downloadedBytes) / totalBytes * 100)) : 0
-          })
+          onProgress: transfer => {
+            sessionBytes = baseSessionBytes + Number(transfer.receivedBytes || 0);
+            const fileExpected = Number(transfer.expectedBytes || file.size || 0);
+            if (!file.size && fileExpected > 0) {
+              file.size = fileExpected;
+              totalBytes += fileExpected;
+            }
+            const nextCompleted = completedBytes + otherPreexisting + Number(transfer.downloadedBytes || 0);
+            emitDownloadProgress({
+              completedBytes: nextCompleted,
+              currentFile: relativePath,
+              currentFileBytes: Number(transfer.downloadedBytes || 0),
+              currentFileTotalBytes: fileExpected,
+              sessionBytes,
+              percent: computePercent(nextCompleted, Math.max(totalBytes, nextCompleted), completedFiles, files.length, 99.9),
+            });
+          }
         });
         sha256 = await hashFile(destination);
       }
       if (file.lfsSha256 && sha256 !== file.lfsSha256) throw new Error('SHA-256 divergente da origem oficial: ' + file.path);
+      if (!file.size && size > 0) {
+        file.size = size;
+        totalBytes += size;
+      }
+      pendingPreexistingBytes = otherPreexisting;
       manifest.totalBytes += size;
+      if (isWeightFile(relativePath)) manifest.weightsBytes += size;
       completedFiles += 1;
       completedBytes += size;
-      onProgress({ phase: 'downloading', completedFiles, totalFiles: files.length, completedBytes, totalBytes, currentFile: relativePath, percent: totalBytes ? Math.min(99, Math.round(completedBytes / totalBytes * 100)) : Math.round(completedFiles / files.length * 99) });
-      manifest.files.push({ path: relativePath, size, sha256, sourceSha256: file.lfsSha256, ...(fileRepository !== repository ? { repository: fileRepository, revision: fileRevision } : {}) });
+      const doneSoFar = completedBytes + pendingPreexistingBytes;
+      emitDownloadProgress({
+        completedBytes: doneSoFar,
+        currentFile: relativePath,
+        currentFileBytes: size,
+        currentFileTotalBytes: file.size || size,
+        percent: computePercent(doneSoFar, Math.max(totalBytes, doneSoFar), completedFiles, files.length, 99.9),
+      });
+      manifest.files.push({ path: relativePath, size, sha256, sourceSha256: file.lfsSha256, isWeight: isWeightFile(relativePath), ...(fileRepository !== repository ? { repository: fileRepository, revision: fileRevision } : {}) });
     }
     const manifestPath = path.join(modelDir, 'multiai-model.json');
     const tempManifest = manifestPath + '.tmp';
     await fs.writeFile(tempManifest, JSON.stringify(manifest, null, 2), { mode: 0o600 });
     await fs.rename(tempManifest, manifestPath);
-    onProgress({ phase: 'verifying', completedFiles: files.length, totalFiles: files.length, completedBytes, totalBytes, currentFile: null, percent: 99 });
-    const result = { modelId, repository, revision: resolvedRevision, version: modelVersion, variant, files: manifest.files.length, totalBytes: manifest.totalBytes, manifestPath, integrity: 'verified', manifest };
+    emitDownloadProgress({ phase: 'verifying', completedFiles: files.length, totalFiles: files.length, completedBytes: manifest.totalBytes, totalBytes: manifest.totalBytes, remainingBytes: 0, currentFile: null, percent: 99.9 });
+    const result = { modelId, repository, revision: resolvedRevision, version: modelVersion, variant, files: manifest.files.length, weightsFiles, totalBytes: manifest.totalBytes, weightsBytes: manifest.weightsBytes, manifestPath, integrity: 'verified', manifest };
+    return result;
+  };
+  const inspectPartialState = async dir => {
+    let partialBytes = 0;
+    const partialFiles = [];
+    let installedBytes = 0;
+    const walk = async (base, depth = 0) => {
+      if (depth > 8) return;
+      let entries = [];
+      try { entries = await fs.readdir(base, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries) {
+        const full = path.join(base, entry.name);
+        if (entry.isDirectory()) await walk(full, depth + 1);
+        else if (entry.isFile()) {
+          if (entry.name.endsWith('.partial.meta.json') || entry.name === 'multiai-model.json') continue;
+          try {
+            const stat = await fs.stat(full);
+            if (entry.name.endsWith('.partial')) {
+              partialBytes += stat.size;
+              partialFiles.push({ path: path.relative(dir, full).split(path.sep).join('/'), sizeBytes: stat.size });
+            } else {
+              installedBytes += stat.size;
+            }
+          } catch {}
+        }
+      }
+    };
+    await walk(dir);
+    return {
+      partialBytes,
+      partialFiles,
+      partialCount: partialFiles.length,
+      installedBytes,
+      downloadedBytes: installedBytes + partialBytes,
+      resumable: partialBytes > 0 || partialFiles.length > 0,
+    };
+  };
+  const listPartials = async () => {
+    await fs.mkdir(modelsDir, { recursive: true, mode: 0o700 });
+    let entries = [];
+    try { entries = await fs.readdir(modelsDir, { withFileTypes: true }); } catch { return {}; }
+    const result = {};
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith('.') || !SAFE_ID.test(entry.name)) continue;
+      const state = await inspectPartialState(path.join(modelsDir, entry.name));
+      if (state.resumable) {
+        result[entry.name] = state;
+      }
+    }
     return result;
   };
   const sizeCache = new Map();
+  const estimateRepoSize = async ({ repository, revision = 'main', filterFn = null, modelId = null, variant = 'default' }) => {
+    const repo = String(repository || '').trim();
+    if (!SAFE_REPO_RE.test(repo)) throw Object.assign(new Error('Repositório Hugging Face inválido.'), { status: 400 });
+    const rev = String(revision || 'main').trim();
+    if (!/^[A-Za-z0-9._/-]{1,128}$/.test(rev) || rev.includes('..')) throw Object.assign(new Error('Revisão inválida.'), { status: 400 });
+    const cacheKey = `repo:${repo}:${rev}:${modelId || ''}:${variant || ''}`;
+    const cached = sizeCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return cached.value;
+    const api = new URL('https://huggingface.co/api/models/' + repo + '/revision/' + encodeURIComponent(rev));
+    api.searchParams.set('blobs', 'true');
+    const response = await fetchImpl(api, { headers: authHeaders(), signal: AbortSignal.timeout(30000) });
+    if (!response.ok) throw Object.assign(new Error('Não foi possível consultar o tamanho oficial de ' + repo + ' (HTTP ' + response.status + ').'), { status: response.status === 401 || response.status === 403 ? 403 : 502 });
+    const metadata = await readHuggingFaceJson(response, repo);
+    let totalBytes = 0;
+    let weightsBytes = 0;
+    let files = 0;
+    let weightsFiles = 0;
+    for (const file of metadata.siblings || []) {
+      const name = file.rfilename;
+      if (!safeRelative(name) || !shouldDownload(name)) continue;
+      if (filterFn && !filterFn(name)) continue;
+      const fileSize = Number(file.size || file.lfs?.size || 0);
+      totalBytes += fileSize;
+      files += 1;
+      if (isWeightFile(name)) {
+        weightsBytes += fileSize;
+        weightsFiles += 1;
+      }
+    }
+    const value = {
+      repository: repo,
+      revision: metadata.sha || rev,
+      totalBytes,
+      weightsBytes,
+      otherBytes: Math.max(0, totalBytes - weightsBytes),
+      files,
+      weightsFiles,
+      available: totalBytes > 0,
+    };
+    sizeCache.set(cacheKey, { value, expiresAt: Date.now() + 6 * 60 * 60 * 1000 });
+    return value;
+  };
   const estimateSize = async ({ modelId, variant = 'default' }) => {
     if (!SAFE_ID.test(String(modelId || ''))) throw Object.assign(new Error('ID de modelo inválido.'), { status: 400 });
     const source = SOURCES[modelId];
@@ -351,9 +552,6 @@ export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch
       ? (source.variants[variant] || (variant === 'default' ? (matchingDefault || Object.values(source.variants)[0]) : null))
       : source;
     if (!selectedSource) throw Object.assign(new Error('Variante não mapeada para este modelo: ' + variant), { status: 400 });
-    const cacheKey = modelId + ':' + variant;
-    const cached = sizeCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) return cached.value;
     const repositories = [{ repo: selectedSource.repo, prefix: '' }];
     if (modelId === 'ltx23') repositories.push({ repo: 'google/gemma-3-12b-it-qat-q4_0-unquantized', prefix: 'gemma-3-12b' });
     if (modelId === 'onlyflow') repositories.push(
@@ -362,30 +560,51 @@ export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch
       { repo: 'guoyww/animatediff-motion-adapter-v1-5-3', prefix: 'animatediff-motion-adapter-v1-5-3' }
     );
     let totalBytes = 0;
+    let weightsBytes = 0;
     let files = 0;
+    let weightsFiles = 0;
     for (const item of repositories) {
-      const api = new URL('https://huggingface.co/api/models/' + item.repo + '/revision/main');
-      api.searchParams.set('blobs', 'true');
-      const response = await fetchImpl(api, { headers: authHeaders(), signal: AbortSignal.timeout(30000) });
-      if (!response.ok) throw Object.assign(new Error('Não foi possível consultar o tamanho oficial de ' + item.repo + ' (HTTP ' + response.status + ').'), { status: response.status === 401 || response.status === 403 ? 403 : 502 });
-      const metadata = await readHuggingFaceJson(response, item.repo);
-      for (const file of metadata.siblings || []) {
-        const name = file.rfilename;
-        const extension = String(name).toLowerCase().split('.').pop();
-        const checkpoint = ['safetensors', 'bin', 'pt', 'pth', 'ckpt'].includes(extension);
-        const allowed = safeRelative(name) && shouldDownload(name) && (!item.filter || item.filter(name))
-          && (modelId !== 'ltx096' || !checkpoint || name.includes('0.9.6'))
-          && (modelId !== 'ltx098' || !checkpoint || name.includes('0.9.8'))
-          && (modelId !== 'ltx23' || item.prefix !== '' || !checkpoint || ['ltx-2.3-22b-distilled-1.1.safetensors','ltx-2.3-spatial-upscaler-x2-1.1.safetensors'].includes(name))
-          && (modelId !== 'minimax-h3' || (!name.startsWith('FL2VA/') && !name.startsWith('Ref2VA/') && (variant === 'ref2va' ? !name.startsWith('transformer/') : !name.startsWith('transformer_ref/'))));
-        if (!allowed) continue;
-        totalBytes += Number(file.size || file.lfs?.size || 0);
-        files += 1;
-      }
+      const repoInfo = await estimateRepoSize({
+        repository: item.repo,
+        revision: 'main',
+        modelId,
+        variant: `${variant}:${item.prefix}`,
+        filterFn: name => {
+          const extension = String(name).toLowerCase().split('.').pop();
+          const checkpoint = ['safetensors', 'bin', 'pt', 'pth', 'ckpt'].includes(extension);
+          return (!item.filter || item.filter(name))
+            && (modelId !== 'ltx096' || !checkpoint || name.includes('0.9.6'))
+            && (modelId !== 'ltx098' || !checkpoint || name.includes('0.9.8'))
+            && (modelId !== 'ltx23' || item.prefix !== '' || !checkpoint || ['ltx-2.3-22b-distilled-1.1.safetensors','ltx-2.3-spatial-upscaler-x2-1.1.safetensors'].includes(name))
+            && (modelId !== 'minimax-h3' || (!name.startsWith('FL2VA/') && !name.startsWith('Ref2VA/') && (variant === 'ref2va' ? !name.startsWith('transformer/') : !name.startsWith('transformer_ref/'))));
+        },
+      });
+      totalBytes += repoInfo.totalBytes;
+      weightsBytes += repoInfo.weightsBytes;
+      files += repoInfo.files;
+      weightsFiles += repoInfo.weightsFiles;
     }
-    const value = { modelId, repository: selectedSource.repo, variant, totalBytes, files, available: totalBytes > 0 };
-    sizeCache.set(cacheKey, { value, expiresAt: Date.now() + 6 * 60 * 60 * 1000 });
-    return value;
+    const localState = await inspectPartialState(path.join(modelsDir, modelId));
+    const localBytes = Math.min(totalBytes || localState.downloadedBytes, localState.downloadedBytes);
+    const remainingBytes = totalBytes > 0 ? Math.max(0, totalBytes - localBytes) : 0;
+    return {
+      modelId,
+      repository: selectedSource.repo,
+      variant,
+      totalBytes,
+      weightsBytes,
+      otherBytes: Math.max(0, totalBytes - weightsBytes),
+      files,
+      weightsFiles,
+      available: totalBytes > 0,
+      partialBytes: localState.partialBytes,
+      partialFiles: localState.partialFiles,
+      installedBytes: localState.installedBytes,
+      downloadedBytes: localBytes,
+      remainingBytes,
+      resumable: localState.resumable,
+      localPercent: totalBytes > 0 ? computePercent(localBytes, totalBytes, 0, 0, 99.9) : 0,
+    };
   };
   const estimateSizes = async () => {
     const ids = Object.keys(SOURCES);
@@ -395,7 +614,10 @@ export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch
       while (cursor < ids.length) {
         const modelId = ids[cursor++];
         try { results[modelId] = await estimateSize({ modelId }); }
-        catch (error) { results[modelId] = { modelId, available: false, error: error.message || 'Consulta indisponível.' }; }
+        catch (error) {
+          const localState = await inspectPartialState(path.join(modelsDir, modelId)).catch(() => null);
+          results[modelId] = { modelId, available: false, error: error.message || 'Consulta indisponível.', ...(localState?.resumable ? localState : {}) };
+        }
       }
     });
     await Promise.all(workers);
@@ -409,9 +631,15 @@ export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch
       const modelDir = path.resolve(modelsDir, entry.name);
       try {
         const manifest = JSON.parse(await fs.readFile(path.join(modelDir, 'multiai-model.json'), 'utf8'));
-        models.push({ id: entry.name, path: entry.name, name: manifest.modelVersion || entry.name, repository: manifest.repository || '', revision: manifest.revision || '', variant: manifest.variant || 'default', files: Array.isArray(manifest.files) ? manifest.files.length : 0, totalBytes: Number(manifest.totalBytes || 0), verified: manifest.schemaVersion === 1 });
+        const weightsBytes = manifest.weightsBytes !== undefined
+          ? Number(manifest.weightsBytes || 0)
+          : Array.isArray(manifest.files)
+            ? manifest.files.reduce((sum, f) => sum + (f.isWeight || isWeightFile(f.path) ? Number(f.size || 0) : 0), 0)
+            : 0;
+        models.push({ id: entry.name, path: entry.name, name: manifest.modelVersion || entry.name, repository: manifest.repository || '', revision: manifest.revision || '', variant: manifest.variant || 'default', files: Array.isArray(manifest.files) ? manifest.files.length : 0, totalBytes: Number(manifest.totalBytes || 0), weightsBytes, verified: manifest.schemaVersion === 1 });
       } catch {
-        models.push({ id: entry.name, path: entry.name, name: entry.name, verified: false, files: 0, totalBytes: 0 });
+        const localState = await inspectPartialState(modelDir).catch(() => ({ installedBytes: 0, partialBytes: 0, resumable: false }));
+        models.push({ id: entry.name, path: entry.name, name: entry.name, verified: false, files: 0, totalBytes: localState.installedBytes || 0, weightsBytes: 0, partialBytes: localState.partialBytes || 0, resumable: Boolean(localState.resumable) });
       }
     }
     return models.sort((a,b)=>a.name.localeCompare(b.name));
@@ -525,5 +753,5 @@ export function createLocalModelManager({ modelsRoot = MODELS, fetchImpl = fetch
     await fs.rename(source, dir);
     return { modelId: id, restored: true, backupId: chosen };
   };
-  return { download, list, downloadFile, verify, cleanupPartials, remove, restore, estimateSize, estimateSizes };
+  return { download, list, downloadFile, verify, cleanupPartials, remove, restore, estimateSize, estimateRepoSize, estimateSizes, inspectPartialState, listPartials };
 }

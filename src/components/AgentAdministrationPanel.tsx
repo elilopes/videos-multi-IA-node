@@ -5,7 +5,7 @@ import type { Project } from '../lib/types';
 type AgentTool={id:string;name:string;description:string;permission:string;approvalRequired:boolean};
 type AgentProfile={id:string;name:string;enabled:boolean;toolIds:string[];permissions:string[];actorIds:string[];projectAccess:Record<string,boolean>;createdAt:string;updatedAt:string};
 type UncertainOperation={executionId:string;actorId:string;agentId:string;projectId:string;executionStatus:string;callId:string;toolId:string;name:string;args:Record<string,unknown>;error?:string|null;inspection?:{status:string;result?:Record<string,unknown>;message?:string}};
-type Execution={id:string;status:string;providerId:string;model:string;finalAnswer?:string;error?:string;rounds:number;totalCalls:number;calls:Array<{callId:string;toolId:string;status:string}>};
+type Execution={id:string;agentId?:string;projectId?:string;status:string;providerId:string;model:string;finalAnswer?:string;error?:string;rounds:number;totalCalls:number;createdAt?:string;updatedAt?:string;calls:Array<{callId:string;toolId:string;status:string;error?:string|null;approvalGranted?:boolean}>};
 const panelStyle:CSSProperties={background:'var(--panel, #171a22)',border:'1px solid var(--border, #303541)',borderRadius:12,padding:18,marginBottom:16};
 const fieldStyle:React.CSSProperties={width:'100%',padding:'9px 11px',borderRadius:8,border:'1px solid var(--border, #424856)',background:'var(--input, #10131a)',color:'inherit'};
 const buttonStyle:React.CSSProperties={display:'inline-flex',alignItems:'center',gap:7,padding:'9px 12px',borderRadius:8,border:'1px solid var(--border, #424856)',background:'var(--button, #252b36)',color:'inherit',cursor:'pointer'};
@@ -33,17 +33,20 @@ export default function AgentAdministrationPanel({projects,onNotice}:{projects:P
  const [testProfile,setTestProfile]=useState('default');
  const [testing,setTesting]=useState(false);
  const [execution,setExecution]=useState<Execution|null>(null);
+ const [executions,setExecutions]=useState<Execution[]>([]);
+ const [confirmDeleteId,setConfirmDeleteId]=useState('');
  const [testError,setTestError]=useState('');
  const projectOptions=useMemo(()=>projects.map(project=>({id:project.id,title:project.title})),[projects]);
  const refresh=useCallback(async()=>{
   setLoading(true);
   try{
-   const [profileData,toolData,operationData]=await Promise.all([
+   const [profileData,toolData,operationData,executionData]=await Promise.all([
     api<{profiles:AgentProfile[];permissions:string[]}>('/api/agents/profiles'),
     api<{tools:AgentTool[]}>('/api/agents/tools'),
-    api<{operations:UncertainOperation[]}>('/api/agents/reconciliation')
+    api<{operations:UncertainOperation[]}>('/api/agents/reconciliation'),
+    api<{executions:Execution[]}>('/api/agents/executions').catch(()=>({executions:[]}))
    ]);
-   setProfiles(profileData.profiles);setPermissions(profileData.permissions);setTools(toolData.tools);setOperations(operationData.operations);
+   setProfiles(profileData.profiles);setPermissions(profileData.permissions);setTools(toolData.tools);setOperations(operationData.operations);setExecutions(executionData.executions||[]);
    setSelectedId(current=>profileData.profiles.some(item=>item.id===current)?current:(profileData.profiles[0]?.id||'default'));
   }catch(error){onNotice('Não foi possível carregar a administração de agentes: '+errorText(error));}
   finally{setLoading(false);}
@@ -71,10 +74,10 @@ export default function AgentAdministrationPanel({projects,onNotice}:{projects:P
   }catch(error){onNotice('Falha ao salvar perfil: '+errorText(error));}
   finally{setSaving(false);}
  };
- const deleteProfile=async()=>{
-  if(!draft||draft.id==='default')return;
-  if(!window.confirm('Excluir o perfil '+draft.name+'? Esta ação não pode ser desfeita.'))return;
-  try{await api('/api/agents/profiles/'+encodeURIComponent(draft.id),{method:'DELETE'});setProfiles(current=>current.filter(item=>item.id!==draft.id));setSelectedId('default');onNotice('Perfil removido.');}
+ const deleteProfile=async(id:string)=>{
+  if(id==='default')return;
+  setConfirmDeleteId('');
+  try{await api('/api/agents/profiles/'+encodeURIComponent(id),{method:'DELETE'});setProfiles(current=>current.filter(item=>item.id!==id));setSelectedId('default');onNotice('Perfil removido.');}
   catch(error){onNotice('Falha ao remover perfil: '+errorText(error));}
  };
  const toggle=(key:'toolIds'|'permissions',value:string)=>{
@@ -103,6 +106,7 @@ export default function AgentAdministrationPanel({projects,onNotice}:{projects:P
     maxTokens:512,temperature:0
    })});
    setExecution(result.execution);
+   setExecutions(current=>[result.execution,...current.filter(item=>item.id!==result.execution.id)]);
   }catch(error){setTestError(errorText(error));}
   finally{setTesting(false);}
  };
@@ -111,16 +115,16 @@ export default function AgentAdministrationPanel({projects,onNotice}:{projects:P
   <div className="section-heading"><div><h2>Administração de agentes</h2><p>Perfis, permissões, acesso por projeto, reconciliação e teste real de Function Calling.</p></div><button type="button" style={buttonStyle} onClick={()=>void refresh()} disabled={loading}><RefreshCw size={15}/> Atualizar</button></div>
   <section style={panelStyle}>
    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12,flexWrap:'wrap'}}><div><h3 style={{margin:'0 0 5px'}}>Perfis e permissões</h3><p style={{margin:0,opacity:.72,fontSize:13}}>As permissões são aplicadas no servidor; ocultar uma ferramenta na interface não substitui a autorização.</p></div><button type="button" style={buttonStyle} onClick={startNew}><Plus size={15}/> Novo perfil</button></div>
-   <div style={{display:'grid',gridTemplateColumns:'minmax(180px, .8fr) minmax(300px, 2fr)',gap:18,marginTop:18}}>
-    <div><label style={{display:'block',fontSize:12,marginBottom:6}}>Perfil</label><select style={fieldStyle} value={selectedId} onChange={event=>setSelectedId(event.target.value)}>{profiles.map(profile=><option key={profile.id} value={profile.id}>{profile.name} ({profile.id})</option>)}</select><div style={{marginTop:12,display:'grid',gap:7}}>{profiles.map(profile=><button type="button" key={profile.id} onClick={()=>setSelectedId(profile.id)} style={{...buttonStyle,justifyContent:'space-between',background:selectedId===profile.id?'var(--selected, #303b50)':undefined}}><span>{profile.name}</span><span style={{fontSize:11,opacity:.7}}>{profile.enabled?'Ativo':'Inativo'}</span></button>)}</div></div>
+   <div className="agent-admin-layout">
+    <div><label style={{display:'block',fontSize:12,marginBottom:6}}>Perfil</label><select style={fieldStyle} value={selectedId} onChange={event=>{setSelectedId(event.target.value);setConfirmDeleteId('');}}>{profiles.map(profile=><option key={profile.id} value={profile.id}>{profile.name} ({profile.id})</option>)}</select><div style={{marginTop:12,display:'grid',gap:7}}>{profiles.map(profile=><button type="button" key={profile.id} onClick={()=>{setSelectedId(profile.id);setConfirmDeleteId('');}} style={{...buttonStyle,justifyContent:'space-between',background:selectedId===profile.id?'var(--selected, #303b50)':undefined}}><span>{profile.name}</span><span style={{fontSize:11,opacity:.7}}>{profile.enabled?'Ativo':'Inativo'}</span></button>)}</div></div>
     {draft&&<div style={{display:'grid',gap:13}}>
-     <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10}}><label style={{fontSize:12}}>Identificador<div style={{marginTop:5}}><input style={fieldStyle} value={draft.id} disabled={profiles.some(item=>item.id===draft.id)} onChange={event=>setDraft({...draft,id:event.target.value})}/></div></label><label style={{fontSize:12}}>Nome<div style={{marginTop:5}}><input style={fieldStyle} value={draft.name} onChange={event=>setDraft({...draft,name:event.target.value})}/></div></label></div>
+     <div className="agent-admin-pair"><label style={{fontSize:12}}>Identificador<div style={{marginTop:5}}><input style={fieldStyle} value={draft.id} disabled={profiles.some(item=>item.id===draft.id)} onChange={event=>setDraft({...draft,id:event.target.value})}/></div></label><label style={{fontSize:12}}>Nome<div style={{marginTop:5}}><input style={fieldStyle} value={draft.name} onChange={event=>setDraft({...draft,name:event.target.value})}/></div></label></div>
      <label style={{display:'flex',alignItems:'center',gap:8,fontSize:13}}><input type="checkbox" checked={draft.enabled} onChange={event=>setDraft({...draft,enabled:event.target.checked})}/> Perfil habilitado</label>
      <div><h4 style={{margin:'0 0 8px'}}>Ferramentas permitidas</h4><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(220px,1fr))',gap:7}}>{tools.map(tool=><label key={tool.id} style={{display:'flex',alignItems:'flex-start',gap:8,fontSize:12,padding:8,border:'1px solid var(--border, #303541)',borderRadius:8}}><input type="checkbox" checked={draft.toolIds.includes(tool.id)} onChange={()=>toggle('toolIds',tool.id)}/><span><strong>{tool.id}</strong><br/><span style={{opacity:.7}}>{tool.permission}{tool.approvalRequired?' · aprovação humana':''}</span></span></label>)}</div></div>
      <div><h4 style={{margin:'0 0 8px'}}>Permissões</h4><div style={{display:'flex',gap:8,flexWrap:'wrap'}}>{permissions.map(permission=><label key={permission} style={{display:'flex',gap:6,alignItems:'center',fontSize:12,padding:'6px 9px',border:'1px solid var(--border, #303541)',borderRadius:8}}><input type="checkbox" checked={draft.permissions.includes(permission)} onChange={()=>toggle('permissions',permission)}/>{permission}</label>)}</div></div>
      <div><h4 style={{margin:'0 0 8px'}}>ACL por projeto</h4><p style={{fontSize:12,opacity:.7,margin:'0 0 8px'}}>Defina em quais projetos este perfil pode operar.</p><label style={{display:'flex',alignItems:'center',gap:8,fontSize:13,marginBottom:8}}><input type="checkbox" checked={draft.projectAccess['*']===true} onChange={event=>setDraft({...draft,projectAccess:event.target.checked?{'*':true}:Object.fromEntries(projectOptions.map(project=>[project.id,draft.projectAccess[project.id]===true]))})}/> Todos os projetos atuais e futuros</label><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(180px,1fr))',gap:7}}>{projectOptions.map(project=><label key={project.id} style={{display:'flex',gap:8,alignItems:'center',fontSize:12}}><input type="checkbox" checked={draft.projectAccess['*']===true||draft.projectAccess[project.id]===true} disabled={draft.projectAccess['*']===true} onChange={event=>setDraft({...draft,projectAccess:{...draft.projectAccess,[project.id]:event.target.checked}})}/>{project.title}</label>)}</div></div>
      <div style={{padding:10,borderRadius:8,background:'rgba(220,160,60,.09)',fontSize:12}}><ShieldCheck size={14} style={{verticalAlign:'middle',marginRight:6}}/>Identidade autorizada nesta instalação: <strong>admin-session</strong>. A gestão de contas individuais depende da futura identidade multiusuário.</div>
-     <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button type="button" style={buttonStyle} onClick={()=>void saveProfile()} disabled={saving}><Save size={15}/>{saving?'Salvando…':'Salvar perfil'}</button>{draft.id!=='default'&&profiles.some(item=>item.id===draft.id)&&<button type="button" style={buttonStyle} onClick={()=>void deleteProfile()}><Trash2 size={15}/> Excluir</button>}</div>
+     <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button type="button" style={buttonStyle} onClick={()=>void saveProfile()} disabled={saving}><Save size={15}/>{saving?'Salvando…':'Salvar perfil'}</button>{draft.id!=='default'&&profiles.some(item=>item.id===draft.id)&&(confirmDeleteId===draft.id?<><button type="button" className="primary-button" onClick={()=>void deleteProfile(draft.id)}>Confirmar exclusão</button><button type="button" style={buttonStyle} onClick={()=>setConfirmDeleteId('')}>Cancelar</button></>:<button type="button" style={buttonStyle} onClick={()=>setConfirmDeleteId(draft.id)}><Trash2 size={15}/> Excluir</button>)}</div>
     </div>}
    </div>
   </section>
@@ -152,7 +156,17 @@ export default function AgentAdministrationPanel({projects,onNotice}:{projects:P
    </div>
    <button type="button" style={{...buttonStyle,marginTop:12}} disabled={testing||!testProject||!model.trim()} onClick={()=>void runProviderTest()}><Play size={15}/>{testing?'Executando chamada real…':'Executar teste real'}</button>
    {testError&&<p role="alert" style={{color:'#e58d80',fontSize:13}}>{testError}</p>}
-   {execution&&<div style={{marginTop:14,padding:12,borderRadius:9,border:'1px solid var(--border, #303541)'}}><div style={{display:'flex',gap:8,alignItems:'center'}}><strong>Resultado: {execution.status}</strong><span style={{fontSize:12,opacity:.7}}>{execution.providerId} · {execution.model}</span></div>{execution.error&&<p style={{color:'#e58d80'}}>{execution.error}</p>}<p style={{fontSize:12}}>Chamadas de ferramenta: {execution.totalCalls} · Rodadas: {execution.rounds}</p>{execution.calls?.map(call=><p key={call.callId} style={{fontSize:12,margin:4}}>{call.toolId}: {call.status}</p>)}{execution.finalAnswer&&<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',fontSize:12}}>{execution.finalAnswer}</pre>}{execution.status==='pending_approval'&&<p style={{fontSize:12,color:'#e4a45c'}}>O provedor solicitou aprovação. Verifique a fila de aprovações antes de prosseguir.</p>}</div>}
+   {execution&&<div style={{marginTop:14,padding:12,borderRadius:9,border:'1px solid var(--border, #303541)'}}><div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}><strong>Resultado: {execution.status}</strong><span style={{fontSize:12,opacity:.7}}>{execution.providerId} · {execution.model}</span></div>{execution.error&&<p style={{color:'#e58d80'}}>{execution.error}</p>}<p style={{fontSize:12}}>Chamadas de ferramenta: {execution.totalCalls} · Rodadas: {execution.rounds}</p>{execution.calls?.map(call=><p key={call.callId} style={{fontSize:12,margin:4}}>{call.toolId}: {call.status}</p>)}{execution.finalAnswer&&<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',fontSize:12}}>{execution.finalAnswer}</pre>}{execution.status==='pending_approval'&&<p style={{fontSize:12,color:'#e4a45c'}}>O provedor solicitou aprovação. Verifique a fila de aprovações antes de prosseguir.</p>}</div>}
+  </section>
+  <section style={panelStyle}>
+   <div className="section-heading"><div><h3>Histórico de execuções no servidor</h3><p>Registro persistente das execuções de agentes, chamadas de ferramentas, aprovações e erros retornados por <code>/api/agents/executions</code>.</p></div><span style={{fontSize:12,opacity:.75}}>{executions.length} execução(ões)</span></div>
+   {executions.length===0?<p style={{fontSize:13,opacity:.7}}>Nenhuma execução registrada no servidor até o momento.</p>:executions.slice(0,20).map(item=><article key={item.id} style={{border:'1px solid var(--border, #303541)',borderRadius:10,padding:12,marginTop:10}}>
+    <div style={{display:'flex',justifyContent:'space-between',gap:10,flexWrap:'wrap',alignItems:'center'}}><strong>{item.status} · {item.providerId}/{item.model}</strong><small style={{opacity:.7}}>{item.createdAt?new Date(item.createdAt).toLocaleString('pt-BR'):item.id.slice(0,8)}</small></div>
+    <p style={{fontSize:12,opacity:.78,margin:'6px 0'}}>Projeto: {item.projectId?projectLabel(item.projectId):'—'} · Agente: {item.agentId||'default'} · Rodadas: {item.rounds} · Chamadas: {item.totalCalls}</p>
+    {item.error&&<p style={{fontSize:12,color:'#e58d80',margin:'4px 0'}}>{item.error}</p>}
+    {Boolean(item.calls?.length)&&<details><summary style={{cursor:'pointer',fontSize:12}}>Chamadas de ferramentas ({item.calls.length})</summary><ul style={{fontSize:12,margin:'6px 0',paddingLeft:18}}>{item.calls.map(call=><li key={call.callId}><strong>{call.toolId}</strong> · {call.status}{call.approvalGranted?' · aprovado':''}{call.error?' · '+call.error:''}</li>)}</ul></details>}
+    {item.finalAnswer&&<details><summary style={{cursor:'pointer',fontSize:12}}>Resposta final</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',fontSize:12}}>{item.finalAnswer}</pre></details>}
+   </article>)}
   </section>
  </div>;
 }

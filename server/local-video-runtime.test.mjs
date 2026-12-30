@@ -89,7 +89,7 @@ test('the native Diffusers worker is the only inference path and keeps guarded m
  for(const marker of ['enable_model_cpu_offload','enable_sequential_cpu_offload','load_lora_weights','set_adapters','BitsAndBytesConfig','local_files_only','bfloat16','empty_cache','ipc_collect','estimate_vram','PIPELINE_REGISTRY','CogVideoXFunControlPipeline','load_vae_component'])assert.ok(manager.includes(marker),'Missing Diffusers manager capability: '+marker);
  assert.ok(!legacyWorker.includes('def generate(args):'),'Legacy worker must not contain a second Diffusers generation command.');
  assert.ok(!legacyWorker.includes('preflight_diffusers'),'Legacy worker must not own a second Diffusers preflight path.');
- assert.ok(runtime.includes('pythonRuntimeManager.provision()'));
+ assert.ok(runtime.includes('pythonRuntimeManager.provision('));
  assert.ok(runtime.includes('pythonRuntimeManager.provisionProfile('));
  assert.ok(runtime.includes('pythonRuntimeManager.runProfile('));
  assert.ok(!runtime.includes('pythonFor('));

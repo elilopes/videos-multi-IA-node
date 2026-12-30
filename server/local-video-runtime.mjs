@@ -81,7 +81,10 @@ async function inspect(runtime,modelId,pythonRuntimeManager){
 export function createLocalVideoRuntime({onGenerate,pythonRuntimeManager=null,resourceManager=null}={}){
  const publishGenerated=async(result,input,outputPath)=>typeof onGenerate==='function'&&input.projectId&&!input.validationTest?await onGenerate(result,input,outputPath):result;
  const install=async(runtime,modelId,{onProgress=()=>{}}={})=>{
-  const report=(phase,label,details={})=>onProgress({phase,label,details,updatedAt:new Date().toISOString()});
+  const report=(phase,label,details={})=>{
+   if(phase&&typeof phase==='object'){onProgress({phase:String(phase.phase||'running'),label:String(phase.label||phase.phase||''),details:phase.details||{},updatedAt:phase.updatedAt||new Date().toISOString()});return;}
+   onProgress({phase,label,details,updatedAt:new Date().toISOString()});
+  };
   report('inspect','Verificando configuração do runtime');
   if(runtime==='diffusers'){if(!pythonRuntimeManager)throw Object.assign(new Error('O gerenciador central Python/PyTorch/Diffusers não foi configurado.'),{status:503,code:'DIFFUSERS_RUNTIME_MANAGER_REQUIRED'});return pythonRuntimeManager.provision({onProgress:report});}
   if(runtime!=='native')throw Object.assign(new Error('Somente adaptadores locais nativos possuem ambiente Python específico; Diffusers usa o gerenciador central.'),{status:400});

@@ -129,7 +129,10 @@ export function createModelInventoryService({
     }
 
     const cudaAvailable = Boolean(pythonRuntimeState?.selected?.cuda?.available);
+    const rocmAvailable = Boolean(pythonRuntimeState?.selected?.rocm?.available);
+    const xpuAvailable = Boolean(pythonRuntimeState?.selected?.xpu?.available);
     const mpsAvailable = Boolean(pythonRuntimeState?.selected?.mps?.available);
+    const directmlAvailable = Boolean(pythonRuntimeState?.selected?.directml?.available);
     const bitsandbytesAvailable = Boolean(pythonRuntimeState?.selected?.modules?.bitsandbytes);
     const pythonVersion = pythonRuntimeState?.selected?.python || null;
 
@@ -139,7 +142,7 @@ export function createModelInventoryService({
       { name: 'diffusers', required: true, available: Boolean(pythonRuntimeState?.selected?.modules?.diffusers), version: pythonRuntimeState?.selected?.diffusers || null },
       { name: 'bitsandbytes', required: false, available: bitsandbytesAvailable, version: pythonRuntimeState?.selected?.versions?.bitsandbytes || null },
     ];
-    const accelerator = cudaAvailable ? 'cuda' : mpsAvailable ? 'mps' : 'cpu';
+    const accelerator = cudaAvailable ? 'cuda' : rocmAvailable ? 'rocm' : xpuAvailable ? 'xpu' : mpsAvailable ? 'mps' : directmlAvailable ? 'directml' : 'cpu';
 
     for (const model of listed) {
       const modelDir = resolvedModelsRoot ? path.join(resolvedModelsRoot, model.id) : null;
@@ -460,8 +463,18 @@ export function createModelInventoryService({
         }
 
         const cudaOk = Boolean(runtimeStatus?.cudaAvailable);
+        const rocmOk = Boolean(runtimeStatus?.rocmAvailable);
+        const xpuOk = Boolean(runtimeStatus?.xpuAvailable);
         const mpsOk = Boolean(runtimeStatus?.mpsAvailable);
-        const devices = cudaOk ? ['cuda', 'cpu'] : mpsOk ? ['mps', 'cpu'] : ['cpu'];
+        const directmlOk = Boolean(runtimeStatus?.directmlAvailable);
+        const devices = [
+          ...(cudaOk ? ['cuda'] : []),
+          ...(rocmOk ? ['rocm'] : []),
+          ...(xpuOk ? ['xpu'] : []),
+          ...(mpsOk ? ['mps'] : []),
+          ...(directmlOk ? ['directml'] : []),
+          'cpu',
+        ];
         entries.push({
           id: model.id,
           name: model.name || model.id,

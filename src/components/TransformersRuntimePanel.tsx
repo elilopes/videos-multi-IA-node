@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Cpu, Download, RefreshCw, Play, Square, ShieldCheck, LoaderCircle, Database } from 'lucide-react';
 
 type Model = { id:string; name:string; repoId?:string|null; modelType?:string|null; architectures?:string[]; weightFormat?:string; sizeBytes?:number; installed:boolean; modelPath:string };
-type Runtime = { engine:string; ready:boolean; profileId:string; torch?:string; transformers?:string; cudaAvailable?:boolean; cudaVersion?:string|null; cudaDevices?:Array<{index:number;name:string;backend:string;vendor:string;totalBytes:number;freeBytes:number|null;allocatedBytes:number;reservedBytes:number;capability:number[]|null}>; acceleratorDevices?:Array<{index:number;name:string;backend:string;vendor:string;totalBytes:number|null;freeBytes:number|null;allocatedBytes:number|null;reservedBytes:number|null;capability:number[]|null}>; rocmAvailable?:boolean; rocmVersion?:string|null; xpuAvailable?:boolean; directmlAvailable?:boolean; ram?:{totalBytes:number|null;availableBytes:number|null}; maxResident?:number; resident?:number; residentModels?:Array<{key:string;task:string;lastUsed:number;device:string;deviceMap?:Record<string,string|number>;estimatedWeightBytes?:number}>; maxResidentWeightBytes?:number; estimatedResidentWeightBytes?:number; error?:string };
+type Runtime = { engine:string; ready:boolean; profileId:string; torch?:string; transformers?:string; cudaAvailable?:boolean; cudaVersion?:string|null; cudaDevices?:Array<{index:number;name:string;backend:string;vendor:string;totalBytes:number;freeBytes:number|null;allocatedBytes:number;reservedBytes:number;capability:number[]|null}>; acceleratorDevices?:Array<{index:number;name:string;backend:string;vendor:string;totalBytes:number|null;freeBytes:number|null;allocatedBytes:number|null;reservedBytes:number|null;capability:number[]|null}>; rocmAvailable?:boolean; rocmVersion?:string|null; xpuAvailable?:boolean; mpsAvailable?:boolean; directmlAvailable?:boolean; supportedDevices?:string[]; recommendedDevice?:string; genericGpuNotes?:string; ram?:{totalBytes:number|null;availableBytes:number|null}; maxResident?:number; resident?:number; residentModels?:Array<{key:string;task:string;lastUsed:number;device:string;backend?:string;fallbackFrom?:string;fallbackReason?:string;deviceMap?:Record<string,string|number>;estimatedWeightBytes?:number}>; maxResidentWeightBytes?:number; estimatedResidentWeightBytes?:number; error?:string };
 const request = async (url:string, init?:RequestInit) => {
   const response = await fetch(url,{credentials:'same-origin',...init,headers:{'content-type':'application/json',...(init?.headers||{})}});
   const data = await response.json().catch(()=>({}));
@@ -19,6 +19,7 @@ export default function TransformersRuntimePanel({onNotice}:{onNotice:(message:s
   const [name,setName]=useState('');
   const [localPath,setLocalPath]=useState('');
   const [task,setTask]=useState('text-generation');
+  const [device,setDevice]=useState('auto');
   const [selected,setSelected]=useState('');
   const [prompt,setPrompt]=useState('Explique em uma frase a finalidade deste modelo.');
   const [answer,setAnswer]=useState('');
@@ -39,24 +40,33 @@ export default function TransformersRuntimePanel({onNotice}:{onNotice:(message:s
     setSelected(result.model.id);onNotice('Modelo Transformers registrado: '+result.model.name);await refresh();
   });
   const validate=(modelId:string)=>run('validate:'+modelId,async()=>{const result=await request('/api/local-ai/transformers/'+encodeURIComponent(modelId)+'/validate',{method:'POST',body:'{}'});if(!result.valid)throw new Error('O modelo não contém pesos reconhecidos.');onNotice('Configuração e pesos Transformers validados.');});
-  const load=(modelId:string)=>run('load:'+modelId,async()=>{await request('/api/local-ai/transformers/'+encodeURIComponent(modelId)+'/load',{method:'POST',body:JSON.stringify({task,device:'auto',dtype:'auto'})});setSelected(modelId);onNotice('Modelo Transformers carregado para '+task+'.');await refresh();});
+  const load=(modelId:string)=>run('load:'+modelId,async()=>{const result=await request('/api/local-ai/transformers/'+encodeURIComponent(modelId)+'/load',{method:'POST',body:JSON.stringify({task,device,dtype:'auto'})});setSelected(modelId);onNotice(result.fallbackReason?('Modelo carregado com fallback: '+result.fallbackReason):('Modelo Transformers carregado para '+task+' em '+(result.backend||result.device||device)+'.'));await refresh();});
   const unload=()=>run('unload',async()=>{await request('/api/local-ai/transformers/unload',{method:'POST',body:JSON.stringify({})});onNotice('Modelos Transformers descarregados da memória.');await refresh();});
   const generate=()=>run('generate',async()=>{
     if(!selected||!prompt.trim())throw new Error('Selecione um modelo e informe o prompt.');
-    if(task==='embeddings'){const result=await request('/api/local-ai/transformers/embeddings',{method:'POST',body:JSON.stringify({id:selected,input:[prompt]})});const vector=result.data?.[0]||[];setAnswer('Embedding: '+vector.length+' dimensões\\n'+JSON.stringify(vector.slice(0,12)));return;}
+    if(task==='embeddings'){const result=await request('/api/local-ai/transformers/embeddings',{method:'POST',body:JSON.stringify({id:selected,input:[prompt],device})});const vector=result.data?.[0]||[];setAnswer('Dispositivo: '+(result.backend||result.device||device)+(result.fallbackReason?' ('+result.fallbackReason+')':'')+'\nEmbedding: '+vector.length+' dimensões\n'+JSON.stringify(vector.slice(0,12)));return;}
     if(task==='vision')throw new Error('A inferência de visão Transformers é acionada ao enviar uma imagem em uma conversa do projeto.');
-    const result=await request('/api/local-ai/transformers/generate',{method:'POST',body:JSON.stringify({id:selected,prompt,maxTokens:512,temperature:0.7})});setAnswer(result.text||'');
+    const result=await request('/api/local-ai/transformers/generate',{method:'POST',body:JSON.stringify({id:selected,prompt,maxTokens:512,temperature:0.7,device})});setAnswer((result.fallbackReason?'[Fallback: '+result.fallbackReason+']\n\n':'')+(result.text||''));
   });
+  const detectedBackends=[
+    runtime?.cudaAvailable?'CUDA':null,
+    runtime?.rocmAvailable?'ROCm':null,
+    runtime?.xpuAvailable?'Intel XPU':null,
+    runtime?.mpsAvailable?'Apple MPS':null,
+    runtime?.directmlAvailable?'DirectML':null
+  ].filter(Boolean) as string[];
+  const deviceOptions=runtime?.supportedDevices?.length?runtime.supportedDevices:['auto','cuda','rocm','xpu','mps','directml','cpu'];
   return <section className="section-block local-model-section">
     <div className="section-heading"><div><h2><Database size={17}/> Runtime Hugging Face · Transformers</h2><p>Execute checkpoints Transformers diretamente com PyTorch, sem Ollama e sem enviar prompts a APIs externas.</p></div><button className="secondary-button" onClick={()=>void refresh()} disabled={!!busy}><RefreshCw size={14}/> Atualizar</button></div>
     <div className="settings-card" style={{marginBottom:14}}>
       <strong>{runtime?.engine||'Transformers'} · {runtime?.ready?'Ambiente Python pronto':'Ambiente ainda não inicializado'}</strong>
-      <p>{runtime?.ready?'PyTorch '+(runtime.torch||'')+' · Transformers '+(runtime.transformers||'')+' · '+(runtime.cudaAvailable?'CUDA disponível':'CUDA não detectado'):'O ambiente isolado será provisionado na primeira operação de inferência ou download.'}</p>
+      <p>{runtime?.ready?'PyTorch '+(runtime.torch||'')+' · Transformers '+(runtime.transformers||'')+' · Aceleradores: '+(detectedBackends.length?detectedBackends.join(', '):'nenhum (CPU)')+' · Recomendado: '+(runtime.recommendedDevice||'cpu').toUpperCase():'O ambiente isolado será provisionado na primeira operação de inferência ou download.'}</p>
       {runtime?.ram?.totalBytes?<small>RAM: {bytes(runtime.ram.availableBytes||0)} disponível de {bytes(runtime.ram.totalBytes)}.</small>:null}
       {runtime?.acceleratorDevices?.map(gpu=><small key={gpu.backend+'-'+gpu.index}>GPU {gpu.index} · {gpu.vendor} / {gpu.backend}: {gpu.name}{gpu.totalBytes? ' · memória total '+bytes(gpu.totalBytes):''}{gpu.freeBytes!==null&&gpu.freeBytes!==undefined?' · livre '+bytes(gpu.freeBytes):''}{gpu.allocatedBytes!==null&&gpu.allocatedBytes!==undefined?' · alocada '+bytes(gpu.allocatedBytes):''}{gpu.capability?.length?' · Compute '+gpu.capability.join('.'):''}</small>)}
-      {runtime?.residentModels?.length?<small>Residentes: {runtime.residentModels.map(item=>item.key+' ('+item.task+')').join(' · ')}</small>:null}
+      {runtime?.genericGpuNotes?<small>{runtime.genericGpuNotes}</small>:null}
+      {runtime?.residentModels?.length?<small>Residentes: {runtime.residentModels.map(item=>item.key+' ('+item.task+' · '+(item.backend||item.device)+(item.fallbackFrom?' ← fallback de '+item.fallbackFrom:'')+')').join(' · ')}</small>:null}
       {runtime?.estimatedResidentWeightBytes!==undefined?<small>Pesos residentes estimados: {bytes(runtime.estimatedResidentWeightBytes)}{runtime.maxResidentWeightBytes?' / limite '+bytes(runtime.maxResidentWeightBytes):' · sem limite configurado'}.</small>:null}
-      <div className="modal-actions" style={{justifyContent:'flex-start'}}><label>Tarefa<select value={task} onChange={e=>setTask(e.target.value)}><option value="text-generation">Geração de texto</option><option value="embeddings">Embeddings</option><option value="vision">Visão multimodal</option></select></label><label>Modelos residentes: {runtime?.resident??0}/{runtime?.maxResident??2}</label><button className="secondary-button" onClick={()=>void unload()} disabled={!!busy||!runtime?.resident}><Square size={14}/> Descarregar todos</button></div>
+      <div className="modal-actions" style={{justifyContent:'flex-start'}}><label>Tarefa<select value={task} onChange={e=>setTask(e.target.value)}><option value="text-generation">Geração de texto</option><option value="embeddings">Embeddings</option><option value="vision">Visão multimodal</option></select></label><label>Dispositivo<select value={device} onChange={e=>setDevice(e.target.value)}>{deviceOptions.map(opt=><option key={opt} value={opt}>{opt==='auto'?'Automático (GPU → CPU)':opt==='cuda'?'NVIDIA CUDA':opt==='rocm'?'AMD ROCm':opt==='xpu'?'Intel XPU':opt==='mps'?'Apple MPS':opt==='directml'?'Windows DirectML':'CPU'}</option>)}</select></label><label>Modelos residentes: {runtime?.resident??0}/{runtime?.maxResident??2}</label><button className="secondary-button" onClick={()=>void unload()} disabled={!!busy||!runtime?.resident}><Square size={14}/> Descarregar todos</button></div>
       {runtime?.error&&<small>{runtime.error}</small>}
     </div>
     <div className="settings-card" style={{marginBottom:14}}>

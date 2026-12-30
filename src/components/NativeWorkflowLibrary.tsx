@@ -11,6 +11,7 @@ type Props = {
 export default function NativeWorkflowLibrary({projectId,name,format,workflowJson,workflowSourceJson,onLoad,onNotice}:Props) {
   const [items,setItems]=useState<SavedWorkflow[]>([]);
   const [selected,setSelected]=useState('');
+  const [confirmDeleteId,setConfirmDeleteId]=useState('');
   const [busy,setBusy]=useState(false);
   const refresh=async()=>{
     if(!projectId){setItems([]);return;}
@@ -57,10 +58,10 @@ export default function NativeWorkflowLibrary({projectId,name,format,workflowJso
     try{await fetch('/api/workflows/native/storage/workflows',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({workflow:copy})});}catch{}
     await refresh();setSelected(copy.id);onNotice('Cópia do workflow criada.');
   };
-  const remove=async()=>{
-    if(!current||!window.confirm('Excluir este workflow salvo neste projeto?'))return;
-    await db.nativeWorkflows.delete(current.id);
-    try{await fetch('/api/workflows/native/storage/workflows?projectId='+encodeURIComponent(projectId)+'&id='+encodeURIComponent(current.id),{method:'DELETE',credentials:'same-origin'});}catch{}
+  const remove=async(id:string)=>{
+    setConfirmDeleteId('');
+    await db.nativeWorkflows.delete(id);
+    try{await fetch('/api/workflows/native/storage/workflows?projectId='+encodeURIComponent(projectId)+'&id='+encodeURIComponent(id),{method:'DELETE',credentials:'same-origin'});}catch{}
     setSelected('');await refresh();onNotice('Workflow removido da biblioteca do projeto.');
   };
   const exportCurrent=()=>{
@@ -72,6 +73,6 @@ export default function NativeWorkflowLibrary({projectId,name,format,workflowJso
   return <section className="studio-panel studio-project-workflows">
     <div className="studio-panel-title"><FolderOpen/><div><h3>Workflows salvos neste projeto</h3><p>Biblioteca persistente por projeto. Guarda o JSON visual original e o grafo API convertido separadamente, com revisão e data de atualização.</p></div></div>
     <div className="studio-actions"><button className="primary-button" disabled={busy} onClick={()=>void save()}><Save size={14}/> {busy?'Salvando…':'Salvar workflow atual'}</button><span className="studio-muted">{items.length} workflow(s) neste projeto</span></div>
-    {items.length>0&&<><label>Selecionar workflow salvo<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Selecione…</option>{items.map(item=><option key={item.id} value={item.id}>{item.name} · revisão {item.revision}</option>)}</select></label>{current&&<><p className="studio-muted">{current.format==='visual'?'Workflow visual':'Workflow API'} · atualizado em {new Date(current.updatedAt).toLocaleString()}</p><div className="studio-actions"><button className="secondary-button" onClick={()=>onLoad(current)}><FolderOpen size={14}/> Carregar no editor/gerador</button><button className="secondary-button" onClick={duplicate}><Copy size={14}/> Duplicar</button><button className="secondary-button" onClick={exportCurrent}><Download size={14}/> Exportar JSON</button><button className="secondary-button" onClick={()=>void remove()}><Trash2 size={14}/> Excluir</button></div></>}</>}
+    {items.length>0&&<><label>Selecionar workflow salvo<select value={selected} onChange={e=>{setSelected(e.target.value);setConfirmDeleteId('');}}><option value="">Selecione…</option>{items.map(item=><option key={item.id} value={item.id}>{item.name} · revisão {item.revision}</option>)}</select></label>{current&&<><p className="studio-muted">{current.format==='visual'?'Workflow visual':'Workflow API'} · atualizado em {new Date(current.updatedAt).toLocaleString()}</p><div className="studio-actions"><button className="secondary-button" onClick={()=>onLoad(current)}><FolderOpen size={14}/> Carregar no editor/gerador</button><button className="secondary-button" onClick={duplicate}><Copy size={14}/> Duplicar</button><button className="secondary-button" onClick={exportCurrent}><Download size={14}/> Exportar JSON</button>{confirmDeleteId===current.id?<><button className="primary-button" onClick={()=>void remove(current.id)}>Confirmar exclusão</button><button className="secondary-button" onClick={()=>setConfirmDeleteId('')}>Cancelar</button></>:<button className="secondary-button" onClick={()=>setConfirmDeleteId(current.id)}><Trash2 size={14}/> Excluir</button>}</div></>}</>}
   </section>;
 }

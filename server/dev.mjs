@@ -26,8 +26,8 @@ try {
     '',
   ].join('\n');
   await writeFile(envPath, contents, { mode: 0o600, flag: 'wx' });
-  process.stdout.write('\nArquivo .env criado com segredos aleatórios.\n');
-  process.stdout.write('Senha inicial do backend (guarde-a; não será exibida novamente): ' + generatedPassword + '\n\n');
+  process.stdout.write('\nArquivo .env criado com segredos aleatórios (permissão 0600).\n');
+  process.stdout.write('A senha inicial foi gravada em MULTIAI_LOGIN_PASSWORD no arquivo .env.\n\n');
 }
 
 function waitForPort(host, port, timeoutMs = 5000) {

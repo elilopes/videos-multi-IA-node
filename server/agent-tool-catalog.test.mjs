@@ -42,3 +42,13 @@ test('agents retrieve shared project memory through hybrid semantic search',asyn
  assert.equal(result.strategy,'hybrid-semantic-rerank');
  assert.equal(result.results[0].matchedContent,'Lia usa casaco azul.');
 });
+
+test('library.create_assets deduplicates against existing projectAssets records',async()=>{
+ let synced=null;
+ const projectData={projectIds:()=>['p1'],snapshot:()=>({collections:{projectAssets:[{id:'pa1',category:'prop',name:'Chave Antiga'}]},events:[]}),sync:async payload=>{synced=payload;return {accepted:1};},retrieve:()=>({results:[]})};
+ const catalog=createAgentToolCatalog({projectData,videoOrchestrator:{list:()=>[],enqueue:async()=>({})},nativeWorkflowService:{list:()=>[],get:()=>null},runScriptStudio:async()=>({result:{}})});
+ const result=await catalog.tools.find(item=>item.id==='library.create_assets').execute({projectId:'p1',actorId:'admin',input:{assets:[{name:'Chave Antiga',category:'prop',description:'dup'},{name:'Lanterna',category:'prop',description:'new'}]},idempotencyKey:'k1'});
+ assert.equal(result.created,1);
+ assert.equal(synced.collections.projectAssets.length,1);
+ assert.equal(synced.collections.projectAssets[0].name,'Lanterna');
+});

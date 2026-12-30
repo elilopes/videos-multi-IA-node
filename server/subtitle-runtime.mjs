@@ -16,6 +16,9 @@ const MODELS=[
  {id:'large-v3-turbo',name:'Whisper Large v3 Turbo',description:'Versão acelerada do Large v3.',size:'~1.6 GB'}
 ];
 const FORMATS=new Set(['srt','vtt','ass','json']);
+const DEVICES=['auto','cpu','cuda','rocm','xpu','mps','directml'];
+const DEVICE_SET=new Set(DEVICES);
+const COMPUTE_TYPES=new Set(['auto','default','int8','float16','float32']);
 const bad=(message,status=400)=>Object.assign(new Error(message),{status});
 const now=()=>new Date().toISOString();
 
@@ -43,12 +46,49 @@ export function createSubtitleRuntime({modelsRoot,runtimeRoot,outputRoot,jobsPat
  const capture=(command,args,cwd)=>new Promise((resolve,reject)=>{const child=spawn(command,args,{cwd,windowsHide:true,stdio:['ignore','pipe','pipe']});let stdout='',stderr='';child.stdout.on('data',d=>stdout+=d);child.stderr.on('data',d=>stderr+=d);child.on('error',reject);child.on('close',code=>code===0?resolve({stdout,stderr}):reject(new Error((stderr||stdout).slice(-1200))));});
  const inspect=async()=>{
   const pythonInstalled=await fs.access(python).then(()=>true).catch(()=>false);
-  let packageInstalled=false,version=null,packageError=null;
-  if(pythonInstalled){try{const r=await capture(python,['-c',"import faster_whisper,sys;print(sys.version.split()[0]);print(getattr(faster_whisper,'__version__','installed'))"],ROOT);const lines=r.stdout.trim().split(/\r?\n/);version=lines[0]||null;packageInstalled=true;}catch(e){packageError=e.message;}}
+  let packageInstalled=false,version=null,packageError=null,probe=null;
+  if(pythonInstalled){
+   try{const r=await capture(python,['-c',"import faster_whisper,sys;print(sys.version.split()[0]);print(getattr(faster_whisper,'__version__','installed'))"],ROOT);const lines=r.stdout.trim().split(/\r?\n/);version=lines[0]||null;packageInstalled=true;}catch(e){packageError=e.message;}
+   try{const pr=await capture(python,[worker,'--probe'],ROOT);const last=pr.stdout.trim().split(/\r?\n/).filter(Boolean).at(-1);if(last)probe=JSON.parse(last);}catch{}
+  }
   let ffmpegAvailable=false;try{await capture(process.env.FFMPEG_PATH||'ffmpeg',['-version'],ROOT);ffmpegAvailable=true;}catch{}
-  return {installed:pythonInstalled&&packageInstalled&&ffmpegAvailable,pythonInstalled,packageInstalled,pythonVersion:version,packageError,ffmpegAvailable,models:MODELS.map(x=>({...x})),runtimePath:pythonInstalled?python:null};
+  return {
+   installed:pythonInstalled&&packageInstalled&&ffmpegAvailable,
+   pythonInstalled,
+   packageInstalled,
+   pythonVersion:version,
+   packageError,
+   ffmpegAvailable,
+   models:MODELS.map(x=>({...x})),
+   runtimePath:pythonInstalled?python:null,
+   supportedDevices:probe?.supportedDevices||[...DEVICES],
+   recommendedDevice:probe?.recommendedDevice||'cpu',
+   ctranslate2CudaDevices:probe?.ctranslate2CudaDevices??0,
+   cudaAvailable:Boolean(probe?.cudaAvailable),
+   rocmAvailable:Boolean(probe?.rocmAvailable),
+   xpuAvailable:Boolean(probe?.xpuAvailable),
+   mpsAvailable:Boolean(probe?.mpsAvailable),
+   directmlAvailable:Boolean(probe?.directmlAvailable),
+   accelerators:Array.isArray(probe?.accelerators)?probe.accelerators:[],
+   deviceNote:probe?.deviceNote||'faster-whisper/CTranslate2 acelera nativamente apenas NVIDIA CUDA; em GPUs genéricas/integradas (ROCm, XPU, MPS, DirectML) ou sem CUDA, usa CPU (int8).'
+  };
  };
- const enqueue=(kind,input)=>{if(kind==='transcribe'){if(!SAFE_ID.test(String(input.projectId||''))||!SAFE_ID.test(String(input.mediaId||'')))throw bad('Projeto ou mídia inválidos.');if(!model(input.model))throw bad('Modelo Whisper inválido.');const formats=input.formats||['srt','vtt'];if(!Array.isArray(formats)||!formats.length||formats.some(x=>!FORMATS.has(x)))throw bad('Selecione ao menos um formato de legenda válido.');const language=String(input.language||'auto');if(!/^(auto|[a-z]{2,3}(-[A-Za-z0-9]+)?)$/.test(language))throw bad('Código de idioma inválido.');}const j={id:randomUUID(),kind,projectId:String(input.projectId||''),model:input.model||'',language:input.language||'auto',formats:input.formats||['srt','vtt'],wordTimestamps:input.wordTimestamps!==false,mediaId:input.mediaId||'',status:'queued',stage:'queued',progress:0,createdAt:now(),logs:[]};jobs.set(j.id,j);queue.push(j.id);void persist().then(pump);return safeJob(j);};
+ const enqueue=(kind,input)=>{
+  const device=String(input.device||'auto').trim().toLowerCase();
+  const computeType=String(input.computeType||'auto').trim().toLowerCase();
+  if(kind==='transcribe'){
+   if(!SAFE_ID.test(String(input.projectId||''))||!SAFE_ID.test(String(input.mediaId||'')))throw bad('Projeto ou mídia inválidos.');
+   if(!model(input.model))throw bad('Modelo Whisper inválido.');
+   const formats=input.formats||['srt','vtt'];
+   if(!Array.isArray(formats)||!formats.length||formats.some(x=>!FORMATS.has(x)))throw bad('Selecione ao menos um formato de legenda válido.');
+   const language=String(input.language||'auto');
+   if(!/^(auto|[a-z]{2,3}(-[A-Za-z0-9]+)?)$/.test(language))throw bad('Código de idioma inválido.');
+   if(!DEVICE_SET.has(device))throw bad('Dispositivo de transcrição inválido.');
+   if(!COMPUTE_TYPES.has(computeType))throw bad('Tipo de precisão (computeType) inválido.');
+  }
+  const j={id:randomUUID(),kind,projectId:String(input.projectId||''),model:input.model||'',language:input.language||'auto',formats:input.formats||['srt','vtt'],wordTimestamps:input.wordTimestamps!==false,device,computeType,mediaId:input.mediaId||'',status:'queued',stage:'queued',progress:0,createdAt:now(),logs:[]};
+  jobs.set(j.id,j);queue.push(j.id);void persist().then(pump);return safeJob(j);
+ };
  const install=async j=>{
   const base=process.env.MULTIAI_SUBTITLE_PYTHON||process.env.MULTIAI_PYTHON||(process.platform==='win32'?'python':'python3');
   const ver=await capture(base,['--version'],ROOT);if(!/Python 3\.(10|11|12)/.test(ver.stdout+ver.stderr))throw bad('O runtime de legendas requer Python 3.10, 3.11 ou 3.12. Configure MULTIAI_SUBTITLE_PYTHON.',409);
@@ -76,7 +116,7 @@ export function createSubtitleRuntime({modelsRoot,runtimeRoot,outputRoot,jobsPat
    await run(j,process.env.FFMPEG_PATH||'ffmpeg',['-hide_banner','-y','-v','error','-i',media.path,'-vn','-ac','1','-ar','16000','-c:a','pcm_s16le',inputPath],ROOT,2*60*60*1000);
   }
   j.stage='transcribing';j.progress=15;await persist();
-  const result=await run(j,python,[worker,'--input',inputPath,'--model',j.model,'--language',j.language,'--output-dir',out,'--word-timestamps',String(j.wordTimestamps)],ROOT,8*60*60*1000);
+  const result=await run(j,python,[worker,'--input',inputPath,'--model',j.model,'--language',j.language,'--output-dir',out,'--word-timestamps',String(j.wordTimestamps),'--device',j.device||'auto','--compute-type',j.computeType||'auto'],ROOT,8*60*60*1000);
   let summary;try{summary=JSON.parse(result.stdout.trim().split(/\r?\n/).filter(Boolean).at(-1));}catch{throw bad('O modelo terminou sem retornar metadados de transcrição válidos.',422);}
   j.stage='publishing-caption-assets';j.progress=85;await persist();
   const assets=[];
@@ -87,7 +127,7 @@ export function createSubtitleRuntime({modelsRoot,runtimeRoot,outputRoot,jobsPat
    assets.push(asset);
   }
   if(projectData)await projectData.sync({projectId:j.projectId,collections:{assets}});
-  j.result={language:summary.language,duration:summary.duration,segments:summary.segments,model:j.model,assets};j.status='succeeded';j.stage='completed-and-saved-to-project-library';j.progress=100;await persist();
+  j.result={language:summary.language,duration:summary.duration,segments:summary.segments,model:j.model,requestedDevice:summary.requestedDevice||j.device||'auto',deviceUsed:summary.deviceUsed||'cpu',computeType:summary.computeType||j.computeType||'auto',fallbackReason:summary.fallbackReason||null,deviceNote:summary.deviceNote||null,assets};j.status='succeeded';j.stage='completed-and-saved-to-project-library';j.progress=100;await persist();
  };
  const pump=async()=>{if(active)return;active=true;try{while(queue.length){const id=queue.shift(),j=jobs.get(id);if(!j||j.status!=='queued')continue;j.status='running';j.startedAt=now();await persist();try{if(j.kind==='install')await install(j);else await transcribe(j);}catch(e){j.status=e.status===499||j.cancelRequested?'cancelled':'failed';j.error=e.message||'Falha no processamento de legendas.';j.stage=j.status;await persist();}}}finally{active=false;}};
  const recover=async()=>{try{const data=JSON.parse(await fs.readFile(jobsFile,'utf8'));for(const j of data.jobs||[]){if(j?.id){if(!terminal.has(j.status)){j.status='failed';j.error='Job interrompido pela reinicialização do backend.';j.stage='failed';}jobs.set(j.id,j);}}}catch(e){if(e.code!=='ENOENT')throw new Error('Arquivo de jobs de legendas ilegível.');}};

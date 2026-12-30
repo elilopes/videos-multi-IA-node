@@ -86,3 +86,21 @@ test('cancel is owner-scoped and aborts an active model request',async()=>{
   const settled=await running;assert.equal(settled.status,'cancelled');
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('local provider approval and rejection map tool results to openai-compatible protocol',async()=>{
+ let executions=0;
+ const protectedTool={...tools[0],approvalRequired:true,execute:async()=>{executions++;return {created:true};}};
+ const adapter={request:async({messages})=>messages.some(item=>item.role==='tool')?finalResponse('local resumed'):toolResponse('local-call','asset')};
+ const {dir,service}=await fixture(adapter,[protectedTool]);
+ try{
+  await service.recover();
+  const localInput={...input,providerId:'local'};
+  const pendingApprove=await service.start(localInput);
+  assert.equal(pendingApprove.status,'pending_approval');
+  const approved=await service.decideApproval({approvalId:pendingApprove.pendingCalls[0].approvalId,actorId:'admin',decision:'approve'});
+  assert.equal(approved.status,'completed');assert.equal(approved.finalAnswer,'local resumed');assert.equal(executions,1);
+  const pendingReject=await service.start(localInput);
+  const rejected=await service.decideApproval({approvalId:pendingReject.pendingCalls[0].approvalId,actorId:'admin',decision:'reject'});
+  assert.equal(rejected.status,'completed');assert.equal(executions,1);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});

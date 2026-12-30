@@ -79,5 +79,54 @@ test('transformers worker tracks estimatedWeightBytes, validates MPS, and clears
   assert.ok(!worker.includes('CACHE[key] = {"model": model, "tokenizer": tokenizer, "task": task, "lastUsed"'));
   assert.ok(worker.includes('current_allocated_memory'));
   assert.ok(worker.includes('measurementScope'));
+  assert.ok(worker.includes('torch-xpu-process'));
+  assert.ok(worker.includes('psutil-rss-directml-process'));
+  assert.ok(worker.includes('recommendedDevice'));
+  assert.ok(worker.includes('supportedDevices'));
 });
+
+test('transformers worker resolves generic/integrated GPUs (rocm, xpu, mps, directml) and falls back cleanly on auto', async () => {
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  const execFileAsync = promisify(execFile);
+  const workerPath = new URL('./python/transformers_llm_worker.py', import.meta.url).pathname;
+  const py = [
+    'import ast, json, types, sys',
+    `src = open(${JSON.stringify(workerPath)}, encoding='utf-8').read()`,
+    // Parse only defs/assignments before the stdin loop so importing doesn't block on stdin
+    'mod = ast.parse(src)',
+    'mod.body = [n for n in mod.body if not isinstance(n, ast.For)]',
+    'ns = {}',
+    'exec(compile(mod, "worker", "exec"), ns)',
+    'def make_torch(cuda=False, hip=None, xpu=False, mps=False):',
+    '  t = types.SimpleNamespace()',
+    '  t.version = types.SimpleNamespace(cuda="12.1" if (cuda and not hip) else None, hip=hip)',
+    '  t.cuda = types.SimpleNamespace(is_available=lambda: cuda)',
+    '  t.xpu = types.SimpleNamespace(is_available=lambda: xpu)',
+    '  t.backends = types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda: mps))',
+    '  return t',
+    'assert ns["_resolve_device"](make_torch(cuda=True, hip="6.1"), "auto") == ("rocm", "cuda")',
+    'assert ns["_resolve_device"](make_torch(cuda=True, hip="6.1"), "rocm") == ("rocm", "cuda")',
+    'assert ns["_resolve_device"](make_torch(xpu=True), "auto") == ("xpu", "xpu")',
+    'assert ns["_resolve_device"](make_torch(mps=True), "auto") == ("mps", "mps")',
+    'assert ns["_resolve_device"](make_torch(), "auto") == ("cpu", "cpu")',
+    'fake_dml = types.SimpleNamespace(device_count=lambda: 1, device=lambda i: f"privateuseone:{i}")',
+    'sys.modules["torch_directml"] = fake_dml',
+    'try:',
+    '  assert ns["_resolve_device"](make_torch(), "auto") == ("directml", "privateuseone:0")',
+    '  assert ns["_resolve_device"](make_torch(), "directml") == ("directml", "privateuseone:0")',
+    'finally:',
+    '  sys.modules.pop("torch_directml", None)',
+    'for bad_dev in ("cuda", "rocm", "xpu", "mps", "directml"):',
+    '  try:',
+    '    ns["_resolve_device"](make_torch(), bad_dev)',
+    '    raise AssertionError(f"Expected error for unavailable {bad_dev}")',
+    '  except RuntimeError:',
+    '    pass',
+    'print(json.dumps({"ok": True}))',
+  ].join('\n');
+  const { stdout } = await execFileAsync(process.platform === 'win32' ? 'python' : 'python3', ['-c', py]);
+  assert.equal(JSON.parse(stdout.trim()).ok, true);
+});
+
 

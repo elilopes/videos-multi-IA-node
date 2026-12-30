@@ -271,13 +271,21 @@ export function createTransformersRuntime({ pythonRuntimeManager, resourceManage
     if (!resourceManager || !result?.memory) return;
     const rss = Number.isSafeInteger(Number(result.memory.processRssBytes)) ? Number(result.memory.processRssBytes) : null;
     const devs = Array.isArray(result.memory.acceleratorDevices) ? result.memory.acceleratorDevices : [];
-    const targetDev = String(result.device || device || 'cpu').toLowerCase();
-    const matched = devs.find(d => (targetDev.startsWith('cuda') && (d.backend === 'cuda' || d.backend === 'rocm')) || (targetDev.startsWith('mps') && d.backend === 'mps') || (targetDev.startsWith('xpu') && d.backend === 'xpu'));
+    const targetDev = String(result.backend || result.device || device || 'cpu').toLowerCase();
+    const matched = devs.find(d =>
+      ((targetDev.startsWith('cuda') || targetDev.startsWith('rocm')) && (d.backend === 'cuda' || d.backend === 'rocm')) ||
+      (targetDev.startsWith('mps') && d.backend === 'mps') ||
+      (targetDev.startsWith('xpu') && d.backend === 'xpu') ||
+      ((targetDev.startsWith('directml') || targetDev.startsWith('privateuseone')) && d.backend === 'directml')
+    );
     const allocatedBytes = matched && Number.isSafeInteger(Number(matched.allocatedBytes)) ? Number(matched.allocatedBytes) : null;
     const reservedBytes = matched && Number.isSafeInteger(Number(matched.reservedBytes)) ? Number(matched.reservedBytes) : null;
+    const isDirectml = targetDev.startsWith('directml') || targetDev.startsWith('privateuseone');
     const source = allocatedBytes !== null || reservedBytes !== null
       ? `torch-${matched.backend}-process`
-      : rss !== null ? 'psutil-rss-process' : 'unavailable';
+      : isDirectml
+        ? (rss !== null ? 'psutil-rss-directml-process' : 'directml-unavailable-vram')
+        : rss !== null ? 'psutil-rss-process' : 'unavailable';
     resourceManager.reconcile('transformers:' + id + ':' + task, {
       allocatedBytes,
       reservedBytes,

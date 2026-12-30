@@ -555,6 +555,40 @@ const resourceManager = createResourceManager({
 const localModelManager = createLocalModelManager();
 const localModelDownloadJobs = new Map();
 const localModelDownloadControllers = new Map();
+const localModelDownloadsPath = path.resolve(process.env.MULTIAI_DATA_PATH || path.join(ROOT, 'data'), 'local-model-downloads.json');
+let localModelDownloadsWriteChain = Promise.resolve();
+let lastDownloadPersistAt = 0;
+function persistLocalModelDownloads(force = false) {
+  const now = Date.now();
+  if (!force && now - lastDownloadPersistAt < 2000) return;
+  lastDownloadPersistAt = now;
+  const jobs = [...localModelDownloadJobs.values()].sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))).slice(0, 50);
+  localModelDownloadsWriteChain = localModelDownloadsWriteChain.then(async () => {
+    await fs.mkdir(path.dirname(localModelDownloadsPath), { recursive: true, mode: 0o700 });
+    const temp = localModelDownloadsPath + '.tmp';
+    await fs.writeFile(temp, JSON.stringify({ schemaVersion: 1, jobs }, null, 2), { mode: 0o600 });
+    await fs.rename(temp, localModelDownloadsPath);
+  }).catch(() => {});
+}
+try {
+  const saved = JSON.parse(await fs.readFile(localModelDownloadsPath, 'utf8'));
+  for (const job of (Array.isArray(saved?.jobs) ? saved.jobs : [])) {
+    if (!job?.id) continue;
+    if (['queued', 'running', 'cancelling'].includes(job.status)) {
+      job.status = 'interrupted';
+      job.phase = 'interrupted';
+      job.resumable = true;
+      job.bytesPerSecond = 0;
+      job.etaSeconds = null;
+      job.error = 'Download interrompido pela reinicialização do servidor. Os arquivos parciais foram preservados para retomada.';
+    }
+    localModelDownloadJobs.set(job.id, job);
+  }
+} catch (error) {
+  if (error?.code !== 'ENOENT') {
+    console.warn('Registro de downloads locais ilegível; iniciando vazio.');
+  }
+}
 const localRuntimePreparationJobs = new Map();
 const { createNativeWorkflowService } = await import('./native-workflow-service.mjs');
 const { createWorkflow } = await import('./workflow-engine.mjs');
@@ -633,10 +667,25 @@ const vectorEmbeddingsEnabled = Boolean(process.env.MULTIAI_TRANSFORMERS_EMBEDDI
 const projectData = await createProjectDataService({
   dataPath: path.resolve(process.env.MULTIAI_PROJECT_DATA_PATH || path.join(ROOT, 'data', 'project-data.json')),
   encryptData: encrypt, decryptData: decrypt,
-  onChange: async ({ projectId, snapshot, deleted }) => {
+  onChange: async ({ projectId, snapshot, changes, deleted }) => {
     if (!vectorIndex) return { skipped: true, reason: 'Vector index is initializing.' };
     if (deleted) return vectorIndex.removeProject(projectId);
-    if (!vectorEmbeddingsEnabled) return { skipped: true, reason: 'Configure um modelo local Transformers/GGUF de embeddings.' };
+    let removedFromDisabled = 0;
+    if (!vectorEmbeddingsEnabled) {
+      const deletedByCollection = new Map();
+      for (const change of Array.isArray(changes) ? changes : []) {
+        if (change?.deleted && typeof change.collection === 'string' && typeof change.id === 'string') {
+          const list = deletedByCollection.get(change.collection) || [];
+          list.push(change.id);
+          deletedByCollection.set(change.collection, list);
+        }
+      }
+      for (const [collection, ids] of deletedByCollection) {
+        const outcome = await vectorIndex.removeRecords(projectId, collection, ids);
+        removedFromDisabled += Number(outcome?.removed || 0);
+      }
+      return { skipped: true, removed: removedFromDisabled, reason: 'Configure um modelo local Transformers/GGUF de embeddings.' };
+    }
     return vectorIndex.indexProject(projectId, snapshot);
   }
 });
@@ -1369,51 +1418,71 @@ server.headersTimeout = 60 * 1000;
     if (url.pathname === '/api/local/models/download' && req.method === 'POST') {
       try {
         const input = await bodyJson(req, 8192);
+        const modelId = String(input.modelId || '');
+        const existingActive = [...localModelDownloadJobs.values()].find(j => j.modelId === modelId && ['queued', 'running'].includes(j.status));
+        if (existingActive) return send(res, 200, { job: existingActive, reused: true });
         const jobId = randomBytes(16).toString('hex');
-        const job = { id: jobId, modelId: String(input.modelId || ''), status: 'queued', phase: 'queued', percent: 0, completedFiles: 0, totalFiles: 0, completedBytes: 0, totalBytes: 0, currentFile: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+        const job = { id: jobId, modelId, variant: String(input.variant || 'default'), status: 'queued', phase: 'queued', percent: 0, completedFiles: 0, totalFiles: 0, completedBytes: 0, totalBytes: 0, weightsBytes: 0, weightsFiles: 0, resumedBytes: 0, sessionBytes: 0, remainingBytes: 0, bytesPerSecond: 0, etaSeconds: null, currentFile: null, currentFileBytes: 0, currentFileTotalBytes: 0, resumable: true, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
         const controller = new AbortController();
         localModelDownloadJobs.set(jobId, job);
         localModelDownloadControllers.set(jobId, controller);
+        persistLocalModelDownloads(true);
         setImmediate(async () => {
-          if (controller.signal.aborted) { Object.assign(job, { status: 'cancelled', phase: 'cancelled', updatedAt: new Date().toISOString() }); localModelDownloadControllers.delete(jobId); return; }
+          if (controller.signal.aborted) { Object.assign(job, { status: 'cancelled', phase: 'cancelled', bytesPerSecond: 0, etaSeconds: null, updatedAt: new Date().toISOString() }); persistLocalModelDownloads(true); localModelDownloadControllers.delete(jobId); return; }
           Object.assign(job, { status: 'running', phase: 'inspecting', updatedAt: new Date().toISOString() });
+          persistLocalModelDownloads(true);
           try {
             let sampleAt = Date.now();
-            let sampleBytes = 0;
+            let sampleSessionBytes = 0;
             const result = await localModelManager.download({
               modelId: input.modelId, revision: input.revision, variant: input.variant, signal: controller.signal,
               onProgress: progress => {
                 const now = Date.now();
-                const bytes = Number(progress.completedBytes || 0);
+                const currentSessionBytes = Number(progress.sessionBytes || 0);
                 const elapsed = now - sampleAt;
                 if (elapsed >= 1000) {
-                  job.bytesPerSecond = Math.max(0, Math.round((bytes - sampleBytes) * 1000 / elapsed));
+                  const delta = Math.max(0, currentSessionBytes - sampleSessionBytes);
+                  const speed = Math.round(delta * 1000 / elapsed);
+                  job.bytesPerSecond = speed;
+                  const remaining = Number(progress.remainingBytes || 0);
+                  job.etaSeconds = speed > 0 && remaining > 0 ? Math.round(remaining / speed) : null;
                   sampleAt = now;
-                  sampleBytes = bytes;
+                  sampleSessionBytes = currentSessionBytes;
                 }
                 Object.assign(job, progress, { status: 'running', updatedAt: new Date().toISOString() });
+                persistLocalModelDownloads(false);
               }
             });
-            Object.assign(job, { status: 'completed', phase: 'completed', percent: 100, result, updatedAt: new Date().toISOString() });
+            Object.assign(job, { status: 'completed', phase: 'completed', percent: 100, completedBytes: result.totalBytes, totalBytes: result.totalBytes, weightsBytes: result.weightsBytes || 0, remainingBytes: 0, bytesPerSecond: 0, etaSeconds: 0, resumable: false, result, updatedAt: new Date().toISOString() });
+            persistLocalModelDownloads(true);
           } catch (error) {
             if (controller.signal.aborted || error.code === 'DOWNLOAD_CANCELLED' || error.name === 'AbortError') {
-              Object.assign(job, { status: 'cancelled', phase: 'cancelled', error: 'Download cancelado. Os arquivos parciais foram preservados; inicie novamente para continuar.', code: 'DOWNLOAD_CANCELLED', updatedAt: new Date().toISOString() });
+              Object.assign(job, { status: 'cancelled', phase: 'cancelled', bytesPerSecond: 0, etaSeconds: null, resumable: true, error: 'Download cancelado. Os arquivos parciais foram preservados; retome para continuar de onde parou.', code: 'DOWNLOAD_CANCELLED', updatedAt: new Date().toISOString() });
             } else {
-              Object.assign(job, { status: 'failed', phase: 'failed', error: error.message || 'Falha ao baixar modelo.', code: error.code || 'MODEL_DOWNLOAD_FAILED', updatedAt: new Date().toISOString() });
+              Object.assign(job, { status: 'failed', phase: 'failed', bytesPerSecond: 0, etaSeconds: null, resumable: true, error: error.message || 'Falha ao baixar modelo.', code: error.code || 'MODEL_DOWNLOAD_FAILED', updatedAt: new Date().toISOString() });
             }
+            persistLocalModelDownloads(true);
           } finally { localModelDownloadControllers.delete(jobId); }
         });
         return send(res, 202, { job });
       } catch (error) { return send(res, error.status || 400, { error: error.message || 'Falha ao iniciar download do modelo.', code: error.code || 'MODEL_DOWNLOAD_FAILED' }); }
     }
+    if (url.pathname === '/api/local/models/downloads' && req.method === 'GET') {
+      try {
+        const partials = await localModelManager.listPartials();
+        const jobs = [...localModelDownloadJobs.values()].sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))).slice(0, 50);
+        return send(res, 200, { jobs, partials });
+      } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao listar downloads.' }); }
+    }
     const localModelDownloadCancelMatch = url.pathname.match(/^\/api\/local\/models\/downloads\/([a-f0-9]{32})\/cancel$/);
     if (localModelDownloadCancelMatch && req.method === 'POST') {
       const job = localModelDownloadJobs.get(localModelDownloadCancelMatch[1]);
       if (!job) return send(res, 404, { error: 'Job de download não encontrado.' });
-      if (['completed','failed','cancelled'].includes(job.status)) return send(res, 200, { job });
+      if (['completed','failed','cancelled','interrupted'].includes(job.status)) return send(res, 200, { job });
       const controller = localModelDownloadControllers.get(job.id);
       if (controller) controller.abort();
       Object.assign(job, { status: 'cancelling', phase: 'cancelling', updatedAt: new Date().toISOString() });
+      persistLocalModelDownloads(true);
       return send(res, 202, { job });
     }
     const localModelDownloadJobMatch = url.pathname.match(/^\/api\/local\/models\/downloads\/([a-f0-9]{32})$/);
@@ -1423,6 +1492,17 @@ server.headersTimeout = 60 * 1000;
       return send(res, 200, { job });
     }
     if (url.pathname === '/api/local/models' && req.method === 'GET') { try { return send(res, 200, { models: await localModelManager.list() }); } catch (error) { return send(res, error.status || 500, { error: error.message || 'Falha ao listar modelos locais.' }); } }
+    if (url.pathname === '/api/local/models/size' && req.method === 'GET') {
+      try {
+        const repo = url.searchParams.get('repo');
+        const modelId = url.searchParams.get('modelId');
+        const revision = url.searchParams.get('revision') || 'main';
+        const variant = url.searchParams.get('variant') || 'default';
+        if (repo) return send(res, 200, await localModelManager.estimateRepoSize({ repository: repo, revision }));
+        if (modelId) return send(res, 200, await localModelManager.estimateSize({ modelId, variant }));
+        return send(res, 400, { error: 'Informe repo ou modelId.' });
+      } catch (error) { return send(res, error.status || 502, { error: error.message || 'Falha ao consultar tamanho oficial.' }); }
+    }
     if (url.pathname === '/api/local/models/sizes' && req.method === 'GET') {
       try { return send(res, 200, { sizes: await localModelManager.estimateSizes() }); }
       catch (error) { return send(res, error.status || 502, { error: error.message || 'Falha ao consultar tamanhos oficiais dos modelos.' }); }
@@ -1545,7 +1625,7 @@ server.headersTimeout = 60 * 1000;
         if(!workflow)return send(res,404,{error:'Workflow nativo não encontrado.'});
         const projectId=String(context.projectId||workflow.projectId||'');if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId))return send(res,400,{error:'projectId é obrigatório para enfileirar o workflow no orquestrador.'});
         const videoId=String(context.videoId||'workflow-'+randomBytes(10).toString('hex'));
-        const queued=await videoOrchestrator.enqueue({providerId:'local',localRuntime:'workflow',workflowId:nativeWorkflowMatch[1],projectId,videoId,prompt:String(context.prompt||workflow.name||''),overridePrompt:Boolean(context.overridePrompt),sceneId:String(context.sceneId||''),overridePrompt:Boolean(context.overridePrompt),strategy:'manual'});
+        const queued=await videoOrchestrator.enqueue({providerId:'local',localRuntime:'workflow',workflowId:nativeWorkflowMatch[1],projectId,videoId,prompt:String(context.prompt||workflow.name||''),sceneId:String(context.sceneId||''),overridePrompt:Boolean(context.overridePrompt),strategy:'manual'});
         return send(res,202,{job:queued.jobs[0],queuePosition:queued.queuePosition,plan:queued.plan});
       } catch (error) { return send(res,error.status||400,{error:error.message||'Falha ao enfileirar workflow nativo.',code:error.code||'NATIVE_WORKFLOW_EXECUTION_FAILED'}); }
     }
@@ -1647,6 +1727,12 @@ server.headersTimeout = 60 * 1000;
       return send(res,200,{...result,stats:vectorIndex.stats(projectId)});
     }
     if (url.pathname === '/api/project-data/vector-index' && req.method === 'GET') return send(res,200,vectorIndex.stats(url.searchParams.get('projectId')||''));
+    if (url.pathname === '/api/project-data/vector-index' && req.method === 'DELETE') {
+      const projectId=String(url.searchParams.get('projectId')||'');
+      if(!/^[a-zA-Z0-9_-]{1,128}$/.test(projectId))return send(res,400,{error:'projectId inválido.'});
+      const result=await vectorIndex.removeProject(projectId);
+      return send(res,200,{...result,stats:vectorIndex.stats(projectId)});
+    }
     if(url.pathname==='/api/edit-director/plan'&&req.method==='POST'){
       const input=await bodyJson(req,512*1024);
       if(!/^[a-zA-Z0-9_-]{1,128}$/.test(String(input.projectId||'')))return send(res,400,{error:'projectId inválido.'});
@@ -1901,7 +1987,7 @@ server.headersTimeout = 60 * 1000;
         const media=await objectStorage.get(projectId,mediaId),mime=String(media.metadata?.mimeType||'').toLowerCase();
         if(!mime.startsWith('audio/')&&!mime.startsWith('video/'))throw Object.assign(new Error('Selecione um arquivo de áudio ou vídeo.'),{status:415});
         const runtime=await subtitleRuntime.inspect();if(!runtime.installed)throw Object.assign(new Error('Instale o runtime de legendas antes de iniciar a transcrição.'),{status:409});
-        return send(res,202,{job:subtitleRuntime.submit({projectId,mediaId,model:String(input.model||'small'),language:String(input.language||'auto'),formats:Array.isArray(input.formats)?input.formats:['srt','vtt'],wordTimestamps:input.wordTimestamps!==false})});
+        return send(res,202,{job:subtitleRuntime.submit({projectId,mediaId,model:String(input.model||'small'),language:String(input.language||'auto'),formats:Array.isArray(input.formats)?input.formats:['srt','vtt'],wordTimestamps:input.wordTimestamps!==false,device:String(input.device||'auto'),computeType:String(input.computeType||'auto')})});
       }catch(error){return send(res,error.status||500,{error:error.message||'Falha ao iniciar a transcrição.'});}
     }
     const subtitleJobMatch=url.pathname.match(new RegExp('^/api/subtitles/jobs/([a-f0-9-]{36})$'));
