@@ -2216,10 +2216,10 @@ server.headersTimeout = 60 * 1000;
       finally{if(trackingOutputDirectory)await fs.rm(trackingOutputDirectory,{recursive:true,force:true}).catch(()=>{});}
     }
     if(url.pathname==='/api/video-object-removal/inpaint'&&req.method==='POST'){
-      let workDirectory='',resultOutputDirectory='',createdAssetId='';
+      let workDirectory='',resultOutputDirectory='',createdAssetId='',workProjectId='';
       try{
         const input=await bodyJson(req,2*1024*1024);
-        const projectId=String(input.projectId||''),sourceAssetId=String(input.sourceAssetId||''),maskSequenceId=String(input.maskSequenceId||'');
+        const projectId=String(input.projectId||''),sourceAssetId=String(input.sourceAssetId||''),maskSequenceId=String(input.maskSequenceId||'');workProjectId=projectId;
         if(!/^[A-Za-z0-9_-]{1,128}$/.test(projectId)||!/^[A-Za-z0-9_-]{1,128}$/.test(sourceAssetId)||!/^[A-Za-z0-9_-]{1,128}$/.test(maskSequenceId))throw Object.assign(new Error('Projeto, vídeo de origem e sequência de máscaras são obrigatórios.'),{status:400});
         if(String(input.model||'propainter')!=='propainter')throw Object.assign(new Error('Modelo de reconstrução não suportado por esta operação.'),{status:422});
         const snapshot=projectData.snapshot(projectId),records=snapshot.collections?.assets||[];
@@ -2250,7 +2250,7 @@ server.headersTimeout = 60 * 1000;
         await fs.rm(result.outputDirectory,{recursive:true,force:true}).catch(()=>{});
         return send(res,200,{asset,operation:{component:'propainter',frameCount:result.frameCount,fps:result.fps,width:result.width,height:result.height,maskCount:masks.length,sourcePreserved:true}});
       }catch(error){return send(res,error.status||500,{error:error.message||'Falha na remoção generativa e reconstrução do fundo.'});}
-      finally{if(createdAssetId)await objectStorage.remove(String(projectId||''),createdAssetId).catch(()=>{});if(workDirectory)await fs.rm(workDirectory,{recursive:true,force:true}).catch(()=>{});if(resultOutputDirectory)await fs.rm(resultOutputDirectory,{recursive:true,force:true}).catch(()=>{});}
+      finally{if(createdAssetId)await objectStorage.remove(workProjectId,createdAssetId).catch(()=>{});if(workDirectory)await fs.rm(workDirectory,{recursive:true,force:true}).catch(()=>{});if(resultOutputDirectory)await fs.rm(resultOutputDirectory,{recursive:true,force:true}).catch(()=>{});}
     }
     if (url.pathname === '/api/prompt-quality/review' && req.method === 'POST') return await reviewPrompt(req, res);
     if (url.pathname === '/api/providers/request' && req.method === 'POST') return await providerRequest(req, res);
