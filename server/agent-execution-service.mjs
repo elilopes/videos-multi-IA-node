@@ -87,7 +87,7 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
     call.error=safeError(inspection.message||'Execução autoritativa terminou sem sucesso.');
     call.updatedAt=now();
     count++;
-   }else if(((inspection&&inspection.status==='safe_retry'&&inspection.retryable===true)||crashedReadOnly)&&(!tool||(!tool.approvalRequired&&tool.mutating!==true&&tool.sideEffecting!==true&&tool.operationClass!=='mutating')){
+   }else if(((inspection&&inspection.status==='safe_retry'&&inspection.retryable===true)||crashedReadOnly)&&(!tool||(!tool.approvalRequired&&tool.mutating!==true&&tool.sideEffecting!==true&&tool.operationClass!=='mutating'))){
     const note='Operação somente leitura interrompida antes de concluir; liberada para repetição segura.';
     call.reconciliation={decision:'confirm_not_executed',note,decidedBy:'system-auto-recovery',decidedAt:now()};
     call.status='not_executed';
