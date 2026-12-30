@@ -21,7 +21,7 @@ async function probe(file){
  return {duration:Number(data.format?.duration)||0,video:video?{width:Number(video.width),height:Number(video.height)}:null,audioPresent:streams.some(x=>x.codec_type==='audio')};
 }
 const bad=(message,status=400)=>Object.assign(new Error(message),{status});
-function escapeDrawtext(value){return String(value).replace(/\\/g,'\\\\').replace(/:/g,'\\:').replace(/'/g,"\\'").replace(/%/g,'\\%').replace(/,/g,'\\,').replace(/[\r\n]/g,' ');}
+function escapeDrawtext(value){return String(value).replace(/\\/g,'\\\').replace(/:/g,'\\:').replace(/'/g,"\'").replace(/%/g,'\\%').replace(/,/g,'\\,').replace(/[\r\n]/g,' ');}
 function validateVisualEdit(edit,index){
  if(!edit||!['overlay','mask','pixel-mask','text'].includes(edit.kind))throw bad('Efeito visual '+(index+1)+' possui tipo inválido.');
  if(!SAFE_ID.test(String(edit.videoId||''))&&!SAFE_ID.test(String(edit.clipId||'')))throw bad('Efeito visual '+(index+1)+' não está associado a um clipe/vídeo válido.');
@@ -235,11 +235,11 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
       let shadowChain='colorchannelmixer=rr=0:gg=0:bb=0:aa='+alpha;
       if(blur>0)shadowChain+=',gblur=sigma='+blur.toFixed(2);
       filters.push('['+shadowCopy+']'+shadowChain+'['+shadow+']');
-      filters.push('['+current+']['+shadow+']overlay='+Math.round(x+number(s.offsetX,8,-100,100))+':'+Math.round(y+number(s.offsetY,12,-100,100))+':eof_action=pass:shortest=0:enable=\\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\\':['+shadowed+']');
+      filters.push('['+current+']['+shadow+']overlay='+Math.round(x+number(s.offsetX,8,-100,100))+':'+Math.round(y+number(s.offsetY,12,-100,100))+':eof_action=pass:shortest=0:enable=\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\':['+shadowed+']');
       compositeBase=shadowed;
      }
      const objectLayer=s.enabled===true&&Number(s.opacity)>0?'ovshadowbase'+i+'_'+effectIndex:overlay;
-     filters.push('['+compositeBase+']['+objectLayer+']overlay='+x+':'+y+':eof_action=pass:shortest=0:enable=\\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\\':['+next+']');
+     filters.push('['+compositeBase+']['+objectLayer+']overlay='+x+':'+y+':eof_action=pass:shortest=0:enable=\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\':['+next+']');
     }
     current=next;
    }
