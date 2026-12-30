@@ -43,6 +43,9 @@ test('automatic routing compares configured prices and enforces global/project c
   await waitFor(()=>orchestrator.list().some(job=>job.status==='submitted'));
   await orchestrator.handle({method:'GET'},{},new URL('http://local/api/video-orchestrator/jobs?projectId=project_a'),{readJson:async()=>({}),send:(res,status,data)=>({status,data})});
   await waitFor(()=>submitted.length===2);
+  // Submission is recorded by the provider callback before submitVideo resolves.
+  // Wait for the orchestrator to persist the second job's submitted state as well.
+  await waitFor(()=>orchestrator.list().some(j=>j.status==='submitted'));
   assert.equal(maxActive,1);assert.ok(orchestrator.list().some(j=>j.status==='succeeded'));assert.ok(orchestrator.list().some(j=>j.status==='submitted'));
  }finally{await await orchestrator.close();await rm(dir,{recursive:true,force:true});}
 });
