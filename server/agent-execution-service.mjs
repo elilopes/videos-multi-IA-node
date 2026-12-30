@@ -242,11 +242,11 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
   for(const execution of Object.values(state.executions)){
    if(execution.status==='running'){execution.status='interrupted';execution.updatedAt=now();execution.error='Process restarted; resume requires an explicit recovery decision.';}
    for(const call of execution.calls||[])if(call.status==='executing'){call.status='uncertain';call.error='Process restarted while tool outcome was unknown.';call.updatedAt=now();crashedWhileExecuting.add(execution.id+':'+call.callId);}
+   if(execution.status==='pending_approval'&&!hasPendingApprovals(execution))execution.status='interrupted';
    if(execution.status==='interrupted'){
     if(autoReconcile)autoReconciled+=await tryAutoReconcileExecution(execution,crashedWhileExecuting);
     const hasUncertain=(execution.calls||[]).some(item=>item.status==='uncertain');
     const hasPendingApproval=hasPendingApprovals(execution);
-    if(execution.status==='pending_approval'&&!hasPendingApproval)execution.status='interrupted';
     execution.resumable=!hasUncertain&&!hasPendingApproval;
     if(execution.resumable){
      resumableIds.push(execution.id);
@@ -279,7 +279,7 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
  async function decideApproval({approvalId,actorId,decision}={}){
   const approval=state.approvals[approvalId],execution=approval&&state.executions[approval.executionId];
   if(!approval||!execution)throw fail('Approval not found.',404);
-  if(approval.status!=='pending'||execution.status!=='pending_approval')throw fail('Approval is no longer pending.',409);
+  if(approval.status!=='pending'||!['pending_approval','interrupted'].includes(execution.status))throw fail('Approval is no longer pending.',409);
   if(!['approve','reject'].includes(decision))throw fail('Invalid approval decision.');
   if(String(actorId)!==execution.actorId)throw fail('Approval actor does not own this execution.',403);
   approval.status=decision==='approve'?'approved':'rejected';approval.decidedBy=String(actorId);approval.updatedAt=now();
@@ -297,7 +297,7 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
     if(!hasToolResultInMessages(execution.messages,call.callId))execution.messages.push(createProviderToolResult(protocol(execution.providerId),{id:call.callId,name:call.name},'Human approval rejected.',{isError:true}));
    }
    execution.pendingCalls=execution.pendingCalls.filter(item=>item.approvalId!==approvalId);
-   if(execution.pendingCalls.some(item=>item.approvalId)){execution.status='pending_approval';await save();return get(execution.id);}
+   if(hasPendingApprovals(execution)){execution.status='pending_approval';await save();return get(execution.id);}
    const ready=execution.pendingCalls;execution.pendingCalls=[];
    for(let i=0;i<ready.length;i+=maxParallel){
     const batch=ready.slice(i,i+maxParallel);
@@ -309,7 +309,16 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
     }
    }
    execution.status='running';await save();return await runLoop(execution,controller.signal);
-  }catch(error){execution.status='failed';execution.error=safeError(error);execution.updatedAt=now();await save();throw error;}
+  }catch(error){
+   const failedCall=(execution.calls||[]).find(item=>item.callId===call.callId);
+   if(failedCall?.status==='uncertain'){
+    execution.status=hasPendingApprovals(execution)?'pending_approval':'interrupted';
+    execution.resumable=false;execution.error='A execução da ferramenta foi interrompida e exige reconciliação antes de continuar.';
+   }else{
+    execution.status='failed';execution.error=safeError(error);
+   }
+   execution.updatedAt=now();await save();throw error;
+  }
   finally{controllers.delete(execution.id);}
  }
  function listUncertain({projectId}={}) {
