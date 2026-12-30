@@ -82,7 +82,7 @@ export function createLastFrameCaptureService({objectStorage,projectData,fetchVi
   const input=path.join(directory,'source-video'),output=path.join(directory,'last-frame.jpg');
   try{
    if(source.startsWith('/api/storage/objects/')){
-    const parsed=new URL(source,'http://multiai.local'),match=parsed.pathname.match(/^\\/api\\/storage\\/objects\\/([a-zA-Z0-9_-]{1,128})$/);
+    const parsed=new URL(source,'http://multiai.local'),match=parsed.pathname.match(/^\/api\/storage\/objects\/([a-zA-Z0-9_-]{1,128})$/);
     const sourceProject=parsed.searchParams.get('projectId')||projectId;
     if(!match||sourceProject!==projectId)throw fail('Referência ao vídeo local inválida.');
     const stored=await objectStorage.get(projectId,match[1]);await fs.copyFile(stored.path,input);
