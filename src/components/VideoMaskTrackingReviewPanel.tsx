@@ -27,12 +27,17 @@ export default function VideoMaskTrackingReviewPanel({project,videos=[],clips=[]
  const [trackingBusy,setTrackingBusy]=useState(false);
  const [trackingTime,setTrackingTime]=useState(0);
  const [activeReviewId,setActiveReviewId]=useState('');
+ const [reviewFrameIndex,setReviewFrameIndex]=useState<number|null>(null);
  const videoRef=useRef<HTMLVideoElement|null>(null);
+ const reviewVideoRef=useRef<HTMLVideoElement|null>(null);
  const selectedClip=clips.find(item=>item.id===selectedClipId)||clips[0];
  const selectedAsset=selectedClip?.assetId?assets.find(item=>item.id===selectedClip.assetId):selectedClip?.videoId?assets.find(item=>item.videoId===selectedClip.videoId):undefined;
  const sam2=deps.find(item=>item.id==='sam2');
  const sequences=useMemo(()=>visualEdits.filter(item=>item.kind==='pixel-mask'&&item.maskSequenceId&&Array.isArray(item.maskFrames)),[visualEdits]);
  const activeReview=sequences.find(item=>item.id===activeReviewId)||sequences[0];
+ const reviewSource=activeReview?.sourceAssetId?assets.find(item=>item.id===activeReview.sourceAssetId):undefined;
+ const activeReviewFrame=activeReview?.maskFrames?.find(frame=>frame.frameIndex===reviewFrameIndex)||activeReview?.maskFrames?.[0];
+ useEffect(()=>{if(activeReviewFrame&&reviewVideoRef.current){reviewVideoRef.current.currentTime=activeReviewFrame.frameIndex/Math.max(.2,activeReview?.extractFps||4);}},[activeReviewFrame?.frameIndex,activeReview?.extractFps]);
 
  const loadStatus=useCallback(async()=>{
   try{const response=await fetch('/api/video-restoration-dependencies/status',{credentials:'same-origin'});if(!response.ok)return;const data=await response.json();setDeps(Array.isArray(data.components)?data.components:[]);}catch{}
@@ -100,17 +105,20 @@ export default function VideoMaskTrackingReviewPanel({project,videos=[],clips=[]
    {sequences.map(sequence=><div key={sequence.id} style={{border:'1px solid var(--border,#444)',borderRadius:8,padding:9,display:'grid',gap:8}}>
     <div style={{display:'flex',justifyContent:'space-between',gap:8,alignItems:'center',flexWrap:'wrap'}}>
      <div><b>Sequência {sequence.maskSequenceId?.slice(-8)}</b><small style={{display:'block'}}>{sequence.maskFrames?.length||0} quadros · {(sequence.maskFrames||[]).filter(frame=>frame.approved).length} aprovados · {sequence.reviewStatus==='approved'?'revisada':'revisão pendente'}</small></div>
-     <button type="button" className="secondary-button" onClick={()=>setActiveReviewId(sequence.id)}>{activeReview?.id===sequence.id?'Selecionada':'Revisar máscaras'}</button>
+     <button type="button" className="secondary-button" onClick={()=>{setActiveReviewId(sequence.id);setReviewFrameIndex(sequence.maskFrames?.[0]?.frameIndex??null);}}>{activeReview?.id===sequence.id?'Selecionada':'Revisar máscaras'}</button>
     </div>
     {activeReview?.id===sequence.id&&<>
-     <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+     <div style={{display:'grid',gap:8}}>
+      {reviewSource?.sourceUrl&&activeReviewFrame&&<div style={{position:'relative',width:'100%',maxHeight:340,background:'#000',borderRadius:7,overflow:'hidden'}}><video ref={reviewVideoRef} src={reviewSource.sourceUrl} controls playsInline onLoadedMetadata={event=>{event.currentTarget.currentTime=activeReviewFrame.frameIndex/Math.max(.2,sequence.extractFps||4);}} style={{display:'block',width:'100%',maxHeight:340,objectFit:'contain'}}/><img src={activeReviewFrame.sourceUrl} alt="Sobreposição da máscara aprovada para revisão" style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'contain',opacity:.48,mixBlendMode:'screen',pointerEvents:'none'}}/></div>}
+      <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
       <button type="button" className="secondary-button" onClick={()=>approveAll(sequence,true)}>Aprovar todos</button>
       <button type="button" className="secondary-button" onClick={()=>approveAll(sequence,false)}>Rejeitar todos</button>
       <button type="button" className="text-button" onClick={()=>onRemoveVisualEdit?.(sequence.id)}>Excluir sequência</button>
+      </div>
      </div>
      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(125px,1fr))',gap:8}}>
       {(sequence.maskFrames||[]).map(frame=><label key={frame.frameIndex} style={{display:'grid',gap:5,border:'1px solid var(--border,#444)',borderRadius:6,padding:6,opacity:frame.approved?1:.55}}>
-       <img src={frame.sourceUrl} alt={'Máscara do quadro '+frame.frameIndex} loading="lazy" style={{width:'100%',aspectRatio:'16/9',objectFit:'contain',background:'#111'}}/>
+       <button type="button" onClick={()=>{setReviewFrameIndex(frame.frameIndex);if(reviewVideoRef.current)reviewVideoRef.current.currentTime=frame.frameIndex/Math.max(.2,sequence.extractFps||4);}} style={{padding:0,border:reviewFrameIndex===frame.frameIndex?'2px solid var(--accent,#7c9cff)':'1px solid var(--border,#444)',background:'#111',borderRadius:5,cursor:'pointer'}}><img src={frame.sourceUrl} alt={'Máscara do quadro '+frame.frameIndex} loading="lazy" style={{display:'block',width:'100%',aspectRatio:'16/9',objectFit:'contain'}}/></button>
        <span style={{fontSize:11}}>Quadro {frame.frameIndex}</span>
        <span style={{fontSize:11,display:'flex',gap:5,alignItems:'center'}}><input type="checkbox" checked={frame.approved} onChange={event=>toggleFrame(sequence,frame.frameIndex,event.target.checked)}/> Aprovar máscara</span>
       </label>)}
