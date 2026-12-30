@@ -97,8 +97,31 @@ test('recover safely auto-reconciles authoritative and read-only calls, resumes 
   assert.equal(ambiguousExec.calls[0].status,'uncertain');
   await assert.rejects(service.resume('exec-ambiguous','admin'),/must be reconciled/i);
 
-  // Cancelled execution NEVER auto-resumes or manually resumes
+  // Cancelled execution NEVER auto-resumes or manually resumes without explicit authorization
   assert.equal(service.get('exec-cancelled').status,'cancelled');
   await assert.rejects(service.resume('exec-cancelled','admin'),/Cancelled executions cannot be resumed/i);
+
+  // Explicitly authorized resume of cancelled execution succeeds when no uncertain calls remain
+  const resumedCancelled=await service.resume('exec-cancelled','admin',{allowCancelled:true});
+  assert.equal(resumedCancelled.status,'completed');
+  assert.ok(resumedCancelled.resumedFromCancelledAt);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('auto-reconciles interrupted read-only calls safely even without an external inspectCall hook',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-readonly-recover-')),file=path.join(dir,'executions.json');
+ const service=createAgentExecutionService({filePath:file,adapter:{request:async({messages})=>messages.some(m=>m.role==='tool')?finalResponse('recovered read-only'):finalResponse('unexpected')},tools:[tool],authorize:async()=>true});
+ try{
+  await writeFile(file,JSON.stringify({version:1,executions:{
+   'ro-exec':{
+    id:'ro-exec',actorId:'admin',agentId:'default',projectId:'p1',providerId:'openai',model:'m',
+    allowedToolIds:['project.search'],
+    messages:[{role:'user',content:'find'},{role:'assistant',content:null,tool_calls:[{id:'c-ro',type:'function',function:{name:'project_search',arguments:'{"query":"x"}'}}]}],
+    systemPrompt:'',status:'running',calls:[{callId:'c-ro',toolId:'project.search',name:'project_search',args:{query:'x'},status:'executing'}],pendingCalls:[],rounds:1,totalCalls:1,createdAt:'2026-01-01T00:00:00.000Z',updatedAt:'2026-01-01T00:00:00.000Z'
+   }
+  },approvals:{}}));
+  const rec=await service.recover({autoReconcile:true,autoResume:'await'});
+  assert.equal(rec.autoReconciled,1);
+  assert.equal(service.get('ro-exec').status,'completed');
  }finally{await rm(dir,{recursive:true,force:true});}
 });

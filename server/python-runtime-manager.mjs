@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -91,6 +92,29 @@ export function normalizeAcceleratorInventory(data={}) {
   mpsAvailable:Boolean(data.mps?.available),
   directmlAvailable:Boolean(data.directml?.available)
  };
+}
+
+export function classifyWindowsRelease({platform=process.platform,release=os.release(),allowExperimental=process.env.MULTIAI_ALLOW_EXPERIMENTAL_WINDOWS==='true'}={}){
+ if(platform!=='win32'){
+  return {isWindows:false,tier:'non-windows',label:platform,release:String(release||''),build:null,supported:true,experimental:false,wsl2Available:platform==='linux',bitsandbytesNative:platform==='linux'};
+ }
+ const parts=String(release||'').split('.').map(n=>Number.parseInt(n,10));
+ const major=Number.isFinite(parts[0])?parts[0]:0;
+ const minor=Number.isFinite(parts[1])?parts[1]:0;
+ const build=Number.isFinite(parts[2])?parts[2]:0;
+ if(major>10||(major===10&&build>=22000)){
+  return {isWindows:true,tier:'windows-11',label:'Windows 11',release:String(release),build,supported:true,experimental:false,wsl2Available:true,bitsandbytesNative:false};
+ }
+ if(major===10){
+  return {isWindows:true,tier:'windows-10',label:'Windows 10',release:String(release),build,supported:true,experimental:false,wsl2Available:build>=19041,bitsandbytesNative:false};
+ }
+ if(major===6&&minor===3){
+  return {isWindows:true,tier:'windows-8.1',label:'Windows 8.1',release:String(release),build,supported:Boolean(allowExperimental),experimental:true,wsl2Available:false,bitsandbytesNative:false,note:'Windows 8.1 (NT 6.3) é legado/experimental; requer opt-in e não possui WSL2 nativo.'};
+ }
+ if(major===6&&minor===2){
+  return {isWindows:true,tier:'windows-8',label:'Windows 8',release:String(release),build,supported:Boolean(allowExperimental),experimental:true,wsl2Available:false,bitsandbytesNative:false,note:'Windows 8 (NT 6.2) é legado/experimental; recomenda-se Windows 10/11.'};
+ }
+ return {isWindows:true,tier:'unsupported-legacy',label:'Windows legado',release:String(release),build,supported:false,experimental:false,wsl2Available:false,bitsandbytesNative:false,note:'Windows 7 (NT 6.1) e versões anteriores não são suportados.'};
 }
 
 export const isSupportedPythonVersion=value=>versionAtLeast(value,'3.10')&&!versionAtLeast(value,'3.13');
@@ -232,11 +256,13 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
   const preference=String(process.env.MULTIAI_PYTHON_PREFERENCE||'auto');
   const compatible=results.filter(item=>item.compatible);
   const preferred=selectPythonCandidate(results,preference);
+  const windowsProfile=classifyWindowsRelease();
   cached={
    platform:process.platform,arch:process.arch,host:'backend-node',modelsRoot,
+   windowsProfile,
    pythonEnvironment:envPath,cacheRoot,cacheDirectories:runtimeEnv,
    pythonCandidates:results,selected:preferred,compatible:Boolean(preferred?.compatible),features:{peft:Boolean(preferred?.modules?.peft),bitsandbytes:Boolean(preferred?.modules?.bitsandbytes)},
-   localExecutionSupported:!['android','ios'].includes(process.platform)&&!['ia32','arm'].includes(process.arch),
+   localExecutionSupported:!['android','ios'].includes(process.platform)&&!['ia32','arm'].includes(process.arch)&&(process.platform!=='win32'||windowsProfile.supported),
    remoteProvidersAvailable:true,provisioning:'not-required',
    automaticInstall:process.env.MULTIAI_AUTO_PROVISION_PYTHON!=='false',
    notes:'Detecta e valida versões de Python/PyTorch/Diffusers antes de reutilizar o ambiente; pesos, Hub e wheels usam o cache compartilhado do MultiAI.'
@@ -300,16 +326,56 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
  async function readProfile(profileId,legacyPythonPath){const known=profileRecords.get(profileId);if(known)return {...known};const manifestPath=path.join(profilesRoot,profileId,'profile.json');try{const record=JSON.parse(await fs.readFile(manifestPath,'utf8'));if(record&&record.profileId===profileId&&record.pythonPath){profileRecords.set(profileId,record);return {...record};}}catch(error){if(error.code!=='ENOENT')throw error;}if(legacyPythonPath){try{await fs.access(legacyPythonPath);const probe=await run(legacyPythonPath,['-c','import sys,json; print(json.dumps({"version":sys.version.split()[0],"executable":sys.executable}))'],20000,'',undefined,runtimeEnv);const data=JSON.parse(probe.stdout.trim().split(/\r?\n/).at(-1));const record={profileId,pythonPath:data.executable,envPath:path.dirname(path.dirname(data.executable)),pythonVersion:data.version,managed:true,legacy:true,createdAt:null};profileRecords.set(profileId,record);return {...record};}catch(error){if(error.code!=='ENOENT'&&error.status!==422)throw error;}}return null;}
  async function getProfile(profileId,options={}){return readProfile(profileId,options.legacyPythonPath);}
  async function runProfile(profileId,args,options={}){const record=await readProfile(profileId,options.legacyPythonPath);if(!record)throw Object.assign(new Error('Perfil Python ainda não provisionado: '+profileId),{status:503,code:'PYTHON_PROFILE_NOT_FOUND'});return run(record.pythonPath,args,options.timeout===undefined?0:options.timeout,options.input||'',options.signal,{...profileEnvironment(profileId),...(options.env||{})},options.cwd);}
+ async function inspectEnvHealth(pythonPath,signal){
+  if(!pythonPath)return {ok:false,pipCheckOk:false,error:'Caminho do Python ausente.'};
+  try{
+   await run(pythonPath,['-c','import sys,pip,venv,ssl;print(sys.version.split()[0])'],20000,'',signal,runtimeEnv);
+  }catch(error){
+   if(error.code==='WORKFLOW_CANCELLED')throw error;
+   return {ok:false,pipCheckOk:false,error:String(error.message||error)};
+  }
+  try{
+   await run(pythonPath,['-m','pip','check'],30000,'',signal,runtimeEnv);
+   return {ok:true,pipCheckOk:true,error:null};
+  }catch(error){
+   if(error.code==='WORKFLOW_CANCELLED')throw error;
+   return {ok:true,pipCheckOk:false,error:String(error.message||error)};
+  }
+ }
  async function provisionProfile(options={}){const report=(phase,label,details={})=>options.onProgress?.({phase,label,details,updatedAt:new Date().toISOString()});report('python-profile-inspect','Verificando perfil Python existente');const profileId=String(options.profileId||'');if(!safeProfileId(profileId))throw Object.assign(new Error('Identificador de perfil Python inválido.'),{status:400,code:'PYTHON_PROFILE_INVALID'});const pythonVersion=String(options.pythonVersion||'3.12');if(!/^3\.\d+(?:\.\d+)?$/.test(pythonVersion))throw Object.assign(new Error('Versão Python do perfil inválida.'),{status:400,code:'PYTHON_PROFILE_VERSION_INVALID'});if(profileLocks.has(profileId)){report('python-profile-wait','Aguardando outra preparação do mesmo perfil Python',{profileId});return waitForProvision(profileLocks.get(profileId),options.signal);}
+  const forceRepair=options.forceRepair===true;
   const task=(async()=>{const legacy=await readProfile(profileId,options.legacyPythonPath);const paths=profilePaths(profileId,pythonVersion);let selected=legacy&&legacy.pythonVersion.startsWith(pythonVersion)?legacy:null;
    if(!selected){try{const probe=await run(paths.pythonPath,['-c','import sys; print(sys.version.split()[0])'],20000,'',options.signal,runtimeEnv);if(probe.stdout.trim().startsWith(pythonVersion))selected={profileId,pythonPath:paths.pythonPath,envPath:paths.envPath,pythonVersion:probe.stdout.trim(),managed:true};}catch{}}
+   if(selected&&(forceRepair||selected.managed)){
+    const health=await inspectEnvHealth(selected.pythonPath,options.signal);
+    if(!health.ok||(forceRepair&&!health.pipCheckOk)){
+     report('python-repair-cleanup','Removendo ambiente virtual corrompido para reconstrução limpa',{profileId,reason:health.error});
+     if(selected.envPath&&path.resolve(selected.envPath).startsWith(path.resolve(profilesRoot))){
+      await fs.rm(selected.envPath,{recursive:true,force:true});
+     }
+     profileRecords.delete(profileId);
+     selected=null;
+    }
+   }
    if(selected)report('python-reuse','Reutilizando perfil Python existente',{profileId,pythonVersion:selected.pythonVersion,legacy:Boolean(selected.legacy)});if(!selected){report('python-detect','Procurando instalação Python compatível',{pythonVersion});const candidates=[options.basePython,process.env.MULTIAI_PYTHON,process.env.PYTHON,pythonVersion==='3.8.10'?process.env.MULTIAI_PYTHON_PYRAMID:null,process.platform==='win32'?'py':'python'+pythonVersion.split('.').slice(0,2).join('.'),process.platform==='win32'?'python':'python3','python'].filter(Boolean);let base=null;for(const executable of [...new Set(candidates)]){try{const args=executable==='py'?['-'+pythonVersion.split('.').slice(0,2).join('.'),'-c','import sys; print(sys.version.split()[0])']:['-c','import sys; print(sys.version.split()[0])'];const probe=await run(executable,args,20000,'',options.signal,runtimeEnv);if(probe.stdout.trim().startsWith(pythonVersion)){base=executable;break;}}catch(error){if(error.code==='WORKFLOW_CANCELLED')throw error;}}
     if(!base){report('python-bootstrap','Instalando Python compatível via uv',{pythonVersion});let useNpxFallback=false;try{await run(uvCommand,['--version'],20000,'',options.signal,runtimeEnv);}catch(error){if(error.code==='WORKFLOW_CANCELLED')throw error;useNpxFallback=true;}const bootstrap=buildPythonBootstrapPlan({uvCommand,pythonVersion,useNpxFallback});await run(bootstrap.command,bootstrap.installArgs,1800000,'',options.signal,runtimeEnv);const located=await run(bootstrap.command,bootstrap.findArgs,30000,'',options.signal,runtimeEnv);base=located.stdout.trim().split(/\r?\n/).at(-1);if(!base)throw Object.assign(new Error('Não foi possível localizar Python '+pythonVersion+' após o bootstrap uv.'),{status:503,code:'PYTHON_PROFILE_BOOTSTRAP_FAILED'});}
     report('python-venv','Criando ambiente virtual isolado',{path:paths.envPath});await fs.mkdir(path.dirname(paths.envPath),{recursive:true,mode:0o700});await run(base,['-m','venv',paths.envPath],600000,'',options.signal,runtimeEnv);const probe=await run(paths.pythonPath,['-c','import sys; print(sys.version.split()[0])'],20000,'',options.signal,runtimeEnv);if(!probe.stdout.trim().startsWith(pythonVersion))throw Object.assign(new Error('O ambiente criado não corresponde à versão Python solicitada.'),{status:503,code:'PYTHON_PROFILE_VERSION_MISMATCH'});selected={profileId,pythonPath:paths.pythonPath,envPath:paths.envPath,pythonVersion:probe.stdout.trim(),managed:true};}
    const torchPackages=Array.isArray(options.torchPackages)?options.torchPackages.filter(x=>typeof x==='string'&&x.trim()):[];const packages=Array.isArray(options.packages)?options.packages.filter(x=>typeof x==='string'&&x.trim()):[];const requirementsHash=createHash('sha256').update(JSON.stringify({pythonVersion,torchPackages,packages,torchIndexUrl:options.torchIndexUrl||''})).digest('hex');let previous={};try{previous=JSON.parse(await fs.readFile(paths.manifestPath,'utf8'));}catch{}
-   const needsInstall=previous.requirementsHash!==requirementsHash||selected.legacy;if(!needsInstall)report('python-dependencies-check','Dependências já correspondem ao manifesto; instalação dispensada',{profileId});if(needsInstall){report('python-tooling','Atualizando pip, setuptools e wheel');await run(selected.pythonPath,['-m','pip','install','--cache-dir',runtimeEnv.PIP_CACHE_DIR,'--disable-pip-version-check','--upgrade','pip','setuptools','wheel'],1200000,'',options.signal,runtimeEnv);if(torchPackages.length){report('python-torch','Instalando PyTorch e componentes de visão/áudio',{packages:torchPackages});const args=['-m','pip','install','--cache-dir',runtimeEnv.PIP_CACHE_DIR,'--disable-pip-version-check',...torchPackages];if(options.torchIndexUrl)args.push('--index-url',options.torchIndexUrl);await run(selected.pythonPath,args,7200000,'',options.signal,runtimeEnv);}if(packages.length){report('python-packages','Instalando bibliotecas do adaptador',{count:packages.length,packages});await run(selected.pythonPath,['-m','pip','install','--cache-dir',runtimeEnv.PIP_CACHE_DIR,'--disable-pip-version-check',...packages],7200000,'',options.signal,runtimeEnv);}}
-   report('python-validate','Validando imports, versões, CUDA e dispositivos');const probe=await run(selected.pythonPath,['-c',probeCode],60000,'',options.signal,runtimeEnv);const diagnostics=JSON.parse(probe.stdout.trim().split(/\r?\n/).at(-1));const record={...selected,profileId,pythonVersion:diagnostics.python,torchVersion:diagnostics.versions?.torch||null,diffusersVersion:diagnostics.versions?.diffusers||null,modules:diagnostics.modules,devices:diagnostics.devices,requirementsHash,torchPackages,packages,legacy:Boolean(selected.legacy),updatedAt:new Date().toISOString()};await fs.mkdir(path.dirname(paths.manifestPath),{recursive:true,mode:0o700});const temporary=paths.manifestPath+'.'+process.pid+'.tmp';await fs.writeFile(temporary,JSON.stringify(record,null,2),{mode:0o600});await fs.rename(temporary,paths.manifestPath);profileRecords.set(profileId,record);return {...record,provisioning:selected.legacy?'reused-legacy':previous.requirementsHash===requirementsHash?'reused-profile':'provisioned'};
+   const healthAfterSelect=forceRepair?await inspectEnvHealth(selected.pythonPath,options.signal):{ok:true,pipCheckOk:true};
+   const needsInstall=forceRepair||!healthAfterSelect.pipCheckOk||previous.requirementsHash!==requirementsHash||selected.legacy;if(!needsInstall)report('python-dependencies-check','Dependências já correspondem ao manifesto; instalação dispensada',{profileId});if(needsInstall){report('python-tooling','Atualizando pip, setuptools e wheel');await run(selected.pythonPath,['-m','pip','install','--cache-dir',runtimeEnv.PIP_CACHE_DIR,'--disable-pip-version-check','--upgrade','pip','setuptools','wheel'],1200000,'',options.signal,runtimeEnv);const installFlags=forceRepair?['--cache-dir',runtimeEnv.PIP_CACHE_DIR,'--disable-pip-version-check','--force-reinstall']:['--cache-dir',runtimeEnv.PIP_CACHE_DIR,'--disable-pip-version-check'];if(torchPackages.length){report('python-torch','Instalando PyTorch e componentes de visão/áudio',{packages:torchPackages});const args=['-m','pip','install',...installFlags,...torchPackages];if(options.torchIndexUrl)args.push('--index-url',options.torchIndexUrl);await run(selected.pythonPath,args,7200000,'',options.signal,runtimeEnv);}if(packages.length){report('python-packages','Instalando bibliotecas do adaptador',{count:packages.length,packages});await run(selected.pythonPath,['-m','pip','install',...installFlags,...packages],7200000,'',options.signal,runtimeEnv);}}
+   report('python-validate','Validando imports, versões, CUDA e dispositivos');const probe=await run(selected.pythonPath,['-c',probeCode],60000,'',options.signal,runtimeEnv);const diagnostics=JSON.parse(probe.stdout.trim().split(/\r?\n/).at(-1));const record={...selected,profileId,pythonVersion:diagnostics.python,torchVersion:diagnostics.versions?.torch||null,diffusersVersion:diagnostics.versions?.diffusers||null,modules:diagnostics.modules,devices:diagnostics.devices,requirementsHash,torchPackages,packages,legacy:Boolean(selected.legacy),updatedAt:new Date().toISOString()};await fs.mkdir(path.dirname(paths.manifestPath),{recursive:true,mode:0o700});const temporary=paths.manifestPath+'.'+process.pid+'.tmp';await fs.writeFile(temporary,JSON.stringify(record,null,2),{mode:0o600});await fs.rename(temporary,paths.manifestPath);profileRecords.set(profileId,record);return {...record,provisioning:forceRepair?'repaired-profile':selected.legacy?'reused-legacy':previous.requirementsHash===requirementsHash?'reused-profile':'provisioned'};
   })().finally(()=>profileLocks.delete(profileId));profileLocks.set(profileId,task);return waitForProvision(task,options.signal);
+ }
+ async function repairProfile(profileId,options={}){
+  const existing=await readProfile(profileId,options.legacyPythonPath).catch(()=>null);
+  return provisionProfile({
+   pythonVersion:existing?.pythonVersion||options.pythonVersion||'3.12',
+   torchPackages:options.torchPackages??existing?.torchPackages??[],
+   packages:options.packages??existing?.packages??[],
+   ...options,
+   profileId,
+   forceRepair:true
+  });
  }
  async function refreshProfile(profileId,options={}){const record=await readProfile(profileId,options.legacyPythonPath);if(!record)throw Object.assign(new Error('Perfil Python não encontrado.'),{status:404,code:'PYTHON_PROFILE_NOT_FOUND'});const probe=await run(record.pythonPath,['-c',probeCode],60000,'',options.signal,runtimeEnv);const diagnostics=JSON.parse(probe.stdout.trim().split(/\r?\n/).at(-1));const updated={...record,pythonVersion:diagnostics.python,torchVersion:diagnostics.versions?.torch||null,diffusersVersion:diagnostics.versions?.diffusers||null,modules:diagnostics.modules,devices:diagnostics.devices,updatedAt:new Date().toISOString()};const manifestPath=path.join(profilesRoot,profileId,'profile.json');await fs.mkdir(path.dirname(manifestPath),{recursive:true,mode:0o700});await fs.writeFile(manifestPath,JSON.stringify(updated,null,2),{mode:0o600});profileRecords.set(profileId,updated);return {...updated};}
  async function listProfiles(){let entries=[];try{entries=await fs.readdir(profilesRoot,{withFileTypes:true});}catch(error){if(error.code!=='ENOENT')throw error;}const profiles=[];for(const entry of entries){if(!entry.isDirectory()||!safeProfileId(entry.name))continue;const record=await readProfile(entry.name).catch(()=>null);if(record)profiles.push(record);}return profiles;}
@@ -427,5 +493,5 @@ export function createPythonRuntimeManager({projectRoot=process.cwd(),modelsRoot
  async function unload(payload={},options={}){
   return invoke('unload',payload,options);
  }
- return {detect,provision,invoke,unload,provisionProfile,getProfile,runProfile,refreshProfile,listProfiles,syncUvProfile,close:closePersistentPythonWorkers,modelsRoot,environmentPath:envPath,profilesRoot,cacheRoot};
+ return {detect,provision,invoke,unload,provisionProfile,repairProfile,getProfile,runProfile,refreshProfile,listProfiles,syncUvProfile,close:closePersistentPythonWorkers,modelsRoot,environmentPath:envPath,profilesRoot,cacheRoot};
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Cpu, Download, RefreshCw, Play, Square, ShieldCheck, MessageSquare, LoaderCircle } from 'lucide-react';
+import AuthNoticeText from './AuthNoticeText';
 
 type Model = { id:string; name:string; modelVersion:string; quantization:string|null; sizeBytes:number; sha256:string; formatVersion:number; tensorCount:number; installed:boolean; loaded:boolean; loadedTask?:string[]; projector?:{sizeBytes?:number} };
 type Runtime = { engine:string; executable:string; executableAvailable:boolean; ready:boolean; loaded?:{id:string;baseUrl:string;task:string}; instances?:{id:string;task:string;inFlight:number}[]; maxInstances?:number; models:Model[] };
@@ -83,7 +84,7 @@ export default function NativeLlmPanel({onNotice}:{onNotice:(message:string)=>vo
     <div className="settings-card" style={{marginTop:14}}>
       <h3><MessageSquare size={16}/> Testar inferência local</h3><textarea rows={3} value={prompt} onChange={e=>setPrompt(e.target.value)}/><button className="primary-button" disabled={!!busy||!runtime?.ready||!selectedModel||task==='vision'} onClick={()=>void chat()}>{busy==='chat'?<LoaderCircle size={14} className="spin"/>:<Play size={14}/>} {task==='embeddings'?'Gerar embedding':'Executar prompt'}</button>{answer&&<pre className="model-result" style={{whiteSpace:'pre-wrap'}}>{answer}</pre>}
     </div>
-    {error&&<p className="chat-disclaimer" role="alert">{error}</p>}
+    {error&&<p className="chat-disclaimer" role="alert"><AuthNoticeText message={error}/></p>}
     <p className="chat-disclaimer">O runtime mantém múltiplas instâncias residentes de llama.cpp, limitadas por MULTIAI_LLAMA_MAX_INSTANCES, e expõe todas no status. Os servidores filhos escutam somente em localhost. A instalação do llama-server é específica para CPU/GPU e driver; o Multi IA não instala um binário incompatível automaticamente.</p>
   </section>;
 }

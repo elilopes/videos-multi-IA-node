@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Database, RefreshCw, Search, Sparkles, AlertTriangle, Trash2 } from 'lucide-react';
+import AuthNoticeText from './AuthNoticeText';
 
 type VectorIndexStats = {
   documents: number;
@@ -307,7 +308,7 @@ export default function ProjectSemanticSearchPanel({ projectId, onNotice }: Prop
       {statsError && (
         <div className="semantic-alert error" role="alert">
           <AlertTriangle size={14} />
-          <span>{statsError}</span>
+          <span><AuthNoticeText message={statsError} /></span>
         </div>
       )}
 
@@ -346,7 +347,7 @@ export default function ProjectSemanticSearchPanel({ projectId, onNotice }: Prop
       {reindexMessage && (
         <div className={'semantic-alert ' + (reindexIsError ? 'error' : 'info')} role="status">
           {reindexIsError && <AlertTriangle size={14} />}
-          <span>{reindexMessage}</span>
+          <span><AuthNoticeText message={reindexMessage} /></span>
         </div>
       )}
 
@@ -373,7 +374,7 @@ export default function ProjectSemanticSearchPanel({ projectId, onNotice }: Prop
       {searchError && (
         <div className="semantic-alert error" role="alert">
           <AlertTriangle size={14} />
-          <span>{searchError}</span>
+          <span><AuthNoticeText message={searchError} /></span>
         </div>
       )}
 

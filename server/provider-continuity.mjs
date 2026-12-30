@@ -313,6 +313,27 @@ export function prepareProviderContinuity(input, context) {
     referenceSupport = { kind: selected.length ? 'model-schema-mapped' : 'model-schema-dependent', maxImages: selected.length, notes: 'Somente campos de imagem efetivamente mapeados no schema modelInput recebem referências.' };
   }
 
+  const mappedFields = providerId === 'replicate' || providerId === 'fal'
+    ? Object.entries(output.modelInput || {})
+      .filter(([, val]) => (typeof val === 'string' && val.startsWith('data:image/')) || (Array.isArray(val) && val.some(x => typeof x === 'string' && x.startsWith('data:image/'))))
+      .map(([k]) => k)
+    : [];
+  const referenceDeliveryVerification = {
+    verified: Boolean(promptFit.identityIncluded || selected.length > 0 || referenceVideoApplied),
+    deliveredTo: {
+      prompt: Boolean(output.prompt),
+      sourceImage: validImage(output.sourceImage),
+      referenceImagesCount: Array.isArray(output.referenceImages) ? output.referenceImages.length : 0,
+      referenceVideoUrl: referenceVideoApplied,
+      modelInputFields: mappedFields,
+    },
+    droppedCount: Math.max(0, candidates.length - selected.length),
+    guaranteesVisualIdentity: false,
+    reason: selected.length > 0 || referenceVideoApplied
+      ? 'Referências validadas e encaminhadas nos campos aceitos pelo adaptador; a fidelidade quadro a quadro depende do provedor remoto.'
+      : 'Somente continuidade textual encaminhada (o provedor/modo selecionado não aceita imagens de referência adicionais).',
+  };
+
   output.continuityReport = {
     applied: true,
     providerId,
@@ -328,6 +349,7 @@ export function prepareProviderContinuity(input, context) {
     rejectedReferenceImages: context.referenceValidation?.rejectedCount || 0,
     warnings,
     referenceSupport,
+    referenceDeliveryVerification,
     identityGuarantee: false,
     identityConsistency: 'not-guaranteed-by-provider',
     scope: 'provider-adapter',

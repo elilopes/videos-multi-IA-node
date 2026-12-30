@@ -206,6 +206,20 @@ export function createNativeOperatorExtensions({modelsRoot,invoke,ensureMaskSour
     const result=await invoke('composite_images',{baseImagePath:base,layers},signal);
     return {image:result};
    }
+  },
+  'frame.last_capture':{
+   category:'Frames',title:'Capture Last Frame for Continuity',
+   inputs:{path:{type:'string',required:true}},
+   outputs:['image'],outputTypes:{image:'object'},
+   execute:async({node,inputs={},signal})=>{
+    const p={...node?.inputs,...inputs};
+    const videoPath=safeModelPath?safeModelPath(modelsRoot,p.path):String(p.path||'');
+    if(!videoPath)throw fail('Caminho do vídeo é obrigatório para capturar o último frame.','CONTROL_VIDEO_INVALID');
+    const extracted=await invoke('extract_frames',{videoPath,startFrame:0,stride:1},signal);
+    const paths=Array.isArray(extracted?.framePaths)?extracted.framePaths:[];
+    if(!paths.length)throw fail('Nenhum frame foi extraído do vídeo para continuidade.','FRAME_SEQUENCE_INVALID');
+    return {image:{imagePath:paths[paths.length-1],sourceVideoPath:videoPath,frameCount:paths.length,kind:'last-frame'}};
+   }
   }
  };
  return nodes;

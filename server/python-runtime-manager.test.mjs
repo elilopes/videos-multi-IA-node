@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildPythonInstallPlan,isSupportedPythonVersion,selectPythonCandidate,buildPythonBootstrapPlan,normalizeAcceleratorInventory} from './python-runtime-manager.mjs';
+import {buildPythonInstallPlan,isSupportedPythonVersion,selectPythonCandidate,buildPythonBootstrapPlan,normalizeAcceleratorInventory,classifyWindowsRelease} from './python-runtime-manager.mjs';
 
 test('PyTorch index override is isolated to torch and torchvision installation',()=>{
  const plan=buildPythonInstallPlan({cacheDir:'/cache/pip',torchIndexUrl:'https://download.pytorch.org/whl/cu128',platform:'linux'});
@@ -51,8 +51,33 @@ test('Python bootstrap plan uses uv directly and has an explicit npx fallback',(
 test('Python runtime manager exposes one profile registry and profile execution API for native adapters',async()=>{
  const {createPythonRuntimeManager}=await import('./python-runtime-manager.mjs');
  const manager=createPythonRuntimeManager({projectRoot:process.cwd()});
- for(const method of ['provisionProfile','getProfile','runProfile','refreshProfile','listProfiles','syncUvProfile'])assert.equal(typeof manager[method],'function');
+ for(const method of ['provisionProfile','repairProfile','getProfile','runProfile','refreshProfile','listProfiles','syncUvProfile'])assert.equal(typeof manager[method],'function');
  assert.ok(manager.profilesRoot.includes('python-runtime'));
+});
+
+test('classifies Windows 11, Windows 10, experimental Windows 8/8.1 and unsupported legacy releases separately',()=>{
+ const win11=classifyWindowsRelease({platform:'win32',release:'10.0.22631'});
+ assert.equal(win11.tier,'windows-11');
+ assert.equal(win11.supported,true);
+ assert.equal(win11.experimental,false);
+
+ const win10=classifyWindowsRelease({platform:'win32',release:'10.0.19045'});
+ assert.equal(win10.tier,'windows-10');
+ assert.equal(win10.supported,true);
+ assert.equal(win10.wsl2Available,true);
+
+ const win81Blocked=classifyWindowsRelease({platform:'win32',release:'6.3.9600',allowExperimental:false});
+ assert.equal(win81Blocked.tier,'windows-8.1');
+ assert.equal(win81Blocked.experimental,true);
+ assert.equal(win81Blocked.supported,false);
+
+ const win81OptIn=classifyWindowsRelease({platform:'win32',release:'6.3.9600',allowExperimental:true});
+ assert.equal(win81OptIn.tier,'windows-8.1');
+ assert.equal(win81OptIn.supported,true);
+
+ const win7=classifyWindowsRelease({platform:'win32',release:'6.1.7601',allowExperimental:true});
+ assert.equal(win7.tier,'unsupported-legacy');
+ assert.equal(win7.supported,false);
 });
 
 test('normalizes vendor-neutral CUDA ROCm Intel XPU Apple MPS and DirectML inventories',()=>{

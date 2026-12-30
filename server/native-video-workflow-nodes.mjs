@@ -1,3 +1,5 @@
+import { validateLoRAAndComponentCompatibility } from './hardware-compatibility-matrix.mjs';
+
 /**
  * Native video timeline operators. They build a typed edit graph and delegate final
  * rendering to the existing MultiAI FFmpeg post-production service.
@@ -20,6 +22,8 @@ export function validateNativeArchitectureInputs({node,inputs={},edges=[],phase=
  if(inputs.mask||node?.inputs?.mask||inputs.maskPath||node?.inputs?.maskPath||inputs.conditioning?.mask||node?.inputs?.conditioning?.mask){if(!/wan-vace/.test(modelId)&&!(phase==='static'&&conditioningConnected))errors.push('Máscara de vídeo por frames requer o adaptador Wan VACE; esta arquitetura não declara entrada de máscara compatível.');}
  const controlVideo=inputs.controlVideo||node?.inputs?.controlVideo||inputs.conditioning?.controlVideo||node?.inputs?.conditioning?.controlVideo;const controlnet=inputs.controlnet||node?.inputs?.controlnet,motionAdapter=inputs.motionAdapter||node?.inputs?.motionAdapter,image=inputs.image||node?.inputs?.image||inputs.conditioning?.image||node?.inputs?.conditioning?.image;if(/wan-vace/.test(modelId)&&!controlVideo&&!(phase==='static'&&(connected('controlVideo')||conditioningConnected)))errors.push('Wan VACE exige um vídeo de controle conectado.');if(/animatediff-controlnet/.test(modelId)&&((!controlnet&&!(phase==='static'&&connected('controlnet')))||(!motionAdapter&&!(phase==='static'&&connected('motionAdapter')))||(!image&&!(phase==='static'&&(connected('image')||conditioningConnected)))))errors.push('AnimateDiff ControlNet exige ControlNet, Motion Adapter e imagem de controle.');
  if(controlVideo&&image&&(/^(?:cog|wan)/.test(modelId))&&!(phase==='static'&&conditioningConnected))errors.push('Este adaptador não combina imagem de referência e vídeo de controle na mesma chamada.');if(/animatediff-controlnet/.test(modelId)&&controlVideo&&!(phase==='static'&&conditioningConnected))errors.push('AnimateDiff ControlNet usa imagem de controle, não vídeo de controle.');
+ const componentCheck=validateLoRAAndComponentCompatibility({modelId,vaePath:inputs.vae?.vaePath||inputs.pipeline?.vaePath||node?.inputs?.vaePath||'',controlnetPath:controlnet?.controlnetPath||inputs.pipeline?.controlnetPath||node?.inputs?.controlnetPath||'',controlAdapter:controlnet?.adapter||inputs.pipeline?.controlAdapter||'',motionAdapterPath:motionAdapter?.motionAdapterPath||inputs.pipeline?.motionAdapterPath||node?.inputs?.motionAdapterPath||'',loras:inputs.pipeline?.loras||[]});
+ for(const issue of componentCheck.issues)errors.push(issue);
  const alignment=/ltx/i.test(modelId)?32:/cogvideo|wan|hunyuan/i.test(modelId)?16:8;
  for(const [key,value] of [['width',width],['height',height]])if(value!==undefined&&Number(value)%alignment!==0)errors.push(key+' deve ser múltiplo de '+alignment+' para '+(modelId||'o modelo selecionado')+'.');
  const temporal=/cogvideo|wan(?:21|22|2|[-_]|$)|hunyuan/i.test(modelId)?4:/ltx/i.test(modelId)?8:0;

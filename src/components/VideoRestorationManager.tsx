@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Download, RefreshCw, ShieldCheck, Wrench } from 'lucide-react';
+import AuthNoticeText from './AuthNoticeText';
 
 type Props={onNotice:(message:string)=>void};
 
@@ -43,7 +44,7 @@ export default function VideoRestorationManager({onNotice}:Props){
  return <section className="studio-panel">
   <div className="studio-panel-title"><Wrench/><div><h2>Gerenciador de restauração e inpainting de vídeo</h2><p>Diagnostica SAM 2, ProPainter e E2FGVI. A instalação usa repositórios oficiais e ambientes Python isolados por componente.</p></div><button className="secondary-button" onClick={()=>void refresh()} disabled={!!busy}><RefreshCw size={14}/> Atualizar</button></div>
   <div className="studio-footnote"><ShieldCheck size={15}/> O instalador não substitui PyTorch/CUDA existentes nem baixa checkpoints grandes sem autorização. O ambiente isolado herda os pacotes do Python local configurado em MULTIAI_PYTHON.</div>
-  {error&&<div className="studio-error"><AlertTriangle size={16}/><span>{error}</span></div>}
+  {error&&<div className="studio-error" role="alert"><AlertTriangle size={16}/><span><AuthNoticeText message={error}/></span></div>}
   <div className="studio-model-list">{(status?.models||[]).map((model:any)=><article className="studio-model-card" key={model.id} style={{padding:14,border:'1px solid var(--border-color, #444)',borderRadius:10,marginTop:12}}>
    <div style={{display:'flex',justifyContent:'space-between',gap:12,alignItems:'center'}}><strong>{model.label}</strong><span className={'studio-status '+(model.runtimeReady?'online':'offline')}>{model.runtimeReady?'Runtime pronto':model.sourceInstalled?'Parcial':'Não instalado'}</span></div>
    <p className="studio-muted">{model.notes}</p>

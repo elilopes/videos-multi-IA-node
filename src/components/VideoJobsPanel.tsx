@@ -123,6 +123,7 @@ export default function VideoJobsPanel({
   projectReferenceImage,
   characters = [],
   scenes = [],
+  externalMediaAction,
   onNotice,
   onRefresh,
 }: {
@@ -131,6 +132,7 @@ export default function VideoJobsPanel({
   projectReferenceImage?: string;
   characters?: Character[];
   scenes?: Scene[];
+  externalMediaAction?: { nonce: number; kind: 'image' | 'video'; url: string; label: string } | null;
   onNotice: (message: string) => void;
   onRefresh: () => Promise<void>;
 }) {
@@ -576,6 +578,56 @@ export default function VideoJobsPanel({
       return next;
     });
   };
+
+  useEffect(() => {
+    if (!externalMediaAction) return;
+    let cancelled = false;
+    const focusPanel = () => window.setTimeout(() => document.getElementById('video-generation-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+    if (externalMediaAction.kind === 'video') {
+      setTransitionMode(false);
+      setMode('video-to-video');
+      if (['veo', 'runway', 'openai', 'minimax', 'local'].includes(providerId)) {
+        setProviderId('kling');
+        setModel('kling-o1');
+      } else if (providerId === 'kling') {
+        setModel('kling-o1');
+      } else if (providerId === 'byteplus') {
+        setModel('seedance-1-5-pro');
+      }
+      setReferenceVideoUrl(externalMediaAction.url);
+      onNotice('Vídeo da biblioteca definido como referência: ' + externalMediaAction.label + '.');
+      focusPanel();
+      return () => { cancelled = true; };
+    }
+    setTransitionMode(false);
+    setMode('image-to-video');
+    if (providerId === 'runway') setModel('Gen-4 Turbo');
+    const applyDataUrl = (dataUrl: string) => {
+      if (cancelled || !dataUrl) return;
+      useQuickReference(dataUrl, externalMediaAction.label);
+      focusPanel();
+    };
+    if (externalMediaAction.url.startsWith('data:')) {
+      applyDataUrl(externalMediaAction.url);
+      return () => { cancelled = true; };
+    }
+    void fetch(externalMediaAction.url, { credentials: 'same-origin' })
+      .then(async response => {
+        if (!response.ok) throw new Error('Não foi possível carregar a imagem da biblioteca.');
+        const blob = await response.blob();
+        return new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('Falha ao ler a imagem da biblioteca.'));
+          reader.readAsDataURL(blob);
+        });
+      })
+      .then(applyDataUrl)
+      .catch(error => {
+        if (!cancelled) onNotice(error instanceof Error ? error.message : 'Falha ao carregar imagem da biblioteca.');
+      });
+    return () => { cancelled = true; };
+  }, [externalMediaAction?.nonce]);
 
   const saveDraft = async () => {
     const title = draftTitle.trim() || prompt.trim().slice(0, 48) || 'Novo vídeo do projeto';

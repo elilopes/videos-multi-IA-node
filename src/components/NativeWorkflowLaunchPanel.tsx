@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, AlertTriangle, Play, RefreshCw, Square } from 'lucide-react';
 import type { Scene } from '../lib/types';
+import AuthNoticeText, { BACKEND_AUTH_REQUIRED_MESSAGE, isBackendAuthMessage } from './AuthNoticeText';
 
 type Workflow={id:string;projectId?:string;name:string;nodes:Array<{id:string;type:string;status?:string;executable?:boolean}>;edges:any[];outputs:any[]};
 type Job={id:string;workflowId?:string|null;projectId?:string;status:string;createdAt:string;updatedAt:string;resultUrl?:string;resultAssetId?:string;error?:string|null};
@@ -15,12 +16,11 @@ class RequestError extends Error{
   this.isAuthError=isAuthError;
  }
 }
-const isAuthMessage=(text:string)=>/sessão expirada|não autenticada|autenticação necessária|faça a autenticação/i.test(text);
 const buildError=(status:number,rawBody:string,parsed:Record<string,unknown>,endpoint:string)=>{
  const serverMessage=typeof parsed.error==='string'&&parsed.error.trim()?parsed.error.trim():typeof parsed.message==='string'&&parsed.message.trim()?parsed.message.trim():'';
  const isEmptyOrHtml=!rawBody.trim()||/^\s*<!doctype|^\s*<html/i.test(rawBody);
- if(status===401||status===403||isAuthMessage(serverMessage)){
-  return new RequestError('Sessão expirada ou não autenticada, faça a autenticação aqui.',status,true);
+ if(status===401||status===403||isBackendAuthMessage(serverMessage)){
+  return new RequestError(BACKEND_AUTH_REQUIRED_MESSAGE,status,true);
  }
  if((status===500||status===502||status===503||status===504)&&isEmptyOrHtml){
   return new RequestError('Não foi possível conectar ao serviço local de execução nativa (HTTP '+status+'). O servidor backend do Multi-AI (porta 8787) parece estar desligado ou inacessível neste ambiente. Inicie o aplicativo completo com "npm start" para ativar a fila nativa e clique em "Atualizar".',status,false);
@@ -40,7 +40,7 @@ const toErrorState=(error:unknown):{message:string;isAuth:boolean}=>{
  if(error instanceof RequestError)return {message:error.message,isAuth:error.isAuthError};
  if(error instanceof TypeError)return {message:'Falha de conexão com o servidor local. Verifique se o backend está em execução e tente novamente.',isAuth:false};
  const text=error instanceof Error&&error.message?error.message:String(error);
- if(isAuthMessage(text))return {message:'Sessão expirada ou não autenticada, faça a autenticação aqui.',isAuth:true};
+ if(isBackendAuthMessage(text))return {message:BACKEND_AUTH_REQUIRED_MESSAGE,isAuth:true};
  return {message:text,isAuth:false};
 };
 const request=async<T,>(url:string,init:RequestInit={}):Promise<T>=>{
@@ -71,7 +71,7 @@ export default function NativeWorkflowLaunchPanel({projectId,scenes,onNotice,onO
  const active=jobs.filter(job=>['queued','running','submitting','cancelling'].includes(job.status));
  return <section className="studio-panel studio-native-launch">
   <div className="studio-panel-title"><Activity/><div><h3>Execução nativa MultiAI</h3><p>Workflows salvos no projeto são executados pela engine nativa MultiAI.</p></div></div>
-  {error&&<div className="studio-error" role="alert"><AlertTriangle size={16}/><span>{authError&&onOpenAuth?<>Sessão expirada ou não autenticada, <button type="button" className="studio-error-link" onClick={onOpenAuth}>faça a autenticação aqui.</button></>:error}</span></div>}
+  {error&&<div className="studio-error" role="alert"><AlertTriangle size={16}/><span><AuthNoticeText message={authError?BACKEND_AUTH_REQUIRED_MESSAGE:error} onOpenAuth={onOpenAuth}/></span></div>}
   <div className="studio-actions"><label>Workflow<select value={workflowId} onChange={event=>setWorkflowId(event.target.value)}><option value="">Selecione…</option>{workflows.map(item=><option key={item.id} value={item.id}>{item.name} · {item.nodes.length} nós</option>)}</select></label><button className="secondary-button" onClick={()=>void refresh().catch(applyError)}><RefreshCw size={14}/> Atualizar</button></div>
   <div className="studio-actions"><label>Cena<select value={sceneId} onChange={event=>setSceneId(event.target.value)}><option value="">Selecione…</option>{scenes.map(item=><option key={item.id} value={item.id}>{item.title}</option>)}</select></label></div>
   <label>Prompt<textarea rows={3} value={prompt} onChange={event=>setPrompt(event.target.value)} placeholder="Descreva o vídeo que deseja gerar…"/></label>

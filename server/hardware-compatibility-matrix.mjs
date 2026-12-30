@@ -573,3 +573,142 @@ export function buildCompatibilityReport({ platform = process.platform, arch = p
   };
 }
 
+export function recommendMemoryExecutionPlan({
+  modelId,
+  freeVramBytes = null,
+  freeRamBytes = null,
+  weightsBytes = null,
+  device = 'cpu',
+  platform = process.platform,
+  bitsandbytesAvailable = false,
+} = {}) {
+  const spec = getModelCompatibility(modelId);
+  const dev = String(device || 'cpu').toLowerCase().split(':')[0];
+  const offloadModes = spec?.offloadModes || ['none'];
+  const quantizations = spec?.quantizations || ['none'];
+  const dtypes = spec?.dtypes || ['float32'];
+  const pickOffload = preferred => {
+    for (const candidate of preferred) {
+      if (offloadModes.includes(candidate)) return candidate;
+    }
+    return offloadModes[0] || 'none';
+  };
+  let dtype = dev === 'cpu' ? (dtypes.includes('float32') ? 'float32' : dtypes[0]) : (dtypes.includes('bfloat16') ? 'bfloat16' : dtypes[0]);
+  if (dev === 'directml' || dev === 'mps') {
+    dtype = dtypes.includes('float16') ? 'float16' : dtype;
+  }
+  const vram = Number.isFinite(Number(freeVramBytes)) && Number(freeVramBytes) > 0 ? Number(freeVramBytes) : null;
+  const ram = Number.isFinite(Number(freeRamBytes)) && Number(freeRamBytes) > 0 ? Number(freeRamBytes) : null;
+  const weights = Number.isFinite(Number(weightsBytes)) && Number(weightsBytes) > 0 ? Number(weightsBytes) : null;
+
+  let offload = 'none';
+  let quantization = 'none';
+  let maxConcurrent = 1;
+  const notes = [];
+
+  if (dev === 'cpu') {
+    offload = pickOffload(['none']);
+    notes.push('CPU executa em FP32 sem offload GPU nem bitsandbytes.');
+  } else if (vram !== null && weights !== null) {
+    const headroomFactor = 1.45;
+    if (vram >= weights * headroomFactor) {
+      offload = pickOffload(['none', 'model']);
+      maxConcurrent = Math.max(1, Math.min(4, Math.floor(vram / (weights * headroomFactor))));
+      notes.push('VRAM livre comporta o modelo com folga.');
+    } else if (vram >= weights * 0.75) {
+      offload = pickOffload(['model', 'sequential', 'none']);
+      if (dev === 'cuda' && platform === 'linux' && bitsandbytesAvailable && quantizations.includes('int8')) {
+        quantization = 'int8';
+      }
+      notes.push('VRAM ajustada: offload de modelo recomendado para evitar OOM.');
+    } else {
+      offload = pickOffload(['sequential', 'model', 'none']);
+      if (dev === 'cuda' && platform === 'linux' && bitsandbytesAvailable) {
+        if (quantizations.includes('int4')) quantization = 'int4';
+        else if (quantizations.includes('int8')) quantization = 'int8';
+      }
+      notes.push('VRAM reduzida em relação aos pesos: offload sequencial e/ou quantização recomendados.');
+    }
+  } else {
+    offload = pickOffload(['model', 'sequential', 'none']);
+    notes.push('Sem medição exata de VRAM/pesos: offload conservador selecionado.');
+  }
+
+  if (ram !== null && weights !== null && offload !== 'none' && ram < weights * 1.2) {
+    notes.push('RAM do sistema próxima ao tamanho dos pesos; evite manter modelos adicionais em cache simultâneo.');
+  }
+
+  return {
+    modelId: String(modelId || ''),
+    knownModel: Boolean(spec),
+    device: dev,
+    dtype,
+    offload,
+    quantization,
+    maxConcurrent,
+    notes,
+  };
+}
+
+const inferArtifactFamilyHint = value => {
+  const raw = String(value || '').toLowerCase();
+  if (!raw) return null;
+  if (/cogvideo|cog2|cog5|cog15/.test(raw)) return 'cogvideox';
+  if (/wan-?vace|wan2[12]|wan[-_]/.test(raw)) return 'wan';
+  if (/hunyuan/.test(raw)) return 'hunyuan';
+  if (/ltx/.test(raw)) return 'ltx';
+  if (/animatediff|sd15|sd_1\.5|stable-diffusion-v1-5/.test(raw)) return 'animatediff';
+  if (/svd|stable-video/.test(raw)) return 'svd';
+  return null;
+};
+
+export function validateLoRAAndComponentCompatibility({
+  modelId = '',
+  vaePath = '',
+  controlnetPath = '',
+  controlAdapter = '',
+  motionAdapterPath = '',
+  loras = [],
+} = {}) {
+  const spec = getModelCompatibility(modelId);
+  const modelFamily = spec?.family || inferArtifactFamilyHint(modelId);
+  const issues = [];
+  const warnings = [];
+
+  if (motionAdapterPath) {
+    const adapterHint = inferArtifactFamilyHint(motionAdapterPath);
+    if (modelFamily && !['animatediff', 'onlyflow', 'sd15'].includes(modelFamily)) {
+      issues.push(`MotionAdapter é compatível com pipelines AnimateDiff/SD1.5, não com ${modelId || modelFamily}.`);
+    } else if (adapterHint && modelFamily && adapterHint !== modelFamily) {
+      issues.push(`MotionAdapter (${adapterHint}) diverge da arquitetura (${modelFamily}).`);
+    }
+  }
+
+  if (controlnetPath || controlAdapter) {
+    if (controlAdapter && controlAdapter !== 'animatediff-controlnet' && spec?.controlAdapter && controlAdapter !== spec.controlAdapter) {
+      issues.push(`Control adapter ${controlAdapter} não corresponde ao adaptador suportado por ${modelId} (${spec.controlAdapter}).`);
+    }
+    const cnHint = inferArtifactFamilyHint(controlnetPath);
+    if (cnHint && modelFamily && cnHint !== modelFamily) {
+      issues.push(`ControlNet (${cnHint}) incompatível com a arquitetura base (${modelFamily}).`);
+    }
+  }
+
+  if (vaePath) {
+    const vaeHint = inferArtifactFamilyHint(vaePath);
+    if (vaeHint && modelFamily && vaeHint !== modelFamily) {
+      issues.push(`VAE (${vaeHint}) não pertence à arquitetura ${modelFamily}.`);
+    }
+  }
+
+  for (const item of Array.isArray(loras) ? loras : []) {
+    const loraHint = inferArtifactFamilyHint(item?.path || item?.name || '');
+    if (loraHint && modelFamily && loraHint !== modelFamily) {
+      warnings.push(`LoRA "${item?.name || item?.path}" indica família ${loraHint}, diferente do checkpoint (${modelFamily}).`);
+    }
+  }
+
+  return { compatible: issues.length === 0, modelFamily, issues, warnings };
+}
+
+

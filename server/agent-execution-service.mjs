@@ -60,17 +60,18 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
    execution.messages.push(createProviderToolResult(protocol(execution.providerId),{id:call.callId,name:toolName},payload,{isError}));
   }
  }
- async function tryAutoReconcileExecution(execution){
+ async function tryAutoReconcileExecution(execution,crashedWhileExecuting=new Set()){
   if(execution.status!=='interrupted')return 0;
   let count=0;
   for(const call of execution.calls||[]){
    if(call.status!=='uncertain')continue;
-   if(typeof inspectCall!=='function')continue;
-   let inspection=null;
-   try{inspection=await Promise.resolve(inspectCall({execution:publicExecution(execution),call:clone(call)}));}catch{inspection=null;}
-   if(!inspection)continue;
    const tool=registry.get(call.toolId);
-   if(['completed','accepted'].includes(inspection.status)&&record(inspection.result)&&JSON.stringify(inspection.result).length<=256*1024){
+   let inspection=null;
+   if(typeof inspectCall==='function'){
+    try{inspection=await Promise.resolve(inspectCall({execution:publicExecution(execution),call:clone(call)}));}catch{inspection=null;}
+   }
+   const crashedReadOnly=!inspection&&crashedWhileExecuting.has(execution.id+':'+call.callId)&&tool&&!tool.approvalRequired;
+   if(inspection&&['completed','accepted'].includes(inspection.status)&&record(inspection.result)&&JSON.stringify(inspection.result).length<=256*1024){
     const note='Reconciliado automaticamente com estado autoritativo ('+inspection.status+').';
     call.reconciliation={decision:'confirm_completed',note,decidedBy:'system-auto-recovery',decidedAt:now()};
     call.status='completed';
@@ -78,14 +79,14 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
     call.error=null;
     call.updatedAt=now();
     count++;
-   }else if(['failed','cancelled'].includes(inspection.status)&&(inspection.job||inspection.authoritative===true)){
+   }else if(inspection&&['failed','cancelled'].includes(inspection.status)&&(inspection.job||inspection.authoritative===true)){
     const note='Estado autoritativo observado no orquestrador: '+inspection.status+'.';
     call.reconciliation={decision:'confirm_failed',note,decidedBy:'system-auto-recovery',decidedAt:now()};
     call.status='failed';
     call.error=safeError(inspection.message||'Execução autoritativa terminou sem sucesso.');
     call.updatedAt=now();
     count++;
-   }else if(inspection.status==='safe_retry'&&inspection.retryable===true&&(!tool||!tool.approvalRequired)){
+   }else if(((inspection&&inspection.status==='safe_retry'&&inspection.retryable===true)||crashedReadOnly)&&(!tool||!tool.approvalRequired)){
     const note='Operação somente leitura interrompida antes de concluir; liberada para repetição segura.';
     call.reconciliation={decision:'confirm_not_executed',note,decidedBy:'system-auto-recovery',decidedAt:now()};
     call.status='not_executed';
@@ -139,7 +140,7 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
    if(signal.aborted){execution.status='cancelled';execution.resumable=false;execution.updatedAt=now();await save();return get(execution.id);}
    if(Date.now()-started>maxRuntimeMs){execution.status='failed';execution.error='Agent execution time limit exceeded.';execution.updatedAt=now();await save();return get(execution.id);}
    if(JSON.stringify(execution.messages).length>1024*1024){execution.status='failed';execution.error='Agent conversation context exceeded 1 MiB.';execution.updatedAt=now();await save();return get(execution.id);}
-   execution.rounds=round+1;execution.resumable=false;await save();
+   execution.rounds=round+1;execution.checkpointRound=execution.rounds;execution.stateSnapshot={rounds:execution.rounds,totalCalls:execution.totalCalls,callsCount:(execution.calls||[]).length,updatedAt:now()};execution.resumable=false;await save();
    if(signal.aborted){execution.status='cancelled';execution.resumable=false;execution.updatedAt=now();await save();return get(execution.id);}
    const definitions=definitionsFor(execution);
    let parsed;
@@ -182,15 +183,20 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
   }
   execution.status='failed';execution.resumable=false;execution.error='Agent round limit exceeded.';execution.updatedAt=now();await save();return get(execution.id);
  }
- async function resume(id,actorId){
+ async function resume(id,actorId,options={}){
   const execution=state.executions[id];
   if(!execution)throw fail('Execution not found.',404);
   if(String(actorId)!==execution.actorId)throw fail('Execution actor mismatch.',403);
-  if(execution.status==='cancelled')throw fail('Cancelled executions cannot be resumed.',409);
+  if(execution.status==='cancelled'&&options?.allowCancelled!==true)throw fail('Cancelled executions cannot be resumed.',409);
   if(execution.status==='completed')throw fail('Execution is already completed.',409);
   if(['running','pending_approval'].includes(execution.status))throw fail('Execution cannot be resumed in status '+execution.status+'.',409);
   if((execution.calls||[]).some(item=>item.status==='uncertain'))throw fail('Uncertain operations must be reconciled before resuming.',409);
   if((execution.pendingCalls||[]).some(item=>item.approvalId))throw fail('Pending approvals must be decided before resuming.',409);
+  if(execution.status==='cancelled'){
+   execution.resumedFromCancelledAt=now();
+   execution.cancelledPendingCalls=[];
+   execution.resumableAfterCancel=false;
+  }
   ensureToolResultsInMessages(execution);
   execution.status='running';execution.resumable=false;execution.error=null;execution.updatedAt=now();
   const controller=new AbortController();controllers.set(execution.id,controller);
@@ -202,11 +208,12 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
   catch(error){if(error.code!=='ENOENT')throw new Error('Agent execution recovery failed: '+safeError(error));}
   let autoReconciled=0;
   const resumableIds=[];
+  const crashedWhileExecuting=new Set();
   for(const execution of Object.values(state.executions)){
    if(execution.status==='running'){execution.status='interrupted';execution.updatedAt=now();execution.error='Process restarted; resume requires an explicit recovery decision.';}
-   for(const call of execution.calls||[])if(call.status==='executing'){call.status='uncertain';call.error='Process restarted while tool outcome was unknown.';call.updatedAt=now();}
+   for(const call of execution.calls||[])if(call.status==='executing'){call.status='uncertain';call.error='Process restarted while tool outcome was unknown.';call.updatedAt=now();crashedWhileExecuting.add(execution.id+':'+call.callId);}
    if(execution.status==='interrupted'){
-    if(autoReconcile)autoReconciled+=await tryAutoReconcileExecution(execution);
+    if(autoReconcile)autoReconciled+=await tryAutoReconcileExecution(execution,crashedWhileExecuting);
     const hasUncertain=(execution.calls||[]).some(item=>item.status==='uncertain');
     const hasPendingApproval=(execution.pendingCalls||[]).some(item=>item.approvalId);
     execution.resumable=!hasUncertain&&!hasPendingApproval;
@@ -317,7 +324,8 @@ export function createAgentExecutionService({filePath,adapter,tools,authorize,in
   if(String(actorId)!==execution.actorId)throw fail('Execution actor mismatch.',403);
   if(['completed','failed','cancelled'].includes(execution.status))return get(id);
   controllers.get(id)?.abort();
-  execution.status='cancelled';execution.resumable=false;execution.updatedAt=now();execution.pendingCalls=[];
+  execution.cancelledPendingCalls=clone(execution.pendingCalls||[]);
+  execution.status='cancelled';execution.resumable=false;execution.resumableAfterCancel=!(execution.calls||[]).some(item=>item.status==='uncertain');execution.updatedAt=now();execution.pendingCalls=[];
   for(const approval of Object.values(state.approvals))if(approval.executionId===id&&approval.status==='pending'){approval.status='cancelled';approval.updatedAt=now();}
   await save();return get(id);
  }

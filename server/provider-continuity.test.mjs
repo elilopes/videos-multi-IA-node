@@ -98,6 +98,8 @@ test('applies image references even when textual appendix is empty and drops inv
  },{promptAppendix:'',characters:[],referenceImages:{characters:[{characterId:'c1',dataUrl:image}],environment:[]}});
  assert.equal(out.continuityReport.applied,true);
  assert.equal(out.continuityReport.referenceImagesApplied,1);
+ assert.equal(out.continuityReport.referenceDeliveryVerification.verified,true);
+ assert.equal(out.continuityReport.referenceDeliveryVerification.deliveredTo.referenceImagesCount,1);
  assert.ok(out.continuityReport.warnings.some(w=>/inválido/i.test(w)));
 });
 

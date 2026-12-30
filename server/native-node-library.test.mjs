@@ -164,3 +164,24 @@ test('scheduler validator resolves registered short model IDs and normalizes Cog
  assert.deepEqual(node.execute({inputs:{modelId:'wan-vace',scheduler:'flowmatch_euler'}}).sampling,{modelId:'wan-vace',scheduler:'flowmatch_euler',validated:true});
  assert.throws(()=>node.execute({inputs:{modelId:'cog2',scheduler:'euler'}}),error=>error.code==='SCHEDULER_INCOMPATIBLE');
 });
+
+test('frame.last_capture extracts the final frame for scene continuity and compatibility planners guard VRAM/components',async()=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-last-cap-'));
+ try{
+  const video=path.join(dir,'scene.mp4');await writeFile(video,'mp4');
+  const library=createNativeNodeLibrary({modelsRoot:dir,pythonRuntime:{invoke:async()=>({framePaths:['/tmp/f0.png','/tmp/f-last.png'],count:2})}});
+  const out=await library.nodeTypes['frame.last_capture'].execute({node:{inputs:{path:'scene.mp4'}}});
+  assert.equal(out.image.imagePath,'/tmp/f-last.png');
+  assert.equal(out.image.kind,'last-frame');
+
+  const {recommendMemoryExecutionPlan,validateLoRAAndComponentCompatibility}=await import('./hardware-compatibility-matrix.mjs');
+  const lowVram=recommendMemoryExecutionPlan({modelId:'cog5',device:'cuda',platform:'linux',freeVramBytes:8*1024**3,weightsBytes:14*1024**3,bitsandbytesAvailable:true});
+  assert.equal(lowVram.offload,'sequential');
+  assert.equal(lowVram.quantization,'int4');
+  const dml=recommendMemoryExecutionPlan({modelId:'cog2',device:'directml',platform:'win32',freeVramBytes:8*1024**3,weightsBytes:6*1024**3,bitsandbytesAvailable:false});
+  assert.equal(dml.quantization,'none');
+  const mismatch=validateLoRAAndComponentCompatibility({modelId:'cog5',vaePath:'/models/wan21/vae',motionAdapterPath:'/models/animatediff'});
+  assert.equal(mismatch.compatible,false);
+  assert.ok(mismatch.issues.length>=2);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});

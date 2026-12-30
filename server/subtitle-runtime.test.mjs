@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createSubtitleRuntime } from './subtitle-runtime.mjs';
 
 test('subtitle catalog exposes selectable Whisper sizes and subtitle formats',()=>{
@@ -42,7 +43,7 @@ test('subtitle transcribe script --probe and generic GPU CPU int8 fallback work 
  const { execFile } = await import('node:child_process');
  const { promisify } = await import('node:util');
  const execFileAsync = promisify(execFile);
- const scriptPath = new URL('./subtitle-transcribe.py', import.meta.url).pathname;
+ const scriptPath = fileURLToPath(new URL('./subtitle-transcribe.py', import.meta.url));
  const py = process.platform === 'win32' ? 'python' : 'python3';
  const probeOut = await execFileAsync(py, [scriptPath, '--probe']);
  const probe = JSON.parse(probeOut.stdout.trim());

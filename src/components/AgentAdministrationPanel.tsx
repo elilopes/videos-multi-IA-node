@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { RefreshCw, Save, Plus, Trash2, ShieldCheck, AlertTriangle, CheckCircle2, Play, RotateCcw } from 'lucide-react';
 import type { Project } from '../lib/types';
+import AuthNoticeText from './AuthNoticeText';
 
 type AgentTool={id:string;name:string;description:string;permission:string;approvalRequired:boolean};
 type AgentProfile={id:string;name:string;enabled:boolean;toolIds:string[];permissions:string[];actorIds:string[];projectAccess:Record<string,boolean>;createdAt:string;updatedAt:string};
 type UncertainOperation={executionId:string;actorId:string;agentId:string;projectId:string;executionStatus:string;callId:string;toolId:string;name:string;args:Record<string,unknown>;error?:string|null;inspection?:{status:string;result?:Record<string,unknown>;message?:string}};
 type PendingCall={callId:string;toolId:string;name?:string;args?:Record<string,unknown>;approvalId?:string|null;approvalGranted?:boolean};
-type Execution={id:string;agentId?:string;projectId?:string;status:string;resumable?:boolean;providerId:string;model:string;finalAnswer?:string;error?:string;rounds:number;totalCalls:number;createdAt?:string;updatedAt?:string;pendingCalls?:PendingCall[];calls:Array<{callId:string;toolId:string;status:string;args?:Record<string,unknown>;result?:Record<string,unknown>;error?:string|null;approvalGranted?:boolean}>};
+type Execution={id:string;agentId?:string;projectId?:string;status:string;resumable?:boolean;resumableAfterCancel?:boolean;checkpointRound?:number;resumedFromCancelledAt?:string;providerId:string;model:string;finalAnswer?:string;error?:string;rounds:number;totalCalls:number;createdAt?:string;updatedAt?:string;pendingCalls?:PendingCall[];calls:Array<{callId:string;toolId:string;status:string;args?:Record<string,unknown>;result?:Record<string,unknown>;error?:string|null;approvalGranted?:boolean}>};
 type ConsistencyReport={ok:boolean;projectId:string;checkedAt:string;storage:{totalObjects:number;totalBytes:number;missingBinaries:number;sizeMismatches:number;orphanedObjects:number};media:{totalRecords:number;referencedObjects:number;brokenStorageRefs:number};references:{characters:number;scenes:number;videos:number;danglingReferences:number};vectorIndex:{available:boolean;totalProjectRecords:number;indexedEntries:number;model:string|null};issueCount:number;errorCount:number;warningCount:number;issues:Array<{severity:'error'|'warning';category:string;code:string;message:string}>};
 const panelStyle:CSSProperties={background:'var(--panel, #171a22)',border:'1px solid var(--border, #303541)',borderRadius:12,padding:18,marginBottom:16};
 const fieldStyle:React.CSSProperties={width:'100%',padding:'9px 11px',borderRadius:8,border:'1px solid var(--border, #424856)',background:'var(--input, #10131a)',color:'inherit'};
@@ -111,13 +112,13 @@ export default function AgentAdministrationPanel({projects,onNotice}:{projects:P
   }catch(error){onNotice('Falha ao cancelar execução: '+errorText(error));}
   finally{setBusyApprovalId('');}
  };
- const resumeExecution=async(executionId:string)=>{
+ const resumeExecution=async(executionId:string,allowCancelled=false)=>{
   setBusyApprovalId('resume:'+executionId);
   try{
-   const result=await api<{execution:Execution}>('/api/agents/executions/'+encodeURIComponent(executionId)+'/resume',{method:'POST'});
+   const result=await api<{execution:Execution}>('/api/agents/executions/'+encodeURIComponent(executionId)+'/resume',{method:'POST',body:JSON.stringify({allowCancelled})});
    setExecutions(current=>[result.execution,...current.filter(item=>item.id!==result.execution.id)]);
    if(execution?.id===result.execution.id)setExecution(result.execution);
-   onNotice('Execução retomada: '+result.execution.status+'.');
+   onNotice(allowCancelled?'Execução cancelada retomada com autorização: '+result.execution.status+'.':'Execução retomada: '+result.execution.status+'.');
    await refresh(true);
   }catch(error){onNotice('Falha ao retomar execução: '+errorText(error));}
   finally{setBusyApprovalId('');}
@@ -247,8 +248,9 @@ export default function AgentAdministrationPanel({projects,onNotice}:{projects:P
     <label style={{fontSize:12}}>Provedor<select style={{...fieldStyle,display:'block',marginTop:5}} value={providerId} onChange={event=>{setProviderId(event.target.value);setModel(event.target.value==='openai'?'gpt-4o-mini':event.target.value==='gemini'?'gemini-2.5-flash':event.target.value==='claude'?'claude-3-5-haiku-latest':'');}}>{[['openai','OpenAI'],['gemini','Gemini'],['claude','Claude'],['openai-compatible','OpenAI-compatible'],['local','LLM local']].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
     <label style={{fontSize:12}}>Modelo<input style={{...fieldStyle,display:'block',marginTop:5}} value={model} onChange={event=>setModel(event.target.value)} placeholder="Identificador exato do modelo"/></label>
    </div>
-   <button type="button" style={{...buttonStyle,marginTop:12}} disabled={testing||!testProject||!model.trim()} onClick={()=>void runProviderTest()}><Play size={15}/>{testing?'Executando chamada real…':'Executar teste real'}</button>
-   {testError&&<p role="alert" style={{color:'#e58d80',fontSize:13}}>{testError}</p>}
+   <div style={{fontSize:12,opacity:.78,marginTop:8}}>Permissão necessária: <code>project:read</code> (perfil selecionado: <strong>{testProfile}</strong> · {profiles.find(p=>p.id===testProfile)?.permissions.join(', ')||'padrão'}).</div>
+   <button type="button" style={{...buttonStyle,marginTop:10}} disabled={testing||!testProject||!model.trim()} onClick={()=>void runProviderTest()}><Play size={15}/>{testing?'Executando chamada real…':'Executar teste real'}</button>
+   {testError&&<p role="alert" style={{color:'#e58d80',fontSize:13}}><AuthNoticeText message={testError}/></p>}
    {execution&&<div style={{marginTop:14,padding:12,borderRadius:9,border:'1px solid var(--border, #303541)'}}><div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}><strong>Resultado: {execution.status}</strong><span style={{fontSize:12,opacity:.7}}>{execution.providerId} · {execution.model}</span></div>{execution.error&&<p style={{color:'#e58d80'}}>{execution.error}</p>}<p style={{fontSize:12}}>Chamadas de ferramenta: {execution.totalCalls} · Rodadas: {execution.rounds}</p>{execution.calls?.map(call=><details key={call.callId} open style={{fontSize:12,margin:'6px 0'}}><summary style={{cursor:'pointer'}}><strong>{call.toolId}</strong>: {call.status}{call.approvalGranted?' · aprovado':''}{call.error?' · '+call.error:''}</summary>{call.args&&<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',fontSize:11,opacity:.8,margin:'4px 0'}}>Argumentos: {JSON.stringify(call.args,null,2).slice(0,800)}</pre>}{call.result&&<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',fontSize:11,opacity:.9,margin:'4px 0'}}>Resultado: {JSON.stringify(call.result,null,2).slice(0,1200)}</pre>}</details>)}{execution.finalAnswer&&<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',fontSize:12}}>{execution.finalAnswer}</pre>}{execution.status==='pending_approval'&&<p style={{fontSize:12,color:'#e4a45c'}}>O provedor solicitou aprovação. Verifique a fila de aprovações antes de prosseguir.</p>}</div>}
   </section>
    <section style={panelStyle}>
@@ -257,13 +259,15 @@ export default function AgentAdministrationPanel({projects,onNotice}:{projects:P
     const hasUncertainCalls=(item.calls||[]).some(call=>call.status==='uncertain');
     const hasPendingApproval=(item.pendingCalls||[]).some(call=>Boolean(call.approvalId));
     const canResume=item.status==='interrupted'&&!hasUncertainCalls&&!hasPendingApproval;
+    const canResumeCancelled=item.status==='cancelled'&&!hasUncertainCalls;
     const canCancel=['running','pending_approval','interrupted'].includes(item.status);
     return <article key={item.id} style={{border:'1px solid var(--border, #303541)',borderRadius:10,padding:12,marginTop:10}}>
      <div style={{display:'flex',justifyContent:'space-between',gap:10,flexWrap:'wrap',alignItems:'center'}}><strong>{item.status} · {item.providerId}/{item.model}</strong><small style={{opacity:.7}}>{item.createdAt?new Date(item.createdAt).toLocaleString('pt-BR'):item.id.slice(0,8)}</small></div>
-     <p style={{fontSize:12,opacity:.78,margin:'6px 0'}}>Projeto: {item.projectId?projectLabel(item.projectId):'—'} · Agente: {item.agentId||'default'} · Rodadas: {item.rounds} · Chamadas: {item.totalCalls}</p>
+     <p style={{fontSize:12,opacity:.78,margin:'6px 0'}}>Projeto: {item.projectId?projectLabel(item.projectId):'—'} · Agente: {item.agentId||'default'} · Rodadas: {item.rounds} · Chamadas: {item.totalCalls}{item.checkpointRound?` · Checkpoint R${item.checkpointRound}`:''}</p>
      {item.error&&<p style={{fontSize:12,color:'#e58d80',margin:'4px 0'}}>{item.error}</p>}
-     {(canResume||canCancel)&&<div style={{display:'flex',gap:8,flexWrap:'wrap',margin:'8px 0'}}>
-      {canResume&&<button type="button" className="primary-button" disabled={busyApprovalId==='resume:'+item.id} onClick={()=>void resumeExecution(item.id)}><Play size={14}/>{busyApprovalId==='resume:'+item.id?'Retomando…':'Retomar execução'}</button>}
+     {(canResume||canResumeCancelled||canCancel)&&<div style={{display:'flex',gap:8,flexWrap:'wrap',margin:'8px 0'}}>
+      {canResume&&<button type="button" className="primary-button" disabled={busyApprovalId==='resume:'+item.id} onClick={()=>void resumeExecution(item.id,false)}><Play size={14}/>{busyApprovalId==='resume:'+item.id?'Retomando…':'Retomar execução'}</button>}
+      {canResumeCancelled&&<button type="button" style={buttonStyle} disabled={busyApprovalId==='resume:'+item.id} onClick={()=>void resumeExecution(item.id,true)}><RotateCcw size={14}/>{busyApprovalId==='resume:'+item.id?'Retomando…':'Retomar após cancelamento'}</button>}
       {canCancel&&<button type="button" style={buttonStyle} disabled={busyApprovalId==='cancel:'+item.id} onClick={()=>void cancelExecution(item.id)}>{busyApprovalId==='cancel:'+item.id?'Cancelando…':'Cancelar execução'}</button>}
      </div>}
      {Boolean(item.calls?.length)&&<details><summary style={{cursor:'pointer',fontSize:12}}>Chamadas de ferramentas ({item.calls.length})</summary><ul style={{fontSize:12,margin:'6px 0',paddingLeft:18}}>{item.calls.map(call=><li key={call.callId} style={{marginBottom:6}}><strong>{call.toolId}</strong> · {call.status}{call.approvalGranted?' · aprovado':''}{call.error?' · '+call.error:''}{call.result&&<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',fontSize:11,opacity:.82,margin:'4px 0'}}>{JSON.stringify(call.result,null,2).slice(0,1200)}</pre>}</li>)}</ul></details>}

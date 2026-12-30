@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createTransformersRuntime } from './transformers-runtime.mjs';
 
 test('registers, inventories and validates local Transformers checkpoints', async () => {
@@ -89,7 +90,7 @@ test('transformers worker resolves generic/integrated GPUs (rocm, xpu, mps, dire
   const { execFile } = await import('node:child_process');
   const { promisify } = await import('node:util');
   const execFileAsync = promisify(execFile);
-  const workerPath = new URL('./python/transformers_llm_worker.py', import.meta.url).pathname;
+  const workerPath = fileURLToPath(new URL('./python/transformers_llm_worker.py', import.meta.url));
   const py = [
     'import ast, json, types, sys',
     `src = open(${JSON.stringify(workerPath)}, encoding='utf-8').read()`,

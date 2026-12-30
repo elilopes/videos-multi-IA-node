@@ -1175,8 +1175,10 @@ server.headersTimeout = 60 * 1000;
       if (!authenticated(req)) return send(res, 401, { error: 'Sessão administrativa necessária.' });
       const current = agentExecutionService.get(agentExecutionMatch[1]);
       if (!current || (current.projectId && !projectData.projectIds().includes(current.projectId))) return send(res, 404, { error: 'Execução não encontrada.' });
-      try { return send(res, 200, { execution: await agentExecutionService.resume(agentExecutionMatch[1], 'admin-session') }); }
-      catch (error) { return send(res, error.status || 409, { error: error.message || 'Não foi possível retomar a execução.' }); }
+      try {
+        const input = await bodyJson(req, 4096).catch(() => ({}));
+        return send(res, 200, { execution: await agentExecutionService.resume(agentExecutionMatch[1], 'admin-session', { allowCancelled: Boolean(input?.allowCancelled) }) });
+      } catch (error) { return send(res, error.status || 409, { error: error.message || 'Não foi possível retomar a execução.' }); }
     }
     const agentApprovalMatch = url.pathname.match(/^\/api\/agents\/approvals\/([a-f0-9-]{36})\/decision$/);
     if (agentApprovalMatch && req.method === 'POST') {
@@ -1390,7 +1392,7 @@ server.headersTimeout = 60 * 1000;
       return send(res, 200, { configured: true, authenticated: true }, { 'set-cookie': cookie(sessionToken(expiry), TTL) });
     }
     if (url.pathname === '/api/session' && req.method === 'DELETE') return send(res, 200, { authenticated: false }, { 'set-cookie': cookie('', 0) });
-    if (!authenticated(req)) return send(res, 401, { error: 'Sessão expirada ou não autenticada.' });
+    if (!authenticated(req)) return send(res, 401, { error: 'Sessão expirada ou não autenticada. Algumas funções do backend estão bloqueadas, faça a autenticação' });
     const providerCredentialMatch=url.pathname.match(new RegExp('^/api/provider-credentials/([a-z0-9-]{1,64})' + '$'));
     if(providerCredentialMatch&&['GET','PUT','DELETE'].includes(req.method)){
       const providerId=providerCredentialMatch[1];

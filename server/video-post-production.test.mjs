@@ -278,3 +278,40 @@ test('FFmpeg applies clipId-scoped regional mask and RGBA overlay matching edito
   assert.ok(result.sizeBytes>1024);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('FFmpeg renders keyframed moving mask tracking intervals and ducks music during narration',async t=>{
+ const ffmpeg=spawnSync('ffmpeg',['-version'],{encoding:'utf8'}),ffprobe=spawnSync('ffprobe',['-version'],{encoding:'utf8'});
+ if(ffmpeg.error||ffprobe.error){t.skip('FFmpeg/ffprobe não instalados no runner.');return;}
+ const dir=await mkdtemp(path.join(os.tmpdir(),'multiai-duck-track-'));
+ try{
+  const video=path.join(dir,'v.mp4'),music=path.join(dir,'music.wav'),nar=path.join(dir,'nar.wav');
+  assert.equal(spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','testsrc2=s=160x90:r=24:d=2','-c:v','libx264','-pix_fmt','yuv420p',video],{encoding:'utf8'}).status,0);
+  assert.equal(spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','sine=frequency=220:sample_rate=48000:duration=2','-c:a','pcm_s16le',music],{encoding:'utf8'}).status,0);
+  assert.equal(spawnSync('ffmpeg',['-hide_banner','-y','-v','error','-f','lavfi','-i','sine=frequency=520:sample_rate=48000:duration=0.8','-c:a','pcm_s16le',nar],{encoding:'utf8'}).status,0);
+  const files=new Map([['v1',video],['m1',music],['n1',nar]]);
+  const objectStorage={get:async(projectId,id)=>({path:files.get(id),metadata:{projectId,id,mimeType:id==='v1'?'video/mp4':'audio/wav'}}),put:async(stream,options)=>{let bytes=0;for await(const chunk of stream)bytes+=chunk.length;return {id:options.objectId,size:bytes,projectId:options.projectId};}};
+  const service=createVideoPostProductionService({objectStorage,outputDir:path.join(dir,'exports')});
+  const result=await service.render({
+   projectId:'p_duck_track',
+   format:'480p',
+   fps:24,
+   clips:[{id:'c1',objectId:'v1',duration:2,transition:'cut',audioGain:0}],
+   visualEdits:[
+    {
+     id:'tracked_mask',kind:'mask',clipId:'c1',startAt:0,duration:1.8,x:10,y:10,width:20,height:20,strength:10,
+     keyframes:[
+      {time:0,x:10,y:10,width:20,height:20},
+      {time:0.9,x:55,y:45,width:25,height:25}
+     ]
+    }
+   ],
+   audioTracks:[
+    {assetId:'m1',name:'bg',kind:'music',startAt:0,duration:2,gain:90,fadeIn:0,fadeOut:0,ducking:true},
+    {assetId:'n1',name:'voz',kind:'narration',startAt:0.5,duration:0.8,gain:110,fadeIn:0.05,fadeOut:0.05}
+   ]
+  });
+  assert.equal(result.visualEditsRendered,1);
+  assert.equal(result.audioPresent,true);
+  assert.ok(result.sizeBytes>1024);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});

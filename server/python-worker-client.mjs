@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import path from 'node:path';
 import { createInterface } from 'node:readline';
 
 const workers = new Map();
@@ -8,6 +9,12 @@ function terminateChild(child, graceMs = 3000) {
   try { child.kill('SIGTERM'); } catch {}
   const forceTimer = setTimeout(() => {
     if (child.exitCode === null && child.signalCode === null) {
+      if (process.platform === 'win32' && child.pid) {
+        try {
+          const killer = spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' });
+          killer.unref?.();
+        } catch {}
+      }
       try { child.kill('SIGKILL'); } catch {}
     }
   }, graceMs);
@@ -16,7 +23,8 @@ function terminateChild(child, graceMs = 3000) {
 }
 
 function createWorker(key, executable, workerPath, env) {
-  const child = spawn(executable, [workerPath], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } });
+  const resolvedWorker = path.resolve(workerPath);
+  const child = spawn(executable, [resolvedWorker], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } });
   const lines = createInterface({ input: child.stdout });
   const pending = [];
   let stderr = '';

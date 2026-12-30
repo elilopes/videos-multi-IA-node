@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Cpu, Download, RefreshCw, Play, Square, ShieldCheck, LoaderCircle, Database } from 'lucide-react';
+import AuthNoticeText from './AuthNoticeText';
 
 type Model = { id:string; name:string; repoId?:string|null; modelType?:string|null; architectures?:string[]; weightFormat?:string; sizeBytes?:number; installed:boolean; modelPath:string };
 type Runtime = { engine:string; ready:boolean; profileId:string; torch?:string; transformers?:string; cudaAvailable?:boolean; cudaVersion?:string|null; cudaDevices?:Array<{index:number;name:string;backend:string;vendor:string;totalBytes:number;freeBytes:number|null;allocatedBytes:number;reservedBytes:number;capability:number[]|null}>; acceleratorDevices?:Array<{index:number;name:string;backend:string;vendor:string;totalBytes:number|null;freeBytes:number|null;allocatedBytes:number|null;reservedBytes:number|null;capability:number[]|null}>; rocmAvailable?:boolean; rocmVersion?:string|null; xpuAvailable?:boolean; mpsAvailable?:boolean; directmlAvailable?:boolean; supportedDevices?:string[]; recommendedDevice?:string; genericGpuNotes?:string; ram?:{totalBytes:number|null;availableBytes:number|null}; maxResident?:number; resident?:number; residentModels?:Array<{key:string;task:string;lastUsed:number;device:string;backend?:string;fallbackFrom?:string;fallbackReason?:string;deviceMap?:Record<string,string|number>;estimatedWeightBytes?:number}>; maxResidentWeightBytes?:number; estimatedResidentWeightBytes?:number; error?:string };
@@ -93,7 +94,7 @@ export default function TransformersRuntimePanel({onNotice}:{onNotice:(message:s
     <div className="settings-card" style={{marginTop:14}}>
       <h3><Play size={16}/> Testar geração Transformers</h3><label>Prompt<textarea rows={3} value={prompt} onChange={e=>setPrompt(e.target.value)}/></label><button className="primary-button" disabled={!!busy||!selected||task==='vision'} onClick={()=>void generate()}>{busy==='generate'?<LoaderCircle size={14} className="spin"/>:<Play size={14}/>} {task==='embeddings'?'Gerar embedding':'Gerar texto'}</button>{answer&&<pre className="model-result" style={{whiteSpace:'pre-wrap'}}>{answer}</pre>}
     </div>
-    {error&&<p className="chat-disclaimer" role="alert">{error}</p>}
+    {error&&<p className="chat-disclaimer" role="alert"><AuthNoticeText message={error}/></p>}
     <p className="chat-disclaimer">Suporte inicial: AutoTokenizer, AutoModelForCausalLM, AutoModel para embeddings e AutoProcessor com AutoModelForImageTextToText/AutoModelForVision2Seq para visão. Compatibilidade efetiva depende da arquitetura e da versão de Transformers. trust_remote_code permanece desativado.</p>
   </section>;
 }
