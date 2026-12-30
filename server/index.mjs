@@ -623,8 +623,25 @@ const nativeWorkflowService = createNativeWorkflowService({
       const asset = { id: stored.id, projectId, runId: job.id, workflowId: job.workflowId, sceneId: String(context?.sceneId || ''), filename: stored.filename, mimeType: stored.mimeType, size: stored.size, providerId: 'local', model: path.basename(String(media.modelPath || '')), sourceUrl: '/api/storage/objects/' + stored.id + '?projectId=' + encodeURIComponent(projectId), status: 'available', createdAt: stored.createdAt, updatedAt: stored.createdAt, workflowNodeId: nodeId };
       assets.push(asset);
     }
+    const updatedResults = { ...(result.results || {}) };
+    for (const [nodeId, output] of Object.entries(result.results || {})) {
+      const sequence = output?.maskSequence;
+      const frames = Array.isArray(sequence?.frames) ? sequence.frames : [];
+      if (!frames.length) continue;
+      const storedFrames = [];
+      for (const frame of frames) {
+        if (!frame?.maskPath) continue;
+        const filename = path.basename(String(frame.maskPath));
+        const stored = await objectStorage.put(createReadStream(frame.maskPath), { projectId, filename, mimeType: 'image/png' });
+        await fs.unlink(frame.maskPath).catch(() => {});
+        const asset = { id: stored.id, projectId, runId: job.id, workflowId: job.workflowId, sceneId: String(context?.sceneId || ''), filename: stored.filename, mimeType: 'image/png', size: stored.size, providerId: 'local', model: 'sam2', sourceUrl: '/api/storage/objects/' + stored.id + '?projectId=' + encodeURIComponent(projectId), status: 'available', createdAt: stored.createdAt, updatedAt: stored.createdAt, workflowNodeId: nodeId, frameIndex: frame.frameIndex, artifactType: 'segmentation-mask' };
+        assets.push(asset);
+        storedFrames.push({ frameIndex: frame.frameIndex, assetId: stored.id, sourceUrl: asset.sourceUrl });
+      }
+      updatedResults[nodeId] = { ...output, maskSequence: { ...sequence, maskPaths: storedFrames.map(item => item.sourceUrl), frames: storedFrames, persisted: true } };
+    }
     if (assets.length) await projectData.sync({ projectId, collections: { assets } });
-    return { ...result, assets };
+    return { ...result, results: updatedResults, assets };
   },
   statePath: path.resolve(process.env.MULTIAI_NATIVE_WORKFLOWS_PATH || path.join(ROOT, 'data', 'native-workflows.json')),
   onJobState: state => process.stdout.write('[MultiAI native workflow] ' + state.status + ' ' + (state.id || state.node?.nodeId || '') + '\n')
