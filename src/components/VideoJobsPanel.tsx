@@ -319,6 +319,8 @@ export default function VideoJobsPanel({
     }
   }, [selectedCapability?.providerId, selectedCapability?.model, mode]);
 
+  useEffect(() => { if (providerId === 'local' && localRuntime !== 'native' && resolution === '240p') setResolution('480p'); }, [providerId, localRuntime, resolution]);
+
   const extendVeoJob = async (job: Job) => {
     const extensionPrompt = (extensionPrompts[job.id] || '').trim();
     if (!extensionPrompt) { onNotice('Descreva como a cena deve continuar.'); return; }
