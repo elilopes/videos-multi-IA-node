@@ -14,7 +14,7 @@ export default function VideoObjectRemovalPanel({project,clips=[],visualEdits=[]
  onNotice?:(message:string)=>void;onAddToTimeline?:(asset:TimelineAsset)=>Promise<void>|void;
 }) {
  const [sequenceId,setSequenceId]=useState('');
- const [model,setModel]=useState<'propainter'|'e2fgvi'>('propainter');
+ const [model]=useState<'propainter'>('propainter');
  const [device,setDevice]=useState('auto');
  const [busy,setBusy]=useState(false);
  const [result,setResult]=useState<TimelineAsset|null>(null);
@@ -61,7 +61,7 @@ export default function VideoObjectRemovalPanel({project,clips=[],visualEdits=[]
    </div>}
    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))',gap:8}}>
     <label style={field}>Modelo temporal
-     <select style={input} value={model} onChange={event=>setModel(event.target.value as 'propainter'|'e2fgvi')}><option value="propainter">ProPainter · recomendado</option><option value="e2fgvi">E2FGVI-HQ</option></select>
+     <select style={input} value={model} disabled><option value="propainter">ProPainter · reconstrução temporal</option></select>
     </label>
     <label style={field}>Acelerador
      <select style={input} value={device} onChange={event=>setDevice(event.target.value)}><option value="auto">Automático</option><option value="cuda">NVIDIA CUDA</option><option value="cpu">CPU</option></select>
