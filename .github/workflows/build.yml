@@ -57,7 +57,6 @@ jobs:
           node --check server/concurrency-recovery.test.mjs
           node --check server/agent-provider-adapters.mjs
           node --check server/agent-tool-catalog.mjs
-          node --check server/native-llm-agent-tools.mjs
           node --check src/lib/agent-function-calling.mjs
           node --check server/agent-profile-store.mjs
           node --check server/agent-live-events.test.mjs
@@ -148,7 +147,6 @@ jobs:
             'server/concurrency-recovery.test.mjs',
             'server/agent-provider-adapters.mjs',
             'server/agent-tool-catalog.mjs',
-            'server/native-llm-agent-tools.mjs',
             'src/lib/agent-function-calling.mjs',
             'server/hardware-compatibility-matrix.mjs',
             'server/certification-matrix.mjs',
@@ -225,7 +223,6 @@ jobs:
             server/concurrency-recovery.test.mjs \
             server/agent-provider-adapters.mjs \
             server/agent-tool-catalog.mjs \
-            server/native-llm-agent-tools.mjs \
             src/lib/agent-function-calling.mjs \
             server/hardware-compatibility-matrix.mjs \
             server/certification-matrix.mjs \
