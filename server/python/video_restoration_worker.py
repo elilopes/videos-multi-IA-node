@@ -55,7 +55,7 @@ def video_frames(video, folder, fps=None):
     return frames
 
 def normalized_mp4(video, work_dir):
-    if video.suffix.lower() == ".mp4":
+    if video.suffix == ".mp4":
         return video
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
