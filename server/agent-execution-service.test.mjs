@@ -87,6 +87,31 @@ test('cancel is owner-scoped and aborts an active model request',async()=>{
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
+test('resuming a cancelled approval restores the approval request instead of dropping the pending tool call',async()=>{
+ let executions=0;
+ const protectedTool={...tools[0],approvalRequired:true,execute:async()=>{executions++;return {created:true};}};
+ const adapter={request:async({messages})=>messages.some(item=>item.role==='tool')?finalResponse('resumed after cancellation'):toolResponse('cancelled-approval-call','create asset')};
+ const {dir,service}=await fixture(adapter,[protectedTool]);
+ try{
+  await service.recover();
+  const pending=await service.start(input);
+  assert.equal(pending.status,'pending_approval');
+  const approvalId=pending.pendingCalls[0].approvalId;
+  const cancelled=await service.cancel(pending.id,'admin');
+  assert.equal(cancelled.status,'cancelled');
+  assert.equal(cancelled.cancelledPendingCalls.length,1);
+  const resumed=await service.resume(pending.id,'admin',{allowCancelled:true});
+  assert.equal(resumed.status,'pending_approval');
+  assert.equal(resumed.pendingCalls[0].approvalId,approvalId);
+  const saved=JSON.parse(await readFile(path.join(dir,'executions.json'),'utf8'));
+  assert.equal(saved.approvals[approvalId].status,'pending');
+  const completed=await service.decideApproval({approvalId,actorId:'admin',decision:'approve'});
+  assert.equal(completed.status,'completed');
+  assert.equal(completed.finalAnswer,'resumed after cancellation');
+  assert.equal(executions,1);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
 test('local provider approval and rejection map tool results to openai-compatible protocol',async()=>{
  let executions=0;
  const protectedTool={...tools[0],approvalRequired:true,execute:async()=>{executions++;return {created:true};}};
