@@ -238,7 +238,8 @@ export function createVideoPostProductionService({objectStorage,outputDir}){
       filters.push('['+current+']['+shadow+']overlay='+Math.round(x+number(s.offsetX,8,-100,100))+':'+Math.round(y+number(s.offsetY,12,-100,100))+':eof_action=pass:shortest=0:enable=\\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\\':['+shadowed+']');
       compositeBase=shadowed;
      }
-     filters.push('['+compositeBase+']['+overlay+']overlay='+x+':'+y+':eof_action=pass:shortest=0:enable=\\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\\':['+next+']');
+     const objectLayer=s.enabled===true&&Number(s.opacity)>0?'ovshadowbase'+i+'_'+effectIndex:overlay;
+     filters.push('['+compositeBase+']['+objectLayer+']overlay='+x+':'+y+':eof_action=pass:shortest=0:enable=\\'between(t,'+start.toFixed(3)+','+end.toFixed(3)+')\\':['+next+']');
     }
     current=next;
    }
